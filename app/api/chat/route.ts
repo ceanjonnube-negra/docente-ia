@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { gzipSync } from 'node:zlib'
 import Anthropic from '@anthropic-ai/sdk'
 import { createClient } from '@supabase/supabase-js'
-import { clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaPlaneacion, clasificacionPreguntaPlaneacion, clasificarNivel0 } from '@/lib/clasificadorNivel0'
+import { clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaPlaneacion, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico } from '@/lib/clasificadorNivel0'
 import { aprobarAjusteSiCorresponde, avisoAjustePublicado, cicloDelAjuste, mensajeAjusteObsoleto, ordenAprobarDesdeEdicion } from '@/lib/planeacion/aprobarAjuste'
 import { ajusteDesdeConsultada, anotarFormatoPendiente, decidirEdicionGuardada, guardarReferenciaPlaneacion, resolverAjustePendiente, resolverVersionPedida, type ResolucionAjuste } from '@/lib/planeacion/consultaPlaneaciones'
 import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesdeResumen, sinPeticionDeFormato, soloPideFormato, type AjusteRegistrado, type FormatoAjuste, type ReferenciaAjuste } from '@/lib/planeacion/modificarPlaneacion'
@@ -1122,6 +1122,14 @@ async function atenderChat(req: NextRequest) {
             : await clasificarNivel0(mensaje, sesion, historialMensajes.slice(-4))
       if (consultaPlaneacion) console.log(`[PLANEACION_CONSULTA] determinista tipo=${consultaPlaneacion.tipo} — sin clasificador`)
       marcarTelemetria('intent:classification_finished')
+      // Fallo técnico del clasificador (no una conversación general válida):
+      // el respaldo nunca genera ni guarda documentos, valoraciones ni
+      // acciones; respuesta breve de recuperación, sin el modelo grande.
+      const recuperacionClasificador = respuestaAnteFalloTecnico(clasificacion)
+      if (recuperacionClasificador) {
+        marcarTelemetria('intent:classification_failed')
+        return respuestaTexto(recuperacionClasificador)
+      }
       // Duración de una planeación expresada en sesiones, clases, días o
       // semanas (determinista): completa lo que el clasificador no tomó y
       // evita preguntar algo que el docente ya dijo. Ver
@@ -1812,6 +1820,7 @@ MODO CONSULTA — aplica cuando el maestro hace una pregunta o pide una explicac
 
 MODO DOCUMENTO — las siguientes reglas aplican cuando el maestro pide generar uno de los documentos formales de abajo (planeación, rúbrica, examen/actividad, citatorio, resumen formal, cuento/fábula/lectura) y también a CUALQUIER otro documento que se entrega como archivo o como documento formal (aviso, comunicado, circular, oficio, constancia, carta, reporte, invitación…), no en modo consulta:
 Qué cuenta como MODO DOCUMENTO: además de los tipos con formato fijo de abajo, también entra aquí cualquier resumen o documento formal que el maestro pida como ENTREGABLE — resumen de una ley, reglamento, acuerdo, norma o documento oficial ("resúmeme la ley...", "hazme un resumen de...", "necesito un documento con...", "genera un resumen formal de..."), y cualquier recurso educativo como examen, guía, planeación, actividad, ficha, cuento, fábula, lectura, ejercicios o práctica. Si el maestro solo está preguntando o pidiendo que le expliques algo ("¿qué dice la ley sobre...", "explícame...", "¿por qué...") es MODO CONSULTA, no esto.
+FICHAS DESCRIPTIVAS DE ALUMNOS Y REPORTES DE EVALUACIÓN (individuales o del grupo): son responsabilidad EXCLUSIVA del motor académico de Docente IA, que los elabora con los resultados confirmados, la asistencia y la valoración pedagógica validada. Tú nunca los redactas ni los sustituyes con un documento propio, y nunca afirmes que un alumno o el grupo no tiene asistencia, resultados o evidencias: no los has consultado. Si te piden uno de estos documentos, responde en una sola oración que no pude prepararlo en este momento y que lo pida de nuevo. Esto NO aplica a fichas de trabajo, materiales didácticos ni al resto de documentos ordinarios, que sigues elaborando como siempre.
 1. NUNCA preguntes grado, grupo, escuela, nombre, estado, municipio. Ya los tienes.
 2. NUNCA uses frases introductorias ni cierres conversacionales. Ve directo al contenido; termina cuando termine el contenido, sin despedidas ni ofrecimientos de ayuda adicional.
 3. NUNCA uses markdown: sin asteriscos, sin simbolos | , sin ---, sin #.

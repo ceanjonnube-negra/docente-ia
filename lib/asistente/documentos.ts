@@ -10,6 +10,7 @@
 // documental de P3b, persistencia.ts): una sola definición.
 export const PREFIJOS_TITULO_DOCUMENTO = ['📋', '📊', '📝', '📨', '📄', '📖']
 const PATRON_TITULO_DOCUMENTO = new RegExp(`^(${PREFIJOS_TITULO_DOCUMENTO.join('|')})\\s*[A-ZÀ-Ý]`)
+const PATRON_TITULO_DOCUMENTO_PREFIJO = new RegExp(`^(${PREFIJOS_TITULO_DOCUMENTO.join('|')})\\s*`)
 
 export function esDocumentoFormal(texto: string): boolean {
   return PATRON_TITULO_DOCUMENTO.test(texto.trim())
@@ -72,7 +73,18 @@ export function documentoParaHistorial(
       : null
     return { contenido: entrega.contenidoOriginal, origen: 'archivo', grupo: { grado: texto(g?.grado), grupo: texto(g?.grupo) }, archivo }
   }
-  return esDocumentoFormal(respuesta) ? { contenido: respuesta, origen: 'texto', grupo: { grado: null, grupo: null }, archivo: null } : null
+  return esDocumentoFormal(respuesta) && !esDocumentoAcademicoReservado(respuesta) ? { contenido: respuesta, origen: 'texto', grupo: { grado: null, grupo: null }, archivo: null } : null
+}
+
+// Hito 4d-2: las fichas descriptivas y los reportes de evaluación son
+// exclusivos del motor académico, que los guarda en el historial desde el
+// servidor (con su archivo). Un texto con forma de documento formal cuyo
+// título es uno de esos tipos no proviene del motor (p. ej. un respaldo de
+// la conversación general) y nunca se guarda como documento.
+const TITULO_RESERVADO_MOTOR_ACADEMICO = /^(FICHA DESCRIPTIVA|REPORTE DE EVALUACION|INFORME DE EVALUACION)\b/
+export function esDocumentoAcademicoReservado(texto: string): boolean {
+  const titulo = (texto.trim().split('\n')[0] ?? '').replace(PATRON_TITULO_DOCUMENTO_PREFIJO, '').normalize('NFD').replace(/\p{M}/gu, '').toUpperCase().trim()
+  return TITULO_RESERVADO_MOTOR_ACADEMICO.test(titulo)
 }
 
 // Marcador del servidor: contenido recuperado, no generado (ver

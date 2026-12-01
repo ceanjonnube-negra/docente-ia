@@ -1,0 +1,88 @@
+// Hito 4d-2 — corrección del respaldo del clasificador de Nivel 0 y del
+// motor académico único. Sin red ni IA: cliente simulado del clasificador.
+// Límite de salida suficiente, fallo técnico distinto de una conversación
+// general válida (respuesta cortada, JSON inválido, forma inválida, error
+// de llamada), diagnóstico sin contenido, respaldo sin documentos ni
+// escrituras, las tres intenciones académicas y el historial del cliente
+// (los tipos académicos solo vienen del motor; los documentos ordinarios
+// se conservan).
+//   npx tsx scripts/verificar-fallback-nivel0-4d2.ts
+
+import { readFileSync } from 'node:fs'
+import type Anthropic from '@anthropic-ai/sdk'
+
+let fallos = 0
+let total = 0
+function verificar(ok: boolean, nombre: string) {
+  total++
+  if (!ok) fallos++
+  console.log(`${ok ? '✓' : '✗'} ${nombre}`)
+}
+
+;(async () => {
+  process.env.ANTHROPIC_API_KEY ??= 'prueba-sin-red'
+  const { clasificarNivel0, respuestaAnteFalloTecnico, MAX_TOKENS_NIVEL0, RESPUESTA_FALLO_CLASIFICACION } = await import('../lib/clasificadorNivel0')
+  const { esIntencionAcademica } = await import('../lib/asistente/documentoAcademicoChat')
+  const { documentoParaHistorial, esDocumentoFormal } = await import('../lib/asistente/documentos')
+  const { extraerArchivos } = await import('../lib/asistente/textoFinalChat')
+
+  const sesion = { grupo_activo_id: 'g', ciclo_escolar_id: 'c', alumnos_del_grupo_activo: [{ alumno_id: 'b3db5db7-824b-4a55-aef9-8bf088c5a90f', nombre_completo: 'Alumna Dos' }], fecha_actual: '2026-12-01' } as never
+  const llamadas: Anthropic.MessageCreateParamsNonStreaming[] = []
+  const cliente = (texto: string | null, stop: string = 'end_turn', error?: Error) => ({ messages: { create: async (p: Anthropic.MessageCreateParamsNonStreaming) => {
+    llamadas.push(p)
+    if (error) throw error
+    return { content: texto === null ? [] : [{ type: 'text', text: texto }], stop_reason: stop, usage: { input_tokens: 3200, output_tokens: texto ? Math.ceil(texto.length / 2.6) : 0 } } as unknown as Anthropic.Message
+  } } })
+  // Respuesta completa con los 36 campos del formato actual.
+  const plantilla = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
+  const formato = plantilla.slice(plantilla.indexOf('Formato exacto de salida:'), plantilla.indexOf('CONTEXTO DE SESIÓN'))
+  const campos = [...formato.matchAll(/^\s*"([a-z_]+)":/gm)].map((m) => m[1]).filter((c) => !['alumno_id', 'alumno_nombre_detectado', 'alumno_ambiguo', 'opciones_alumno_ambiguo'].includes(c))
+  const completa = (o: Record<string, unknown> = {}) => JSON.stringify({ ...Object.fromEntries(campos.map((c) => [c, null])), nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, datos_faltantes: [], nivel_confianza: 0.95, requiere_confirmacion: false, requiere_consulta_oficial: false, con_informacion_disponible: false, entidades_resueltas: { alumno_id: 'b3db5db7-824b-4a55-aef9-8bf088c5a90f', alumno_nombre_detectado: 'Alumna Dos', alumno_ambiguo: false, opciones_alumno_ambiguo: [] }, intencion_principal: 'ficha_descriptiva', ...o }, null, 2)
+  const errores: string[] = []
+  const errorOriginal = console.error
+  console.error = (...a: unknown[]) => { errores.push(a.map(String).join(' ')) }
+
+  // 1. Límite suficiente y clasificación válida.
+  const ok = await clasificarNivel0('Hazme la ficha descriptiva de Alumna Dos', sesion, [], cliente(completa()))
+  verificar(llamadas[0].max_tokens === 1500 && MAX_TOKENS_NIVEL0 === 1500 && Math.ceil(completa().length / 2.6) < 1500 / 2 && ok.intencion_principal === 'ficha_descriptiva' && !ok.fallo_tecnico, `1. Respuesta completa (${campos.length + 4} campos, ≈${Math.ceil(completa().length / 2.6)} tokens) cabe con holgura en el nuevo límite de 1500`)
+
+  // 2. Fallos técnicos tipificados, con diagnóstico sin contenido.
+  const truncada = await clasificarNivel0('Hazme la ficha descriptiva de Alumna Dos', sesion, [], cliente(completa().slice(0, 900), 'max_tokens'))
+  const invalida = await clasificarNivel0('hola', sesion, [], cliente('Claro, aquí está: {intencion'))
+  const forma = await clasificarNivel0('hola', sesion, [], cliente('{"intencion_principal": "ficha_descriptiva"}'))
+  const sinTexto = await clasificarNivel0('hola', sesion, [], cliente(null))
+  const llamada = await clasificarNivel0('hola', sesion, [], cliente('', 'end_turn', new Error('timeout')))
+  verificar(truncada.fallo_tecnico?.motivo === 'json_invalido' && truncada.fallo_tecnico.stop_reason === 'max_tokens' && truncada.fallo_tecnico.longitud === 900 && truncada.intencion_principal === 'conversacion_general', '2a. JSON cortado: fallo técnico con stop_reason, longitud y tokens (no una conversación válida)')
+  verificar(invalida.fallo_tecnico?.motivo === 'json_invalido' && forma.fallo_tecnico?.motivo === 'forma_invalida' && sinTexto.fallo_tecnico?.motivo === 'sin_texto' && llamada.fallo_tecnico?.motivo === 'error_llamada', '2b. JSON inválido, forma incompleta, respuesta vacía y error de llamada: todos tipificados como fallo técnico')
+  const diagnostico = errores.filter((e) => e.includes('[NIVEL0] fallo técnico'))
+  verificar(diagnostico.length === 5 && diagnostico.some((e) => /stop_reason=max_tokens longitud=900 tokens_entrada=3200 tokens_salida=\d+/.test(e)) && !diagnostico.some((e) => e.includes('Alumna') || e.includes('b3db5db7') || e.includes('{')), '2c. Diagnóstico registrado sin datos personales ni contenido de la respuesta')
+
+  // 3. Conversación general válida ≠ fallo; el modelo no puede marcar un fallo.
+  const general = await clasificarNivel0('¿Qué opinas de la lectura en voz alta?', sesion, [], cliente(completa({ intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: false, entidades_resueltas: { alumno_id: null, alumno_nombre_detectado: null, alumno_ambiguo: false, opciones_alumno_ambiguo: [] } })))
+  const disfrazada = await clasificarNivel0('hola', sesion, [], cliente(completa({ intencion_principal: 'conversacion_general', fallo_tecnico: { motivo: 'json_invalido' } })))
+  verificar(general.intencion_principal === 'conversacion_general' && !general.fallo_tecnico && respuestaAnteFalloTecnico(general) === null && !disfrazada.fallo_tecnico, '3. Conversación general válida no es un fallo (sigue su flujo normal); el modelo no puede asignar fallo_tecnico')
+
+  // 4. Comportamiento del respaldo: respuesta breve, sin documento, sin escrituras.
+  const resp = respuestaAnteFalloTecnico(truncada)!
+  verificar(resp === RESPUESTA_FALLO_CLASIFICACION && !esDocumentoFormal(resp) && documentoParaHistorial(resp) === null && !extraerArchivos(resp).archivos && !esIntencionAcademica(truncada.intencion_principal), '4a. Fallo técnico: respuesta breve de recuperación, sin documento, sin tarjeta, nada para el historial y sin rama académica')
+  const ruta = readFileSync('app/api/chat/route.ts', 'utf-8')
+  const iGuarda = ruta.indexOf('const recuperacionClasificador = respuestaAnteFalloTecnico(clasificacion)')
+  const despues = (marca: string) => ruta.indexOf(marca, iGuarda)
+  verificar(iGuarda > ruta.indexOf("marcarTelemetria('intent:classification_finished')") && [despues('if (esIntencionAcademica(clasificacion.intencion_principal)'), despues('await ejecutarHerramientaDeModulo(clasificacion'), despues('client.messages.create({ ...parametrosClaude, stream: true }')].every((x) => x > iGuarda) && ruta.slice(iGuarda, iGuarda + 300).includes('return respuestaTexto(recuperacionClasificador)'), '4b. La guarda responde antes de la rama académica, de las herramientas operativas y de cualquier llamada al modelo grande')
+
+  // 5. Tres intenciones académicas con el nuevo límite.
+  const intenciones = ['ficha_descriptiva', 'reporte_evaluacion_alumno', 'reporte_evaluacion_grupo']
+  const res = await Promise.all(intenciones.map((i) => clasificarNivel0('x', sesion, [], cliente(completa({ intencion_principal: i, periodo_documento_academico: 'primer trimestre' })))))
+  verificar(res.every((r, k) => r.intencion_principal === intenciones[k] && esIntencionAcademica(r.intencion_principal) && r.periodo_documento_academico === 'primer trimestre' && !r.fallo_tecnico), '5. Las tres intenciones académicas se clasifican y enrutan al motor académico')
+
+  // 6. Historial: tipos académicos solo del motor; documentos ordinarios intactos.
+  const fichaRespaldo = '📋 FICHA DESCRIPTIVA DEL ALUMNO\n\nNo hay registros de asistencia.'
+  const reporteRespaldo = '📊 Reporte de evaluación del grupo 3° A\n\nTexto.'
+  const ordinarios = ['📋 FICHA DE TRABAJO: FRACCIONES\n\nResuelve.', '📝 EXAMEN DE MATEMÁTICAS\n\n1.', '📄 CITATORIO A PADRES DE FAMILIA\n\nTexto.', '📖 CUENTO: EL COLIBRÍ\n\nHabía una vez.']
+  verificar(documentoParaHistorial(fichaRespaldo) === null && documentoParaHistorial(reporteRespaldo) === null && ordinarios.every((t) => documentoParaHistorial(t)?.origen === 'texto'), '6a. Una ficha descriptiva o un reporte de evaluación redactado fuera del motor nunca se guarda; fichas de trabajo, exámenes, citatorios y cuentos se siguen guardando')
+  verificar(ruta.includes('FICHAS DESCRIPTIVAS DE ALUMNOS Y REPORTES DE EVALUACIÓN') && ruta.includes('Esto NO aplica a fichas de trabajo'), '6b. MODO DOCUMENTO: regla del motor académico único, sin afectar fichas de trabajo ni documentos ordinarios')
+
+  console.error = errorOriginal
+  console.log(`\n${total - fallos}/${total} verificaciones correctas`)
+  if (fallos) process.exit(1)
+})()

@@ -167,6 +167,12 @@ export type ClasificacionNivel0 = {
   // pidió EXPRESAMENTE el documento aunque haya poca información.
   periodo_documento_academico?: string | null;
   con_informacion_disponible?: boolean;
+  // Solo la pone el código (nunca el modelo): la clasificación NO se obtuvo
+  // por un fallo técnico (respuesta cortada, JSON inválido o sin la forma
+  // mínima, tiempo agotado). Distingue este respaldo de una intención
+  // conversacion_general válida. Quien llama no debe generar documentos,
+  // valoraciones ni acciones con una clasificación así.
+  fallo_tecnico?: { motivo: 'json_invalido' | 'forma_invalida' | 'sin_texto' | 'error_llamada'; stop_reason: string | null; longitud: number; tokens_salida: number | null };
 };
 
 const FALLBACK: ClasificacionNivel0 = {
@@ -375,40 +381,63 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
 // porque nada la delataba como colgada.
 const TIMEOUT_NIVEL0_MS = 12_000;
 
+export const MAX_TOKENS_NIVEL0 = 1500;
+
+// Respuesta determinista ante un fallo técnico de la clasificación: breve,
+// sin segunda llamada al modelo grande, sin documentos, valoraciones ni
+// acciones operativas (y sin forma de documento formal, así que nada se
+// guarda en el historial). null si la clasificación es válida.
+export const RESPUESTA_FALLO_CLASIFICACION = 'No pude procesar tu mensaje en este momento. ¿Puedes intentarlo de nuevo?';
+export function respuestaAnteFalloTecnico(c: Pick<ClasificacionNivel0, 'fallo_tecnico'>): string | null {
+  return c.fallo_tecnico ? RESPUESTA_FALLO_CLASIFICACION : null;
+}
+
+type ClienteClasificador = { messages: { create: (p: Anthropic.MessageCreateParamsNonStreaming, o?: { timeout?: number }) => Promise<Anthropic.Message> } };
+
+// Respaldo por fallo técnico: diagnóstico sin datos personales ni contenido
+// (solo motivo, stop_reason, longitud y tokens).
+function falloTecnico(motivo: NonNullable<ClasificacionNivel0['fallo_tecnico']>['motivo'], r: Anthropic.Message | null, longitud: number): ClasificacionNivel0 {
+  const fallo = { motivo, stop_reason: r?.stop_reason ?? null, longitud, tokens_salida: r?.usage?.output_tokens ?? null };
+  console.error(`[NIVEL0] fallo técnico motivo=${fallo.motivo} stop_reason=${fallo.stop_reason} longitud=${fallo.longitud} tokens_entrada=${r?.usage?.input_tokens ?? null} tokens_salida=${fallo.tokens_salida}`);
+  return { ...FALLBACK, fallo_tecnico: fallo };
+}
+
 export async function clasificarNivel0(
   mensaje: string,
   sesion: SesionContexto,
-  historialReciente: TurnoReciente[] = []
+  historialReciente: TurnoReciente[] = [],
+  cliente: ClienteClasificador = client
 ): Promise<ClasificacionNivel0> {
+  let respuesta: Anthropic.Message | null = null;
   try {
-    const respuesta = await client.messages.create(
+    respuesta = await cliente.messages.create(
       {
         model: 'claude-sonnet-4-6',
-        max_tokens: 500,
+        max_tokens: MAX_TOKENS_NIVEL0,
         system: construirPrompt(sesion, historialReciente),
         messages: [{ role: 'user', content: mensaje }],
       },
       { timeout: TIMEOUT_NIVEL0_MS }
     );
-
-    const bloque = respuesta.content.find((b) => b.type === 'text');
-    if (!bloque || bloque.type !== 'text') return FALLBACK;
-
-    const limpio = bloque.text.replace(/```json|```/g, '').trim();
-    const parsed = JSON.parse(limpio) as ClasificacionNivel0;
-
-    // Validación mínima de forma, para no confiar ciegamente en el JSON del modelo
-    if (
-      !parsed.intencion_principal ||
-      typeof parsed.nivel_ejecucion !== 'number' ||
-      !parsed.entidades_resueltas
-    ) {
-      return FALLBACK;
-    }
-
-    return parsed;
   } catch (e) {
-    console.error('Error en Clasificador de Nivel 0, usando fallback:', e);
-    return FALLBACK;
+    console.error(`[NIVEL0] fallo técnico motivo=error_llamada ${e instanceof Error ? e.name : 'error'}`);
+    return { ...FALLBACK, fallo_tecnico: { motivo: 'error_llamada', stop_reason: null, longitud: 0, tokens_salida: null } };
   }
+
+  const bloque = respuesta.content.find((b) => b.type === 'text');
+  if (!bloque || bloque.type !== 'text') return falloTecnico('sin_texto', respuesta, 0);
+  const limpio = bloque.text.replace(/```json|```/g, '').trim();
+  let parsed: ClasificacionNivel0;
+  try {
+    parsed = JSON.parse(limpio) as ClasificacionNivel0;
+  } catch {
+    return falloTecnico('json_invalido', respuesta, limpio.length);
+  }
+  // Validación mínima de forma, para no confiar ciegamente en el JSON del modelo
+  if (!parsed || !parsed.intencion_principal || typeof parsed.nivel_ejecucion !== 'number' || !parsed.entidades_resueltas) {
+    return falloTecnico('forma_invalida', respuesta, limpio.length);
+  }
+  // fallo_tecnico solo lo asigna el código.
+  delete parsed.fallo_tecnico;
+  return parsed;
 }
