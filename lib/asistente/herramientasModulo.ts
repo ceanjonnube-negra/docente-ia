@@ -355,7 +355,7 @@ const ORDINALES_PERIODO: Record<string, number> = {
   cuarto: 4, '4': 4, '4to': 4, '4°': 4,
 }
 
-function resolverPeriodoPorTexto(periodos: PeriodoEvaluacion[], texto: string): PeriodoEvaluacion | null {
+export function resolverPeriodoPorTexto(periodos: PeriodoEvaluacion[], texto: string): PeriodoEvaluacion | null {
   const normalizado = normalizarTexto(texto)
   for (const [palabra, numero] of Object.entries(ORDINALES_PERIODO)) {
     if (normalizado.includes(palabra)) {

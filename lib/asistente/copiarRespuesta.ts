@@ -137,3 +137,27 @@ export async function copiarAlPortapapeles(texto: string, entorno: EntornoPortap
   }
   return copiarConAreaTemporal(texto, entorno.document)
 }
+
+// Copia un texto que se obtiene después del toque (p. ej. del servidor).
+// Safari pierde la activación del usuario tras un await: con ClipboardItem
+// la escritura se inicia en el mismo toque y recibe el texto como promesa.
+// 'no_disponible' si la fuente no lo entrega (documento eliminado).
+type EntornoDiferido = EntornoPortapapeles & {
+  navigator?: { clipboard?: { write?(items: unknown[]): Promise<void> } }
+  ClipboardItem?: new (datos: Record<string, Promise<Blob>>) => unknown
+}
+export async function copiarTextoDiferido(obtener: () => Promise<string | null>, entorno: EntornoDiferido = globalThis as unknown as EntornoDiferido): Promise<'copiado' | 'no_disponible' | 'fallo'> {
+  const pendiente = obtener()
+  const portapapeles = entorno.navigator?.clipboard
+  if (portapapeles?.write && entorno.ClipboardItem && entorno.isSecureContext !== false) {
+    try {
+      await portapapeles.write([new entorno.ClipboardItem({ 'text/plain': pendiente.then((t) => { if (!t) throw new Error('no_disponible'); return new Blob([t], { type: 'text/plain' }) }) })])
+      return 'copiado'
+    } catch {
+      // Sin texto, o el navegador rechazó la escritura: se decide abajo.
+    }
+  }
+  const texto = await pendiente.catch(() => null)
+  if (!texto) return 'no_disponible'
+  return (await copiarAlPortapapeles(texto, entorno)) ? 'copiado' : 'fallo'
+}

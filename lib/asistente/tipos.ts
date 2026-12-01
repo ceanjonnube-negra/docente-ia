@@ -33,6 +33,24 @@ export type RolMensaje = 'usuario' | 'asistente' | 'herramienta'
 // generar nada, para que un documento nunca pueda servir el contenido
 // del otro.
 export type TipoDocumentoPlaneacion = 'planeacion' | 'hoja_evaluacion'
+// Hito 4d-2 — documentos académicos (ficha y reportes): la tarjeta guarda
+// los ids de archivo y el referente; nunca una URL firmada ni el texto.
+export type TipoDocumentoAcademico = 'ficha_descriptiva' | 'reporte_individual' | 'reporte_grupal'
+export const TIPOS_DOCUMENTO_ACADEMICO: readonly TipoDocumentoAcademico[] = ['ficha_descriptiva', 'reporte_individual', 'reporte_grupal']
+export const esArchivoAcademico = (a: { tipoDocumento?: string; archivoId?: string }) =>
+  !!a.archivoId && (TIPOS_DOCUMENTO_ACADEMICO as readonly string[]).includes(a.tipoDocumento ?? '')
+// Referente documental persistible (ids canónicos, sin datos personales).
+export type ReferenteDocumentalTarjeta = {
+  version: 1
+  tipo: TipoDocumentoAcademico
+  grupoId: string
+  cicloEscolarId: string
+  alumnoId: string | null
+  inscripcionId: string | null
+  alcance: { tipo: 'ciclo' } | { tipo: 'periodo'; id: string } | { tipo: 'sin_periodo' }
+  clave: string
+  numero: number
+}
 export type ArchivoGeneradoInfo = {
   tipo: string
   nombre: string
@@ -45,7 +63,8 @@ export type ArchivoGeneradoInfo = {
   // de la conversación, ver perfilConGrupoAcademico). Vacíos si no había
   // grupo confirmado. El historial de documentos registra estos mismos.
   grupoAcademico?: { grado: string; grupo: string }
-  tipoDocumento?: TipoDocumentoPlaneacion
+  tipoDocumento?: TipoDocumentoPlaneacion | TipoDocumentoAcademico
+  referente?: ReferenteDocumentalTarjeta
   descripcion?: string
   // urlVer (CORRECCIÓN AISLADA — "separar 'Ver PDF' de 'Descargar
   // PDF'"): URL alterna EXCLUSIVA para visualización en línea de un

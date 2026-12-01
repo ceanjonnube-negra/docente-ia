@@ -50,7 +50,7 @@ async function main() {
   const herramientas = readFileSync('lib/documentGen/herramientas.ts', 'utf8')
   const almacenamiento = readFileSync('lib/documentGen/almacenamiento.ts', 'utf8')
   verificar(/url = await medirEtapa\(`\$\{etiqueta\}:url-firmada`, \(\) => reintentarEtapa\(\(\) => crearUrlFirmada\(sb, ruta, nombre\), 3\)\)/.test(herramientas) && /urlVer = await medirEtapa\(`\$\{etiqueta\}:url-firmada-ver`, \(\) => crearUrlFirmada\(sb, ruta\)\)/.test(herramientas), '3e. Pipeline: url se firma CON nombre de descarga; urlVer, sin él')
-  verificar(/createSignedUrl\(ruta, VENCIMIENTO_URL_SEGUNDOS, nombreDescarga \? \{ download: nombreDescarga \} : undefined\)/.test(almacenamiento), '3f. crearUrlFirmada pide `download` (Content-Disposition: attachment) solo cuando hay nombre de descarga')
+  verificar(/createSignedUrl\(ruta, vencimientoSegundos, nombreDescarga \? \{ download: nombreDescarga \} : undefined\)/.test(almacenamiento) && /vencimientoSegundos: number = VENCIMIENTO_URL_SEGUNDOS\)/.test(almacenamiento), '3f. crearUrlFirmada pide `download` (Content-Disposition: attachment) solo cuando hay nombre de descarga')
 
   // 4. Mecanismo de descarga según el tipo REAL de URL que produce el Chat
   // (comportamiento, con un document simulado que registra lo creado).

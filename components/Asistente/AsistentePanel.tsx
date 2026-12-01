@@ -20,15 +20,15 @@ import { useRouter } from 'next/navigation'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useAsistente } from '@/lib/asistente/hooks'
-import { enviarFormularioPost, modosRecuperacion, recuperarArchivo, tokenSesionVigente, type ModoRecuperacion } from '@/lib/asistente/recuperacionArchivo'
+import { enviarFormularioPost, modosRecuperacion, obtenerTextoAcademico, recuperarArchivo, tokenSesionVigente, type ModoRecuperacion } from '@/lib/asistente/recuperacionArchivo'
 import { AsistenteService, ELIMINAR_CONVERSACION_DISPONIBLE, TEXTO_REINTENTO_TURNO } from '@/lib/asistente/AsistenteService'
 import { esAvisoTecnicoDeArchivo, esDocumentoFormal } from '@/lib/asistente/documentos'
-import { copiarAlPortapapeles, textoParaCopiar } from '@/lib/asistente/copiarRespuesta'
+import { copiarAlPortapapeles, copiarTextoDiferido, textoParaCopiar } from '@/lib/asistente/copiarRespuesta'
 import { analizarContenido, extraerTitulo } from '@/lib/documentGen/parseContenido'
 import { formatearFecha, obtenerFechaHora, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
 import { clasificarTipoDocumento } from '@/lib/documentGen/extraerTextoDocumento'
 import { comprimirImagen, comprimirImagenes, verificarPresupuestoAdjuntos, MAXIMO_IMAGENES_POR_MENSAJE } from '@/lib/asistente/comprimirImagen'
-import type { AdjuntoImagen, ArchivoGeneradoInfo } from '@/lib/asistente/tipos'
+import { esArchivoAcademico, type AdjuntoImagen, type ArchivoGeneradoInfo } from '@/lib/asistente/tipos'
 import TarjetaPropuestaLista from './TarjetaPropuestaLista'
 import CapturaHoja from './CapturaHoja'
 import { ocultarResumenParaGuardar } from '@/lib/planeacion/extraerBorrador'
@@ -87,6 +87,9 @@ const TITULO_TIPO_DOCUMENTO: Record<string, string> = {
   planeacion: '📘 Planeación didáctica',
   hoja_evaluacion: '📄 Hoja de evaluación final',
 }
+// Documentos académicos (Hito 4d-2): el título es su nombre (tipo y
+// alumno o grupo), sin la extensión.
+const tituloAcademico = (nombre: string) => `📋 ${nombre.replace(/\.(pdf|docx)$/i, '')}`
 
 // Agrupa los archivos de un mismo turno por tipoDocumento (AJUSTE
 // AISLADO — "descarga real en Word y PDF, sin botones redundantes"):
@@ -398,7 +401,17 @@ function TarjetaDescarga({
   // sus datos con la sesión vigente, así que las históricas siguen
   // pudiéndose abrir.
   const soloVistasPrevias = archivos.every((archivo) => referenciaVistaPrevia(archivo.url) !== null)
-  const ocultarPorVencido = vencido && !soloVistasPrevias
+  // Documento académico: nunca usa una URL firmada guardada; Ver y Descargar
+  // siempre se recuperan con la sesión vigente (propiedad y estado activo
+  // verificados en el servidor) y no se comparte por enlace.
+  const academico = archivos.some(esArchivoAcademico)
+  const ocultarPorVencido = academico || (vencido && !soloVistasPrevias)
+  const [estadoCopia, setEstadoCopia] = useState<'' | 'copiado' | 'no_disponible' | 'fallo'>('')
+  const copiarAcademico = () => {
+    const id = archivos.find(esArchivoAcademico)?.archivoId
+    if (!id) return
+    void copiarTextoDiferido(() => obtenerTextoAcademico(id)).then((r) => { setEstadoCopia(r); if (r !== 'no_disponible') setTimeout(() => setEstadoCopia(''), 2500) })
+  }
   const [fallaVistaPrevia, setFallaVistaPrevia] = useState(false)
   const avisarFallaVistaPrevia = () => { setFallaVistaPrevia(true); setTimeout(() => setFallaVistaPrevia(false), 4000) }
   const compartir = (archivo: ArchivoGeneradoInfo) => (referenciaVistaPrevia(archivo.url)
@@ -407,7 +420,7 @@ function TarjetaDescarga({
   const principal = archivos[0]
   const tamano = formatearTamano(principal.tamanoBytes)
   const fecha = formatearFecha(new Date(creadoEn), obtenerZonaHorariaDispositivo(), { day: '2-digit', month: 'short' })
-  const titulo = (principal.tipoDocumento && TITULO_TIPO_DOCUMENTO[principal.tipoDocumento]) || principal.nombre
+  const titulo = academico ? tituloAcademico(principal.nombre) : (principal.tipoDocumento && TITULO_TIPO_DOCUMENTO[principal.tipoDocumento]) || principal.nombre
 
   return (
     <div className={`w-full max-w-sm bg-white rounded-2xl shadow-md border overflow-hidden rounded-bl-sm transition-shadow ${resaltado ? 'border-purple-300 ring-2 ring-purple-300' : 'border-green-100'} ${className}`}>
@@ -427,7 +440,7 @@ function TarjetaDescarga({
             {esActivo && <span className="text-purple-600 font-semibold">· Documento activo</span>}
           </p>
           <p className="text-xs text-green-600">
-            {ocultarPorVencido ? 'Listo · se abre con tu sesión' : 'Listo'}
+            {ocultarPorVencido && !academico ? 'Listo · se abre con tu sesión' : 'Listo'}
           </p>
           {fallaVistaPrevia && (
             <p className="text-xs text-amber-600">No fue posible abrir la vista previa. Revisa tu sesión e inténtalo de nuevo.</p>
@@ -484,6 +497,15 @@ function TarjetaDescarga({
               </div>
             )
           })}
+          {academico && (
+            <button
+              onClick={copiarAcademico}
+              className="w-full flex items-center justify-center gap-1 border border-gray-200 text-gray-600 text-[11px] font-semibold px-3 py-1.5 rounded-full hover:bg-gray-50"
+            >
+              {estadoCopia === 'copiado' ? '✅ Texto copiado' : estadoCopia === 'fallo' ? 'No se pudo copiar' : '📋 Copiar texto'}
+            </button>
+          )}
+          {estadoCopia === 'no_disponible' && <p className="text-[11px] text-gray-400 text-center">Este documento ya no está disponible.</p>}
           {/* Compartir usa la URL firmada: solo mientras está vigente. */}
           {ocultarPorVencido ? null : archivos.length === 1 ? (
             <button
@@ -1084,7 +1106,7 @@ export default function AsistentePanel() {
               {m.rol === 'asistente' && (
                 <div className="w-7 h-7 bg-gradient-to-br from-purple-600 to-blue-500 rounded-xl flex items-center justify-center text-xs mr-2 flex-shrink-0 mt-1"><img src="/logo.png" alt="Docente IA" className="w-full h-full object-contain" /></div>
               )}
-              {esDoc || (m.rol === 'asistente' && m.archivo?.url) ? (
+              {esDoc || (m.rol === 'asistente' && (m.archivo?.url || (m.archivo && esArchivoAcademico(m.archivo)))) ? (
                 <div className="flex flex-col items-start gap-2 w-full">
                   {esDoc && (
                     <VistaPreviaDocumento

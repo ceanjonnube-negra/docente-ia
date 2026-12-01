@@ -190,3 +190,18 @@ export async function generarArchivoDeVersion(versionId: string, formato: Format
   if (!token) return { estado: 'sesion' }
   return pedirArchivoDeVersion(versionId, formato, { token, soloExistente: false })
 }
+
+// Texto completo de un documento académico (Copiar), desde su fuente
+// autorizada en el servidor. null si ya no está disponible o sin sesión.
+export async function obtenerTextoAcademico(archivoId: string): Promise<string | null> {
+  const token = await tokenSesionVigente()
+  if (!token || !UUID_ARCHIVO.test(archivoId)) return null
+  try {
+    const r = await fetch('/api/documentos-academicos/texto', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ archivoId }), cache: 'no-store' })
+    if (!r.ok) return null
+    const datos = (await r.json()) as { texto?: unknown }
+    return typeof datos.texto === 'string' && datos.texto.trim() ? datos.texto : null
+  } catch {
+    return null
+  }
+}

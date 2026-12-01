@@ -270,7 +270,7 @@ async function main() {
   verificar(entregasEnHistorial.length > 0 && historialEnviado.every((x) => x.texto.trim().length > 0), '7b. En el historial para la IA la entrega conserva su texto técnico: ningún turno va vacío')
   const { readFileSync } = await import('node:fs')
   const panel = readFileSync('components/Asistente/AsistentePanel.tsx', 'utf8')
-  const ramaArchivo = panel.slice(panel.indexOf("{esDoc || (m.rol === 'asistente' && m.archivo?.url) ? ("), panel.indexOf('<TarjetaDescarga'))
+  const ramaArchivo = panel.slice(panel.indexOf("{esDoc || (m.rol === 'asistente' && (m.archivo?.url || (m.archivo && esArchivoAcademico(m.archivo)))) ? ("), panel.indexOf('<TarjetaDescarga'))
   verificar(/\{!esDoc && m\.texto && !esAvisoTecnicoDeArchivo\(m\.texto\) && \(/.test(ramaArchivo) && (panel.match(/esAvisoTecnicoDeArchivo\(/g) ?? []).length === 1 && (panel.match(/<TarjetaDescarga\b/g) ?? []).length === 1, '7c. Panel: el aviso técnico solo se oculta dentro de la rama de mensajes con archivo; la tarjeta y sus acciones son las de siempre')
 
   // ---- 7d-7f. Generación directa (CASO 3): "Documento generado correctamente." ----
