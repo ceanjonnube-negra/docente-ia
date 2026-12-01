@@ -11,8 +11,9 @@
 //     ubica en un campo si su proyecto tiene ese único campo registrado;
 //     los proyectos con varios campos van aparte, sin atribución;
 //   - los avisos administrativos (avisosDocente) nunca entran al documento;
-//   - las secciones narrativas (fortalezas, áreas, recomendaciones) quedan
-//     como espacios «pendiente»: su redacción llega en la etapa 4c;
+//   - las secciones narrativas (síntesis, fortalezas, áreas, recomendaciones,
+//     observaciones por campo) vienen de la ValoracionPedagogicaV1 (4c); sin
+//     ella quedan como espacios «pendiente», nunca como texto inventado;
 //   - nada depende del nivel educativo (preescolar, primaria, secundaria).
 
 import { CAMPOS_FORMATIVOS } from '../seguimiento/tipos'
@@ -20,6 +21,7 @@ import { ETIQUETA_NIVEL_CANONICO, type NivelTextoCanonico } from '../seguimiento
 import { distribucionDe } from '../seguimiento/historialGrupo'
 import type { ResultadoProyectoContrato } from '../seguimiento/contratoHistorial'
 import type { ConteoAsistenciaExpediente, ExpedienteAlumnoV1, ExpedienteGrupoV1 } from '../seguimiento/expedienteAlumno'
+import type { ElementoRedactado, TipoValoracion, ValoracionPedagogicaV1 } from '../seguimiento/valoracionPedagogica'
 
 export type Celda = { texto: string; nivel?: NivelTextoCanonico; negrita?: boolean; tenue?: boolean }
 export type ColumnaTabla = { titulo: string; ancho: number; centrada?: boolean }
@@ -127,8 +129,29 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
 export const fechaLegible = (iso: string) => { const [a, m, d] = iso.slice(0, 10).split('-').map(Number); return `${d} de ${MESES[m - 1]} de ${a}` }
 const detalleProyecto = (r: ResultadoProyectoContrato, campos = false) => [campos ? r.proyecto.camposFormativos.join(', ') : null, r.proyecto.periodo?.nombre ?? 'Sin periodo asignado', r.proyecto.confirmadoEn ? `Confirmado el ${fechaLegible(r.proyecto.confirmadoEn)}` : null].filter(Boolean).join(' · ')
 
+// Valoración pedagógica (4c): la misma para PDF y Word. Solo se acepta la del
+// tipo de documento que se compone.
+function valoracionDel(tipo: TipoValoracion, v: ValoracionPedagogicaV1 | undefined): ValoracionPedagogicaV1 | undefined {
+  if (v && v.identidad.tipo !== tipo) throw new Error(`La valoración es de tipo ${v.identidad.tipo}, no de ${tipo}.`)
+  return v
+}
+const NOTA_VALORACION = 'Interpretación pedagógica elaborada a partir de los resultados confirmados que presenta este documento.'
+const listaValoracion = (titulo: string, items: ElementoRedactado[]): BloqueAcademico[] => [
+  { tipo: 'subseccion', texto: titulo, detalle: null },
+  items.length ? { tipo: 'lista', items: items.map((x) => x.texto) } : { tipo: 'nota', texto: 'Sin elementos con evidencia suficiente en este periodo.' },
+]
+function bloquesValoracion(v: ValoracionPedagogicaV1 | undefined, secciones: [string, keyof ValoracionPedagogicaV1['interpretaciones'] | 'generales' | 'estrategiasReforzamiento'][], pendiente: string, conSintesis: boolean): BloqueAcademico[] {
+  if (!v) return secciones.flatMap(([t]) => [{ tipo: 'subseccion' as const, texto: t, detalle: null }, { tipo: 'pendiente' as const, texto: pendiente }])
+  if (v.estado === 'evidencia_insuficiente') return [{ tipo: 'nota', texto: v.explicacion ?? 'Sin evidencia suficiente para una valoración pedagógica.' }]
+  return [
+    { tipo: 'nota', texto: NOTA_VALORACION },
+    ...(conSintesis && v.interpretaciones.sintesis ? [{ tipo: 'parrafo' as const, texto: v.interpretaciones.sintesis.texto }] : []),
+    ...secciones.flatMap(([t, k]) => listaValoracion(t, k === 'generales' || k === 'estrategiasReforzamiento' ? v.recomendaciones[k] : (v.interpretaciones[k] as ElementoRedactado[]))),
+  ]
+}
+
 // Resultados por los cuatro campos formativos (+ proyectos con varios campos).
-function bloquesCampos(resultados: ResultadoProyectoContrato[], conPendientePorCampo: boolean): BloqueAcademico[] {
+function bloquesCampos(resultados: ResultadoProyectoContrato[], conPendientePorCampo: boolean, v?: ValoracionPedagogicaV1): BloqueAcademico[] {
   const b: BloqueAcademico[] = []
   // Proyectos en orden cronológico (confirmación), como se trabajaron.
   const con = resultados.filter((r): r is Extract<ResultadoProyectoContrato, { estado: 'con_resultados' }> => r.estado === 'con_resultados')
@@ -141,7 +164,11 @@ function bloquesCampos(resultados: ResultadoProyectoContrato[], conPendientePorC
       b.push({ tipo: 'proyecto', nombre: r.proyecto.nombre ?? 'Proyecto', detalle: detalleProyecto(r) })
       b.push(tablaIndicadores(r))
     }
-    if (conPendientePorCampo) b.push({ tipo: 'pendiente', texto: `Observaciones y recomendaciones de ${campo}: se redactarán a partir de estas evidencias.` })
+    if (conPendientePorCampo && !v) b.push({ tipo: 'pendiente', texto: `Observaciones y recomendaciones de ${campo}: se redactarán a partir de estas evidencias.` })
+    const obs = v?.interpretaciones.porCampo.find((x) => x.campo === campo)
+    const rec = v?.recomendaciones.porCampo.find((x) => x.campo === campo)
+    if (conPendientePorCampo && obs) b.push({ tipo: 'parrafo', texto: obs.texto })
+    if (conPendientePorCampo && rec) b.push({ tipo: 'parrafo', texto: `Recomendación: ${rec.texto}` })
   }
   const varios = con.filter((r) => r.proyecto.camposFormativos.length > 1)
   if (varios.length) {
@@ -183,7 +210,8 @@ function bloquesObservaciones(e: ExpedienteAlumnoV1): BloqueAcademico[] {
   ]
 }
 
-export function componerFichaDescriptiva(e: ExpedienteAlumnoV1, a: AlcancePeriodo = { tipo: 'ciclo' }): DocumentoAcademico {
+export function componerFichaDescriptiva(e: ExpedienteAlumnoV1, a: AlcancePeriodo = { tipo: 'ciclo' }, valoracion?: ValoracionPedagogicaV1): DocumentoAcademico {
+  const v = valoracionDel('ficha_descriptiva', valoracion)
   const alcance = etiquetaAlcance(a, e.periodos)
   const delimitados = e.periodos.some((p) => p.delimitado)
   const resultados = e.historial.periodos.flatMap((g) => g.proyectos).filter((r) => enAlcance(r, a))
@@ -202,18 +230,14 @@ export function componerFichaDescriptiva(e: ExpedienteAlumnoV1, a: AlcancePeriod
       ...bloquesObservaciones(e),
       ...bloquesIncidencias(e, a),
       { tipo: 'seccion', texto: 'Valoración pedagógica' },
-      { tipo: 'subseccion', texto: 'Fortalezas', detalle: null },
-      { tipo: 'pendiente', texto: 'Se redactarán a partir de las evidencias confirmadas.' },
-      { tipo: 'subseccion', texto: 'Áreas de oportunidad', detalle: null },
-      { tipo: 'pendiente', texto: 'Se redactarán a partir de las evidencias confirmadas.' },
-      { tipo: 'subseccion', texto: 'Recomendaciones', detalle: null },
-      { tipo: 'pendiente', texto: 'Se redactarán a partir de las evidencias confirmadas.' },
+      ...bloquesValoracion(v, [['Fortalezas', 'fortalezas'], ['Áreas de oportunidad', 'areasOportunidad'], ['Recomendaciones', 'generales']], 'Se redactarán a partir de las evidencias confirmadas.', true),
       { tipo: 'firma' },
     ],
   }
 }
 
-export function componerReporteIndividual(e: ExpedienteAlumnoV1, a: AlcancePeriodo): DocumentoAcademico {
+export function componerReporteIndividual(e: ExpedienteAlumnoV1, a: AlcancePeriodo, valoracion?: ValoracionPedagogicaV1): DocumentoAcademico {
+  const v = valoracionDel('reporte_individual', valoracion)
   const alcance = etiquetaAlcance(a, e.periodos)
   const delimitados = e.periodos.some((p) => p.delimitado)
   const resultados = e.historial.periodos.flatMap((g) => g.proyectos).filter((r) => enAlcance(r, a))
@@ -231,14 +255,16 @@ export function componerReporteIndividual(e: ExpedienteAlumnoV1, a: AlcancePerio
         : [{ tipo: 'nota' as const, texto: 'Sin resultados confirmados en este periodo.' }]),
       ...bloquesAsistencia(asis.conteo, asis.nota),
       { tipo: 'seccion', texto: 'Campos formativos' },
-      ...bloquesCampos(resultados, true),
+      ...bloquesCampos(resultados, true, v?.estado === 'completa' ? v : undefined),
       ...bloquesIncidencias(e, a),
+      ...(v ? [{ tipo: 'seccion' as const, texto: 'Valoración del periodo' }, ...bloquesValoracion(v, [['Fortalezas', 'fortalezas'], ['Áreas de oportunidad', 'areasOportunidad'], ['Recomendaciones', 'generales']], '', true)] : []),
       { tipo: 'firma' },
     ],
   }
 }
 
-export function componerReporteGrupal(e: ExpedienteGrupoV1, a: AlcancePeriodo, grupo: { nombre: string | null; nivelEducativo: string | null; cicloNombre: string | null }): DocumentoAcademico {
+export function componerReporteGrupal(e: ExpedienteGrupoV1, a: AlcancePeriodo, grupo: { nombre: string | null; nivelEducativo: string | null; cicloNombre: string | null }, valoracion?: ValoracionPedagogicaV1): DocumentoAcademico {
+  const v = valoracionDel('reporte_grupal', valoracion)
   const alcance = etiquetaAlcance(a, e.periodos)
   const delimitados = e.periodos.some((p) => p.delimitado)
   const enPeriodo = (r: ResultadoProyectoContrato) => enAlcance(r, a)
@@ -307,7 +333,7 @@ export function componerReporteGrupal(e: ExpedienteGrupoV1, a: AlcancePeriodo, g
         : { tipo: 'nota', texto: 'Ningún indicador confirmado en Requiere apoyo en este periodo.' },
       ...bloquesAsistencia(totalAsis.conteo, totalAsis.nota, fechasDelAlcance).map((b) => (b.tipo === 'seccion' ? { ...b, texto: 'Asistencia del grupo' } : b)),
       { tipo: 'seccion', texto: 'Síntesis y recomendaciones' },
-      { tipo: 'pendiente', texto: 'Se redactarán a partir de los resultados confirmados del grupo.' },
+      ...(v ? bloquesValoracion(v, [['Fortalezas del grupo', 'fortalezas'], ['Áreas de oportunidad', 'areasOportunidad'], ['Recomendaciones', 'generales'], ['Estrategias de reforzamiento', 'estrategiasReforzamiento']], '', true) : [{ tipo: 'pendiente' as const, texto: 'Se redactarán a partir de los resultados confirmados del grupo.' }]),
       { tipo: 'firma' },
     ],
   }
