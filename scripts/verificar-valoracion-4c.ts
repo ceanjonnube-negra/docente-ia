@@ -224,7 +224,7 @@ const con = (cambio: Partial<SalidaIA>) => ({ ...VALIDA, ...cambio })
     estrategiasReforzamiento: [{ texto: 'Abrir un espacio semanal de reescritura guiada con modelos de texto y listas de verificación compartidas.', evidencias: ['P1.3'] }],
   }
   verificar(validarSalidaIA(GRUPAL, pg).length === 0 && validarSalidaIA({ ...GRUPAL, porCampo: VALIDA.porCampo }, pg).some((x) => x.motivo.includes('solo corresponde al reporte individual')), '8b. Validador grupal: estrategias de reforzamiento; sin observaciones por campo individuales')
-  const rg = await obtenerValoracion(pg, { docenteId: D, grupoId: G, cicloEscolarId: C, sujeto: { tipo: 'grupo' }, tipo: 'reporte_grupal', alcance: { tipo: 'periodo', id: 'p1' } }, { cliente: clienteSimulado([GRUPAL]), almacen: almacenEnMemoria() })
+  const rg = await obtenerValoracion(pg, { docenteId: D, grupoId: G, cicloEscolarId: C, sujeto: { tipo: 'grupo' }, tipo: 'reporte_grupal', alcance: { tipo: 'periodo', id: 'p1' } }, { cliente: clienteSimulado([GRUPAL]), almacen: almacenEnMemoria() }, { versionPrivacidad: 0 })
   const tg = rg.estado === 'generada' ? textoDocumentoAcademico(componerReporteGrupal(eg, { tipo: 'periodo', id: 'p1' }, { nombre: '2° A', nivelEducativo: 'secundaria', cicloNombre: '2026-2027' }, rg.valoracion)) : []
   verificar(tg.includes('Estrategias de reforzamiento') && tg.includes(GRUPAL.estrategiasReforzamiento[0].texto) && !tg.some((x) => x.includes('Se redactarán')), '8c. Reporte grupal con síntesis, fortalezas, áreas y estrategias')
 

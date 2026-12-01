@@ -424,6 +424,13 @@ export default function FichaAlumnoPage() {
     setErrorBaja('')
     try {
       await eliminarAlumnoDefinitivamente(supabase, alumnoId)
+      // Retira de inmediato los documentos académicos derivados que la base
+      // marcó para eliminar. Si falla, el proceso programado lo completa;
+      // la eliminación del alumno ya quedó hecha.
+      try {
+        const { data: { session } } = await supabase.auth.getSession()
+        if (session) await fetch('/api/documentos-academicos/limpieza', { method: 'POST', headers: { Authorization: `Bearer ${session.access_token}` }, signal: AbortSignal.timeout(15_000) })
+      } catch {}
       router.push('/dashboard/lista?eliminado=1')
     } catch (err) {
       setErrorBaja(err instanceof Error ? err.message : 'No se pudo eliminar al alumno.')

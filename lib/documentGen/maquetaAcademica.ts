@@ -135,6 +135,12 @@ function valoracionDel(tipo: TipoValoracion, v: ValoracionPedagogicaV1 | undefin
   if (v && v.identidad.tipo !== tipo) throw new Error(`La valoración es de tipo ${v.identidad.tipo}, no de ${tipo}.`)
   return v
 }
+// Opciones de composición. fechaCorte: con alcance de ciclo completo, el
+// documento aclara que comprende las evidencias registradas hasta esa fecha.
+export type OpcionesComposicion = { fechaCorte?: string }
+const notaCorte = (a: AlcancePeriodo, o: OpcionesComposicion): BloqueAcademico[] =>
+  a.tipo === 'ciclo' && o.fechaCorte ? [{ tipo: 'nota', texto: `Comprende las evidencias registradas hasta el ${fechaLegible(o.fechaCorte)}.` }] : []
+
 const NOTA_VALORACION = 'Interpretación pedagógica elaborada a partir de los resultados confirmados que presenta este documento.'
 const listaValoracion = (titulo: string, items: ElementoRedactado[]): BloqueAcademico[] => [
   { tipo: 'subseccion', texto: titulo, detalle: null },
@@ -210,7 +216,7 @@ function bloquesObservaciones(e: ExpedienteAlumnoV1): BloqueAcademico[] {
   ]
 }
 
-export function componerFichaDescriptiva(e: ExpedienteAlumnoV1, a: AlcancePeriodo = { tipo: 'ciclo' }, valoracion?: ValoracionPedagogicaV1): DocumentoAcademico {
+export function componerFichaDescriptiva(e: ExpedienteAlumnoV1, a: AlcancePeriodo = { tipo: 'ciclo' }, valoracion?: ValoracionPedagogicaV1, opciones: OpcionesComposicion = {}): DocumentoAcademico {
   const v = valoracionDel('ficha_descriptiva', valoracion)
   const alcance = etiquetaAlcance(a, e.periodos)
   const delimitados = e.periodos.some((p) => p.delimitado)
@@ -223,6 +229,7 @@ export function componerFichaDescriptiva(e: ExpedienteAlumnoV1, a: AlcancePeriod
     bloques: [
       { tipo: 'titulo', texto: 'FICHA DESCRIPTIVA', subtitulo: alcance },
       panelAlumno(e),
+      ...notaCorte(a, opciones),
       ...bloquesAsistencia(asis.conteo, asis.nota),
       { tipo: 'seccion', texto: 'Desempeño por campo formativo' },
       ...(indicadores.length ? [{ tipo: 'distribucion' as const, distribucion: distribucionDe(indicadores) }] : [{ tipo: 'nota' as const, texto: 'Sin resultados confirmados en este periodo.' }]),
@@ -236,7 +243,7 @@ export function componerFichaDescriptiva(e: ExpedienteAlumnoV1, a: AlcancePeriod
   }
 }
 
-export function componerReporteIndividual(e: ExpedienteAlumnoV1, a: AlcancePeriodo, valoracion?: ValoracionPedagogicaV1): DocumentoAcademico {
+export function componerReporteIndividual(e: ExpedienteAlumnoV1, a: AlcancePeriodo, valoracion?: ValoracionPedagogicaV1, opciones: OpcionesComposicion = {}): DocumentoAcademico {
   const v = valoracionDel('reporte_individual', valoracion)
   const alcance = etiquetaAlcance(a, e.periodos)
   const delimitados = e.periodos.some((p) => p.delimitado)
@@ -249,6 +256,7 @@ export function componerReporteIndividual(e: ExpedienteAlumnoV1, a: AlcancePerio
     bloques: [
       { tipo: 'titulo', texto: 'REPORTE DE EVALUACIÓN', subtitulo: alcance },
       panelAlumno(e),
+      ...notaCorte(a, opciones),
       { tipo: 'seccion', texto: 'Resumen del periodo' },
       ...(indicadores.length
         ? [{ tipo: 'distribucion' as const, distribucion: distribucionDe(indicadores) }, { tipo: 'parrafo' as const, texto: `${plural(resultados.filter((r) => r.estado === 'con_resultados').length, 'proyecto', 'proyectos')} con resultados confirmados · ${plural(indicadores.length, 'indicador', 'indicadores')}.` }]
@@ -263,7 +271,7 @@ export function componerReporteIndividual(e: ExpedienteAlumnoV1, a: AlcancePerio
   }
 }
 
-export function componerReporteGrupal(e: ExpedienteGrupoV1, a: AlcancePeriodo, grupo: { nombre: string | null; nivelEducativo: string | null; cicloNombre: string | null }, valoracion?: ValoracionPedagogicaV1): DocumentoAcademico {
+export function componerReporteGrupal(e: ExpedienteGrupoV1, a: AlcancePeriodo, grupo: { nombre: string | null; nivelEducativo: string | null; cicloNombre: string | null }, valoracion?: ValoracionPedagogicaV1, opciones: OpcionesComposicion = {}): DocumentoAcademico {
   const v = valoracionDel('reporte_grupal', valoracion)
   const alcance = etiquetaAlcance(a, e.periodos)
   const delimitados = e.periodos.some((p) => p.delimitado)
@@ -309,6 +317,7 @@ export function componerReporteGrupal(e: ExpedienteGrupoV1, a: AlcancePeriodo, g
         { etiqueta: 'Alumnos', valor: String(e.historial.alumnos.length) },
         { etiqueta: 'Proyectos confirmados', valor: String(proyectos.length) },
       ] },
+      ...notaCorte(a, opciones),
       { tipo: 'seccion', texto: 'Distribución de niveles del grupo' },
       ...(todos.length ? [{ tipo: 'distribucion' as const, distribucion: distribucionDe(todos) }] : [{ tipo: 'nota' as const, texto: 'Sin resultados confirmados en este periodo.' }]),
       ...(proyectos.length ? [

@@ -67,7 +67,10 @@ export type ValoracionPedagogicaV1 = {
   identidad: IdentidadValoracion
   clave: string
   numero: number
-  origen: 'generada' | 'ajuste_docente' | 'evidencia_insuficiente'
+  // generada: IA · ajuste_docente: IA con indicación del docente ·
+  // edicion_docente: corregida por el docente · revision_docente: aceptada
+  // sin cambios · evidencia_insuficiente: explicación determinista.
+  origen: 'generada' | 'ajuste_docente' | 'edicion_docente' | 'revision_docente' | 'evidencia_insuficiente'
   basadaEn: { clave: string; numero: number } | null
   instruccionDocente: string | null
   estado: 'completa' | 'evidencia_insuficiente'
@@ -277,10 +280,20 @@ export function valoracionVigente(guardadas: ValoracionPedagogicaV1[], identidad
     .sort((a, b) => b.numero - a.numero)[0] ?? null
 }
 
+// Almacén de valoraciones. guardar devuelve la versión realmente
+// registrada (la base asigna el número): 'existente' si otra solicitud
+// registró primero la misma identidad; 'desactualizada' si el ajuste partía
+// de una versión ya superada. versionPrivacidad: la del grupo y ciclo, que
+// se lee ANTES de tomar evidencias grupales y se entrega al guardar.
+export type ResultadoGuardado = { resultado: 'registrada' | 'existente' | 'desactualizada'; valoracion: ValoracionPedagogicaV1 }
 export interface AlmacenValoraciones {
   listar(filtro: { docenteId: string; grupoId: string; clave: string }): Promise<ValoracionPedagogicaV1[]>
-  guardar(v: ValoracionPedagogicaV1): Promise<void>
+  guardar(v: ValoracionPedagogicaV1, extra?: { versionPrivacidad?: number | null }): Promise<ResultadoGuardado>
+  versionPrivacidad(grupoId: string, cicloEscolarId: string): Promise<number>
 }
+// La versión de privacidad cambió durante la generación (se eliminaron
+// datos del grupo): el resultado no se guarda.
+export class ErrorPrivacidadValoracion extends Error {}
 
 // ---------------------------------------------------------------------------
 // Salida estructurada de la IA (esquema estable para reutilizar su caché).

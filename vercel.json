@@ -1,0 +1,5 @@
+{
+  "crons": [
+    { "path": "/api/documentos-academicos/limpieza", "schedule": "0 10 * * *" }
+  ]
+}

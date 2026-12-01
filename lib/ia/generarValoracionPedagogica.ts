@@ -19,6 +19,7 @@ import {
   ESQUEMA_SALIDA_IA,
   VERSION_VALORACION,
   claveDe,
+  ErrorPrivacidadValoracion,
   ensamblarValoracion,
   sanearTextoLibre,
   validarSalidaIA,
@@ -32,11 +33,12 @@ import {
   type ValoracionPedagogicaV1,
 } from '../seguimiento/valoracionPedagogica'
 
-type ClienteMensajes = { messages: { create: (p: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message> } }
+export type ClienteMensajes = { messages: { create: (p: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message> } }
 
 export type ResultadoValoracion =
   | { estado: 'reutilizada' | 'generada' | 'evidencia_insuficiente'; valoracion: ValoracionPedagogicaV1; costo: UsoIA | null }
-  | { estado: 'error'; tipo: 'ia' | 'rechazo' | 'limite' | 'validacion'; mensaje: string; errores: ErrorValidacion[]; costo: UsoIA | null }
+  | { estado: 'error'; tipo: 'ia' | 'rechazo' | 'limite' | 'validacion' | 'privacidad' | 'almacen'; mensaje: string; errores: ErrorValidacion[]; costo: UsoIA | null }
+  | { estado: 'error'; tipo: 'desactualizada'; mensaje: string; errores: ErrorValidacion[]; costo: UsoIA | null; vigente: ValoracionPedagogicaV1 }
 export type UsoIA = { modelo: string; llamadas: number; entrada: number; salida: number; cacheLectura: number; cacheEscritura: number }
 
 const INSTRUCCIONES = `Eres especialista en evaluación formativa de la Nueva Escuela Mexicana (educación básica: preescolar, primaria y secundaria). Redactas la valoración pedagógica de un documento académico (ficha descriptiva, reporte individual o reporte grupal) que el docente revisará y firmará.
@@ -64,9 +66,11 @@ Qué llenar según el tipo:
 - reporte_individual: lo anterior y, además, porCampo (observacion + recomendacion) para cada campo con suficiencia distinta de "insuficiente". estrategiasReforzamiento vacío.
 - reporte_grupal: sintesis del grupo, fortalezas y areasOportunidad del grupo, recomendaciones y estrategiasReforzamiento para el grupo (sin referirte a alumnos individuales). porCampo vacío.`
 
-const contenidoUsuario = (p: ContextoPreparado, ajuste: { anterior: SalidaIA; instruccion: string } | null) => [
+type Ajuste = { anterior: SalidaIA | null; instruccion: string }
+const contenidoUsuario = (p: ContextoPreparado, ajuste: Ajuste | null) => [
   `<contexto>\n${JSON.stringify(p.contexto)}\n</contexto>`,
-  ajuste ? `<valoracion_vigente>\n${JSON.stringify(ajuste.anterior)}\n</valoracion_vigente>\n<ajuste_solicitado_por_el_docente>\n${ajuste.instruccion}\n</ajuste_solicitado_por_el_docente>\nAplica el ajuste solo si es compatible con las reglas de integridad y con las evidencias; conserva lo demás.` : 'Redacta la valoración pedagógica.',
+  !ajuste ? 'Redacta la valoración pedagógica.'
+    : `${ajuste.anterior ? `<valoracion_vigente>\n${JSON.stringify(ajuste.anterior)}\n</valoracion_vigente>\n` : ''}<ajuste_solicitado_por_el_docente>\n${ajuste.instruccion}\n</ajuste_solicitado_por_el_docente>\n${ajuste.anterior ? 'Aplica el ajuste solo si es compatible con las reglas de integridad y con las evidencias; conserva lo demás.' : 'Redacta la valoración pedagógica atendiendo esta indicación solo en lo que sea compatible con las reglas de integridad y con las evidencias.'}`,
 ].join('\n\n')
 
 const salidaDe = (v: ValoracionPedagogicaV1): SalidaIA => ({
@@ -78,7 +82,7 @@ const salidaDe = (v: ValoracionPedagogicaV1): SalidaIA => ({
   estrategiasReforzamiento: v.recomendaciones.estrategiasReforzamiento,
 })
 
-async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: { anterior: SalidaIA; instruccion: string } | null) {
+async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: Ajuste | null) {
   const uso: UsoIA = { modelo: MODELO_VALORACION, llamadas: 0, entrada: 0, salida: 0, cacheLectura: 0, cacheEscritura: 0 }
   const mensajes: Anthropic.MessageParam[] = [{ role: 'user', content: contenidoUsuario(p, ajuste) }]
   let errores: ErrorValidacion[] = []
@@ -118,57 +122,83 @@ async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: 
   return { ok: false as const, tipo: errores.some((x) => x.motivo.startsWith('respuesta incompleta')) ? ('limite' as const) : ('validacion' as const), mensaje: 'La valoración generada no superó la validación tras un reintento; no se entregó.', errores, uso, intentos: 2 }
 }
 
+const metadatos = (r: { uso: UsoIA; intentos: number }, ahora?: () => string) => ({ modelo: MODELO_VALORACION, generadaEn: (ahora ?? (() => new Date().toISOString()))(), intentos: r.intentos, tokens: { entrada: r.uso.entrada, salida: r.uso.salida } })
+
+// Guarda y traduce la respuesta del almacén. Un cambio de privacidad o un
+// fallo del almacén son errores técnicos, nunca una valoración entregada.
+async function guardar(almacen: AlmacenValoraciones, v: ValoracionPedagogicaV1, versionPrivacidad: number | null | undefined, costo: UsoIA | null, generada: boolean): Promise<ResultadoValoracion> {
+  try {
+    const g = await almacen.guardar(v, { versionPrivacidad })
+    if (g.resultado === 'desactualizada') return { estado: 'error', tipo: 'desactualizada', mensaje: 'Otra modificación de esta valoración se registró primero; se conserva la más reciente.', errores: [], costo, vigente: g.valoracion }
+    if (g.resultado === 'existente') return { estado: 'reutilizada', valoracion: g.valoracion, costo }
+    return { estado: v.estado === 'evidencia_insuficiente' ? 'evidencia_insuficiente' : generada ? 'generada' : 'reutilizada', valoracion: g.valoracion, costo }
+  } catch (e) {
+    if (e instanceof ErrorPrivacidadValoracion) return { estado: 'error', tipo: 'privacidad', mensaje: 'Se eliminaron datos del grupo mientras se preparaba la valoración; debe generarse de nuevo con la información actual.', errores: [], costo }
+    return { estado: 'error', tipo: 'almacen', mensaje: `No se pudo guardar la valoración: ${e instanceof Error ? e.message : String(e)}`, errores: [], costo }
+  }
+}
+
+type Deps = { cliente: ClienteMensajes; almacen: AlmacenValoraciones; ahora?: () => string }
+type Opciones = { versionPrivacidad?: number | null; instruccionDocente?: string | null }
+
 // Obtiene la valoración vigente o la genera (una sola vez por identidad).
+// Con instruccionDocente y sin versión vigente (p. ej. cambiaron las
+// evidencias), la instrucción se conserva en la nueva generación.
 export async function obtenerValoracion(
   p: ContextoPreparado,
   identidadBase: Omit<IdentidadValoracion, 'huellaEvidencias' | 'versionEsquema' | 'preferencias'>,
-  deps: { cliente: ClienteMensajes; almacen: AlmacenValoraciones; ahora?: () => string }
+  deps: Deps,
+  opciones: Opciones = {}
 ): Promise<ResultadoValoracion> {
   const identidad: IdentidadValoracion = { ...identidadBase, huellaEvidencias: p.huella, versionEsquema: VERSION_VALORACION, preferencias: p.contexto.preferencias }
   const clave = claveDe(identidad)
   const guardadas = await deps.almacen.listar({ docenteId: identidad.docenteId, grupoId: identidad.grupoId, clave })
   const vigente = valoracionVigente(guardadas, identidad)
   if (vigente) return { estado: 'reutilizada', valoracion: vigente, costo: null }
-  if (p.contexto.suficiencia.general === 'insuficiente') {
-    const v = valoracionPorEvidenciaInsuficiente(p, identidad, 1)
-    await deps.almacen.guardar(v)
-    return { estado: 'evidencia_insuficiente', valoracion: v, costo: null }
-  }
-  const r = await redactar(deps.cliente, p, null)
+  if (p.contexto.suficiencia.general === 'insuficiente') return guardar(deps.almacen, valoracionPorEvidenciaInsuficiente(p, identidad, 1), opciones.versionPrivacidad, null, false)
+  const instr = opciones.instruccionDocente ? sanearTextoLibre(opciones.instruccionDocente, p.enmascarar) : null
+  const r = await redactar(deps.cliente, p, instr ? { anterior: null, instruccion: instr } : null)
   if (!r.ok) return { estado: 'error', tipo: r.tipo, mensaje: r.mensaje, errores: r.errores, costo: r.uso }
-  const v = ensamblarValoracion(r.salida, p, identidad, { numero: 1, origen: 'generada', basadaEn: null, instruccionDocente: null }, { modelo: MODELO_VALORACION, generadaEn: (deps.ahora ?? (() => new Date().toISOString()))(), intentos: r.intentos, tokens: { entrada: r.uso.entrada, salida: r.uso.salida } })
-  await deps.almacen.guardar(v)
-  return { estado: 'generada', valoracion: v, costo: r.uso }
+  const v = ensamblarValoracion(r.salida, p, identidad, { numero: 1, origen: 'generada', basadaEn: null, instruccionDocente: instr }, metadatos(r, deps.ahora))
+  return guardar(deps.almacen, v, opciones.versionPrivacidad, r.uso, true)
 }
 
-// Ajuste solicitado por el docente (futuro Chat): siempre una versión nueva
-// de la misma identidad, aunque las evidencias no hayan cambiado. La
-// vigente debe corresponder a las evidencias actuales.
+// Ajuste solicitado por el docente: siempre una versión nueva de la misma
+// identidad, aunque las evidencias no hayan cambiado. La vigente debe
+// corresponder a las evidencias actuales.
 export async function ajustarValoracion(
   p: ContextoPreparado,
   vigente: ValoracionPedagogicaV1,
   instruccion: string,
-  deps: { cliente: ClienteMensajes; almacen: AlmacenValoraciones; ahora?: () => string }
+  deps: Deps,
+  opciones: Pick<Opciones, 'versionPrivacidad'> = {}
 ): Promise<ResultadoValoracion> {
   if (vigente.identidad.huellaEvidencias !== p.huella) return { estado: 'error', tipo: 'validacion', mensaje: 'Las evidencias cambiaron desde esta valoración; primero debe generarse la valoración vigente.', errores: [], costo: null }
   if (vigente.estado !== 'completa') return { estado: 'error', tipo: 'validacion', mensaje: 'No hay evidencia suficiente para ajustar una valoración.', errores: [], costo: null }
-  const guardadas = await deps.almacen.listar({ docenteId: vigente.identidad.docenteId, grupoId: vigente.identidad.grupoId, clave: vigente.clave })
-  const ultima = guardadas.reduce((m, v) => Math.max(m, v.numero), vigente.numero)
   const instr = sanearTextoLibre(instruccion, p.enmascarar) ?? ''
   const r = await redactar(deps.cliente, p, { anterior: salidaDe(vigente), instruccion: instr })
   if (!r.ok) return { estado: 'error', tipo: r.tipo, mensaje: r.mensaje, errores: r.errores, costo: r.uso }
-  const v = ensamblarValoracion(r.salida, p, vigente.identidad, { numero: ultima + 1, origen: 'ajuste_docente', basadaEn: { clave: vigente.clave, numero: vigente.numero }, instruccionDocente: instr }, { modelo: MODELO_VALORACION, generadaEn: (deps.ahora ?? (() => new Date().toISOString()))(), intentos: r.intentos, tokens: { entrada: r.uso.entrada, salida: r.uso.salida } })
-  await deps.almacen.guardar(v)
-  return { estado: 'generada', valoracion: v, costo: r.uso }
+  const v = ensamblarValoracion(r.salida, p, vigente.identidad, { numero: vigente.numero + 1, origen: 'ajuste_docente', basadaEn: { clave: vigente.clave, numero: vigente.numero }, instruccionDocente: instr }, metadatos(r, deps.ahora))
+  return guardar(deps.almacen, v, opciones.versionPrivacidad, r.uso, true)
 }
 
-// Almacén en memoria (pruebas y uso local). El persistente se conectará
-// cuando se apruebe su migración.
-export function almacenEnMemoria(inicial: ValoracionPedagogicaV1[] = []): AlmacenValoraciones & { todas: ValoracionPedagogicaV1[] } {
+// Almacén en memoria (pruebas): mismas reglas de versión que la base.
+export function almacenEnMemoria(inicial: ValoracionPedagogicaV1[] = [], privacidad: Record<string, number> = {}): AlmacenValoraciones & { todas: ValoracionPedagogicaV1[]; privacidad: Record<string, number> } {
   const todas = [...inicial]
   return {
     todas,
+    privacidad,
     async listar(f) { return todas.filter((v) => v.identidad.docenteId === f.docenteId && v.identidad.grupoId === f.grupoId && v.clave === f.clave) },
-    async guardar(v) { todas.push(v) },
+    async versionPrivacidad(g, c) { return privacidad[`${g}:${c}`] ?? 0 },
+    async guardar(v, extra) {
+      if (v.identidad.tipo === 'reporte_grupal' && (extra?.versionPrivacidad ?? null) !== (privacidad[`${v.identidad.grupoId}:${v.identidad.cicloEscolarId}`] ?? 0)) throw new ErrorPrivacidadValoracion('VALORACION_PRIVACIDAD_CAMBIO')
+      const misma = todas.filter((x) => x.identidad.docenteId === v.identidad.docenteId && x.clave === v.clave)
+      const ultimo = misma.reduce((m, x) => Math.max(m, x.numero), 0)
+      if (!v.basadaEn && ultimo) return { resultado: 'existente', valoracion: misma.find((x) => x.numero === ultimo)! }
+      if (v.basadaEn && v.basadaEn.numero !== ultimo) return { resultado: 'desactualizada', valoracion: misma.find((x) => x.numero === ultimo)! }
+      const guardada = { ...v, numero: ultimo + 1 }
+      todas.push(guardada)
+      return { resultado: 'registrada', valoracion: guardada }
+    },
   }
 }
