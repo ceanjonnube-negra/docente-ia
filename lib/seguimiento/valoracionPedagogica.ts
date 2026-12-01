@@ -179,24 +179,90 @@ const suficienciaGeneral = (evaluados: number): Suficiencia => (evaluados === 0 
 // ---------------------------------------------------------------------------
 const OMITIDO = '[dato omitido]'
 const normalizar = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('es')
-export function tokensNombre(nombres: (string | null | undefined)[]): string[] {
-  const comunes = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'e2e', 'alumno', 'alumna'])
-  return [...new Set(nombres.flatMap((n) => (n ?? '').split(/\s+/)).map((w) => w.replace(/[^\p{L}-]/gu, '')).filter((w) => w.length >= 3 && !comunes.has(normalizar(w))))]
+// Nombres personales: se enmascaran las referencias reales a la persona, no
+// las coincidencias léxicas. Cada nombre se divide en partes; se enmascaran
+// (1) cualquier secuencia de 2 o más partes («Alumna Dos», «Ana López») y
+// (2) cada parte suelta que no sea una palabra común del idioma. Una parte
+// que SÍ es palabra común («Dos», «Rosa», «Alumna») solo se enmascara cuando
+// aparece con mayúscula en medio de una oración (uso como nombre propio):
+// «agrega dos recomendaciones» se conserva; «la ficha de Dos» no.
+// Palabras funcionales (números, artículos, preposiciones, «alumna»): con
+// mayúscula al inicio de una oración son la palabra, no un nombre.
+const PALABRAS_FUNCIONALES = new Set([
+  'uno', 'una', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce', 'trece', 'catorce', 'quince', 'veinte', 'cien', 'mil',
+  'primero', 'primera', 'segundo', 'segunda', 'tercero', 'tercera',
+  'el', 'la', 'los', 'las', 'un', 'unos', 'unas', 'lo', 'al', 'del', 'de', 'y', 'e', 'o', 'u', 'a', 'en', 'con', 'por', 'para', 'sin', 'sobre', 'entre',
+  'alumno', 'alumna', 'nino', 'nina', 'estudiante', 'grupo', 'maestro', 'maestra', 'profesor', 'profesora',
+])
+// Palabras de contenido que también son nombres (Rosa, Luz, Paz…): con
+// mayúscula en CUALQUIER posición se tratan como nombre.
+const PALABRAS_NOMBRE = new Set(['rosa', 'flor', 'sol', 'luz', 'paz', 'mar', 'cruz', 'leon', 'blanca', 'clara', 'esperanza', 'victoria', 'pilar', 'gloria', 'angel', 'santos', 'reyes', 'rey', 'fe', 'alegria', 'libertad'])
+const PALABRAS_COMUNES = new Set([...PALABRAS_FUNCIONALES, ...PALABRAS_NOMBRE])
+// Referencia explícita a una persona: «la ficha de rosa», «alumna dos»,
+// «el reporte para luz»… la parte del nombre se enmascara aunque esté en
+// minúsculas (las cantidades viajan como operación estructurada).
+const REFERENCIA_PERSONA = '(?:ficha|reporte|informe|documento|valoraci[oó]n|alumn[oa]|niñ[oa]|estudiante|hij[oa])(?:\\s+(?:descriptiva|de\\s+evaluaci[oó]n))?\\s+(?:(?:de|del|para|a)\\s+)?'
+const CONECTORES = new Set(['de', 'del', 'la', 'las', 'los', 'y'])
+const VARIANTES: Record<string, string> = { a: 'aáàä', e: 'eéèë', i: 'iíìï', o: 'oóòö', u: 'uúùü', n: 'nñ', c: 'cç' }
+// Patrón insensible a acentos (las mayúsculas se controlan con la bandera).
+const flexible = (palabra: string) => [...normalizar(palabra)].map((ch) => (VARIANTES[ch] ? `[${VARIANTES[ch]}${VARIANTES[ch].toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('')
+const capitalizada = (palabra: string) => {
+  const f = [...normalizar(palabra)]
+  const primera = VARIANTES[f[0]] ? `[${VARIANTES[f[0]].toUpperCase()}]` : f[0].toUpperCase()
+  return primera + f.slice(1).map((ch) => (VARIANTES[ch] ? `[${VARIANTES[ch]}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('')
 }
-export function sanearTextoLibre(texto: string | null | undefined, enmascarar: string[]): string | null {
-  if (!texto) return null
+const LIMITE_IZQ = '(?<![\\p{L}\\p{N}])'
+const LIMITE_DER = '(?![\\p{L}\\p{N}])'
+export function nombresParaEnmascarar(nombres: (string | null | undefined)[]): string[] {
+  return [...new Set(nombres.map((n) => (n ?? '').trim()).filter(Boolean))]
+}
+// estricto (texto libre del docente): una parte común con mayúscula se
+// enmascara en cualquier posición, también al inicio de oración; la cantidad
+// pedida no se pierde porque viaja en la operación estructurada. El
+// validador de la redacción generada usa el modo no estricto para no
+// rechazar oraciones que empiezan con un número («Dos actividades…»).
+export function enmascararNombres(texto: string, nombres: string[], estricto = true): string {
   let t = texto
+  for (const nombre of nombres) {
+    // Partes con dígitos (p. ej. «E2E») no son nombre; se descartan.
+    const partes = nombre.split(/\s+/).filter((w) => !/\d/.test(w)).map((w) => w.replace(/[^\p{L}-]/gu, '')).filter((w) => w.length >= 2)
+    // (1) Secuencias de 2+ partes, de la más larga a la más corta.
+    for (let largo = partes.length; largo >= 2; largo--) {
+      for (let k = 0; k + largo <= partes.length; k++) {
+        const tramo = partes.slice(k, k + largo)
+        if (tramo.every((w) => CONECTORES.has(normalizar(w)))) continue
+        t = t.replace(new RegExp(`${LIMITE_IZQ}${tramo.map(flexible).join('\\s+')}${LIMITE_DER}`, 'giu'), OMITIDO)
+      }
+    }
+    // (2) Partes sueltas.
+    for (const w of partes) {
+      if (w.length < 3 || CONECTORES.has(normalizar(w))) continue
+      const base = normalizar(w)
+      if (!PALABRAS_COMUNES.has(base)) { t = t.replace(new RegExp(`${LIMITE_IZQ}${flexible(w)}${LIMITE_DER}`, 'giu'), OMITIDO); continue }
+      // Referencia explícita a la persona: en cualquier forma.
+      t = t.replace(new RegExp(`(${REFERENCIA_PERSONA})${flexible(w)}${LIMITE_DER}`, 'giu'), `$1${OMITIDO}`)
+      // Nombre de contenido en minúsculas como complemento de persona («con rosa», «a luz»).
+      if (PALABRAS_NOMBRE.has(base)) t = t.replace(new RegExp(`((?<![\\p{L}])(?:con|a)\\s+)${flexible(w)}${LIMITE_DER}`, 'giu'), `$1${OMITIDO}`)
+      t = PALABRAS_NOMBRE.has(base) || estricto
+        ? t.replace(new RegExp(`${LIMITE_IZQ}${capitalizada(w)}${LIMITE_DER}`, 'gu'), OMITIDO)
+        : t.replace(new RegExp(`(?<![.!?¡¿:;\\n]\\s*)(?<!^\\s*)${LIMITE_IZQ}${capitalizada(w)}${LIMITE_DER}`, 'gu'), OMITIDO)
+    }
+  }
+  return t
+}
+export function sanearTextoLibre(texto: string | null | undefined, nombres: string[]): string | null {
+  if (!texto) return null
+  const t = enmascararNombres(texto
     .replace(/\b[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d\b/gi, OMITIDO)
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, OMITIDO)
-    .replace(/(?:\+?\d[\s-]?){8,}\d/g, OMITIDO)
-  for (const w of enmascarar) t = t.replace(new RegExp(`(?<![\\p{L}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}])`, 'giu'), OMITIDO)
+    .replace(/(?:\+?\d[\s-]?){8,}\d/g, OMITIDO), nombres)
   return t.replace(/\s+/g, ' ').trim().slice(0, 400)
 }
 
 const huellaDe = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex')
 
 export function prepararContextoAlumno(e: ExpedienteAlumnoV1, tipo: 'ficha_descriptiva' | 'reporte_individual', a: AlcancePeriodo, preferencias: Preferencias = PREFERENCIAS_DEFECTO): ContextoPreparado {
-  const enmascarar = tokensNombre([e.alumno.nombre])
+  const enmascarar = nombresParaEnmascarar([e.alumno.nombre])
   const resultados = e.historial.periodos.flatMap((g) => g.proyectos).filter((r) => enAlcance(r, a)).sort(ordenCrono)
   const evidencias: EvidenciaCanonica[] = []
   const proyectos: ContextoValoracion['proyectos'] = []
@@ -295,7 +361,7 @@ export function prepararContextoGrupo(e: ExpedienteGrupoV1, a: AlcancePeriodo, g
     alcance: etiquetaAlcance(a, e.periodos), alumnosEnGrupo: e.historial.alumnos.length, suficiencia, evolucionComparable: false,
     proyectos, indicadores, asistencia, incidencias: [], observaciones: [], preferencias,
   }
-  return { contexto, evidencias, huella: huellaDe(contexto), enmascarar: tokensNombre(e.historial.alumnos.map((x) => x.nombre)) }
+  return { contexto, evidencias, huella: huellaDe(contexto), enmascarar: nombresParaEnmascarar(e.historial.alumnos.map((x) => x.nombre)) }
 }
 
 // ---------------------------------------------------------------------------
@@ -396,7 +462,7 @@ function numerosPermitidos(c: ContextoValoracion): Set<string> {
   return s
 }
 
-export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccion?: PreferenciasRedaccion): ErrorValidacion[] {
+export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccion?: PreferenciasRedaccion, maxPorSeccion?: Partial<Record<keyof SalidaIA, number>>): ErrorValidacion[] {
   const { contexto: c, evidencias } = p
   const errores: ErrorValidacion[] = []
   const porId = new Map(evidencias.map((x) => [x.id, x]))
@@ -421,7 +487,7 @@ export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccio
     if (ID_EN_TEXTO.test(texto)) errores.push({ ruta, motivo: 'incluye identificadores internos en el texto' })
     if (TERMINOS_INTERNOS.test(n)) errores.push({ ruta, motivo: 'usa términos internos del sistema' })
     for (const m of texto.match(/\d+/g) ?? []) if (!permitidos.has(String(Number(m)))) errores.push({ ruta, motivo: `cifra ${m} ausente de las evidencias` })
-    for (const w of p.enmascarar) if (new RegExp(`(?<![\\p{L}])${normalizar(w)}(?![\\p{L}])`, 'u').test(n)) { errores.push({ ruta, motivo: 'incluye un nombre personal' }); break }
+    if (enmascararNombres(texto, p.enmascarar, false) !== texto) errores.push({ ruta, motivo: 'incluye un nombre personal' })
     if (/\b[A-Z]{4}\d{6}[HM][A-Z]{5}/i.test(texto)) errores.push({ ruta, motivo: 'incluye una CURP' })
     if (indicadoresNorm.some((i) => n.includes(i))) errores.push({ ruta, motivo: 'reproduce literalmente un indicador' })
     const clave = n.replace(/[^\p{L}\p{N}]/gu, '')
@@ -451,7 +517,9 @@ export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccio
   ]
   for (const [k, pol, rec] of listas) {
     const items = salida[k] as ElementoRedactado[]
-    if (items.length > lim.items) errores.push({ ruta: k, motivo: `más de ${lim.items} elementos` })
+    // Una cantidad pedida explícitamente fija el máximo de su sección.
+    const maximo = Math.max(lim.items, maxPorSeccion?.[k] ?? 0)
+    if (items.length > maximo) errores.push({ ruta: k, motivo: `más de ${maximo} elementos` })
     items.forEach((it, j) => { revisarTexto(`${k}[${j}]`, it.texto, lim.caracteres, rec); revisarEvidencias(`${k}[${j}]`, it.evidencias, pol) })
   }
   if (c.sujeto === 'alumno' && salida.estrategiasReforzamiento.length) errores.push({ ruta: 'estrategiasReforzamiento', motivo: 'solo corresponde al reporte grupal' })
@@ -517,4 +585,80 @@ export function valoracionPorEvidenciaInsuficiente(p: ContextoPreparado, identid
     recomendaciones: { generales: [], porCampo: [], estrategiasReforzamiento: [] },
     explicacion, generacion: null,
   }
+}
+
+// ---------------------------------------------------------------------------
+// Operaciones de edición (Hito 4d-3): datos estructurados que extrae el
+// clasificador (no la instrucción saneada) y que se validan aquí de forma
+// determinista antes de guardar una versión.
+// ---------------------------------------------------------------------------
+export type SeccionAjuste = 'sintesis' | 'fortalezas' | 'areas_oportunidad' | 'recomendaciones' | 'por_campo' | 'estrategias_reforzamiento'
+export type OperacionAjuste = { tipo: 'agregar' | 'sustituir' | 'ampliar' | 'eliminar' | 'resumir' | 'reformular'; seccion: SeccionAjuste | null; cantidad: number | null }
+const TIPOS_OPERACION = ['agregar', 'sustituir', 'ampliar', 'eliminar', 'resumir', 'reformular'] as const
+const CLAVE_SECCION: Record<SeccionAjuste, keyof SalidaIA> = { sintesis: 'sintesis', fortalezas: 'fortalezas', areas_oportunidad: 'areasOportunidad', recomendaciones: 'recomendaciones', por_campo: 'porCampo', estrategias_reforzamiento: 'estrategiasReforzamiento' }
+// Límite técnico por sección (no pedagógico): solo acota cantidades explícitas.
+export const MAX_ELEMENTOS_TECNICO = 12
+export function operacionValida(x: { tipo?: unknown; seccion?: unknown; cantidad?: unknown } | null | undefined): OperacionAjuste | null {
+  if (!x || !(TIPOS_OPERACION as readonly unknown[]).includes(x.tipo)) return null
+  const seccion = typeof x.seccion === 'string' && x.seccion in CLAVE_SECCION ? (x.seccion as SeccionAjuste) : null
+  const cantidad = typeof x.cantidad === 'number' && Number.isInteger(x.cantidad) && x.cantidad >= 1 && x.cantidad <= MAX_ELEMENTOS_TECNICO ? x.cantidad : null
+  return { tipo: x.tipo as OperacionAjuste['tipo'], seccion, cantidad }
+}
+const textosDe = (s: SalidaIA, k: keyof SalidaIA): string[] => {
+  const v = s[k] as unknown
+  const t = (x: { texto?: string; observacion?: string; recomendacion?: string }) => [x.texto, x.observacion, x.recomendacion].filter(Boolean).join(' ')
+  return (Array.isArray(v) ? v : v ? [v] : []).map((x) => t(x as never).replace(/\s+/g, ' ').trim())
+}
+const SECCIONES_LISTA: (keyof SalidaIA)[] = ['fortalezas', 'areasOportunidad', 'recomendaciones', 'porCampo', 'estrategiasReforzamiento']
+// Máximo de la sección objetivo cuando se pide agregar una cantidad: la
+// cantidad explícita prevalece sobre la preferencia de extensión.
+// En un ajuste, ninguna sección se obliga a perder elementos que ya tiene la
+// versión vigente (p. ej. 5 recomendaciones con «breve»); la sección donde
+// se pide agregar admite además la cantidad solicitada.
+export function maximosParaOperacion(anterior: SalidaIA, op: OperacionAjuste | null): Partial<Record<keyof SalidaIA, number>> {
+  const m: Partial<Record<keyof SalidaIA, number>> = Object.fromEntries(SECCIONES_LISTA.map((k) => [k, textosDe(anterior, k).length]))
+  if (op?.tipo === 'agregar' && op.seccion && op.seccion !== 'sintesis') {
+    const k = CLAVE_SECCION[op.seccion]
+    m[k] = Math.min(MAX_ELEMENTOS_TECNICO, textosDe(anterior, k).length + (op.cantidad ?? 1))
+  }
+  return m
+}
+// Una operación de agregar que supera el límite técnico no se intenta.
+export function excedeLimiteTecnico(anterior: SalidaIA, op: OperacionAjuste | null): boolean {
+  return !!op && op.tipo === 'agregar' && !!op.seccion && op.seccion !== 'sintesis' && textosDe(anterior, CLAVE_SECCION[op.seccion]).length + (op.cantidad ?? 1) > MAX_ELEMENTOS_TECNICO
+}
+export function verificarOperacion(anterior: SalidaIA, salida: SalidaIA, op: OperacionAjuste | null): ErrorValidacion[] {
+  const errores: ErrorValidacion[] = []
+  const k = op?.seccion ? CLAVE_SECCION[op.seccion] : null
+  // Ajuste general (sin operación o sin sección): salvo resumir o eliminar,
+  // ninguna sección pierde elementos de la versión vigente.
+  if (!k && op?.tipo !== 'resumir' && op?.tipo !== 'eliminar') for (const sec of SECCIONES_LISTA) {
+    if (textosDe(salida, sec).length < textosDe(anterior, sec).length) errores.push({ ruta: sec, motivo: `conserva sus ${textosDe(anterior, sec).length} elementos: no se pidió quitar ninguno` })
+  }
+  if (!op) return errores
+  // Secciones no pedidas: intactas (la síntesis puede ajustarse por coherencia).
+  if (k) for (const otra of SECCIONES_LISTA) {
+    if (otra !== k && JSON.stringify(textosDe(anterior, otra)) !== JSON.stringify(textosDe(salida, otra))) errores.push({ ruta: otra, motivo: 'cambió una sección que no se pidió modificar; cópiala sin cambios' })
+  }
+  if (!k) return errores
+  const antes = textosDe(anterior, k), despues = textosDe(salida, k)
+  const largo = (xs: string[]) => xs.join(' ').length
+  const conservados = antes.every((t) => despues.includes(t))
+  if (op.tipo === 'agregar') {
+    if (op.cantidad ? despues.length !== antes.length + op.cantidad : despues.length <= antes.length) errores.push({ ruta: k, motivo: `debe tener ${op.cantidad ? antes.length + op.cantidad : `más de ${antes.length}`} elementos: se pidió agregar${op.cantidad ? ` ${op.cantidad}` : ''}` })
+    if (!conservados) errores.push({ ruta: k, motivo: 'al agregar se deben conservar textualmente los elementos anteriores' })
+  } else if (op.tipo === 'eliminar') {
+    if (op.cantidad ? despues.length !== antes.length - op.cantidad : despues.length >= antes.length) errores.push({ ruta: k, motivo: `debe tener ${op.cantidad ? Math.max(0, antes.length - op.cantidad) : `menos de ${antes.length}`} elementos: se pidió eliminar` })
+    if (!despues.every((t) => antes.includes(t))) errores.push({ ruta: k, motivo: 'al eliminar se deben conservar textualmente los demás elementos' })
+  } else if (op.tipo === 'sustituir') {
+    const cambiados = despues.filter((t) => !antes.includes(t)).length
+    if (despues.length !== antes.length || cambiados < 1 || cambiados > (op.cantidad ?? antes.length)) errores.push({ ruta: k, motivo: `al sustituir se cambian solo ${op.cantidad ?? 'los'} elementos indicados y se conserva la cantidad` })
+  } else if (op.tipo === 'ampliar') {
+    if (largo(despues) <= largo(antes)) errores.push({ ruta: k, motivo: 'se pidió ampliar y el contenido no creció' })
+  } else if (op.tipo === 'resumir') {
+    if (largo(despues) >= largo(antes)) errores.push({ ruta: k, motivo: 'se pidió resumir y el contenido no se redujo' })
+  } else if (op.tipo === 'reformular') {
+    if (JSON.stringify(antes) === JSON.stringify(despues)) errores.push({ ruta: k, motivo: 'se pidió reformular y el texto no cambió' })
+  }
+  return errores
 }

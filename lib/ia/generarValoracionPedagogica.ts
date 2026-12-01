@@ -22,8 +22,13 @@ import {
   ErrorPrivacidadValoracion,
   combinarPreferencias,
   ensamblarValoracion,
+  excedeLimiteTecnico,
   hayPreferencias,
+  MAX_ELEMENTOS_TECNICO,
+  maximosParaOperacion,
   mismaIdentidadAcademica,
+  operacionValida,
+  verificarOperacion,
   sanearTextoLibre,
   validarSalidaIA,
   valoracionPorEvidenciaInsuficiente,
@@ -32,6 +37,7 @@ import {
   type ContextoPreparado,
   type ErrorValidacion,
   type IdentidadValoracion,
+  type OperacionAjuste,
   type PreferenciasRedaccion,
   type SalidaIA,
   type ValoracionPedagogicaV1,
@@ -65,6 +71,7 @@ Estilo:
 - Ajusta las recomendaciones al nivel y grado: en preescolar, experiencias de juego, exploración, oralidad y trabajo con la familia; en primaria, actividades concretas de aula y práctica guiada; en secundaria, estrategias de autonomía, metacognición y trabajo por disciplinas dentro de los campos formativos.
 - Las recomendaciones proponen acciones futuras concretas y aplicables (qué hacer, cómo y con qué apoyo); nunca las presentes como actividades ya realizadas.
 - Extensión "estandar": 2–4 oraciones por elemento, hasta 4 elementos por lista. "breve": 1–2 oraciones, hasta 3 elementos. "amplia": 3–5 oraciones, hasta 6 elementos.
+- Si recibes <operacion_solicitada>, aplícala SOLO a esa sección: "agregar" → conserva textualmente todos sus elementos y añade exactamente la cantidad indicada; "sustituir" → cambia solo los elementos indicados y conserva la cantidad; "eliminar" → retira solo los indicados y conserva los demás textualmente; "ampliar" → desarrolla esa sección; "resumir" → reduce su extensión conservando el significado; "reformular" → cambia la redacción según la indicación. Copia sin cambios las demás secciones (la síntesis puede ajustarse solo si la coherencia lo exige). La operación y la cantidad explícitas prevalecen sobre las preferencias de extensión.
 - Si recibes <preferencias_de_redaccion>, respétalas en todo el documento (extensión, registro formal o lenguaje sencillo, destinatario); nunca cambian las evidencias ni lo que puede afirmarse.
 
 Qué llenar según el tipo:
@@ -73,8 +80,9 @@ Qué llenar según el tipo:
 - reporte_grupal: sintesis del grupo, fortalezas y areasOportunidad del grupo, recomendaciones y estrategiasReforzamiento para el grupo (sin referirte a alumnos individuales). porCampo vacío.`
 
 type Ajuste = { anterior: SalidaIA | null; instruccion: string }
-const contenidoUsuario = (p: ContextoPreparado, ajuste: Ajuste | null, redaccion?: PreferenciasRedaccion) => [
+const contenidoUsuario = (p: ContextoPreparado, ajuste: Ajuste | null, redaccion?: PreferenciasRedaccion, operacion?: OperacionAjuste | null) => [
   `<contexto>\n${JSON.stringify(p.contexto)}\n</contexto>`,
+  ...(operacion && ajuste?.anterior ? [`<operacion_solicitada>\n${JSON.stringify(operacion)}\n</operacion_solicitada>`] : []),
   ...(hayPreferencias(redaccion) ? [`<preferencias_de_redaccion>\n${JSON.stringify(combinarPreferencias(null, redaccion))}\n</preferencias_de_redaccion>`] : []),
   !ajuste ? 'Redacta la valoración pedagógica.'
     : `${ajuste.anterior ? `<valoracion_vigente>\n${JSON.stringify(ajuste.anterior)}\n</valoracion_vigente>\n` : ''}<ajuste_solicitado_por_el_docente>\n${ajuste.instruccion}\n</ajuste_solicitado_por_el_docente>\n${ajuste.anterior ? 'Aplica el ajuste solo si es compatible con las reglas de integridad y con las evidencias; conserva lo demás.' : 'Redacta la valoración pedagógica atendiendo esta indicación solo en lo que sea compatible con las reglas de integridad y con las evidencias.'}`,
@@ -89,9 +97,13 @@ const salidaDe = (v: ValoracionPedagogicaV1): SalidaIA => ({
   estrategiasReforzamiento: v.recomendaciones.estrategiasReforzamiento,
 })
 
-async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: Ajuste | null, redaccion?: PreferenciasRedaccion) {
+async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: Ajuste | null, redaccion?: PreferenciasRedaccion, operacion?: OperacionAjuste | null) {
   const uso: UsoIA = { modelo: MODELO_VALORACION, llamadas: 0, entrada: 0, salida: 0, cacheLectura: 0, cacheEscritura: 0 }
-  const mensajes: Anthropic.MessageParam[] = [{ role: 'user', content: contenidoUsuario(p, ajuste, redaccion) }]
+  const mensajes: Anthropic.MessageParam[] = [{ role: 'user', content: contenidoUsuario(p, ajuste, redaccion, operacion) }]
+  // Operación sobre la versión vigente: máximos de la sección pedida y
+  // verificación determinista antes de aceptar la respuesta.
+  const op = ajuste?.anterior ? operacion ?? null : null
+  const maximos = ajuste?.anterior ? maximosParaOperacion(ajuste.anterior, op) : undefined
   let errores: ErrorValidacion[] = []
   // Un intento y, como máximo, un reintento controlado con los errores.
   for (let intento = 1; intento <= 2; intento++) {
@@ -118,7 +130,7 @@ async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: 
     if (r.stop_reason === 'max_tokens') errores = [{ ruta: '', motivo: 'respuesta incompleta (límite de extensión)' }]
     else {
       try { salida = JSON.parse(texto) as SalidaIA } catch { errores = [{ ruta: '', motivo: 'respuesta sin JSON válido' }] }
-      if (salida) errores = validarSalidaIA(salida, p, redaccion)
+      if (salida) errores = [...validarSalidaIA(salida, p, redaccion, maximos), ...(ajuste?.anterior ? verificarOperacion(ajuste.anterior, salida, op) : [])]
     }
     if (salida && !errores.length) return { ok: true as const, salida, uso, intentos: intento }
     if (intento === 1) mensajes.push(
@@ -146,7 +158,7 @@ async function guardar(almacen: AlmacenValoraciones, v: ValoracionPedagogicaV1, 
 }
 
 type Deps = { cliente: ClienteMensajes; almacen: AlmacenValoraciones; ahora?: () => string }
-type Opciones = { versionPrivacidad?: number | null; instruccionDocente?: string | null; preferenciasRedaccion?: PreferenciasRedaccion }
+type Opciones = { versionPrivacidad?: number | null; instruccionDocente?: string | null; preferenciasRedaccion?: PreferenciasRedaccion; operacion?: OperacionAjuste | null }
 
 // Obtiene la valoración vigente o la genera (una sola vez por identidad).
 // Con instruccionDocente y sin versión vigente (p. ej. cambiaron las
@@ -182,14 +194,16 @@ export async function ajustarValoracion(
   vigente: ValoracionPedagogicaV1,
   instruccion: string,
   deps: Deps,
-  opciones: Pick<Opciones, 'versionPrivacidad' | 'preferenciasRedaccion'> = {}
+  opciones: Pick<Opciones, 'versionPrivacidad' | 'preferenciasRedaccion' | 'operacion'> = {}
 ): Promise<ResultadoValoracion> {
   if (vigente.identidad.huellaEvidencias !== p.huella) return { estado: 'error', tipo: 'validacion', mensaje: 'Las evidencias cambiaron desde esta valoración; primero debe generarse la valoración vigente.', errores: [], costo: null }
   if (vigente.estado !== 'completa') return { estado: 'error', tipo: 'validacion', mensaje: 'No hay evidencia suficiente para ajustar una valoración.', errores: [], costo: null }
   const instr = sanearTextoLibre(instruccion, p.enmascarar) ?? ''
   const redaccion = combinarPreferencias(vigente.preferenciasRedaccion, opciones.preferenciasRedaccion)
   const anterior = salidaDe(vigente)
-  const r = await redactar(deps.cliente, p, { anterior, instruccion: instr }, redaccion)
+  const operacion = operacionValida(opciones.operacion ?? null)
+  if (excedeLimiteTecnico(anterior, operacion)) return { estado: 'error', tipo: 'validacion', mensaje: `LIMITE_TECNICO: una sección admite como máximo ${MAX_ELEMENTOS_TECNICO} elementos.`, errores: [], costo: null }
+  const r = await redactar(deps.cliente, p, { anterior, instruccion: instr }, redaccion, operacion)
   if (!r.ok) return { estado: 'error', tipo: r.tipo, mensaje: r.mensaje, errores: r.errores, costo: r.uso }
   if (textoComparable(r.salida) === textoComparable(anterior)) return { estado: 'reutilizada', valoracion: vigente, costo: r.uso, sinCambios: true }
   const v = ensamblarValoracion(r.salida, p, vigente.identidad, { numero: vigente.numero + 1, origen: 'ajuste_docente', basadaEn: { clave: vigente.clave, numero: vigente.numero }, instruccionDocente: instr, ...(hayPreferencias(redaccion) ? { preferenciasRedaccion: redaccion } : {}) }, metadatos(r, deps.ahora))

@@ -44,6 +44,7 @@ import {
   type AlmacenValoraciones,
   type IdentidadValoracion,
   type Preferencias,
+  type OperacionAjuste,
   type PreferenciasRedaccion,
   type TipoValoracion,
   type ValoracionPedagogicaV1,
@@ -90,6 +91,8 @@ export type SolicitudDocumentoAcademico = {
   // Hito 4d-3: preferencias de redacción pedidas en esta solicitud (se
   // acumulan con las del documento) y si se trata de un ajuste del docente.
   preferenciasRedaccion?: PreferenciasRedaccion
+  // Operación de edición estructurada (agregar, sustituir, eliminar…).
+  operacion?: OperacionAjuste | null
 }
 
 // Referente documental persistible (p. ej. en el mensaje del Chat) y
@@ -204,7 +207,7 @@ export async function generarDocumentoAcademico(s: SolicitudDocumentoAcademico, 
     if (vigente) {
       // Mismas evidencias: ajuste (1 llamada) solo si se pidió; si no, se reutiliza sin IA.
       if (pideAjuste && vigente.estado === 'completa') {
-        r = await ajustarValoracion(p, vigente, instruccion ?? 'Aplica las preferencias de redacción indicadas.', deps, { versionPrivacidad, preferenciasRedaccion: s.preferenciasRedaccion })
+        r = await ajustarValoracion(p, vigente, instruccion ?? 'Aplica las preferencias de redacción indicadas.', deps, { versionPrivacidad, preferenciasRedaccion: s.preferenciasRedaccion, operacion: s.operacion })
         ajuste = r.estado === 'reutilizada' && r.sinCambios ? 'sin_cambios' : r.estado === 'generada' ? 'aplicado' : undefined
       } else {
         r = { estado: 'reutilizada', valoracion: vigente, costo: null }

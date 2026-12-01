@@ -17,7 +17,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ClasificacionNivel0 } from '../clasificadorNivel0'
 import type { PeriodoEvaluacion } from '../motorContexto'
-import { combinarPreferencias, hayPreferencias, type TipoValoracion } from '../seguimiento/valoracionPedagogica'
+import { combinarPreferencias, hayPreferencias, MAX_ELEMENTOS_TECNICO, operacionValida, type TipoValoracion } from '../seguimiento/valoracionPedagogica'
 import type { AlcancePeriodo } from '../documentGen/maquetaAcademica'
 import type { ReferenteDocumental, ResultadoDocumentoAcademico, SolicitudDocumentoAcademico } from '../documentGen/generarDocumentoAcademico'
 import { resolverPeriodoPorTexto } from './herramientasModulo'
@@ -208,7 +208,7 @@ export const PREFIJO_ACLARACION_ALCANCE = 'Tengo más de una versión de '
 // a la aclaración del alcance («la del primer trimestre»).
 const TIPO_OBJETIVO: Record<string, TipoValoracion> = TIPO_POR_INTENCION
 export async function resolverAjusteAcademico(e: Omit<EntradaResolucion, 'intencion' | 'referente'> & {
-  clasificacion: EntradaResolucion['clasificacion'] & Pick<ClasificacionNivel0, 'instruccion_ajuste' | 'preferencias_redaccion' | 'documento_objetivo'>
+  clasificacion: EntradaResolucion['clasificacion'] & Pick<ClasificacionNivel0, 'instruccion_ajuste' | 'preferencias_redaccion' | 'documento_objetivo' | 'operacion_ajuste' | 'seccion_ajuste' | 'cantidad_ajuste'>
   referentes: ReferentesConversacion
   consultarAlcances: ConsultaAlcances
   continuacion?: { instruccion: string } | null
@@ -220,6 +220,13 @@ export async function resolverAjusteAcademico(e: Omit<EntradaResolucion, 'intenc
     return { tipo: 'pregunta', texto: `Tengo más de un alumno que coincide: ${er.opciones_alumno_ambiguo.join(', ')}. ¿A cuál te refieres?` }
   }
   const instruccion = c.instruccion_ajuste?.trim() || e.continuacion?.instruccion || null
+  // Una operación explícita inválida o fuera del límite técnico no se
+  // convierte en una reformulación general: se aclara.
+  const operacion = operacionValida({ tipo: c.operacion_ajuste, seccion: c.seccion_ajuste, cantidad: c.cantidad_ajuste })
+  if (c.cantidad_ajuste != null && (!operacion || operacion.cantidad === null)) {
+    return { tipo: 'pregunta', texto: `Puedo agregar o quitar entre 1 y ${MAX_ELEMENTOS_TECNICO} elementos por sección. ¿Cuántos quieres?` }
+  }
+  if (c.operacion_ajuste != null && !operacion) return { tipo: 'pregunta', texto: '¿Qué cambio quieres exactamente: agregar, quitar, cambiar, ampliar, resumir o reformular?' }
   const preferencias = combinarPreferencias(null, (c.preferencias_redaccion ?? null) as Parameters<typeof combinarPreferencias>[1])
   const enGrupo = (id: string | null | undefined) => (id ? e.alumnos.find((a) => a.alumno_id === id) ?? null : null)
   const alumnoNombrado = enGrupo(er.alumno_id)?.alumno_id ?? null
@@ -292,7 +299,7 @@ export async function resolverAjusteAcademico(e: Omit<EntradaResolucion, 'intenc
   if (!instruccion && !hayPreferencias(preferencias)) return { tipo: 'pregunta', texto: `¿Qué cambio quieres en ${n.articulo} ${n.nombre}?` }
   return {
     tipo: 'solicitud', esAjuste: true, sujeto: alumno?.nombre_completo ?? null, etiquetaAlcance: etiquetaDe(alcance!, e.periodos),
-    solicitud: { tipo: tipo!, grupoId: e.grupoId, alumnoId, alcance: alcance!, instruccionDocente: instruccion, ...(hayPreferencias(preferencias) ? { preferenciasRedaccion: preferencias } : {}) },
+    solicitud: { tipo: tipo!, grupoId: e.grupoId, alumnoId, alcance: alcance!, instruccionDocente: instruccion, ...(hayPreferencias(preferencias) ? { preferenciasRedaccion: preferencias } : {}), operacion },
   }
 }
 
@@ -355,6 +362,9 @@ export async function atenderDocumentoAcademico(r: Extract<ResolucionAcademica, 
   if (res.estado === 'error') {
     console.error(`[DOC_ACADEMICO] etapa=${res.etapa} recuperable=${res.recuperable}: ${res.mensaje}`)
     if (res.etapa === 'contexto') return res.mensaje
+    // Un ajuste que no se pudo aplicar nunca se presenta como realizado.
+    if (r.esAjuste && res.etapa === 'valoracion' && res.mensaje.startsWith('LIMITE_TECNICO')) return `Esa cantidad supera el límite de ${MAX_ELEMENTOS_TECNICO} elementos por sección, así que no apliqué el ajuste; la versión vigente se conserva sin cambios.`
+    if (r.esAjuste && res.etapa === 'valoracion') return `No pude aplicar el ajuste que pediste a ${n.articulo} ${n.nombre}${de}; la versión vigente se conserva sin cambios. ¿Quieres intentarlo de nuevo?`
     return res.recuperable
       ? `No pude terminar ${n.articulo} ${n.nombre}${de}. Intenta de nuevo en unos minutos; lo ya avanzado se conserva.`
       : `No fue posible preparar ${n.articulo} ${n.nombre}${de}.`

@@ -501,13 +501,16 @@ export default function FichaAlumnoPage() {
   // que sea determinista y quede claro exactamente qué falta. Esta
   // inteligencia vive únicamente dentro de la pestaña Ficha descriptiva.
   const faltantesExpediente: string[] = []
-  periodosEvaluacion.forEach(p => {
+  // Evidencia académica = resultados confirmados del historial canónico (no la
+  // tabla anterior de evidencias). Si el historial no se pudo cargar, no se
+  // afirma que falte nada académico.
+  if (!errorEvaluaciones) periodosEvaluacion.forEach(p => {
     // Resultados confirmados de un proyecto de ese periodo (periodo
     // resuelto por el historial académico, nunca por nombre).
     const tieneEvaluacion = (historialAcademico?.proyectosConResultados ?? []).some(x => x.proyecto.periodo?.id === p.id)
     if (!tieneEvaluacion) faltantesExpediente.push(`Falta evaluación del ${p.nombre}.`)
   })
-  if (evidencias.length === 0) faltantesExpediente.push('No existen evidencias.')
+  if (!errorEvaluaciones && (historialAcademico?.proyectosConResultados.length ?? 0) === 0) faltantesExpediente.push('No hay resultados de evaluación confirmados.')
   if (!observacionesInscripcion || !observacionesInscripcion.trim()) faltantesExpediente.push('No hay observaciones registradas.')
   const expedienteCompleto = faltantesExpediente.length === 0
 
@@ -893,7 +896,8 @@ export default function FichaAlumnoPage() {
             {fichasDescriptivas.length > 0 && <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Fichas anteriores (solo consulta)</p>}
             <div className="grid sm:grid-cols-2 gap-2.5">
               {errorFichas && <BannerError mensaje="No se pudieron cargar las fichas descriptivas." />}
-              {!errorFichas && fichasDescriptivas.length === 0 && <EstadoVacio icono="📝" mensaje="Sin fichas descriptivas registradas." />}
+              {/* Vacío real: solo cuando ya cargaron ambas fuentes, sin error, y no hay fichas nuevas ni anteriores. */}
+              {!errorFichas && !errorDocumentosAcademicos && documentosAcademicos !== null && documentosAcademicos.length === 0 && fichasDescriptivas.length === 0 && <EstadoVacio icono="📝" mensaje="Sin fichas descriptivas registradas." />}
               {fichasDescriptivas.map(f => (
                 <div key={f.id} className="px-4 py-3.5 bg-white border border-gray-100 rounded-2xl shadow-sm">
                   <div className="flex items-center justify-between mb-1.5">

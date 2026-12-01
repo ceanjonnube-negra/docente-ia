@@ -16,7 +16,7 @@ import type { ResultadoProyectoGrupo } from '../lib/motorContexto'
 import { construirHistorialGrupo, metadataDeProyecto, organizarHistorialAlumno } from '../lib/seguimiento/historialGrupo'
 import { contratoAlumno } from '../lib/seguimiento/contratoHistorial'
 import { construirExpedienteAlumno, type EntradaExpedienteAlumno } from '../lib/seguimiento/expedienteAlumno'
-import { combinarPreferencias, type SalidaIA } from '../lib/seguimiento/valoracionPedagogica'
+import { combinarPreferencias, operacionValida, prepararContextoAlumno, sanearTextoLibre, validarSalidaIA, type SalidaIA } from '../lib/seguimiento/valoracionPedagogica'
 import { almacenEnMemoria } from '../lib/ia/generarValoracionPedagogica'
 import { generarDocumentoAcademico, type ArchivoGuardado, type ArchivosAcademicos, type DependenciasDocumento, type ReferenteDocumental, type SolicitudDocumentoAcademico } from '../lib/documentGen/generarDocumentoAcademico'
 import { atenderDocumentoAcademico, continuacionDeAclaracion, referentesDeMensajes, resolverAjusteAcademico, resolverSolicitudAcademica, type ConsultaAlcances } from '../lib/asistente/documentoAcademicoChat'
@@ -232,6 +232,75 @@ const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = cla
   const implConRef = await resolverAjusteAcademico(baseAjuste(soloFicha, clasif(), guardados([])))
   const implSinRef = await resolverAjusteAcademico(baseAjuste(vacia, clasif(), guardados([{ tipo: 'ficha_descriptiva', alumnoId: ANA, alcance: { tipo: 'ciclo' } }])))
   verificar(implConRef.tipo === 'solicitud' && implConRef.solicitud.alumnoId === ANA && implSinRef.tipo === 'pregunta' && llamadasConsulta.length === n0, '13h. Ajuste implícito: con referente inmediato procede; sin él pregunta, sin consultar documentos por su cuenta')
+
+  // 14. Privacidad semántica: nombres reales enmascarados, palabras comunes conservadas.
+  const N = ['E2E colibrí-turquesa Alumna Dos', 'Ana López Pérez', 'Rosa María Cruz']
+  const sz = (x: string) => sanearTextoLibre(x, N)
+  verificar(sz('Agrega dos recomendaciones prácticas') === 'Agrega dos recomendaciones prácticas' && sz('una rosa en el jardín y la cruz roja') === 'una rosa en el jardín y la cruz roja' && sz('alumna atenta en la clase') === 'alumna atenta en la clase', '14a. Números, artículos y palabras comunes que coinciden con un nombre se conservan')
+  verificar(sz('Haz más breve la ficha de Alumna Dos') === 'Haz más breve la ficha de [dato omitido]' && sz('la ficha de Dos está lista') === 'la ficha de [dato omitido] está lista' && sz('Habló con Rosa y con López') === 'Habló con [dato omitido] y con [dato omitido]' && sz('ana lopez perez participó') === '[dato omitido] participó' && sz('Ana narra con detalle') === '[dato omitido] narra con detalle' && sz('CURP HESD170823HSRRNYA1, correo a@b.mx') === 'CURP [dato omitido], correo [dato omitido]', '14b. Nombres completos, partes del nombre usadas como nombre propio, CURP y correos se enmascaran')
+  const pNom = prepararContextoAlumno({ ...expediente(4), alumno: { ...expediente(4).alumno, nombre: 'E2E colibrí-turquesa Alumna Dos' } }, 'ficha_descriptiva', { tipo: 'ciclo' })
+  const conDos = SALIDA('Proponer dos actividades breves de escritura en parejas para revisar el inicio y el cierre.')
+  const conNombre = SALIDA('Invitar a Alumna Dos a leer en voz alta un cuento corto con su familia en casa.')
+  verificar(!validarSalidaIA(conDos, pNom).some((e) => e.motivo.includes('nombre personal')) && validarSalidaIA(conNombre, pNom).some((e) => e.motivo.includes('nombre personal')), '14c. El validador ya no confunde «dos» con un nombre; sí rechaza el nombre real')
+
+  // 15. Operaciones: agregar dos recomendaciones a tres existentes con preferencia breve.
+  const REC3 = ['Leer juntos en casa un cuento corto y platicar qué pasó en la historia.', 'Pedirle que cuente con sus palabras un cuento que haya escuchado.', 'Escribir juntos una lista breve de palabras nuevas del cuento.']
+  const conRecs = (recs: string[], o: Partial<SalidaIA> = {}): SalidaIA => ({ ...SALIDA(), recomendaciones: recs.map((texto) => ({ texto, evidencias: ['P1.4'] })), ...o })
+  const almOp = almacenEnMemoria(), archO = archivos()
+  await generarDocumentoAcademico(FICHA, deps(cliente([conRecs(REC3)]), almOp, archO))
+  await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Hazla breve y sencilla para las familias', preferenciasRedaccion: { extension: 'breve', registro: 'sencillo', destinatario: 'familias' } }, deps(cliente([conRecs(REC3, { fortalezas: [{ texto: 'Narra con claridad las historias de su comunidad.', evidencias: ['P1.1'] }] })]), almOp, archO))
+  const v2o = almOp.todas[almOp.todas.length - 1]
+  const REC5 = [...REC3, 'Jugar a inventar el final de un cuento conocido durante la cena.', 'Dibujar la parte favorita del cuento y explicarla en voz alta.']
+  const cAg = cliente([conRecs(REC5, { fortalezas: v2o.interpretaciones.fortalezas })])
+  const op = operacionValida({ tipo: 'agregar', seccion: 'recomendaciones', cantidad: 2 })
+  const ag = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Agrega dos recomendaciones prácticas para casa', operacion: op }, deps(cAg, almOp, archO))
+  const v3o = almOp.todas[almOp.todas.length - 1]
+  const promptAg = String(cAg.llamadas[0]?.messages[0].content)
+  verificar(ag.estado === 'listo' && ag.valoracion.numero === 3 && v3o.recomendaciones.generales.length === 5 && REC3.every((x) => v3o.recomendaciones.generales.some((r) => r.texto === x)) && JSON.stringify(v3o.interpretaciones.fortalezas) === JSON.stringify(v2o.interpretaciones.fortalezas) && JSON.stringify(v3o.evidencias) === JSON.stringify(v2o.evidencias) && JSON.stringify(v3o.preferenciasRedaccion) === JSON.stringify({ extension: 'breve', registro: 'sencillo', destinatario: 'familias' }) && promptAg.includes('"tipo":"agregar"') && promptAg.includes('"cantidad":2'), '15a. Agregar dos a tres con «breve» activa: conserva las tres, agrega dos (5), sin tocar otras secciones ni evidencias; la operación viaja como dato')
+  const almF = almacenEnMemoria(), archF = archivos()
+  await generarDocumentoAcademico(FICHA, deps(cliente([conRecs(REC3)]), almF, archF))
+  const reformuladas = conRecs(['Leer en casa un cuento breve y conversar sobre la historia.', 'Contar con sus palabras un cuento que escuchó.', 'Anotar palabras nuevas del cuento.'])
+  const cF = cliente([reformuladas, reformuladas])
+  const falla = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Agrega dos recomendaciones', operacion: op }, deps(cF, almF, archF))
+  const msgFalla = await atenderDocumentoAcademico({ tipo: 'solicitud', solicitud: FICHA, sujeto: 'Ana López Pérez', etiquetaAlcance: 'el ciclo escolar', esAjuste: true }, { sbDocente: {} as SupabaseClient, docenteId: D, generar: async () => falla })
+  verificar(falla.estado === 'error' && cF.llamadas.length === 2 && almF.todas.length === 1 && archF.filas.length === 2 && String(cF.llamadas[1].messages[2].content).includes('se pidió agregar 2') && msgFalla.startsWith('No pude aplicar el ajuste') && !msgFalla.includes('[[DOCUMENTO_ARCHIVO'), '15b. Operación incumplida dos veces: un solo reintento, sin versión ni archivos nuevos, y no se afirma que se realizó')
+  const cReint = cliente([reformuladas, conRecs(REC5)])
+  const recupera = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Agrega dos recomendaciones', operacion: op }, deps(cReint, almF, archF))
+  verificar(recupera.estado === 'listo' && cReint.llamadas.length === 2 && almF.todas[almF.todas.length - 1].recomendaciones.generales.length === 5, '15c. Si el reintento cumple la operación, se guarda la versión correcta')
+  const elim = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Quita la última recomendación', operacion: operacionValida({ tipo: 'eliminar', seccion: 'recomendaciones', cantidad: 1 }) }, deps(cliente([conRecs(REC5.slice(0, 4))]), almF, archF))
+  const toca = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Cambia una recomendación', operacion: operacionValida({ tipo: 'sustituir', seccion: 'recomendaciones', cantidad: 1 }) }, deps(cliente([conRecs([...REC5.slice(0, 3), 'Visitar la biblioteca pública y elegir un cuento juntos.'], { fortalezas: [{ texto: 'Fortaleza reescrita sin que se pidiera en esta ocasión.', evidencias: ['P1.1'] }] }), conRecs([...REC5.slice(0, 3), 'Visitar la biblioteca pública y elegir un cuento juntos.'], { fortalezas: [{ texto: 'Fortaleza reescrita sin que se pidiera en esta ocasión.', evidencias: ['P1.1'] }] })]), almF, archF))
+  const resum = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Resume las recomendaciones', operacion: operacionValida({ tipo: 'resumir', seccion: 'recomendaciones', cantidad: null }) }, deps(cliente([conRecs(['Leer juntos un cuento corto en casa cada noche.', 'Contar con sus palabras un cuento escuchado.', 'Anotar juntos las palabras nuevas del cuento.', 'Inventar juntos el final de un cuento conocido.'])]), almF, archF))
+  verificar(elim.estado === 'listo' && almF.todas.at(-2)?.recomendaciones.generales.length === 4 && toca.estado === 'error' && resum.estado === 'listo', '15d. Eliminar conserva el resto; cambiar una sección no pedida se rechaza; resumir reduce la extensión')
+  verificar(operacionValida({ tipo: 'borrar', seccion: 'x', cantidad: 2 }) === null && operacionValida({ tipo: 'agregar', seccion: 'inventada', cantidad: 50 })?.cantidad === null && operacionValida({ tipo: 'agregar', seccion: 'inventada', cantidad: 50 })?.seccion === null, '15e. Operación validada: tipos, secciones y cantidades fuera de rango se descartan')
+  const conOp = await resolverAjusteAcademico(baseAjuste(soloFicha, clasif({ instruccion_ajuste: 'Agrega dos recomendaciones', preferencias_redaccion: null, operacion_ajuste: 'agregar', seccion_ajuste: 'recomendaciones', cantidad_ajuste: 2 })))
+  verificar(conOp.tipo === 'solicitud' && JSON.stringify(conOp.solicitud.operacion) === JSON.stringify({ tipo: 'agregar', seccion: 'recomendaciones', cantidad: 2 }), '15f. La operación del clasificador llega estructurada a la solicitud (no depende del texto saneado)')
+
+  // 17. Casos límite.
+  verificar(sz('Rosa participó mucho hoy') === '[dato omitido] participó mucho hoy' && sz('Dos leyó en voz alta') === '[dato omitido] leyó en voz alta' && sz('la ficha de rosa') === 'la ficha de [dato omitido]' && sz('el reporte de dos') === 'el reporte de [dato omitido]' && sz('habló con rosa en el recreo') === 'habló con [dato omitido] en el recreo' && sz('agrega dos recomendaciones a la ficha de alumna dos') === 'agrega dos recomendaciones a la ficha de [dato omitido]' && sz('agrega dos recomendaciones y una rosa de papel') === 'agrega dos recomendaciones y una rosa de papel', '17a. Privacidad: inicio de oración, minúsculas en referencias explícitas y complemento de persona se enmascaran; cantidades y palabras comunes se conservan')
+  const conDosInicio = SALIDA('Dos actividades breves de escritura en parejas ayudan a revisar el inicio y el cierre.')
+  const opDos = await resolverAjusteAcademico(baseAjuste(soloFicha, clasif({ instruccion_ajuste: 'Dos recomendaciones más, por favor', preferencias_redaccion: null, operacion_ajuste: 'agregar', seccion_ajuste: 'recomendaciones', cantidad_ajuste: 2 })))
+  verificar(sz('Dos recomendaciones más, por favor') === '[dato omitido] recomendaciones más, por favor' && opDos.tipo === 'solicitud' && opDos.solicitud.operacion?.cantidad === 2 && !validarSalidaIA(conDosInicio, pNom).some((e) => e.motivo.includes('nombre personal')), '17b. Si la protección enmascara «Dos» al inicio, la intención se conserva en la operación estructurada (cantidad 2); la redacción generada que empieza con un número no se rechaza')
+  // Ediciones sucesivas sobre la v3 de 15a (5 recomendaciones, «breve» activa).
+  const FORT2 = [{ texto: 'Narra con claridad y orden las historias de su comunidad.', evidencias: ['P1.1'] }]
+  const cSig = cliente([conRecs(REC5, { fortalezas: FORT2 })])
+  const sig = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Reformula la fortaleza', operacion: operacionValida({ tipo: 'reformular', seccion: 'fortalezas', cantidad: null }) }, deps(cSig, almOp, archO))
+  const v4o = almOp.todas[almOp.todas.length - 1]
+  verificar(sig.estado === 'listo' && cSig.llamadas.length === 1 && v4o.numero === 4 && v4o.recomendaciones.generales.length === 5 && REC5.every((x, k) => v4o.recomendaciones.generales[k].texto === x) && JSON.stringify(v4o.preferenciasRedaccion) === JSON.stringify(v3o.preferenciasRedaccion), '17c. Edición posterior de otra sección: no reimpone el máximo de 3 con «breve» y conserva las 5 recomendaciones')
+  const cPierde = cliente([conRecs(REC3, { fortalezas: FORT2 }), conRecs(REC3, { fortalezas: FORT2 })])
+  const pierde = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Reformula la fortaleza', operacion: operacionValida({ tipo: 'reformular', seccion: 'fortalezas', cantidad: null }) }, deps(cPierde, almOp, archO))
+  const cGeneral = cliente([conRecs(REC3), conRecs(REC3)])
+  const general = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Hazla más clara' }, deps(cGeneral, almOp, archO))
+  verificar(pierde.estado === 'error' && general.estado === 'error' && almOp.todas.length === 4 && cGeneral.llamadas.length === 2 && String(cPierde.llamadas[1].messages[2].content).includes('cambió una sección') , '17d. Si una edición posterior elimina las recomendaciones nuevas (con operación o sin ella), se rechaza y no se guarda versión')
+  const invalida = await resolverAjusteAcademico(baseAjuste(soloFicha, clasif({ instruccion_ajuste: 'Agrega cincuenta recomendaciones', preferencias_redaccion: null, operacion_ajuste: 'agregar', seccion_ajuste: 'recomendaciones', cantidad_ajuste: 50 })))
+  const cero = await resolverAjusteAcademico(baseAjuste(soloFicha, clasif({ instruccion_ajuste: 'Agrega cero recomendaciones', preferencias_redaccion: null, operacion_ajuste: 'agregar', seccion_ajuste: 'recomendaciones', cantidad_ajuste: 0 })))
+  const tipoMalo = await resolverAjusteAcademico(baseAjuste(soloFicha, clasif({ instruccion_ajuste: 'Duplica', preferencias_redaccion: null, operacion_ajuste: 'duplicar' as never, seccion_ajuste: null, cantidad_ajuste: null })))
+  const cTope = cliente([])
+  const tope = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Agrega diez recomendaciones', operacion: operacionValida({ tipo: 'agregar', seccion: 'recomendaciones', cantidad: 10 }) }, deps(cTope, almOp, archO))
+  const msgTope = await atenderDocumentoAcademico({ tipo: 'solicitud', solicitud: FICHA, sujeto: 'Ana López Pérez', etiquetaAlcance: 'el ciclo escolar', esAjuste: true }, { sbDocente: {} as SupabaseClient, docenteId: D, generar: async () => tope })
+  verificar(invalida.tipo === 'pregunta' && cero.tipo === 'pregunta' && tipoMalo.tipo === 'pregunta' && tope.estado === 'error' && cTope.llamadas.length === 0 && almOp.todas.length === 4 && msgTope.includes('supera el límite'), '17e. Operación inválida o fuera del límite técnico: se aclara o se rechaza sin llamar al modelo; nunca se vuelve una reformulación general')
+
+  // 16. Coherencia de Lista.
+  verificar(!pagina.includes("'No existen evidencias.'") && pagina.includes('historialAcademico?.proyectosConResultados.length ?? 0) === 0') && pagina.includes('if (!errorEvaluaciones) periodosEvaluacion.forEach') && pagina.includes('documentosAcademicos !== null && documentosAcademicos.length === 0 && fichasDescriptivas.length === 0'), '16. Lista: evidencia = resultados confirmados canónicos (sin afirmarlo si falló la carga); «Sin fichas…» solo si no hay nuevas ni anteriores ya cargadas')
 
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   if (fallos) process.exit(1)
