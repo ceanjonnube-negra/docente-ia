@@ -1,0 +1,197 @@
+// Hito 4, etapa 4d-3 — edición conversacional de documentos académicos y
+// convergencia de Lista. Sin red ni IA (clientes y almacenes simulados).
+// Clasificación de ajustes, referente inmediato vs. antiguo, documento
+// nombrado, ajuste con una sola llamada (versión N+1), sin cambio efectivo
+// (sin versión ni archivos), preferencias acumuladas e incompatibles,
+// evidencias nuevas (se conservan preferencias, no instrucciones
+// puntuales), reenvío sin IA, concurrencia, validador intacto, mensajes,
+// alumno en pantalla por id canónico y Lista (consulta canónica, historial
+// antiguo conservado, sin segundo generador).
+//   npx tsx scripts/verificar-ajuste-academico-4d3.ts
+
+import { existsSync, readFileSync } from 'node:fs'
+import type Anthropic from '@anthropic-ai/sdk'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { ResultadoProyectoGrupo } from '../lib/motorContexto'
+import { construirHistorialGrupo, metadataDeProyecto, organizarHistorialAlumno } from '../lib/seguimiento/historialGrupo'
+import { contratoAlumno } from '../lib/seguimiento/contratoHistorial'
+import { construirExpedienteAlumno, type EntradaExpedienteAlumno } from '../lib/seguimiento/expedienteAlumno'
+import { combinarPreferencias, type SalidaIA } from '../lib/seguimiento/valoracionPedagogica'
+import { almacenEnMemoria } from '../lib/ia/generarValoracionPedagogica'
+import { generarDocumentoAcademico, type ArchivoGuardado, type ArchivosAcademicos, type DependenciasDocumento, type ReferenteDocumental, type SolicitudDocumentoAcademico } from '../lib/documentGen/generarDocumentoAcademico'
+import { atenderDocumentoAcademico, referentesDeMensajes, resolverAjusteAcademico, resolverSolicitudAcademica } from '../lib/asistente/documentoAcademicoChat'
+import { alumnoEnPantallaDelGrupo } from '../lib/seguimiento/consultaHistorial'
+import { contextoAplicacionATexto } from '../lib/asistente/perfilDocente'
+import { documentosAcademicosDeAlumno } from '../lib/documentGen/documentosAcademicosDeAlumno'
+
+let fallos = 0
+let total = 0
+function verificar(ok: boolean, nombre: string) {
+  total++
+  if (!ok) fallos++
+  console.log(`${ok ? '✓' : '✗'} ${nombre}`)
+}
+
+const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const D = u(1), G = u(2), C = u(3), ANA = u(4), INS = u(5), P1 = u(6), LUIS = u(7), OTRO_G = u(9), HOY = '2026-12-01'
+const PER = [{ id: P1, nombre: 'Primer Trimestre', numero_periodo: 1, fecha_inicio: '2026-08-31', fecha_fin: '2026-11-30', ciclo_escolar_id: C }]
+const PROY = { id: u(10), nombre: 'Cuentos de mi comunidad' }
+const ps = { nombre: PROY.nombre, docente_id: D, grupo_id: G, ciclo_escolar_id: C, periodo_evaluacion_id: null, campos_formativos: ['Lenguajes'], fecha_inicio: '2026-09-07', fecha_fin: '2026-09-18', origen_resultados: 'fotografia', confirmado_en: '2026-09-19T10:00:00Z' }
+const NIV = ['destacado', 'logrado', 'en_proceso', 'requiere_apoyo']
+const filas = (n: number) => Array.from({ length: n }, (_, k) => ({ proyecto_id: PROY.id, alumno_id: ANA, inscripcion_id: INS, indicador_numero: k + 1, indicador_especifico: `Indicador ${k + 1} del proyecto`, aspecto_general: 'logro_aprendizaje', nivel: NIV[k % 4], confianza: 1, corregido_manualmente: false, observacion: null, proyectos_seguimiento: ps })) as unknown as ResultadoProyectoGrupo[]
+const INSC = [{ inscripcionId: INS, grupoId: G, cicloEscolarId: C, estatus: 'activo', fechaInscripcion: '2026-08-20', grupoNombre: '3° A', cicloNombre: '2026-2027' }]
+const expediente = (n: number) => construirExpedienteAlumno({
+  historial: contratoAlumno(organizarHistorialAlumno(construirHistorialGrupo(filas(n), PER), INSC, [metadataDeProyecto(PROY.id, ps, PER)]), ANA, G, C)!,
+  alumno: { nombre: 'Ana López Pérez', sexo: 'M', fechaNacimiento: null, curp: null }, grupo: { nivelEducativo: 'primaria', grado: '3', grupo: 'A' },
+  inscripcion: { observaciones: null, fechaInscripcion: '2026-08-20', fechaBaja: null }, periodos: PER, asistencia: [{ fecha: '2026-09-01', estatus: 'presente' }], incidencias: [], notas: [], hoy: HOY,
+} as EntradaExpedienteAlumno)
+
+const SALIDA = (rec = 'Proponer escritura en parejas con una lista breve para revisar el inicio, el desarrollo y el cierre.'): SalidaIA => ({
+  sintesis: { texto: 'Muestra un desempeño favorable en la narración de historias de su comunidad, con la escritura en consolidación.', evidencias: ['P1.1', 'P1.3'] },
+  fortalezas: [{ texto: 'Narra con claridad y detalle las historias de su comunidad y mantiene la atención de quien escucha.', evidencias: ['P1.1', 'P1.2'] }],
+  areasOportunidad: [{ texto: 'Necesita acompañamiento para organizar sus ideas por escrito y revisar sus producciones.', evidencias: ['P1.3', 'P1.4'] }],
+  recomendaciones: [{ texto: rec, evidencias: ['P1.4'] }], porCampo: [], estrategiasReforzamiento: [],
+})
+function cliente(cola: SalidaIA[]) {
+  const llamadas: Anthropic.MessageCreateParamsNonStreaming[] = []
+  return { llamadas, messages: { create: async (p: Anthropic.MessageCreateParamsNonStreaming) => {
+    llamadas.push(structuredClone(p)); const r = cola.shift(); if (!r) throw new Error('llamada inesperada')
+    return { content: [{ type: 'text', text: JSON.stringify(r) }], stop_reason: 'end_turn', usage: { input_tokens: 900, output_tokens: 700 } } as unknown as Anthropic.Message
+  } } }
+}
+function archivos() {
+  const filasA: ArchivoGuardado[] = []
+  const a: ArchivosAcademicos & { filas: ArchivoGuardado[] } = {
+    filas: filasA,
+    async buscarActivo(_d, prefijo, ext) { return [...filasA].reverse().find((f) => f.ruta.startsWith(`${prefijo}-`) && f.ruta.endsWith(`.${ext}`)) ?? null },
+    async guardar(x) { const f = { archivoId: `arch-${filasA.length + 1}`, ruta: x.ruta, nombre: x.nombre, tamanoBytes: x.contenido.length }; filasA.push(f); return f },
+    async enlaces() { return { url: 'https://firmada/x' } },
+  }
+  return a
+}
+const deps = (c: ReturnType<typeof cliente>, almacen: ReturnType<typeof almacenEnMemoria>, arch: ReturnType<typeof archivos>, n = 4): DependenciasDocumento => ({
+  contexto: {
+    async grupo(g, d) { return g === G && d === D ? { cicloEscolarId: C, cicloNombre: '2026-2027', nivelEducativo: 'primaria', grado: '3', grupo: 'A', nombre: '3° A' } : null },
+    async expedienteAlumno(a) { return a === ANA ? expediente(n) : null },
+    async expedienteGrupo() { throw new Error('no aplica') },
+    async perfil() { return { nombre: 'Docente', escuela: 'Escuela Primaria Prueba' } },
+  },
+  almacen, cliente: c, archivos: arch, hoy: HOY, zonaHoraria: 'America/Hermosillo', ahora: () => '2026-12-01T12:00:00Z',
+})
+const FICHA: SolicitudDocumentoAcademico = { docenteId: D, tipo: 'ficha_descriptiva', grupoId: G, alumnoId: ANA, alcance: { tipo: 'ciclo' } }
+const REF = (o: Partial<ReferenteDocumental> = {}): ReferenteDocumental => ({ version: 1, tipo: 'ficha_descriptiva', grupoId: G, cicloEscolarId: C, alumnoId: ANA, inscripcionId: INS, alcance: { tipo: 'ciclo' }, clave: 'a'.repeat(64), numero: 1, ...o })
+const tarjeta = (r: ReferenteDocumental) => ({ texto: 'Listo.', contenido: { archivos: [{ tipo: 'pdf', referente: r }] } })
+const ALUMNOS = [{ alumno_id: ANA, nombre_completo: 'Ana López Pérez' }, { alumno_id: LUIS, nombre_completo: 'Luis Ramírez Soto' }]
+const clasif = (o: Record<string, unknown> = {}) => ({ entidades_resueltas: { alumno_id: null, alumno_nombre_detectado: null, alumno_ambiguo: false, opciones_alumno_ambiguo: [] }, periodo_documento_academico: null, con_informacion_disponible: false, instruccion_ajuste: 'Hazla más breve', preferencias_redaccion: { extension: 'breve', registro: null, destinatario: null }, documento_objetivo: null, ...o }) as never
+const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = clasif()) => ({ clasificacion: c, grupoId: G, cicloEscolarId: C, alumnos: ALUMNOS, alumnoEnPantalla: null, periodos: [{ id: P1, nombre: 'Primer Trimestre', numero_periodo: 1 }], referentes })
+
+;(async () => {
+  // 1. Clasificador: intención y campos del ajuste en la misma llamada.
+  process.env.ANTHROPIC_API_KEY ??= 'prueba-sin-red'
+  const { clasificarNivel0 } = await import('../lib/clasificadorNivel0')
+  const ejemplos: [string, Record<string, unknown>][] = [
+    ['Hazla más breve', { extension: 'breve' }], ['Amplía las recomendaciones', { extension: 'amplia' }], ['Utiliza un lenguaje sencillo para los padres de familia', { registro: 'sencillo', destinatario: 'familias' }],
+    ['Hazlo más formal', { registro: 'formal' }], ['Agrega estrategias de reforzamiento', {}],
+  ]
+  const clasificados = await Promise.all(ejemplos.map(([m, pref]) => clasificarNivel0(m, { grupo_activo_id: G, ciclo_escolar_id: C, alumnos_del_grupo_activo: ALUMNOS, fecha_actual: HOY } as never, [], { messages: { create: async () => ({ content: [{ type: 'text', text: JSON.stringify({ intencion_principal: 'ajustar_documento_academico', nivel_ejecucion: 4, entidades_resueltas: { alumno_id: null, alumno_nombre_detectado: null, alumno_ambiguo: false, opciones_alumno_ambiguo: [] }, instruccion_ajuste: m, preferencias_redaccion: pref, documento_objetivo: null }) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }) as unknown as Anthropic.Message } })))
+  const prompt = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
+  verificar(clasificados.every((c, k) => c.intencion_principal === 'ajustar_documento_academico' && c.instruccion_ajuste === ejemplos[k][0] && !c.fallo_tecnico) && prompt.includes('"ajustar_documento_academico"') && prompt.includes('NO uses esta intención: sigue la regla de ese documento'), '1. Los cinco ajustes se clasifican en la llamada existente, con instrucción y preferencias reutilizables')
+
+  // 2. Referente inmediato vs. antiguo y documento nombrado.
+  const soloFicha = referentesDeMensajes([tarjeta(REF())])
+  const planeacionDespues = referentesDeMensajes([{ texto: 'Planeación', contenido: { archivos: [{ tipo: 'word' }] } }, tarjeta(REF())])
+  verificar(soloFicha.inmediato?.clave === REF().clave && planeacionDespues.inmediato === null && planeacionDespues.otroDocumentoMasReciente && planeacionDespues.todos.length === 1, '2a. Referente inmediato solo si el documento más reciente es académico; uno antiguo no se usa solo porque siga disponible')
+  const ajusteOtro = resolverAjusteAcademico(baseAjuste(planeacionDespues))
+  const generaSinPantalla = resolverSolicitudAcademica({ ...baseAjuste(planeacionDespues), intencion: 'ficha_descriptiva', referente: planeacionDespues.inmediato, clasificacion: clasif() })
+  verificar(ajusteOtro.tipo === 'no_academico' && generaSinPantalla.tipo === 'pregunta', '2b. Con otro documento más reciente, el ajuste sigue el flujo de ese documento y «su ficha» no toma el referente viejo')
+  const conGrupal = referentesDeMensajes([tarjeta(REF({ tipo: 'reporte_grupal', alumnoId: null, inscripcionId: null, clave: 'b'.repeat(64) })), tarjeta(REF())])
+  const aInmediato = resolverAjusteAcademico(baseAjuste(conGrupal))
+  const aNombrado = resolverAjusteAcademico(baseAjuste(conGrupal, clasif({ documento_objetivo: 'ficha_descriptiva' })))
+  const aAlumno = resolverAjusteAcademico(baseAjuste(conGrupal, clasif({ entidades_resueltas: { alumno_id: LUIS, alumno_nombre_detectado: 'Luis', alumno_ambiguo: false, opciones_alumno_ambiguo: [] } })))
+  verificar(aInmediato.tipo === 'solicitud' && aInmediato.solicitud.tipo === 'reporte_grupal' && aNombrado.tipo === 'solicitud' && aNombrado.solicitud.tipo === 'ficha_descriptiva' && aNombrado.solicitud.alumnoId === ANA && aAlumno.tipo === 'pregunta', '2c. Ajusta el documento inmediato, o el nombrado; si menciona a otro alumno sin documento en la conversación, pregunta')
+  const otroGrupo = resolverAjusteAcademico(baseAjuste(referentesDeMensajes([tarjeta(REF({ grupoId: OTRO_G }))])))
+  const sinCambioPedido = resolverAjusteAcademico(baseAjuste(soloFicha, clasif({ instruccion_ajuste: null, preferencias_redaccion: null })))
+  verificar(otroGrupo.tipo === 'pregunta' && sinCambioPedido.tipo === 'pregunta' && aInmediato.tipo === 'solicitud' && aInmediato.esAjuste === true, '2d. Referente de otro grupo ignorado; sin cambio pedido, solo la aclaración indispensable')
+
+  // 3. Ajuste con una sola llamada: versión 2, archivos de esa versión.
+  const almacen = almacenEnMemoria()
+  const arch = archivos()
+  const c0 = cliente([SALIDA()])
+  const v1 = await generarDocumentoAcademico(FICHA, deps(c0, almacen, arch))
+  const c1 = cliente([SALIDA('Proponer escritura en parejas.')])
+  const ajuste1 = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Hazla más breve', preferenciasRedaccion: { extension: 'breve' } }, deps(c1, almacen, arch))
+  const prompt1 = String(c1.llamadas[0]?.messages[0].content)
+  verificar(v1.estado === 'listo' && ajuste1.estado === 'listo' && c1.llamadas.length === 1 && ajuste1.valoracion.numero === 2 && ajuste1.valoracion.origen === 'ajuste_docente' && ajuste1.valoracion.ajuste === 'aplicado' && ajuste1.archivos.pdf.ruta.includes('-v2-') && prompt1.includes('<valoracion_vigente>') && prompt1.includes('"extension":"breve"'), '3a. Ajuste: una sola llamada de IA, versión 2 basada en la vigente y archivos nuevos de esa versión')
+  verificar(almacen.todas.length === 2 && almacen.todas[0].numero === 1 && almacen.todas[1].basadaEn?.numero === 1 && JSON.stringify(almacen.todas[0].evidencias) === JSON.stringify(almacen.todas[1].evidencias), '3b. Se conserva la versión 1 (historial) y las evidencias canónicas no cambian')
+
+  // 4. Sin modificación efectiva: ni versión ni archivos.
+  const subidas = arch.filas.length
+  const c2 = cliente([SALIDA('Proponer escritura en parejas.')])
+  const igual = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Revísala' }, deps(c2, almacen, arch))
+  verificar(igual.estado === 'listo' && igual.valoracion.ajuste === 'sin_cambios' && igual.valoracion.numero === 2 && almacen.todas.length === 2 && arch.filas.length === subidas, '4. Ajuste sin cambio efectivo: se conserva la versión 2, sin nueva versión ni archivos')
+
+  // 5. Preferencias acumuladas e incompatibles.
+  await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Con lenguaje sencillo para las familias', preferenciasRedaccion: { registro: 'sencillo', destinatario: 'familias' } }, deps(cliente([SALIDA('Leer juntos en casa un cuento corto y platicar qué pasó.')]), almacen, arch))
+  const v3 = almacen.todas[almacen.todas.length - 1]
+  await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Amplía las recomendaciones', preferenciasRedaccion: { extension: 'amplia' } }, deps(cliente([SALIDA('Leer juntos en casa un cuento corto, platicar qué pasó y dibujar la parte favorita.')]), almacen, arch))
+  const v4 = almacen.todas[almacen.todas.length - 1]
+  verificar(JSON.stringify(v3.preferenciasRedaccion) === JSON.stringify({ extension: 'breve', registro: 'sencillo', destinatario: 'familias' }) && JSON.stringify(v4.preferenciasRedaccion) === JSON.stringify({ extension: 'amplia', registro: 'sencillo', destinatario: 'familias' }) && v4.numero === 4, '5. Preferencias compatibles acumuladas; una nueva incompatible (amplia) sustituye a la anterior (breve) y conserva las demás')
+
+  // 6. Reenvío determinista: sin IA, misma versión y archivos.
+  const cR = cliente([])
+  const reenvio = await generarDocumentoAcademico(FICHA, deps(cR, almacen, arch))
+  verificar(reenvio.estado === 'listo' && cR.llamadas.length === 0 && reenvio.valoracion.numero === 4 && reenvio.valoracion.reutilizada && !reenvio.valoracion.ajuste, '6. Pedir de nuevo el documento: sin IA, versión vigente (4) y sus archivos')
+
+  // 7. Evidencias nuevas: se conservan preferencias, no instrucciones puntuales.
+  const cN = cliente([SALIDA('Leer juntos en casa un cuento corto y platicar qué pasó.')])
+  const nueva = await generarDocumentoAcademico(FICHA, deps(cN, almacen, arch, 6))
+  const promptN = String(cN.llamadas[0]?.messages[0].content)
+  const vN = almacen.todas[almacen.todas.length - 1]
+  verificar(nueva.estado === 'listo' && cN.llamadas.length === 1 && vN.numero === 1 && vN.origen === 'generada' && JSON.stringify(vN.preferenciasRedaccion) === JSON.stringify(v4.preferenciasRedaccion) && promptN.includes('<preferencias_de_redaccion>') && !promptN.includes('Amplía las recomendaciones') && !promptN.includes('<valoracion_vigente>') && nueva.valoracion.preferenciasConservadas?.join() === 'más amplia,lenguaje sencillo,dirigida a las familias', '7. Evidencias nuevas: una llamada que conserva las preferencias acumuladas, sin instrucciones puntuales ni afirmaciones anteriores')
+
+  // 8. Concurrencia y validador intacto.
+  const almC = almacenEnMemoria()
+  await generarDocumentoAcademico(FICHA, deps(cliente([SALIDA()]), almC, archivos()))
+  const dC = deps(cliente([SALIDA('Otra redacción distinta de la recomendación.')]), almC, archivos())
+  const guardarOriginal = dC.almacen.guardar.bind(dC.almacen)
+  dC.almacen = { ...dC.almacen, listar: dC.almacen.listar.bind(dC.almacen), ultimaDeIdentidad: dC.almacen.ultimaDeIdentidad.bind(dC.almacen), versionPrivacidad: dC.almacen.versionPrivacidad.bind(dC.almacen),
+    guardar: async (v, extra) => { almC.todas.push({ ...almC.todas[0], numero: 2, origen: 'ajuste_docente', basadaEn: { clave: almC.todas[0].clave, numero: 1 } }); return guardarOriginal(v, extra) } }
+  const conc = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Hazla más formal', preferenciasRedaccion: { registro: 'formal' } }, dC)
+  const msgConc = await atenderDocumentoAcademico({ tipo: 'solicitud', solicitud: FICHA, sujeto: 'Ana López Pérez', etiquetaAlcance: 'el ciclo escolar', esAjuste: true }, { sbDocente: {} as SupabaseClient, docenteId: D, generar: async () => conc })
+  verificar(conc.estado === 'error' && conc.desactualizada === true && almC.todas.length === 2 && msgConc.includes('no se aplicó') && msgConc.includes('versión 2') && !msgConc.includes('[[DOCUMENTO_ARCHIVO'), '8a. Ajuste concurrente: no se sobrescribe; se informa que la versión cambió y que la solicitud no se aplicó')
+  const almV = almacenEnMemoria()
+  await generarDocumentoAcademico(FICHA, deps(cliente([SALIDA()]), almV, archivos()))
+  const invento = SALIDA('Obtuvo 97 puntos; proponer escritura en parejas.')
+  const val = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Agrega su calificación' }, deps(cliente([invento, invento]), almV, archivos()))
+  verificar(val.estado === 'error' && almV.todas.length === 1, '8b. El validador sigue activo en los ajustes: una cifra inventada se rechaza y no se crea versión')
+
+  // 9. Mensajes del Chat.
+  const sbHist = { from: () => ({ insert: async () => ({ error: null }) }) } as unknown as SupabaseClient
+  const res = (r: Awaited<ReturnType<typeof generarDocumentoAcademico>>) => atenderDocumentoAcademico({ tipo: 'solicitud', solicitud: FICHA, sujeto: 'Ana López Pérez', etiquetaAlcance: 'el ciclo escolar', esAjuste: true }, { sbDocente: sbHist, docenteId: D, generar: async () => r })
+  const mAjuste = await res(ajuste1), mIgual = await res(igual), mNueva = await res(nueva)
+  verificar(mAjuste.startsWith('Listo. Ajusté la ficha descriptiva de Ana López Pérez') && mAjuste.includes('(versión 2)') && mAjuste.includes('[[DOCUMENTO_ARCHIVO') && mIgual.includes('no hubo cambios') && mIgual.includes('versión 2') && mNueva.includes('conservé tus preferencias: más amplia, lenguaje sencillo, dirigida a las familias'), '9. Mensajes: ajuste con su versión y la misma tarjeta; sin cambios; preferencias conservadas')
+
+  // 10. Alumno en pantalla por id canónico.
+  const ctx = contextoAplicacionATexto({ pantalla: 'ficha_alumno', alumnoId: LUIS, alumnoNombre: 'Ana López Pérez' })
+  verificar(ctx.includes(`Alumno seleccionado id: ${LUIS}`) && alumnoEnPantallaDelGrupo(ctx, ALUMNOS)?.alumno_id === LUIS && alumnoEnPantallaDelGrupo(contextoAplicacionATexto({ pantalla: 'x', alumnoId: u(99), alumnoNombre: 'Ana López Pérez' }), ALUMNOS)?.alumno_id === ANA, '10. Lista transmite el id canónico: tiene prioridad si es del grupo; si no, se usa el nombre')
+
+  // 11. Lista: consulta canónica, historial antiguo conservado, sin segundo generador.
+  const consultas: { tabla: string; filtros: unknown[][] }[] = []
+  const sbFalso = (datos: Record<string, unknown[]>) => ({ from: (tabla: string) => { const op = { tabla, filtros: [] as unknown[][] }; consultas.push(op); const q: Record<string, unknown> = {}; for (const m of ['select', 'eq', 'in', 'like', 'order']) q[m] = (...a: unknown[]) => { op.filtros.push([m, ...a]); return q }; q.then = (ok: (x: unknown) => unknown) => Promise.resolve({ data: datos[tabla] ?? [], error: null }).then(ok); return q } }) as unknown as SupabaseClient
+  const CLAVE_CICLO = 'c'.repeat(64), CLAVE_P1 = 'd'.repeat(64)
+  const fila = (tipo: string, numero: number, creada: string, o: Record<string, unknown> = {}) => ({ tipo, numero, clave: CLAVE_CICLO, grupo_id: G, ciclo_escolar_id: C, inscripcion_id: INS, alcance_tipo: 'ciclo', periodo_id: null, creada_en: creada, ...o })
+  const docente = sbFalso({ valoraciones_pedagogicas: [fila('ficha_descriptiva', 4, '2026-12-01T12:04'), fila('ficha_descriptiva', 3, '2026-12-01T12:03'), fila('reporte_individual', 1, '2026-12-01T11:00', { inscripcion_id: u(66) })], inscripciones: [{ id: INS, alumno_id: ANA, grupo_id: G, ciclo_escolar_id: C }], periodos_evaluacion: [] })
+  const prefijo = `${D}/academicos/${G}/${INS}/ficha-descriptiva-v4-${CLAVE_CICLO.slice(0, 12)}`
+  // Mismo tipo, inscripción y número de versión, pero otro alcance (primer trimestre): nunca debe aparecer.
+  const otroAlcance = `${D}/academicos/${G}/${INS}/ficha-descriptiva-v4-${CLAVE_P1.slice(0, 12)}`
+  const servidor = sbFalso({ archivos_generados: [{ id: 'pdfP1', ruta: `${otroAlcance}eeeeeeeeeeee-1.pdf`, nombre: 'P1.pdf', tamano_bytes: 8 }, { id: 'pdf4', ruta: `${prefijo}eeeeeeeeeeee-1.pdf`, nombre: 'Ficha.pdf', tamano_bytes: 10 }, { id: 'doc4', ruta: `${prefijo}eeeeeeeeeeee-1.docx`, nombre: 'Ficha.docx', tamano_bytes: 9 }] })
+  const docs = await documentosAcademicosDeAlumno(docente, servidor, D, ANA)
+  const qArchivos = consultas.find((q) => q.tabla === 'archivos_generados')!
+  verificar(docs.length === 1 && docs[0].numero === 4 && docs[0].archivos.map((a) => `${a.formato}:${a.archivoId}`).join() === 'pdf:pdf4,word:doc4' && qArchivos.filtros.some((f) => f[0] === 'like' && f[2] === `${prefijo}%`) && qArchivos.filtros.some((f) => f[0] === 'eq' && f[1] === 'estado' && f[2] === 'activo') && consultas.find((q) => q.tabla === 'valoraciones_pedagogicas')!.filtros.some((f) => f[0] === 'eq' && f[1] === 'alumno_id' && f[2] === ANA), '11a. Lista: ficha vigente (v4) resuelta por la identidad canónica (clave); otro alcance con el mismo número de versión no se mezcla; inscripción no verificada descartada; solo archivos activos')
+  const pagina = readFileSync('app/dashboard/lista/[alumnoId]/page.tsx', 'utf-8')
+  verificar(!existsSync('app/api/generar-ficha-descriptiva/route.ts') && !pagina.includes('generar-ficha-descriptiva') && !pagina.includes(".from('fichas_descriptivas')\n      .insert") && pagina.includes("from('fichas_descriptivas').select") && pagina.includes('Fichas anteriores (solo consulta)') && pagina.includes('asistente.enviarMensaje(`Hazme la ficha descriptiva de ${alumno.nombre}`)') && pagina.includes('recuperarArchivo({ archivoId: a.archivoId }'), '11b. Lista: sin segundo generador; fichas históricas conservadas en consulta; el botón usa el único Chat; las nuevas se abren con la recuperación autenticada')
+  verificar(JSON.stringify(combinarPreferencias({ extension: 'breve' }, { extension: 'otra' as never, registro: 'formal' })) === JSON.stringify({ extension: 'breve', registro: 'formal' }), '12. Preferencias: solo valores reconocidos (no se aceptan valores arbitrarios del clasificador)')
+
+  console.log(`\n${total - fallos}/${total} verificaciones correctas`)
+  if (fallos) process.exit(1)
+})()

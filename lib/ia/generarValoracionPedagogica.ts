@@ -20,7 +20,10 @@ import {
   VERSION_VALORACION,
   claveDe,
   ErrorPrivacidadValoracion,
+  combinarPreferencias,
   ensamblarValoracion,
+  hayPreferencias,
+  mismaIdentidadAcademica,
   sanearTextoLibre,
   validarSalidaIA,
   valoracionPorEvidenciaInsuficiente,
@@ -29,6 +32,7 @@ import {
   type ContextoPreparado,
   type ErrorValidacion,
   type IdentidadValoracion,
+  type PreferenciasRedaccion,
   type SalidaIA,
   type ValoracionPedagogicaV1,
 } from '../seguimiento/valoracionPedagogica'
@@ -36,7 +40,8 @@ import {
 export type ClienteMensajes = { messages: { create: (p: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message> } }
 
 export type ResultadoValoracion =
-  | { estado: 'reutilizada' | 'generada' | 'evidencia_insuficiente'; valoracion: ValoracionPedagogicaV1; costo: UsoIA | null }
+  // sinCambios: el ajuste no produjo una modificación efectiva (no hay versión nueva).
+  | { estado: 'reutilizada' | 'generada' | 'evidencia_insuficiente'; valoracion: ValoracionPedagogicaV1; costo: UsoIA | null; sinCambios?: true }
   | { estado: 'error'; tipo: 'ia' | 'rechazo' | 'limite' | 'validacion' | 'privacidad' | 'almacen'; mensaje: string; errores: ErrorValidacion[]; costo: UsoIA | null }
   | { estado: 'error'; tipo: 'desactualizada'; mensaje: string; errores: ErrorValidacion[]; costo: UsoIA | null; vigente: ValoracionPedagogicaV1 }
 export type UsoIA = { modelo: string; llamadas: number; entrada: number; salida: number; cacheLectura: number; cacheEscritura: number }
@@ -59,7 +64,8 @@ Estilo:
 - Si "genero" es "neutral", redacta sin marcar género ni usar «el alumno», «la alumna», «el estudiante»: usa construcciones como «Muestra…», «Se observa…», «Logra…». Si es "femenino" o "masculino", concuerda el género con naturalidad.
 - Ajusta las recomendaciones al nivel y grado: en preescolar, experiencias de juego, exploración, oralidad y trabajo con la familia; en primaria, actividades concretas de aula y práctica guiada; en secundaria, estrategias de autonomía, metacognición y trabajo por disciplinas dentro de los campos formativos.
 - Las recomendaciones proponen acciones futuras concretas y aplicables (qué hacer, cómo y con qué apoyo); nunca las presentes como actividades ya realizadas.
-- Extensión "estandar": 2–4 oraciones por elemento, hasta 4 elementos por lista. "breve": 1–2 oraciones, hasta 3 elementos.
+- Extensión "estandar": 2–4 oraciones por elemento, hasta 4 elementos por lista. "breve": 1–2 oraciones, hasta 3 elementos. "amplia": 3–5 oraciones, hasta 6 elementos.
+- Si recibes <preferencias_de_redaccion>, respétalas en todo el documento (extensión, registro formal o lenguaje sencillo, destinatario); nunca cambian las evidencias ni lo que puede afirmarse.
 
 Qué llenar según el tipo:
 - ficha_descriptiva: sintesis, fortalezas, areasOportunidad, recomendaciones. porCampo y estrategiasReforzamiento vacíos.
@@ -67,8 +73,9 @@ Qué llenar según el tipo:
 - reporte_grupal: sintesis del grupo, fortalezas y areasOportunidad del grupo, recomendaciones y estrategiasReforzamiento para el grupo (sin referirte a alumnos individuales). porCampo vacío.`
 
 type Ajuste = { anterior: SalidaIA | null; instruccion: string }
-const contenidoUsuario = (p: ContextoPreparado, ajuste: Ajuste | null) => [
+const contenidoUsuario = (p: ContextoPreparado, ajuste: Ajuste | null, redaccion?: PreferenciasRedaccion) => [
   `<contexto>\n${JSON.stringify(p.contexto)}\n</contexto>`,
+  ...(hayPreferencias(redaccion) ? [`<preferencias_de_redaccion>\n${JSON.stringify(combinarPreferencias(null, redaccion))}\n</preferencias_de_redaccion>`] : []),
   !ajuste ? 'Redacta la valoración pedagógica.'
     : `${ajuste.anterior ? `<valoracion_vigente>\n${JSON.stringify(ajuste.anterior)}\n</valoracion_vigente>\n` : ''}<ajuste_solicitado_por_el_docente>\n${ajuste.instruccion}\n</ajuste_solicitado_por_el_docente>\n${ajuste.anterior ? 'Aplica el ajuste solo si es compatible con las reglas de integridad y con las evidencias; conserva lo demás.' : 'Redacta la valoración pedagógica atendiendo esta indicación solo en lo que sea compatible con las reglas de integridad y con las evidencias.'}`,
 ].join('\n\n')
@@ -82,9 +89,9 @@ const salidaDe = (v: ValoracionPedagogicaV1): SalidaIA => ({
   estrategiasReforzamiento: v.recomendaciones.estrategiasReforzamiento,
 })
 
-async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: Ajuste | null) {
+async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: Ajuste | null, redaccion?: PreferenciasRedaccion) {
   const uso: UsoIA = { modelo: MODELO_VALORACION, llamadas: 0, entrada: 0, salida: 0, cacheLectura: 0, cacheEscritura: 0 }
-  const mensajes: Anthropic.MessageParam[] = [{ role: 'user', content: contenidoUsuario(p, ajuste) }]
+  const mensajes: Anthropic.MessageParam[] = [{ role: 'user', content: contenidoUsuario(p, ajuste, redaccion) }]
   let errores: ErrorValidacion[] = []
   // Un intento y, como máximo, un reintento controlado con los errores.
   for (let intento = 1; intento <= 2; intento++) {
@@ -111,7 +118,7 @@ async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: 
     if (r.stop_reason === 'max_tokens') errores = [{ ruta: '', motivo: 'respuesta incompleta (límite de extensión)' }]
     else {
       try { salida = JSON.parse(texto) as SalidaIA } catch { errores = [{ ruta: '', motivo: 'respuesta sin JSON válido' }] }
-      if (salida) errores = validarSalidaIA(salida, p)
+      if (salida) errores = validarSalidaIA(salida, p, redaccion)
     }
     if (salida && !errores.length) return { ok: true as const, salida, uso, intentos: intento }
     if (intento === 1) mensajes.push(
@@ -139,7 +146,7 @@ async function guardar(almacen: AlmacenValoraciones, v: ValoracionPedagogicaV1, 
 }
 
 type Deps = { cliente: ClienteMensajes; almacen: AlmacenValoraciones; ahora?: () => string }
-type Opciones = { versionPrivacidad?: number | null; instruccionDocente?: string | null }
+type Opciones = { versionPrivacidad?: number | null; instruccionDocente?: string | null; preferenciasRedaccion?: PreferenciasRedaccion }
 
 // Obtiene la valoración vigente o la genera (una sola vez por identidad).
 // Con instruccionDocente y sin versión vigente (p. ej. cambiaron las
@@ -157,28 +164,35 @@ export async function obtenerValoracion(
   if (vigente) return { estado: 'reutilizada', valoracion: vigente, costo: null }
   if (p.contexto.suficiencia.general === 'insuficiente') return guardar(deps.almacen, valoracionPorEvidenciaInsuficiente(p, identidad, 1), opciones.versionPrivacidad, null, false)
   const instr = opciones.instruccionDocente ? sanearTextoLibre(opciones.instruccionDocente, p.enmascarar) : null
-  const r = await redactar(deps.cliente, p, instr ? { anterior: null, instruccion: instr } : null)
+  const redaccion = combinarPreferencias(null, opciones.preferenciasRedaccion)
+  const r = await redactar(deps.cliente, p, instr ? { anterior: null, instruccion: instr } : null, redaccion)
   if (!r.ok) return { estado: 'error', tipo: r.tipo, mensaje: r.mensaje, errores: r.errores, costo: r.uso }
-  const v = ensamblarValoracion(r.salida, p, identidad, { numero: 1, origen: 'generada', basadaEn: null, instruccionDocente: instr }, metadatos(r, deps.ahora))
+  const v = ensamblarValoracion(r.salida, p, identidad, { numero: 1, origen: 'generada', basadaEn: null, instruccionDocente: instr, ...(hayPreferencias(redaccion) ? { preferenciasRedaccion: redaccion } : {}) }, metadatos(r, deps.ahora))
   return guardar(deps.almacen, v, opciones.versionPrivacidad, r.uso, true)
 }
 
-// Ajuste solicitado por el docente: siempre una versión nueva de la misma
-// identidad, aunque las evidencias no hayan cambiado. La vigente debe
+// Ajuste solicitado por el docente: una versión nueva de la misma
+// identidad SOLO si el texto cambia de verdad (si no, se conserva la
+// vigente y no se crean versiones ni archivos). Las preferencias de
+// redacción se acumulan con las de la vigente. La vigente debe
 // corresponder a las evidencias actuales.
+const textoComparable = (s: SalidaIA) => JSON.stringify([s.sintesis?.texto, s.fortalezas, s.areasOportunidad, s.recomendaciones, s.porCampo, s.estrategiasReforzamiento].map((x) => JSON.stringify(x ?? null).replace(/\s+/g, ' ').trim()))
 export async function ajustarValoracion(
   p: ContextoPreparado,
   vigente: ValoracionPedagogicaV1,
   instruccion: string,
   deps: Deps,
-  opciones: Pick<Opciones, 'versionPrivacidad'> = {}
+  opciones: Pick<Opciones, 'versionPrivacidad' | 'preferenciasRedaccion'> = {}
 ): Promise<ResultadoValoracion> {
   if (vigente.identidad.huellaEvidencias !== p.huella) return { estado: 'error', tipo: 'validacion', mensaje: 'Las evidencias cambiaron desde esta valoración; primero debe generarse la valoración vigente.', errores: [], costo: null }
   if (vigente.estado !== 'completa') return { estado: 'error', tipo: 'validacion', mensaje: 'No hay evidencia suficiente para ajustar una valoración.', errores: [], costo: null }
   const instr = sanearTextoLibre(instruccion, p.enmascarar) ?? ''
-  const r = await redactar(deps.cliente, p, { anterior: salidaDe(vigente), instruccion: instr })
+  const redaccion = combinarPreferencias(vigente.preferenciasRedaccion, opciones.preferenciasRedaccion)
+  const anterior = salidaDe(vigente)
+  const r = await redactar(deps.cliente, p, { anterior, instruccion: instr }, redaccion)
   if (!r.ok) return { estado: 'error', tipo: r.tipo, mensaje: r.mensaje, errores: r.errores, costo: r.uso }
-  const v = ensamblarValoracion(r.salida, p, vigente.identidad, { numero: vigente.numero + 1, origen: 'ajuste_docente', basadaEn: { clave: vigente.clave, numero: vigente.numero }, instruccionDocente: instr }, metadatos(r, deps.ahora))
+  if (textoComparable(r.salida) === textoComparable(anterior)) return { estado: 'reutilizada', valoracion: vigente, costo: r.uso, sinCambios: true }
+  const v = ensamblarValoracion(r.salida, p, vigente.identidad, { numero: vigente.numero + 1, origen: 'ajuste_docente', basadaEn: { clave: vigente.clave, numero: vigente.numero }, instruccionDocente: instr, ...(hayPreferencias(redaccion) ? { preferenciasRedaccion: redaccion } : {}) }, metadatos(r, deps.ahora))
   return guardar(deps.almacen, v, opciones.versionPrivacidad, r.uso, true)
 }
 
@@ -190,6 +204,7 @@ export function almacenEnMemoria(inicial: ValoracionPedagogicaV1[] = [], privaci
     privacidad,
     async listar(f) { return todas.filter((v) => v.identidad.docenteId === f.docenteId && v.identidad.grupoId === f.grupoId && v.clave === f.clave) },
     async versionPrivacidad(g, c) { return privacidad[`${g}:${c}`] ?? 0 },
+    async ultimaDeIdentidad(i) { return [...todas].reverse().find((v) => mismaIdentidadAcademica(v.identidad, i)) ?? null },
     async guardar(v, extra) {
       if (v.identidad.tipo === 'reporte_grupal' && (extra?.versionPrivacidad ?? null) !== (privacidad[`${v.identidad.grupoId}:${v.identidad.cicloEscolarId}`] ?? 0)) throw new ErrorPrivacidadValoracion('VALORACION_PRIVACIDAD_CAMBIO')
       const misma = todas.filter((x) => x.identidad.docenteId === v.identidad.docenteId && x.clave === v.clave)

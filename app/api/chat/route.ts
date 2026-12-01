@@ -22,18 +22,16 @@ import {
   calendarioCicloCompleto,
   categoriaEventoCalendario,
   construirTextoListaAlumnos,
-  contextoAlumno,
   escribirAsistencia,
   registrarAsistenciaMasiva,
   registrarIncidencia,
   ejecutarRegistroEscolar,
+  periodosEvaluacionDelCiclo,
 } from '@/lib/motorContexto'
 import { ejecutarHerramientaDeModulo } from '@/lib/asistente/herramientasModulo'
-import { obtenerHistorialAcademicoAlumno } from '@/lib/seguimiento/contratoHistorial'
-import { alumnoEnPantallaDelGrupo, contextoFichaDescriptiva } from '@/lib/seguimiento/consultaHistorial'
-import { atenderDocumentoAcademico, esIntencionAcademica, referenteDeConversacion, resolverSolicitudAcademica } from '@/lib/asistente/documentoAcademicoChat'
+import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
+import { atenderDocumentoAcademico, esIntencionAcademica, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
-import { periodosEvaluacionDelCiclo } from '@/lib/motorContexto'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
 import { MARCO_CURRICULAR_VIGENTE } from '@/lib/asistente/marcoCurricular'
 import { INSTRUCCIONES_PLANEACION_GENERAR } from '@/lib/asistente/instruccionesPlaneacionGenerar'
@@ -1164,31 +1162,39 @@ async function atenderChat(req: NextRequest) {
       // maqueta); el modelo conversacional no redacta ni reescribe su
       // contenido. Alumno, grupo, ciclo y periodo salen de datos canónicos;
       // si algo es ambiguo o falta, se pregunta.
-      if (esIntencionAcademica(clasificacion.intencion_principal) && userId) {
+      if ((esIntencionAcademica(clasificacion.intencion_principal) || clasificacion.intencion_principal === 'ajustar_documento_academico') && userId) {
+        let respuestaAcademica: Response | null = null
         try {
           const conversacionAcademica = await conversacionPropia()
-          const [periodosAcademicos, referenteAcademico] = await Promise.all([
+          const [periodosAcademicos, referentesAcademicos] = await Promise.all([
             sesion.ciclo_escolar_id ? periodosEvaluacionDelCiclo(supabaseUser, sesion.ciclo_escolar_id) : Promise.resolve([]),
-            referenteDeConversacion(supabaseUser, conversacionAcademica),
+            referentesDeConversacion(supabaseUser, conversacionAcademica),
           ])
-          const resolucion = resolverSolicitudAcademica({
-            intencion: clasificacion.intencion_principal,
+          const base = {
             clasificacion,
             grupoId: sesion.grupo_activo_id,
             cicloEscolarId: sesion.ciclo_escolar_id,
             alumnos: sesion.alumnos_del_grupo_activo,
             alumnoEnPantalla: alumnoEnPantallaDelGrupo(contexto, sesion.alumnos_del_grupo_activo),
             periodos: periodosAcademicos,
-            referente: referenteAcademico,
-          })
+          }
+          // Hito 4d-3: un ajuste apunta al documento real (nombrado o el
+          // inmediato); una generación solo toma el referente inmediato.
+          const resolucion = clasificacion.intencion_principal === 'ajustar_documento_academico'
+            ? resolverAjusteAcademico({ ...base, referentes: referentesAcademicos })
+            : resolverSolicitudAcademica({ ...base, intencion: clasificacion.intencion_principal as IntencionAcademica, referente: referentesAcademicos.inmediato })
           console.log(`[NIVEL0] ${clasificacion.intencion_principal} — ${resolucion.tipo}`)
-          if (resolucion.tipo === 'pregunta') return respuestaTexto(resolucion.texto)
-          const depsDocumento = dependenciasDocumentoReales({ sbDocente: supabaseUser, sbServidor: supabaseRAG, cliente: client, hoy: fechaISOHoy(zonaHoraria), zonaHoraria: zonaHoraria || 'America/Mexico_City' })
-          return respuestaTexto(await atenderDocumentoAcademico(resolucion, { sbDocente: supabaseUser, docenteId: userId, generar: (s) => generarDocumentoAcademico(s, depsDocumento) }))
+          if (resolucion.tipo === 'pregunta') respuestaAcademica = respuestaTexto(resolucion.texto)
+          else if (resolucion.tipo === 'solicitud') {
+            const depsDocumento = dependenciasDocumentoReales({ sbDocente: supabaseUser, sbServidor: supabaseRAG, cliente: client, hoy: fechaISOHoy(zonaHoraria), zonaHoraria: zonaHoraria || 'America/Mexico_City' })
+            respuestaAcademica = respuestaTexto(await atenderDocumentoAcademico(resolucion, { sbDocente: supabaseUser, docenteId: userId, generar: (s) => generarDocumentoAcademico(s, depsDocumento) }))
+          }
+          // 'no_academico': el documento más reciente es de otro tipo; sigue su flujo.
         } catch (e) {
           console.error('[NIVEL0] documento académico — excepción:', e)
-          return respuestaTexto('No pude preparar el documento en este momento. Intenta de nuevo en unos minutos.')
+          respuestaAcademica = respuestaTexto('No pude preparar el documento en este momento. Intenta de nuevo en unos minutos.')
         }
+        if (respuestaAcademica) return respuestaAcademica
       }
 
       // Caso: falta un dato esencial o hay ambigüedad → no se ejecuta
@@ -1561,24 +1567,10 @@ async function atenderChat(req: NextRequest) {
       // lib/asistente/herramientasModulo.ts).
       if (clasificacion.nivel_ejecucion === 4 && clasificacion.requiere_contexto_memoria) {
         try {
-          if (clasificacion.intencion_principal === 'ficha_descriptiva' && clasificacion.entidades_resueltas.alumno_id && sesion.ciclo_escolar_id) {
-            const ctxAlumno = await contextoAlumno(supabaseUser, clasificacion.entidades_resueltas.alumno_id, sesion.ciclo_escolar_id)
-            contextoEnriquecido += `\n\nCONTEXTO REAL DEL ALUMNO (usa estos datos, no inventes otros):\n${JSON.stringify(ctxAlumno)}`
-            // Hito 3d: resultados confirmados de las hojas de evaluación
-            // (mismo llamado de IA, más datos reales). Si fallan, se avisa.
-            try {
-              if (!userId) throw new Error('Sin docente identificado')
-              // Contrato estable del historial (Hito 3e): solo la inscripción
-              // del grupo y ciclo activos; sin ellos, «sin resultados».
-              const contrato = sesion.grupo_activo_id && sesion.ciclo_escolar_id
-                ? await obtenerHistorialAcademicoAlumno(supabaseUser, clasificacion.entidades_resueltas.alumno_id, userId, sesion.grupo_activo_id, sesion.ciclo_escolar_id)
-                : null
-              contextoEnriquecido += `\n\n${contextoFichaDescriptiva(contrato)}`
-            } catch (e) {
-              console.error('[NIVEL0] ficha_descriptiva — no se pudieron leer los resultados confirmados:', e)
-              contextoEnriquecido += '\n\nRESULTADOS ACADÉMICOS CONFIRMADOS: no se pudieron consultar en este momento; no supongas desempeño.'
-            }
-          } else if (clasificacion.intencion_principal === 'planeacion_generar' && sesion.grupo_activo_id) {
+          // Hito 4d-3: ficha_descriptiva ya no pasa por aquí (la atiende el
+          // motor académico arriba); se retiró la inyección de contexto para
+          // que el modelo grande redactara la ficha.
+          if (clasificacion.intencion_principal === 'planeacion_generar' && sesion.grupo_activo_id) {
             // C-005, Paso 3B — reemplaza lo que antes era planeacion_nueva
             // (solo inyectaba contextoGrupo). Ahora también calcula fechas
             // reales (calcularFechasPlaneacion, única autoridad — ver

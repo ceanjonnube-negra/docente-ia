@@ -143,7 +143,8 @@ const SIN_CONCLUSIONES = /promedio|calificaci[oó]n|reprob|aprob[oó]|en riesgo|
   verificar(ficha.includes('RESULTADOS ACADÉMICOS CONFIRMADOS') && ficha.includes('2. Indicador 2 de A — Requiere apoyo') && ficha.includes('Sin registro') && !ficha.includes('Indicador 1 de V') && ficha.includes('no los conviertas en calificaciones'), '5b. Ficha descriptiva: resultados confirmados reales del grupo y ciclo activos, sin convertirlos en calificaciones')
   verificar(contextoFichaDescriptiva(contratoAlumno(organizarHistorialAlumno(construirHistorialGrupo([], PER), [], []), 'ana', G, C)).includes('No hay resultados confirmados'), '5c. Ficha sin resultados: se indica, sin suponer desempeño')
   const ruta = leer('app/api/chat/route.ts')
-  verificar(/obtenerHistorialAcademicoAlumno\(supabaseUser, clasificacion\.entidades_resueltas\.alumno_id, userId, sesion\.grupo_activo_id, sesion\.ciclo_escolar_id\)/.test(ruta) && /contextoFichaDescriptiva\(contrato\)/.test(ruta) && /alumnoEnPantalla: alumnoEnPantallaDelGrupo\(contexto, sesion\.alumnos_del_grupo_activo\)/.test(ruta), '5d. Ruta: ficha con resultados en su contexto; «este alumno» validado contra el grupo activo')
+  // Hito 4d-3: la ficha la produce el motor académico (expediente canónico del grupo y ciclo activos); el modelo grande ya no la redacta.
+  verificar(/resolverSolicitudAcademica\(\{ \.\.\.base/.test(ruta) && /grupoId: sesion\.grupo_activo_id,\n\s+cicloEscolarId: sesion\.ciclo_escolar_id/.test(ruta) && !/contextoFichaDescriptiva\(contrato\)/.test(ruta) && /alumnoEnPantalla: alumnoEnPantallaDelGrupo\(contexto, sesion\.alumnos_del_grupo_activo\)/.test(ruta), '5d. Ruta: ficha con resultados del motor académico (grupo y ciclo activos); «este alumno» validado contra el grupo activo')
 
   // 6. Clasificador y ausencia de IA nueva.
   const clasificador = leer('lib/clasificadorNivel0.ts')

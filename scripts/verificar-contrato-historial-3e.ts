@@ -110,7 +110,8 @@ const c = contratoAlumno(hAna, 'ana', G, C)!
   // 7. Primer consumidor: la ficha descriptiva.
   const ficha = contextoFichaDescriptiva(c)
   verificar(ficha.includes('Proyecto «Proyecto A» (Primer trimestre; Lenguajes): 1 Dominio destacado · 1 Requiere apoyo · 1 Sin evaluar.') && ficha.includes('  · 2. Indicador 2 de A — Requiere apoyo') && ficha.includes('Sin registro (no tiene resultados) en: Proyecto X') && contextoFichaDescriptiva(null).includes('No hay resultados confirmados'), '7a. La ficha descriptiva se redacta desde el contrato (mismo texto que antes)')
-  verificar(/obtenerHistorialAcademicoAlumno\(supabaseUser, clasificacion\.entidades_resueltas\.alumno_id, userId, sesion\.grupo_activo_id, sesion\.ciclo_escolar_id\)/.test(leer('app/api/chat/route.ts')), '7b. El Chat IA obtiene el contrato del grupo y ciclo activos (mismo único llamado de IA)')
+  // Hito 4d-3: el Chat obtiene el expediente (que usa el contrato) del grupo y ciclo activos por el motor académico.
+  verificar(/dependenciasDocumentoReales\(\{ sbDocente: supabaseUser/.test(leer('app/api/chat/route.ts')) && /expedienteAlumno: \(alumnoId, docenteId, grupoId, cicloEscolarId, hoy\) => obtenerExpedienteAlumno\(o\.sbDocente, alumnoId, docenteId, grupoId, cicloEscolarId, hoy\)/.test(leer('lib/documentGen/generarDocumentoAcademico.ts')), '7b. El Chat IA obtiene el expediente canónico del grupo y ciclo activos (motor académico)')
 
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   process.exit(fallos ? 1 : 0)

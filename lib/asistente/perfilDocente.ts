@@ -44,6 +44,8 @@ export async function obtenerPerfilYSesion() {
 export function contextoAplicacionATexto(contexto: ContextoAplicacion): string {
   const partes: string[] = [`Pantalla actual: ${contexto.pantalla}`]
   if (contexto.alumnoNombre) partes.push(`Alumno seleccionado: ${contexto.alumnoNombre}`)
+  // Id canónico (Hito 4d-3): el servidor lo prefiere sobre el nombre, siempre que sea del grupo activo.
+  if (contexto.alumnoId) partes.push(`Alumno seleccionado id: ${contexto.alumnoId}`)
   if (contexto.documentoId) partes.push(`Documento en edición: ${contexto.documentoId}`)
   if (contexto.datosAdicionales) {
     Object.entries(contexto.datosAdicionales).forEach(([clave, valor]) => {

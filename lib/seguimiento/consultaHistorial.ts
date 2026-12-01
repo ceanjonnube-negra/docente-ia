@@ -184,6 +184,10 @@ export function contextoFichaDescriptiva(contrato: HistorialAcademicoAlumnoV1 | 
 // «Alumno seleccionado: <nombre>» en el contexto de pantalla), solo si
 // coincide EXACTAMENTE con un único alumno del grupo activo.
 export function alumnoEnPantallaDelGrupo(contexto: unknown, alumnos: { alumno_id: string; nombre_completo: string }[]): { alumno_id: string; nombre: string } | null {
+  // Id canónico enviado por la pantalla (Hito 4d-3): solo si es del grupo activo.
+  const id = typeof contexto === 'string' ? contexto.match(/^Alumno seleccionado id: ([0-9a-f-]{36})$/im)?.[1]?.toLowerCase() : undefined
+  const porId = id ? alumnos.find((a) => a.alumno_id.toLowerCase() === id) : undefined
+  if (porId) return { alumno_id: porId.alumno_id, nombre: porId.nombre_completo }
   const m = typeof contexto === 'string' ? contexto.match(/^Alumno seleccionado: (.+)$/m) : null
   if (!m) return null
   const buscado = normalizar(m[1])

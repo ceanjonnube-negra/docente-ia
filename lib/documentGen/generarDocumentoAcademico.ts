@@ -35,12 +35,16 @@ import {
   PREFERENCIAS_DEFECTO,
   VERSION_VALORACION,
   claveDe,
+  combinarPreferencias,
+  describirPreferencias,
+  hayPreferencias,
   prepararContextoAlumno,
   prepararContextoGrupo,
   valoracionVigente,
   type AlmacenValoraciones,
   type IdentidadValoracion,
   type Preferencias,
+  type PreferenciasRedaccion,
   type TipoValoracion,
   type ValoracionPedagogicaV1,
 } from '../seguimiento/valoracionPedagogica'
@@ -83,6 +87,9 @@ export type SolicitudDocumentoAcademico = {
   // El docente pidió expresamente el documento con la información disponible.
   conDocumentoAunSinEvidencia?: boolean
   preferencias?: Preferencias
+  // Hito 4d-3: preferencias de redacción pedidas en esta solicitud (se
+  // acumulan con las del documento) y si se trata de un ajuste del docente.
+  preferenciasRedaccion?: PreferenciasRedaccion
 }
 
 // Referente documental persistible (p. ej. en el mensaje del Chat) y
@@ -106,14 +113,18 @@ export type ResultadoDocumentoAcademico =
   | {
       estado: 'listo'
       referente: ReferenteDocumental
-      valoracion: { estado: ValoracionPedagogicaV1['estado']; origen: ValoracionPedagogicaV1['origen']; numero: number; reutilizada: boolean; suficiencia: ValoracionPedagogicaV1['suficiencia']['general'] }
+      valoracion: { estado: ValoracionPedagogicaV1['estado']; origen: ValoracionPedagogicaV1['origen']; numero: number; reutilizada: boolean; suficiencia: ValoracionPedagogicaV1['suficiencia']['general']
+        // Ajuste pedido: aplicado (versión nueva) o sin cambio efectivo.
+        ajuste?: 'aplicado' | 'sin_cambios' | 'no_aplicable'
+        // Preferencias heredadas de la versión anterior al cambiar las evidencias.
+        preferenciasConservadas?: string[] }
       archivos: { pdf: ArchivoEntregable; word: ArchivoEntregable }
       texto: string // para Copiar: el mismo contenido que PDF y Word
       historial: { tipo: string; titulo: string; grado: string | null; grupo: string | null; archivoId: string; archivoFormato: 'pdf' }
       costo: UsoIA | null
     }
   | { estado: 'sin_evidencia'; referente: ReferenteDocumental; explicacion: string; faltantes: string[]; costo: null }
-  | { estado: 'error'; etapa: 'contexto' | 'valoracion' | 'archivos'; mensaje: string; recuperable: boolean; referente: ReferenteDocumental | null; costo: UsoIA | null }
+  | { estado: 'error'; etapa: 'contexto' | 'valoracion' | 'archivos'; mensaje: string; recuperable: boolean; referente: ReferenteDocumental | null; costo: UsoIA | null; desactualizada?: true }
 
 export type GrupoVerificado = { cicloEscolarId: string; cicloNombre: string | null; nivelEducativo: string | null; grado: string | null; grupo: string | null; nombre: string | null }
 
@@ -184,19 +195,36 @@ export async function generarDocumentoAcademico(s: SolicitudDocumentoAcademico, 
   // 3. Valoración (almacén permanente con service_role, ya verificado el contexto).
   const deps = { cliente: d.cliente, almacen: d.almacen, ahora: d.ahora }
   let r: ResultadoValoracion
+  let ajuste: 'aplicado' | 'sin_cambios' | 'no_aplicable' | undefined
+  let conservadas: string[] = []
   try {
-    if (s.instruccionDocente?.trim()) {
-      const vigente = valoracionVigente(await d.almacen.listar({ docenteId: s.docenteId, grupoId: s.grupoId, clave: claveDe(identidad) }), identidad)
-      r = vigente?.estado === 'completa'
-        ? await ajustarValoracion(p, vigente, s.instruccionDocente, deps, { versionPrivacidad })
-        : await obtenerValoracion(p, identidadBase, deps, { versionPrivacidad, instruccionDocente: s.instruccionDocente })
+    const instruccion = s.instruccionDocente?.trim() || null
+    const pideAjuste = !!instruccion || hayPreferencias(s.preferenciasRedaccion)
+    const vigente = valoracionVigente(await d.almacen.listar({ docenteId: s.docenteId, grupoId: s.grupoId, clave: claveDe(identidad) }), identidad)
+    if (vigente) {
+      // Mismas evidencias: ajuste (1 llamada) solo si se pidió; si no, se reutiliza sin IA.
+      if (pideAjuste && vigente.estado === 'completa') {
+        r = await ajustarValoracion(p, vigente, instruccion ?? 'Aplica las preferencias de redacción indicadas.', deps, { versionPrivacidad, preferenciasRedaccion: s.preferenciasRedaccion })
+        ajuste = r.estado === 'reutilizada' && r.sinCambios ? 'sin_cambios' : r.estado === 'generada' ? 'aplicado' : undefined
+      } else {
+        r = { estado: 'reutilizada', valoracion: vigente, costo: null }
+        if (pideAjuste) ajuste = 'no_aplicable'
+      }
     } else {
-      r = await obtenerValoracion(p, identidadBase, deps, { versionPrivacidad })
+      // Evidencias nuevas (o primera vez): se heredan las preferencias de
+      // redacción acumuladas del mismo documento (identidad académica); las
+      // instrucciones puntuales anteriores no, porque dependían de otras evidencias.
+      const anterior = await d.almacen.ultimaDeIdentidad(identidadBase)
+      const heredadas = combinarPreferencias(null, anterior?.preferenciasRedaccion)
+      const nuevas = combinarPreferencias(null, s.preferenciasRedaccion)
+      conservadas = describirPreferencias(Object.fromEntries(Object.entries(heredadas).filter(([k]) => !(k in nuevas))))
+      r = await obtenerValoracion(p, identidadBase, deps, { versionPrivacidad, instruccionDocente: instruccion, preferenciasRedaccion: combinarPreferencias(heredadas, nuevas) })
+      if (pideAjuste && r.estado === 'generada') ajuste = 'aplicado'
     }
   } catch (err) {
     return { estado: 'error', etapa: 'valoracion', mensaje: `No se pudo consultar las valoraciones guardadas: ${err instanceof Error ? err.message : String(err)}`, recuperable: true, referente: null, costo: null }
   }
-  if (r.estado === 'error') return { estado: 'error', etapa: 'valoracion', mensaje: r.mensaje, recuperable: recuperableValoracion(r), referente: r.tipo === 'desactualizada' ? referenteDe(r.vigente) : null, costo: r.costo }
+  if (r.estado === 'error') return { estado: 'error', etapa: 'valoracion', mensaje: r.mensaje, recuperable: recuperableValoracion(r), referente: r.tipo === 'desactualizada' ? referenteDe(r.vigente) : null, costo: r.costo, ...(r.tipo === 'desactualizada' ? { desactualizada: true as const } : {}) }
   const v = r.valoracion
   const referente = referenteDe(v)
 
@@ -214,7 +242,10 @@ export async function generarDocumentoAcademico(s: SolicitudDocumentoAcademico, 
     : s.tipo === 'reporte_individual' ? componerReporteIndividual(e!, s.alcance, v, opciones)
     : componerReporteGrupal(eg!, s.alcance, { nombre: grupo.nombre, nivelEducativo: grupo.nivelEducativo, cicloNombre: grupo.cicloNombre }, v, opciones)
   const huellaDoc = sha([VERSION_DOCUMENTO_ACADEMICO, v.clave, v.numero, sha({ i: v.interpretaciones, r: v.recomendaciones, x: v.explicacion }), enc, s.alcance, s.tipo, opciones])
-  const prefijo = `${s.docenteId}/academicos/${s.grupoId}/${e ? e.historial.alcance.inscripcionId : 'grupo'}/${SLUG[s.tipo]}-v${v.numero}-${huellaDoc.slice(0, 24)}`
+  // Segmento de 24 hex: 12 de la clave de la valoración (alcance, sujeto y
+  // evidencias) + 12 de la huella del documento. Así la identidad y el
+  // alcance quedan inequívocos en la ruta (Lista los resuelve por la clave).
+  const prefijo = `${s.docenteId}/academicos/${s.grupoId}/${e ? e.historial.alcance.inscripcionId : 'grupo'}/${SLUG[s.tipo]}-v${v.numero}-${v.clave.slice(0, 12)}${huellaDoc.slice(0, 12)}`
   const sujeto = e ? e.alumno.nombre : grupo.nombre ?? [grupo.grado, grupo.grupo].filter(Boolean).join(' ')
   const nombreBase = nombreSeguro(`${ETIQUETA[s.tipo]} - ${sujeto}`)
 
@@ -240,7 +271,8 @@ export async function generarDocumentoAcademico(s: SolicitudDocumentoAcademico, 
   return {
     estado: 'listo',
     referente,
-    valoracion: { estado: v.estado, origen: v.origen, numero: v.numero, reutilizada: r.estado === 'reutilizada', suficiencia: v.suficiencia.general },
+    valoracion: { estado: v.estado, origen: v.origen, numero: v.numero, reutilizada: r.estado === 'reutilizada', suficiencia: v.suficiencia.general,
+      ...(ajuste ? { ajuste } : {}), ...(conservadas.length && r.estado === 'generada' ? { preferenciasConservadas: conservadas } : {}) },
     archivos: { pdf: entregables.pdf!, word: entregables.word! },
     texto: textoDocumentoAcademico(doc).join('\n'),
     historial: { tipo: ETIQUETA[s.tipo], titulo: nombreBase, grado: grupo.grado, grupo: grupo.grupo, archivoId: entregables.pdf!.archivoId, archivoFormato: 'pdf' },

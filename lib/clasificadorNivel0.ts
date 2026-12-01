@@ -30,6 +30,8 @@ export type ClasificacionNivel0 = {
     // Hito 4d-2: reportes de evaluación (documento), distintos de consultar resultados.
     | 'reporte_evaluacion_alumno'
     | 'reporte_evaluacion_grupo'
+    // Hito 4d-3: modificar la redacción de un documento académico ya entregado.
+    | 'ajustar_documento_academico'
     | 'planeacion_generar'
     | 'planeacion_consultar'
     | 'consultar_alumno_lista'
@@ -167,6 +169,14 @@ export type ClasificacionNivel0 = {
   // pidió EXPRESAMENTE el documento aunque haya poca información.
   periodo_documento_academico?: string | null;
   con_informacion_disponible?: boolean;
+  // Hito 4d-3 — solo para ajustar_documento_academico: la instrucción tal
+  // como la dijo el docente, las preferencias de redacción reutilizables que
+  // expresa (brevedad, registro, destinatario) y, si nombra explícitamente
+  // el documento, cuál. El documento real lo resuelve el código con el
+  // referente persistido de la conversación.
+  instruccion_ajuste?: string | null;
+  preferencias_redaccion?: { extension?: 'breve' | 'amplia' | null; registro?: 'formal' | 'sencillo' | null; destinatario?: 'familias' | 'direccion' | 'docentes' | null } | null;
+  documento_objetivo?: 'ficha_descriptiva' | 'reporte_evaluacion_alumno' | 'reporte_evaluacion_grupo' | null;
   // Solo la pone el código (nunca el modelo): la clasificación NO se obtuvo
   // por un fallo técnico (respuesta cortada, JSON inválido o sin la forma
   // mínima, tiempo agotado). Distingue este respaldo de una intención
@@ -213,6 +223,9 @@ const FALLBACK: ClasificacionNivel0 = {
   requiere_consulta_oficial: false,
   periodo_documento_academico: null,
   con_informacion_disponible: false,
+  instruccion_ajuste: null,
+  preferencias_redaccion: null,
+  documento_objetivo: null,
 };
 
 // Orden inequívoca de aprobar la planeación ya reconocida de forma
@@ -273,7 +286,7 @@ después, sin explicaciones, sin marcadores de código.
 
 Formato exacto de salida:
 {
-  "intencion_principal": "consultar_asistencia" | "registrar_asistencia" | "marcar_asistencia_individual" | "consultar_asistencia_grupo" | "consultar_apoyo" | "consultar_documentos" | "consultar_calendario" | "ficha_descriptiva" | "reporte_evaluacion_alumno" | "reporte_evaluacion_grupo" | "planeacion_generar" | "planeacion_consultar" | "consultar_alumno_lista" | "navegar_alumno_lista" | "consultar_incidencias_alumno" | "navegar_lista_filtrada" | "actualizar_perfil_docente" | "registrar_incidencia" | "consultar_resultados_alumno" | "consultar_resultados_grupo" | "conversacion_general" | "intencion_no_reconocida",
+  "intencion_principal": "consultar_asistencia" | "registrar_asistencia" | "marcar_asistencia_individual" | "consultar_asistencia_grupo" | "consultar_apoyo" | "consultar_documentos" | "consultar_calendario" | "ficha_descriptiva" | "reporte_evaluacion_alumno" | "reporte_evaluacion_grupo" | "ajustar_documento_academico" | "planeacion_generar" | "planeacion_consultar" | "consultar_alumno_lista" | "navegar_alumno_lista" | "consultar_incidencias_alumno" | "navegar_lista_filtrada" | "actualizar_perfil_docente" | "registrar_incidencia" | "consultar_resultados_alumno" | "consultar_resultados_grupo" | "conversacion_general" | "intencion_no_reconocida",
   "nivel_ejecucion": 1 | 2 | 3 | 4,
   "requiere_ia": boolean,
   "requiere_contexto_memoria": boolean,
@@ -309,7 +322,10 @@ Formato exacto de salida:
   "motivo_confirmacion": string | null,
   "requiere_consulta_oficial": boolean,
   "periodo_documento_academico": string | null,
-  "con_informacion_disponible": boolean
+  "con_informacion_disponible": boolean,
+  "instruccion_ajuste": string | null,
+  "preferencias_redaccion": { "extension": "breve" | "amplia" | null, "registro": "formal" | "sencillo" | null, "destinatario": "familias" | "direccion" | "docentes" | null } | null,
+  "documento_objetivo": "ficha_descriptiva" | "reporte_evaluacion_alumno" | "reporte_evaluacion_grupo" | null
 }
 
 CONTEXTO DE SESIÓN (dato, no lo inventes, úsalo tal cual):
@@ -331,6 +347,7 @@ REGLAS:
    - En los tres: periodo_documento_academico = el periodo/trimestre tal como lo dijo (ej. "primer trimestre"), o null si no lo dijo. con_informacion_disponible=true SOLO si pidió expresamente el documento aunque haya poca información ("aunque no haya mucho", "con lo que haya"); si no, false.
    - Para ficha_descriptiva y reporte_evaluacion_alumno: si se refiere al alumno sin nombrarlo ("su ficha", "este alumno"), deja alumno_id=null y NO agregues "alumno" a datos_faltantes (el código usa el alumno abierto en pantalla o pregunta).
    - DISTINGUE: preguntar "¿cómo va?" o por resultados/niveles → regla 21 (consulta); pedir el documento, ficha o reporte → esta regla.
+   - AJUSTE: si pide MODIFICAR la redacción de la ficha descriptiva o del reporte de evaluación que el asistente acaba de entregar en ÚLTIMOS TURNOS ("hazla más breve", "amplía las recomendaciones", "con lenguaje sencillo para los padres", "más formal", "agrega estrategias de reforzamiento") → intencion_principal="ajustar_documento_academico", nivel_ejecucion=4, requiere_ia=true, requiere_contexto_memoria=true. instruccion_ajuste = la indicación tal cual. preferencias_redaccion SOLO con lo que exprese de forma reutilizable: extension ("breve" si pide más breve/corta/resumida, "amplia" si pide ampliar/más detalle), registro ("formal" o "sencillo"), destinatario ("familias" si es para padres/madres/familias, "direccion", "docentes"); null en lo que no diga. documento_objetivo solo si nombra el documento ("el reporte del grupo"); si no, null. Si lo último que el asistente entregó NO es una ficha descriptiva ni un reporte de evaluación (p. ej. una planeación u otro documento), NO uses esta intención: sigue la regla de ese documento.
 4. Si pide que el Chat IA CREE, GENERE o PREPARE una planeación NUEVA (redactar un proyecto didáctico completo — no es una pregunta sobre planeaciones YA GUARDADAS, ni una pregunta general sobre qué es planear) → intencion_principal="planeacion_generar", nivel_ejecucion=4, requiere_ia=true, requiere_contexto_memoria=true. entidades_resueltas.alumno_id queda null en este caso. Ejemplos: "hazme una planeación de leyendas para dos semanas", "genera una planeación para mi grupo", "prepara una planeación del 10 al 21 de agosto", "planea diez días efectivos sobre fracciones", "haz una planeación para después de vacaciones", "necesito una planeación para el siguiente proyecto". También aplica a instrucciones de AJUSTE, corrección o APROBACIÓN sobre un borrador de planeación que el propio asistente presentó en el ÚLTIMO turno (ver "ÚLTIMOS TURNOS DE LA CONVERSACIÓN") — ej. "cambia la actividad del tercer día", "hazla más sencilla", "agrega actividades de lectura", "adáptala para alumnos que requieren apoyo", "cambia las fechas", "amplíala una semana", "quita esa actividad", "déjala así", "sí, apruébala", "guárdala", "ya quedó", "guarda esta planeación": mientras el turno inmediato anterior del asistente haya presentado un borrador de planeación, TODAS estas se clasifican también como planeacion_generar. Resuelve accion_planeacion_generar así: "crear" si es una solicitud nueva desde cero (sin borrador previo en el turno anterior); "ajustar" si pide modificar el borrador que el asistente presentó; "aprobar" SOLO si el turno inmediato anterior del asistente presentó un borrador COMPLETO (con su bloque de resumen, no una pregunta de aclaración) y cerró con la pregunta de aprobación, Y el mensaje actual responde afirmativamente a ESA pregunta de forma clara ("sí", "apruébala", "guárdala", "déjala así", "ya quedó", "está bien", "ok", "perfecto" — estas últimas cuatro SOLO cuentan como aprobación si el turno anterior es inequívocamente esa pregunta de cierre, nunca en otro contexto). Ante cualquier duda entre "aprobar" y otra cosa, o si no hay un turno anterior claro de borrador completo, usa "ajustar" o "crear" según aplique — nunca "aprobar" por defecto, porque dispara un guardado real. IMPORTANTE — esta intención NUNCA compite con la 8 (consultar_calendario): si el mensaje pide crear una planeación Y ADEMÁS menciona el calendario escolar, los días inhábiles, las suspensiones o las vacaciones como algo a considerar (ej. "hazme una planeación... considerando el calendario escolar, los días inhábiles y las suspensiones"), sigue siendo planeacion_generar — NUNCA reclasifiques como consultar_calendario, porque planeacion_generar ya consulta el calendario real internamente para calcular las fechas; mencionar el calendario como algo a tomar en cuenta nunca cambia la intención principal cuando el mensaje pide crear/ajustar/aprobar una planeación.
 
 Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (nunca inventes el que no dijo): tema_planeacion (el tema o proyecto, ej. "leyendas", "fracciones"), fecha_inicio_planeacion y fecha_fin_planeacion (formato YYYY-MM-DD, solo si dio fechas exactas), duracion_dias_planeacion (número de días efectivos, solo si lo dijo así; también si lo expresó en sesiones o clases — ej. "10 sesiones", "ocho clases" → 10 u 8 —, salvo que sea una frecuencia como "3 sesiones por semana"), duracion_semanas_planeacion (número de semanas, solo si dijo "semanas"), momento_relativo_planeacion (la frase textual tal cual, solo para una referencia relativa que tú no puedas convertir en fecha, ej. "después de vacaciones", "la próxima semana", "las primeras semanas de clases", "el inicio de clases", "el regreso a clases" — nunca inventes aquí una fecha). Duración y momento_relativo NO son excluyentes: si el mensaje da una duración (ej. "dos semanas") Y ADEMÁS indica que debe iniciar al arranque del ciclo escolar (ej. "planeación diagnóstica para las primeras dos semanas de clases", "para el inicio de clases"), extrae AMBOS — duracion_semanas_planeacion (o duracion_dias_planeacion) Y momento_relativo_planeacion con la frase que indica el inicio — para que el sistema calcule el periodo desde el inicio real del ciclo escolar y no desde hoy. Deja en null cualquiera de estos campos que no se haya mencionado.

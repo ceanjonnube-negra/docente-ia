@@ -4,7 +4,8 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 import { obtenerRosterConPosicion } from '@/lib/rosterGrupo'
 import { eliminarAlumnoDefinitivamente } from '@/lib/motorContexto'
-import { useContextoAsistente, useHerramientasAsistente } from '@/lib/asistente/hooks'
+import { useAsistente, useContextoAsistente, useHerramientasAsistente } from '@/lib/asistente/hooks'
+import { accionesArchivosOriginales, recuperarArchivo, tokenSesionVigente } from '@/lib/asistente/recuperacionArchivo'
 import { herramientaMarcarAsistencia } from '@/lib/asistente/herramientas/asistencia'
 import { fechaISOHoy, formatearFecha, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
 import { avisoIdentidad, contarAsistencia, estadoAtencion, estadoDeRegistro, type EstadoRegistroAsistencia } from '@/lib/seguimiento/expedienteAlumno'
@@ -32,21 +33,9 @@ type FichaDescriptiva = { id: string; periodo: string | null; contenido: unknown
 type NotaAlumno = { id: string; tipo: string | null; contenido: string | null; fuente_modulo: string | null; estado: string; fecha: string }
 type PeriodoEvaluacion = { id: string; nombre: string; numero_periodo: number }
 
-type BorradorFicha = {
-  fortalezas: string
-  areas_oportunidad: string
-  apoyos_requeridos: string
-  observaciones_generales: string
-  recomendaciones: string
-}
-
-const CAMPOS_BORRADOR: { campo: keyof BorradorFicha; etiqueta: string }[] = [
-  { campo: 'fortalezas', etiqueta: 'Fortalezas' },
-  { campo: 'areas_oportunidad', etiqueta: 'Áreas de oportunidad' },
-  { campo: 'apoyos_requeridos', etiqueta: 'Apoyos requeridos' },
-  { campo: 'observaciones_generales', etiqueta: 'Observaciones generales' },
-  { campo: 'recomendaciones', etiqueta: 'Recomendaciones' },
-]
+// Hito 4d-3: documento académico vigente del alumno (motor académico).
+type DocumentoAcademicoLista = { tipo: 'ficha_descriptiva' | 'reporte_individual'; numero: number; alcance: string; creadaEn: string; archivos: { formato: 'pdf' | 'word'; archivoId: string; nombre: string; tamanoBytes: number }[] }
+const NOMBRE_DOCUMENTO_ACADEMICO: Record<DocumentoAcademicoLista['tipo'], string> = { ficha_descriptiva: 'Ficha descriptiva', reporte_individual: 'Reporte de evaluación' }
 
 
 type HistorialItem = { key: string; origen: string; fecha: string; titulo: string; descripcion: string }
@@ -176,9 +165,7 @@ export default function FichaAlumnoPage() {
   const [fichasDescriptivas, setFichasDescriptivas] = useState<FichaDescriptiva[]>([])
   const [notasAlumno, setNotasAlumno] = useState<NotaAlumno[]>([])
   const [periodosEvaluacion, setPeriodosEvaluacion] = useState<PeriodoEvaluacion[]>([])
-  const [cicloEscolarId, setCicloEscolarId] = useState<string | null>(null)
   const [observacionesInscripcion, setObservacionesInscripcion] = useState<string | null>(null)
-  const [grupoId, setGrupoId] = useState<string | null>(null)
 
   const [errorAsistencia, setErrorAsistencia] = useState(false)
   const [errorIncidencias, setErrorIncidencias] = useState(false)
@@ -225,10 +212,11 @@ export default function FichaAlumnoPage() {
   const [eliminando, setEliminando] = useState(false)
   const [errorBaja, setErrorBaja] = useState('')
 
-  const [generandoBorrador, setGenerandoBorrador] = useState(false)
-  const [borrador, setBorrador] = useState<BorradorFicha | null>(null)
-  const [errorBorrador, setErrorBorrador] = useState('')
-  const [guardandoFicha, setGuardandoFicha] = useState(false)
+  // Hito 4d-3: la ficha se genera y ajusta solo en el único Chat IA; aquí se consultan y descargan.
+  const asistente = useAsistente()
+  const [documentosAcademicos, setDocumentosAcademicos] = useState<DocumentoAcademicoLista[] | null>(null)
+  const [errorDocumentosAcademicos, setErrorDocumentosAcademicos] = useState(false)
+  const [falloRecuperacion, setFalloRecuperacion] = useState(false)
 
   useEffect(() => {
     const cargar = async () => {
@@ -263,9 +251,7 @@ export default function FichaAlumnoPage() {
 
       const grupoIdActivo = inscripcionActiva?.grupo_id ?? null
       const cicloEscolarIdActivo = inscripcionActiva?.ciclo_escolar_id ?? null
-      setCicloEscolarId(cicloEscolarIdActivo)
       setObservacionesInscripcion(inscripcionActiva?.observaciones ?? null)
-      setGrupoId(grupoIdActivo)
 
       const [grupoRes, rosterRes, asistenciasRes, incidenciasRes, evaluacionesRes, evidenciasRes, necesidadesRes, fichasRes, notasRes, periodosRes] = await Promise.allSettled([
         grupoIdActivo
@@ -438,79 +424,31 @@ export default function FichaAlumnoPage() {
     }
   }
 
-  const generarBorrador = async () => {
-    if (!cicloEscolarId) {
-      setErrorBorrador('No se pudo determinar el ciclo escolar del alumno.')
-      return
-    }
-    setGenerandoBorrador(true)
-    setErrorBorrador('')
-    setBorrador(null)
-
-    try {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session?.access_token) {
-        setErrorBorrador('No se pudo identificar la sesión. Vuelve a iniciar sesión.')
-        setGenerandoBorrador(false)
-        return
+  // Documentos académicos vigentes del alumno (identidad canónica en el servidor).
+  useEffect(() => {
+    if (pestana !== 'fichas' || documentosAcademicos !== null || !alumnoId) return
+    let vigente = true
+    void (async () => {
+      try {
+        const token = await tokenSesionVigente()
+        if (!token) throw new Error('sin sesión')
+        const r = await fetch('/api/documentos-academicos/del-alumno', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ alumnoId }), cache: 'no-store' })
+        if (!r.ok) throw new Error(String(r.status))
+        const datos = (await r.json()) as { documentos?: DocumentoAcademicoLista[] }
+        if (vigente) setDocumentosAcademicos(datos.documentos ?? [])
+      } catch {
+        if (vigente) { setErrorDocumentosAcademicos(true); setDocumentosAcademicos([]) }
       }
+    })()
+    return () => { vigente = false }
+  }, [pestana, alumnoId, documentosAcademicos])
 
-      const res = await fetch('/api/generar-ficha-descriptiva', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          alumno_id: alumnoId,
-          ciclo_escolar_id: cicloEscolarId,
-          access_token: session.access_token,
-        }),
-      })
-      const data = await res.json()
-
-      if (!res.ok) {
-        setErrorBorrador(data.error || 'No se pudo generar el borrador.')
-      } else {
-        setBorrador(data.borrador)
-      }
-    } catch {
-      setErrorBorrador('Error al generar el borrador.')
-    }
-    setGenerandoBorrador(false)
-  }
-
-  const actualizarBorrador = (campo: keyof BorradorFicha, valor: string) => {
-    setBorrador(prev => (prev ? { ...prev, [campo]: valor } : prev))
-  }
-
-  const guardarFicha = async () => {
-    if (!borrador) return
-    if (!grupoId || !grupo?.docente_id) {
-      setErrorBorrador('No se pudo determinar el grupo del alumno.')
-      return
-    }
-    setGuardandoFicha(true)
-    setErrorBorrador('')
-
-    const periodoActual = periodosEvaluacion[periodosEvaluacion.length - 1]?.nombre ?? null
-
-    const { data, error } = await supabase
-      .from('fichas_descriptivas')
-      .insert({
-        alumno_id: alumnoId,
-        grupo_id: grupoId,
-        docente_id: grupo.docente_id,
-        periodo: periodoActual,
-        contenido: borrador,
-      })
-      .select('id, periodo, contenido, creado_en')
-      .single()
-
-    if (error || !data) {
-      setErrorBorrador('No se pudo guardar la ficha. Intenta de nuevo.')
-    } else {
-      setFichasDescriptivas(prev => [data, ...prev])
-      setBorrador(null)
-    }
-    setGuardandoFicha(false)
+  // Pide la ficha al único Chat IA: el contexto de pantalla ya lleva el id
+  // canónico del alumno; el motor académico resuelve el resto.
+  const pedirFichaEnChat = () => {
+    if (!alumno?.nombre) return
+    asistente.abrirPanel()
+    void asistente.enviarMensaje(`Hazme la ficha descriptiva de ${alumno.nombre}`)
   }
 
   // El asistente siempre sabe qué alumno está viendo el docente, sin
@@ -905,7 +843,7 @@ export default function FichaAlumnoPage() {
           <div className="space-y-5">
             <div className={`rounded-2xl border p-4 shadow-sm ${expedienteCompleto ? 'bg-green-50 border-green-100' : 'bg-amber-50 border-amber-100'}`}>
               <p className={`text-sm font-bold ${expedienteCompleto ? 'text-green-700' : 'text-amber-700'}`}>
-                {expedienteCompleto ? '🟢 Todo listo para generar la ficha descriptiva.' : '🟡 Faltan elementos para generar la ficha descriptiva.'}
+                {expedienteCompleto ? '🟢 El expediente tiene la información principal.' : '🟡 Información pendiente en el expediente (la ficha se prepara con lo disponible):'}
               </p>
               {!expedienteCompleto && (
                 <ul className="mt-1.5 space-y-0.5">
@@ -916,56 +854,43 @@ export default function FichaAlumnoPage() {
               )}
             </div>
 
-            {!borrador && expedienteCompleto && (
-              <button
-                type="button"
-                onClick={generarBorrador}
-                disabled={generandoBorrador}
-                className="w-full px-5 py-3.5 rounded-full bg-gradient-to-r from-purple-600 to-blue-500 text-white text-base font-semibold shadow-sm hover:shadow-md active:scale-[0.98] transition-all disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-purple-400 focus:ring-offset-2"
-              >
-                {generandoBorrador ? 'Generando borrador...' : '✨ Generar borrador con IA'}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={pedirFichaEnChat}
+              className="w-full px-5 py-3.5 rounded-full bg-gradient-to-r from-purple-600 to-blue-500 text-white text-base font-semibold shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400 focus:ring-offset-2"
+            >
+              💬 Pedir la ficha en el Chat
+            </button>
 
-            {errorBorrador && (
-              <p className="text-xs text-center text-red-600 bg-red-50 border border-red-100 rounded-xl py-2 px-3">{errorBorrador}</p>
-            )}
-
-            {borrador && (
-              <div className="bg-white border border-gray-100 rounded-2xl shadow-sm p-4 sm:p-6 space-y-4">
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Borrador generado por IA — puedes editarlo antes de guardar</p>
-                {CAMPOS_BORRADOR.map(({ campo, etiqueta }) => (
-                  <div key={campo}>
-                    <label className="text-xs font-semibold text-gray-500 mb-1.5 block">{etiqueta}</label>
-                    <textarea
-                      value={borrador[campo]}
-                      onChange={e => actualizarBorrador(campo, e.target.value)}
-                      rows={3}
-                      className="w-full px-3.5 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-400 focus:border-transparent transition-shadow resize-y"
-                    />
+            {documentosAcademicos && documentosAcademicos.length > 0 && (
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                {documentosAcademicos.map(d => (
+                  <div key={`${d.tipo}-${d.alcance}-${d.numero}`} className="px-4 py-3.5 bg-white border border-gray-100 rounded-2xl shadow-sm space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-gray-900">📋 {NOMBRE_DOCUMENTO_ACADEMICO[d.tipo]}</span>
+                      <span className="text-xs text-gray-400">{formatFecha(d.creadaEn)}</span>
+                    </div>
+                    <p className="text-xs text-gray-500">{d.alcance} · versión {d.numero}</p>
+                    <div className="flex gap-1.5 flex-wrap">
+                      {accionesArchivosOriginales(d.archivos.map(a => ({ archivoId: a.archivoId, formato: a.formato }))).map(a => (
+                        <button
+                          key={`${a.archivoId}-${a.modo}`}
+                          type="button"
+                          onClick={() => recuperarArchivo({ archivoId: a.archivoId }, a.modo, () => { setFalloRecuperacion(true); setTimeout(() => setFalloRecuperacion(false), 4000) })}
+                          className={a.modo === 'ver' ? 'flex-1 border border-gray-200 text-gray-700 text-xs font-semibold px-3 py-2 rounded-full hover:bg-gray-50' : 'flex-1 bg-green-600 text-white text-xs font-semibold px-3 py-2 rounded-full hover:bg-green-700'}
+                        >
+                          {a.etiqueta}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ))}
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <button
-                    type="button"
-                    onClick={guardarFicha}
-                    disabled={guardandoFicha}
-                    className="flex-1 bg-gradient-to-r from-purple-600 to-blue-500 text-white py-3 rounded-full font-semibold text-sm shadow-sm hover:shadow-md active:scale-[0.98] transition-all disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-purple-400 focus:ring-offset-2"
-                  >
-                    {guardandoFicha ? 'Guardando...' : 'Guardar ficha'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setBorrador(null); setErrorBorrador('') }}
-                    disabled={guardandoFicha}
-                    className="rounded-full border border-gray-300 px-5 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-40"
-                  >
-                    Descartar
-                  </button>
-                </div>
               </div>
             )}
+            {falloRecuperacion && <p className="text-xs text-center text-amber-600">No fue posible abrir el documento. Revisa tu sesión e inténtalo de nuevo.</p>}
+            {errorDocumentosAcademicos && <BannerError mensaje="No se pudieron cargar las fichas generadas en el Chat." />}
 
+            {fichasDescriptivas.length > 0 && <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Fichas anteriores (solo consulta)</p>}
             <div className="grid sm:grid-cols-2 gap-2.5">
               {errorFichas && <BannerError mensaje="No se pudieron cargar las fichas descriptivas." />}
               {!errorFichas && fichasDescriptivas.length === 0 && <EstadoVacio icono="📝" mensaje="Sin fichas descriptivas registradas." />}

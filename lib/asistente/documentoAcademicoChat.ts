@@ -17,11 +17,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ClasificacionNivel0 } from '../clasificadorNivel0'
 import type { PeriodoEvaluacion } from '../motorContexto'
-import type { TipoValoracion } from '../seguimiento/valoracionPedagogica'
+import { combinarPreferencias, hayPreferencias, type TipoValoracion } from '../seguimiento/valoracionPedagogica'
 import type { AlcancePeriodo } from '../documentGen/maquetaAcademica'
 import type { ReferenteDocumental, ResultadoDocumentoAcademico, SolicitudDocumentoAcademico } from '../documentGen/generarDocumentoAcademico'
 import { resolverPeriodoPorTexto } from './herramientasModulo'
 import type { ArchivoGeneradoInfo } from './tipos'
+import { esDocumentoFormal } from './documentos'
 
 export const TIPO_POR_INTENCION = {
   ficha_descriptiva: 'ficha_descriptiva',
@@ -53,8 +54,11 @@ export type EntradaResolucion = {
   referente: ReferenteDocumental | null
 }
 export type ResolucionAcademica =
-  | { tipo: 'solicitud'; solicitud: Omit<SolicitudDocumentoAcademico, 'docenteId'>; sujeto: string | null; etiquetaAlcance: string }
+  | { tipo: 'solicitud'; solicitud: Omit<SolicitudDocumentoAcademico, 'docenteId'>; sujeto: string | null; etiquetaAlcance: string; esAjuste?: true }
   | { tipo: 'pregunta'; texto: string }
+  // El documento más reciente de la conversación no es académico: la
+  // solicitud sigue el flujo de ese otro documento.
+  | { tipo: 'no_academico' }
 
 const CICLO_COMPLETO = /\b(todo el ciclo|ciclo (escolar )?completo|del ciclo|anual|todo el ano|todo el curso)\b/
 
@@ -71,11 +75,16 @@ export function resolverSolicitudAcademica(e: EntradaResolucion): ResolucionAcad
   if (tipo !== 'reporte_grupal') {
     const er = e.clasificacion.entidades_resueltas
     const enGrupo = (id: string | null | undefined) => (id ? e.alumnos.find((a) => a.alumno_id === id) ?? null : null)
-    if (er.alumno_ambiguo && er.opciones_alumno_ambiguo.length) {
+    // Ambigüedad por nombre: si el alumno abierto en pantalla (id canónico)
+    // es una de las opciones, es él; si no, se pregunta.
+    const pantallaEnOpciones = er.alumno_ambiguo && e.alumnoEnPantalla && enGrupo(e.alumnoEnPantalla.alumno_id) && er.opciones_alumno_ambiguo.some((o) => normalizar(o) === normalizar(e.alumnoEnPantalla!.nombre))
+    if (pantallaEnOpciones) { alumnoId = e.alumnoEnPantalla!.alumno_id; sujeto = e.alumnoEnPantalla!.nombre }
+    else if (er.alumno_ambiguo && er.opciones_alumno_ambiguo.length) {
       return { tipo: 'pregunta', texto: `Tengo más de un alumno que coincide: ${er.opciones_alumno_ambiguo.join(', ')}. ¿A cuál te refieres?` }
     }
-    const resuelto = enGrupo(er.alumno_id)
-    if (resuelto) { alumnoId = resuelto.alumno_id; sujeto = resuelto.nombre_completo }
+    const resuelto = alumnoId ? null : enGrupo(er.alumno_id)
+    if (alumnoId) { /* resuelto por pantalla */ }
+    else if (resuelto) { alumnoId = resuelto.alumno_id; sujeto = resuelto.nombre_completo }
     else if (er.alumno_nombre_detectado?.trim()) {
       return { tipo: 'pregunta', texto: `No encontré a «${er.alumno_nombre_detectado.trim()}» en tu grupo activo. ¿De qué alumno se trata?` }
     } else if (e.alumnoEnPantalla && enGrupo(e.alumnoEnPantalla.alumno_id)) {
@@ -127,6 +136,76 @@ export function referenteValido(x: unknown): ReferenteDocumental | null {
   return r as ReferenteDocumental
 }
 
+// Referentes de la conversación, del más reciente al más antiguo, y si el
+// documento entregado más recientemente es de otro tipo (planeación u otro
+// documento): un referente académico anterior NO se usa solo porque siga
+// disponible (RLS: solo conversaciones del docente).
+export type ReferentesConversacion = { inmediato: ReferenteDocumental | null; todos: ReferenteDocumental[]; otroDocumentoMasReciente: boolean }
+type FilaMensaje = { texto?: string | null; contenido: { archivos?: Record<string, unknown>[]; contenidoDocumento?: unknown } | null }
+export function referentesDeMensajes(filas: FilaMensaje[]): ReferentesConversacion {
+  const todos: ReferenteDocumental[] = []
+  let otro = false
+  let primero = true
+  for (const fila of filas) {
+    const archivos = fila.contenido?.archivos ?? []
+    const academicos = archivos.map((a) => referenteValido(a?.referente)).filter((r): r is ReferenteDocumental => !!r)
+    const esOtroDocumento = !academicos.length && (archivos.length > 0 || !!fila.contenido?.contenidoDocumento || esDocumentoFormal(fila.texto ?? ''))
+    if (primero && (academicos.length || esOtroDocumento)) { otro = esOtroDocumento; primero = false }
+    for (const r of academicos) if (!todos.some((x) => x.clave === r.clave && x.tipo === r.tipo)) todos.push(r)
+  }
+  return { inmediato: otro ? null : todos[0] ?? null, todos, otroDocumentoMasReciente: otro }
+}
+export async function referentesDeConversacion(sb: SupabaseClient, conversacionId: string | null): Promise<ReferentesConversacion> {
+  const vacio = { inmediato: null, todos: [], otroDocumentoMasReciente: false }
+  if (!conversacionId || !UUID.test(conversacionId)) return vacio
+  const { data, error } = await sb.from('mensajes_chat').select('texto, contenido').eq('conversacion_id', conversacionId).eq('rol', 'asistente')
+    .order('creado_en', { ascending: false }).limit(30)
+  return error || !data ? vacio : referentesDeMensajes(data as FilaMensaje[])
+}
+
+// Resolución de un AJUSTE (Hito 4d-3): el documento al que apunta la
+// solicitud (nombrado, del alumno mencionado o el inmediato), del mismo
+// grupo y ciclo; la instrucción y las preferencias reutilizables.
+const TIPO_OBJETIVO: Record<string, TipoValoracion> = TIPO_POR_INTENCION
+export function resolverAjusteAcademico(e: Omit<EntradaResolucion, 'intencion' | 'referente'> & {
+  clasificacion: EntradaResolucion['clasificacion'] & Pick<ClasificacionNivel0, 'instruccion_ajuste' | 'preferencias_redaccion' | 'documento_objetivo'>
+  referentes: ReferentesConversacion
+}): ResolucionAcademica {
+  if (!e.grupoId || !e.cicloEscolarId) return { tipo: 'pregunta', texto: 'Para ajustar el documento necesito que tengas un grupo activo con su ciclo escolar.' }
+  const c = e.clasificacion
+  const objetivo = c.documento_objetivo ? TIPO_OBJETIVO[c.documento_objetivo] : null
+  const alumnoNombrado = c.entidades_resueltas.alumno_id && e.alumnos.some((a) => a.alumno_id === c.entidades_resueltas.alumno_id) ? c.entidades_resueltas.alumno_id : null
+  if (c.entidades_resueltas.alumno_ambiguo && c.entidades_resueltas.opciones_alumno_ambiguo.length) {
+    return { tipo: 'pregunta', texto: `Tengo más de un alumno que coincide: ${c.entidades_resueltas.opciones_alumno_ambiguo.join(', ')}. ¿A cuál te refieres?` }
+  }
+  const delGrupo = e.referentes.todos.filter((r) => r.grupoId === e.grupoId && r.cicloEscolarId === e.cicloEscolarId)
+  let ref: ReferenteDocumental | null
+  if (objetivo || alumnoNombrado) {
+    // El documento nombrado (y del alumno mencionado), el más reciente de esta conversación.
+    ref = delGrupo.find((r) => (!objetivo || r.tipo === objetivo) && (!alumnoNombrado || r.alumnoId === alumnoNombrado)) ?? null
+    if (!ref) {
+      const que = objetivo ? NOMBRE[objetivo] : { articulo: 'el', nombre: 'documento' }
+      return { tipo: 'pregunta', texto: `No encuentro ${que.articulo} ${que.nombre} que mencionas en esta conversación. ¿Quieres que lo prepare primero?` }
+    }
+  } else {
+    if (e.referentes.otroDocumentoMasReciente) return { tipo: 'no_academico' }
+    ref = e.referentes.inmediato && delGrupo.includes(e.referentes.inmediato) ? e.referentes.inmediato : null
+    if (!ref) return { tipo: 'pregunta', texto: '¿Qué documento quieres ajustar? Puedo ajustar la ficha descriptiva o el reporte de evaluación que te haya preparado en esta conversación.' }
+  }
+  const n = NOMBRE[ref.tipo]
+  const alumno = ref.alumnoId ? e.alumnos.find((a) => a.alumno_id === ref!.alumnoId) ?? null : null
+  if (ref.alumnoId && !alumno) return { tipo: 'pregunta', texto: `${capital(n.articulo)} ${n.nombre} que mencionas es de un alumno que ya no está en tu grupo activo.` }
+  const instruccion = c.instruccion_ajuste?.trim() || null
+  const preferencias = combinarPreferencias(null, (c.preferencias_redaccion ?? null) as Parameters<typeof combinarPreferencias>[1])
+  if (!instruccion && !hayPreferencias(preferencias)) return { tipo: 'pregunta', texto: `¿Qué cambio quieres en ${n.articulo} ${n.nombre}?` }
+  const a = ref.alcance
+  const etiquetaAlcance = a.tipo === 'periodo' ? e.periodos.find((p) => p.id === a.id)?.nombre ?? 'el periodo' : a.tipo === 'sin_periodo' ? 'los proyectos sin periodo asignado' : 'el ciclo escolar'
+  return {
+    tipo: 'solicitud', esAjuste: true, sujeto: alumno?.nombre_completo ?? null, etiquetaAlcance,
+    solicitud: { tipo: ref.tipo, grupoId: e.grupoId, alumnoId: ref.alumnoId, alcance: a, instruccionDocente: instruccion, ...(hayPreferencias(preferencias) ? { preferenciasRedaccion: preferencias } : {}) },
+  }
+}
+
 // El más reciente de la conversación (RLS: solo conversaciones del docente).
 export async function referenteDeConversacion(sb: SupabaseClient, conversacionId: string | null): Promise<ReferenteDocumental | null> {
   if (!conversacionId || !UUID.test(conversacionId)) return null
@@ -170,6 +249,9 @@ export async function atenderDocumentoAcademico(r: Extract<ResolucionAcademica, 
     const falta = res.faltantes.length ? ` Para elaborar el documento hacen falta ${res.faltantes.join(' y ')}.` : ''
     return `Todavía no puedo elaborar ${n.articulo} ${n.nombre}${de} con información suficiente para ${r.etiquetaAlcance}.${falta} La falta de registros no indica un desempeño bajo. Si quieres, puedo preparar el documento solo con la información disponible.`
   }
+  if (res.estado === 'error' && res.desactualizada) {
+    return `${capital(n.articulo)} ${n.nombre}${de} cambió mientras preparaba tu ajuste${res.referente ? ` (ahora está en la versión ${res.referente.numero})` : ''}, así que tu solicitud no se aplicó. ¿Quieres que la aplique sobre la versión actual?`
+  }
   if (res.estado === 'error') {
     console.error(`[DOC_ACADEMICO] etapa=${res.etapa} recuperable=${res.recuperable}: ${res.mensaje}`)
     if (res.etapa === 'contexto') return res.mensaje
@@ -194,12 +276,20 @@ export async function atenderDocumentoAcademico(r: Extract<ResolucionAcademica, 
     // con la sesión vigente (propiedad y estado activo verificados).
     return { tipo: f, nombre: a.nombre, url: '', archivoId: a.archivoId, tamanoBytes: a.tamanoBytes, tipoDocumento: tipo, referente: res.referente, ...(grupoAcademico ? { grupoAcademico } : {}) }
   }
+  const ajuste = res.valoracion.ajuste
   const avisos = [
-    res.valoracion.reutilizada ? 'Es la versión vigente; sus evidencias no han cambiado.' : null,
+    ajuste === 'sin_cambios' ? `Ya cumplía con lo que pides, así que no hubo cambios y conservé la versión ${res.valoracion.numero}.`
+      : ajuste === 'no_aplicable' ? 'Todavía no tiene evidencia suficiente para ajustar su redacción.'
+      : res.valoracion.reutilizada && !ajuste ? 'Es la versión vigente; sus evidencias no han cambiado.' : null,
+    res.valoracion.preferenciasConservadas?.length ? `Lo actualicé con las evidencias nuevas y conservé tus preferencias: ${res.valoracion.preferenciasConservadas.join(', ')}.` : null,
     res.valoracion.estado === 'evidencia_insuficiente' ? 'Incluye la información disponible e indica lo que todavía falta.'
       : res.valoracion.suficiencia === 'parcial' ? 'La información disponible aún es limitada, así que la valoración es prudente.' : null,
   ].filter(Boolean).join(' ')
-  const texto = `Listo. ${capital(n.nombre)}${de} — ${r.etiquetaAlcance === 'el ciclo escolar' ? 'ciclo escolar (evidencias hasta hoy)' : r.etiquetaAlcance}.${avisos ? ` ${avisos}` : ''}`
+  const alcanceTexto = r.etiquetaAlcance === 'el ciclo escolar' ? 'ciclo escolar (evidencias hasta hoy)' : r.etiquetaAlcance
+  const encabezado = ajuste === 'aplicado' ? `Listo. Ajusté ${n.articulo} ${n.nombre}${de} — ${alcanceTexto} (versión ${res.valoracion.numero}).`
+    : ajuste ? `Revisé ${n.articulo} ${n.nombre}${de}.`
+    : `Listo. ${capital(n.nombre)}${de} — ${alcanceTexto}.`
+  const texto = avisos ? `${encabezado} ${avisos}` : encabezado
   return `${texto}\n${marcador(tarjeta('pdf'))}\n${marcador(tarjeta('word'))}`
 }
 

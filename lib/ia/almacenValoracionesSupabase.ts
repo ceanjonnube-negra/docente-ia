@@ -45,6 +45,17 @@ export function almacenValoracionesSupabase(sb: SupabaseClient): AlmacenValoraci
       return Number(fila?.version ?? 0)
     },
 
+    // Por las columnas canónicas de la identidad académica (índice historial).
+    async ultimaDeIdentidad(i) {
+      let q = sb.from('valoraciones_pedagogicas').select('contenido')
+        .eq('docente_id', i.docenteId).eq('grupo_id', i.grupoId).eq('ciclo_escolar_id', i.cicloEscolarId)
+        .eq('tipo', i.tipo).eq('alcance_tipo', i.alcance.tipo)
+      q = i.sujeto.tipo === 'alumno' ? q.eq('inscripcion_id', i.sujeto.inscripcionId) : q.is('inscripcion_id', null)
+      q = i.alcance.tipo === 'periodo' ? q.eq('periodo_id', i.alcance.id) : q.is('periodo_id', null)
+      const fila = await conReintentos(async () => (await q.order('creada_en', { ascending: false }).limit(1).maybeSingle()) as { data: { contenido: ValoracionPedagogicaV1 } | null; error: ErrorBD })
+      return fila?.contenido ?? null
+    },
+
     async guardar(v, extra) {
       // La base necesita el id de la versión base; se resuelve aquí por
       // docente, clave y número (la RPC vuelve a validar el contexto completo).

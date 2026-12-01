@@ -32,6 +32,41 @@ export type Suficiencia = 'suficiente' | 'parcial' | 'insuficiente'
 export type Preferencias = { extension: 'breve' | 'estandar' }
 export const PREFERENCIAS_DEFECTO: Preferencias = { extension: 'estandar' }
 
+// Hito 4d-3 — preferencias de redacción del docente para UN documento
+// (su identidad académica), no globales. Son reutilizables: se acumulan
+// entre ajustes y se conservan cuando cambian las evidencias. No forman
+// parte de la clave (un ajuste de redacción es una versión nueva de la
+// misma valoración) ni del contexto que se valida. Las instrucciones
+// puntuales («menciona la lectura en voz alta») NO son preferencias: solo
+// aplican al ajuste en el que se piden.
+export type PreferenciasRedaccion = {
+  extension?: 'breve' | 'amplia'
+  registro?: 'formal' | 'sencillo'
+  destinatario?: 'familias' | 'direccion' | 'docentes'
+}
+const CAMPOS_PREFERENCIA = { extension: ['breve', 'amplia'], registro: ['formal', 'sencillo'], destinatario: ['familias', 'direccion', 'docentes'] } as const
+// Solo valores reconocidos; una preferencia nueva sustituye a la anterior
+// del mismo aspecto (incompatible) y conserva las demás.
+export function combinarPreferencias(anteriores: PreferenciasRedaccion | null | undefined, nuevas: PreferenciasRedaccion | null | undefined): PreferenciasRedaccion {
+  const r: PreferenciasRedaccion = {}
+  for (const fuente of [anteriores, nuevas]) {
+    for (const [k, validos] of Object.entries(CAMPOS_PREFERENCIA)) {
+      const v = (fuente as Record<string, unknown> | null | undefined)?.[k]
+      if (typeof v === 'string' && (validos as readonly string[]).includes(v)) (r as Record<string, string>)[k] = v
+    }
+  }
+  return r
+}
+export const hayPreferencias = (p: PreferenciasRedaccion | null | undefined) => !!p && Object.keys(combinarPreferencias(null, p)).length > 0
+export function describirPreferencias(p: PreferenciasRedaccion | null | undefined): string[] {
+  const c = combinarPreferencias(null, p)
+  return [
+    c.extension === 'breve' ? 'más breve' : c.extension === 'amplia' ? 'más amplia' : null,
+    c.registro === 'formal' ? 'registro formal' : c.registro === 'sencillo' ? 'lenguaje sencillo' : null,
+    c.destinatario === 'familias' ? 'dirigida a las familias' : c.destinatario === 'direccion' ? 'dirigida a la dirección' : c.destinatario === 'docentes' ? 'dirigida a docentes' : null,
+  ].filter((x): x is string => !!x)
+}
+
 // ---------------------------------------------------------------------------
 // Evidencias canónicas (hechos). Identificadores cortos y seudónimos: lo que
 // ve la IA no contiene UUID ni nombres; la referencia real queda aquí.
@@ -73,6 +108,8 @@ export type ValoracionPedagogicaV1 = {
   origen: 'generada' | 'ajuste_docente' | 'edicion_docente' | 'revision_docente' | 'evidencia_insuficiente'
   basadaEn: { clave: string; numero: number } | null
   instruccionDocente: string | null
+  // Preferencias de redacción acumuladas de esta versión (Hito 4d-3).
+  preferenciasRedaccion?: PreferenciasRedaccion
   estado: 'completa' | 'evidencia_insuficiente'
   suficiencia: { general: Suficiencia; porCampo: Record<string, Suficiencia> }
   evidencias: EvidenciaCanonica[]
@@ -290,7 +327,15 @@ export interface AlmacenValoraciones {
   listar(filtro: { docenteId: string; grupoId: string; clave: string }): Promise<ValoracionPedagogicaV1[]>
   guardar(v: ValoracionPedagogicaV1, extra?: { versionPrivacidad?: number | null }): Promise<ResultadoGuardado>
   versionPrivacidad(grupoId: string, cicloEscolarId: string): Promise<number>
+  // Última versión de la misma identidad académica (docente, grupo, ciclo,
+  // sujeto, tipo y alcance), con cualquier evidencia: de ella se heredan las
+  // preferencias de redacción cuando cambian las evidencias.
+  ultimaDeIdentidad(i: Omit<IdentidadValoracion, 'huellaEvidencias' | 'versionEsquema' | 'preferencias'>): Promise<ValoracionPedagogicaV1 | null>
 }
+export const mismaIdentidadAcademica = (a: Omit<IdentidadValoracion, 'huellaEvidencias' | 'versionEsquema' | 'preferencias'>, b: Omit<IdentidadValoracion, 'huellaEvidencias' | 'versionEsquema' | 'preferencias'>) =>
+  a.docenteId === b.docenteId && a.grupoId === b.grupoId && a.cicloEscolarId === b.cicloEscolarId && a.tipo === b.tipo
+  && (a.sujeto.tipo === 'grupo' ? b.sujeto.tipo === 'grupo' : b.sujeto.tipo === 'alumno' && a.sujeto.inscripcionId === b.sujeto.inscripcionId)
+  && a.alcance.tipo === b.alcance.tipo && (a.alcance.tipo !== 'periodo' || (b.alcance.tipo === 'periodo' && a.alcance.id === b.alcance.id))
 // La versión de privacidad cambió durante la generación (se eliminaron
 // datos del grupo): el resultado no se guarda.
 export class ErrorPrivacidadValoracion extends Error {}
@@ -325,7 +370,7 @@ export type SalidaIA = {
 // ---------------------------------------------------------------------------
 // Validador semántico determinista.
 // ---------------------------------------------------------------------------
-const LIMITES = { estandar: { items: 4, campo: 4, caracteres: 600, sintesis: 900 }, breve: { items: 3, campo: 4, caracteres: 380, sintesis: 550 } }
+const LIMITES = { estandar: { items: 4, campo: 4, caracteres: 600, sintesis: 900 }, breve: { items: 3, campo: 4, caracteres: 380, sintesis: 550 }, amplia: { items: 6, campo: 4, caracteres: 900, sintesis: 1200 } }
 const DIAGNOSTICOS = /\b(tdah|deficit de atencion|hiperactiv\w*|dislexi\w*|discalcul\w*|disgrafi\w*|autism\w*|asperger|trastorn\w*|sindrome|diagnostic\w*|discapacidad|coeficiente intelectual|retraso)\b/
 const ETIQUETAS = /\b(flojo|floja|perezos[oa]|latos[oa]|burr[oa]|torpe|inmadur[oa]|problematic[oa]|desobediente|grosero|grosera|agresiv[oa]|berrinchud[oa]|distraid[oa]|desinteresad[oa]|irresponsable|mal alumn[oa]|buen alumn[oa]|excelente alumn[oa])\b/
 const CAUSALES = /\b(debido a|a causa de|se debe a|derivado de|por culpa de|ya que en casa|su familia no|en su casa no|falta de apoyo en casa)\b/
@@ -351,12 +396,13 @@ function numerosPermitidos(c: ContextoValoracion): Set<string> {
   return s
 }
 
-export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado): ErrorValidacion[] {
+export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccion?: PreferenciasRedaccion): ErrorValidacion[] {
   const { contexto: c, evidencias } = p
   const errores: ErrorValidacion[] = []
   const porId = new Map(evidencias.map((x) => [x.id, x]))
   const permitidos = numerosPermitidos(c)
-  const lim = LIMITES[c.preferencias.extension]
+  // La extensión pedida por el docente fija los límites; si no, la del contexto.
+  const lim = LIMITES[redaccion?.extension ?? c.preferencias.extension]
   const indicadoresNorm = c.indicadores.map((i) => normalizar(i.texto)).filter((t) => t.length >= 40)
   const vistos = new Set<string>()
   const camposValidos = new Set(Object.entries(c.suficiencia.porCampo).filter(([, s]) => s !== 'insuficiente').map(([k]) => k))
@@ -430,7 +476,7 @@ export function ensamblarValoracion(
   salida: SalidaIA,
   p: ContextoPreparado,
   identidad: IdentidadValoracion,
-  version: { numero: number; origen: 'generada' | 'ajuste_docente'; basadaEn: { clave: string; numero: number } | null; instruccionDocente: string | null },
+  version: { numero: number; origen: 'generada' | 'ajuste_docente'; basadaEn: { clave: string; numero: number } | null; instruccionDocente: string | null; preferenciasRedaccion?: PreferenciasRedaccion },
   generacion: NonNullable<ValoracionPedagogicaV1['generacion']>
 ): ValoracionPedagogicaV1 {
   return {
