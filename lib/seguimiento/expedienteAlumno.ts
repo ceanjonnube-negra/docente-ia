@@ -235,7 +235,10 @@ export type ExpedienteGrupoV1 = {
   periodos: PeriodoExpediente[]
   historial: HistorialAcademicoGrupoV1
   alumnos: AlumnoEnExpedienteGrupo[]
+  // Registros alumno-fecha (base del porcentaje) — no son días efectivos.
   asistencia: ConteoAsistenciaExpediente
+  // Fechas únicas con al menos un registro de asistencia en el grupo.
+  fechasConRegistro: { total: number; porPeriodo: { periodo: PeriodoContrato | null; fechas: number }[] }
   incidencias: number
   faltantes: FaltanteExpediente[]
 }
@@ -274,6 +277,10 @@ export function construirExpedienteGrupo(e: {
     historial: e.historial,
     alumnos,
     asistencia: contarAsistencia(e.asistencia),
+    fechasConRegistro: {
+      total: new Set(e.asistencia.map((r) => r.fecha)).size,
+      porPeriodo: porPeriodo([...new Set(e.asistencia.map((r) => r.fecha))].map((fecha) => ({ fecha })), periodos).map((g) => ({ periodo: g.periodo, fechas: g.items.length })),
+    },
     incidencias: incidenciasValidas.length,
     faltantes: [
       ...(e.historial.resumen.proyectos ? [] : [{ codigo: 'sin_resultados_confirmados' as const }]),

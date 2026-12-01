@@ -30,10 +30,19 @@ export type Caja<M = unknown> = {
   // con su título, nota y firma) van juntas si caben en una página; si no,
   // se reparten con las reglas normales (nunca hay huecos forzados).
   grupo?: number
+  // Hito 4b: fila de tabla. Si empieza una página, se reserva este alto
+  // arriba para repetir el encabezado de la tabla (el renderizador lo
+  // dibuja en el fragmento con conEncabezado=true).
+  encabezadoRepetido?: number
+  // Hito 4b (opcional, solo documentos académicos): el grupo NO se fuerza a
+  // la página siguiente si en la actual queda al menos esta fracción de la
+  // página libre; entonces fluye con las reglas normales (filas enteras,
+  // encabezado repetido). Evita huecos excesivos. Las planeaciones no lo usan.
+  grupoHuecoMaximo?: number
   meta: M // lo que el renderizador necesita (tipo, colores, sangrías…)
 }
 
-export type Fragmento<M = unknown> = { caja: Caja<M>; indice: number; desde: number; hasta: number; y: number; alto: number; primero: boolean; ultimo: boolean }
+export type Fragmento<M = unknown> = { caja: Caja<M>; indice: number; desde: number; hasta: number; y: number; alto: number; primero: boolean; ultimo: boolean; conEncabezado?: boolean }
 
 // Envuelve tokens (palabras con su fuente) en líneas de ancho máximo.
 export function envolver(tokens: Token[], anchoMax: number, medir: Medidor, tamano: number): Token[][] {
@@ -93,7 +102,10 @@ export function paginar<M>(cajas: Caja<M>[], altoUtil: (pagina: number) => numbe
   const paginas: Fragmento<M>[][] = [[]]
   let p = 0
   let y = 0
-  const nueva = () => { paginas.push([]); p++; y = 0 }
+  // Inicio útil de la página actual (0, o el alto del encabezado repetido).
+  let yInicio = 0
+  let encabezadoPendiente = false
+  const nueva = () => { paginas.push([]); p++; y = 0; yInicio = 0 }
   cajas.forEach((caja, indice) => {
     const n = caja.lineas.length
     const reserva = caja.unirConSiguiente ? altoReservado(cajas, indice) : 0
@@ -101,17 +113,21 @@ export function paginar<M>(cajas: Caja<M>[], altoUtil: (pagina: number) => numbe
     // Inicio de un grupo que cabe en una página pero no en lo que queda.
     if (caja.grupo !== undefined && (indice === 0 || cajas[indice - 1].grupo !== caja.grupo) && y > 0) {
       const g = altoGrupo(cajas, indice)
-      if (g <= altoUtil(p + 1) * FRACCION_GRUPO && caja.antes + g > altoUtil(p) - y) nueva()
+      const libre = altoUtil(p) - y
+      const hueco = caja.grupoHuecoMaximo !== undefined && libre >= altoUtil(p) * caja.grupoHuecoMaximo
+      if (!hueco && g <= altoUtil(p + 1) * FRACCION_GRUPO && caja.antes + g > libre) nueva()
     }
     const colocar = (k: number) => {
-      const antes = y === 0 || desde > 0 ? 0 : caja.antes
+      const antes = y === yInicio || desde > 0 ? 0 : caja.antes
       const ultimo = desde + k >= n
-      paginas[p].push({ caja, indice, desde, hasta: desde + k, y: y + antes, alto: alto(caja, k), primero: desde === 0, ultimo })
+      paginas[p].push({ caja, indice, desde, hasta: desde + k, y: y + antes, alto: alto(caja, k), primero: desde === 0, ultimo, ...(encabezadoPendiente ? { conEncabezado: true } : {}) })
+      encabezadoPendiente = false
       y += antes + alto(caja, k) + (ultimo ? caja.despues : 0)
       desde += k
     }
     while (desde < n) {
-      const enCima = y === 0
+      if (y === 0 && caja.encabezadoRepetido) { y = yInicio = caja.encabezadoRepetido; encabezadoPendiente = true }
+      const enCima = y === yInicio
       const antes = enCima || desde > 0 ? 0 : caja.antes
       const disponible = altoUtil(p) - y - antes
       const restante = n - desde

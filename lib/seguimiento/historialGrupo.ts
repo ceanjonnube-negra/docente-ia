@@ -527,7 +527,8 @@ export function construirConcentradoGrupo(historial: HistorialGrupo, inscripcion
   }
   // Activas + cualquiera con resultados en los proyectos filtrados.
   const visibles = [...porInscripcion.values()].filter((i) => i.estatus === 'activo' || resultadosPorInscripcion.get(i.inscripcionId)?.proyectos.some((r) => proyectos.some((p) => p.proyectoId === r.proyectoId)))
-    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es') || a.inscripcionId.localeCompare(b.inscripcionId))
+    // Orden natural (Alumno 2 antes que Alumno 10), sin distinguir acentos.
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true, sensitivity: 'base' }) || a.inscripcionId.localeCompare(b.inscripcionId))
 
   const alumnos: AlumnoEnConcentrado[] = visibles.map((ins) => {
     const propio = resultadosPorInscripcion.get(ins.inscripcionId)

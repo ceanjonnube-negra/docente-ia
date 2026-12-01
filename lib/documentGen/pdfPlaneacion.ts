@@ -6,25 +6,13 @@
 // contenido es exactamente el canónico. Datos institucionales, versión y
 // firma: únicamente los disponibles (nunca se inventan).
 
-import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib'
 import { construirMaqueta, versionDeMaqueta, type BloqueMaqueta } from './maquetaDocumento'
-import { envolver, paginarCompacto, type Caja, type Fragmento, type Fuente, type Medidor, type Token } from './paginacion'
-import { COLORES, ESPACIOS, NIVELES_COMPACTACION, TIPOGRAFIA, type ColorRGB, type NivelCompactacion } from './estiloDocumento'
-import { sanearParaWinAnsi } from './textoPdf'
+import { envolver, paginarCompacto, type Caja, type Fragmento, type Token } from './paginacion'
+import { COLORES, ESPACIOS, NIVELES_COMPACTACION, TIPOGRAFIA, type NivelCompactacion } from './estiloDocumento'
+import { ALTO, ANCHO, ANCHO_UTIL, MARGEN_X, color, crearLienzoPdf, type Panel } from './pdfBase'
 import type { EncabezadoDocumento } from './encabezadoDocumento'
 
-const ANCHO = 612
-const ALTO = 792
-const MARGEN_X = 56
-const MARGEN_SUP = 50
-const MARGEN_INF = 58
-const ANCHO_UTIL = ANCHO - MARGEN_X * 2
 const SANGRIA_SESION = 14
-
-const PANEL_RELLENO = 10
-const PANEL_COLUMNAS = 20
-const PANEL_FILAS = 6
-type Panel = { filas: { etiqueta: string; valor: Token[][]; ancho: number }[][]; altos: number[]; alturaValor: number; alturaEtiqueta: number; alto: number }
 
 type Meta = {
   tipo: BloqueMaqueta['tipo'] | 'firma'
@@ -40,55 +28,12 @@ type Meta = {
   inicioSesion?: boolean
 }
 
-// Las flechas no existen en WinAnsi: se escriben con ASCII en lugar de
-// perderse (p. ej. «causa → efecto»).
-const paraPdf = (t: string) => sanearParaWinAnsi(t.replace(/[→⇒]/g, '->').replace(/[←⇐]/g, '<-').replace(/[↔⇔]/g, '<->'))
-const color = (c: ColorRGB) => rgb(c[0], c[1], c[2])
-const TONOS: Record<string, ColorRGB> = { acento: COLORES.acento, suave: COLORES.suave, tenue: COLORES.tenue, titulo: COLORES.titulo }
-
-// Datos del encabezado que existen de verdad (prepararEncabezado usa
-// "Escuela" y "Docente" cuando el perfil no los tiene: aquí se omiten).
-function real(valor: string | null | undefined, marcador?: string): string | null {
-  const v = (valor ?? '').trim()
-  return v && v !== marcador ? v : null
-}
-
 export type ResultadoPdfPlaneacion = { bytes: Uint8Array; paginas: Fragmento<Meta>[][]; nivel: NivelCompactacion }
 
 export async function generarPdfPlaneacion(texto: string, enc: EncabezadoDocumento, conFirma: boolean): Promise<ResultadoPdfPlaneacion> {
-  const pdf = await PDFDocument.create()
-  const fuentes: Record<Fuente, PDFFont> = {
-    regular: await pdf.embedFont(StandardFonts.Helvetica),
-    negrita: await pdf.embedFont(StandardFonts.HelveticaBold),
-    cursiva: await pdf.embedFont(StandardFonts.HelveticaOblique),
-  }
-  const medir: Medidor = (t, f, tam) => fuentes[f].widthOfTextAtSize(paraPdf(t), tam)
-  const linea = (tam: number) => tam * TIPOGRAFIA.interlineado // encabezado y pie (fijos)
-
+  const { pdf, medir, componerPanel, altoUtil, dibujarTokens, anchoTokens, dibujarEncabezado, dibujarPanel, dibujarPie, docente } = await crearLienzoPdf(enc)
   const bloques = construirMaqueta(texto)
   const version = versionDeMaqueta(bloques)
-  const escuela = real(enc.escuela, 'Escuela')
-  const docente = real(enc.docente, 'Docente')
-  const grado = real(enc.grado)
-  const grupo = real(enc.grupo)
-
-  // Panel de datos generales: etiqueta pequeña en versalitas sobre su
-  // valor; dos datos breves comparten fila, uno largo ocupa el ancho.
-  const componerPanel = (datos: { etiqueta: string; valor: string }[], interlineado: number): Panel => {
-    const anchoInterior = ANCHO_UTIL - PANEL_RELLENO * 2
-    const anchoMitad = (anchoInterior - PANEL_COLUMNAS) / 2
-    const lv = TIPOGRAFIA.datoValor * interlineado
-    const le = TIPOGRAFIA.datoEtiqueta * 1.5
-    const celda = (d: { etiqueta: string; valor: string }, ancho: number) => ({ etiqueta: d.etiqueta.toUpperCase(), valor: envolver([{ texto: d.valor, fuente: 'regular' }], ancho, medir, TIPOGRAFIA.datoValor), ancho })
-    const breve = (d: { etiqueta: string; valor: string }) => envolver([{ texto: d.valor, fuente: 'regular' }], anchoMitad, medir, TIPOGRAFIA.datoValor).length === 1
-    const filas: Panel['filas'] = []
-    for (let i = 0; i < datos.length; i++) {
-      if (breve(datos[i]) && datos[i + 1] && breve(datos[i + 1])) { filas.push([celda(datos[i], anchoMitad), celda(datos[i + 1], anchoMitad)]); i++ }
-      else filas.push([celda(datos[i], anchoInterior)])
-    }
-    const altos = filas.map((f) => le + Math.max(...f.map((c) => c.valor.length)) * lv)
-    return { filas, altos, alturaValor: lv, alturaEtiqueta: le, alto: PANEL_RELLENO * 2 + altos.reduce((a, x) => a + x, 0) + PANEL_FILAS * (filas.length - 1) }
-  }
 
   // --- Cajas (para un nivel de compactación) -------------------------
   const construirCajas = (nivel: NivelCompactacion): Caja<Meta>[] => {
@@ -170,55 +115,15 @@ export async function generarPdfPlaneacion(texto: string, enc: EncabezadoDocumen
   return cajas
   }
 
-  // --- Encabezados y pie -------------------------------------------
-  const lineasEscuela = [
-    [docente ? `Docente: ${docente}` : null].filter(Boolean).join(''),
-    [grado ? `Grado: ${grado}` : null, grupo ? `Grupo: ${grupo}` : null, real(enc.cicloEscolar) ? `Ciclo escolar: ${enc.cicloEscolar}` : null].filter(Boolean).join('   ·   '),
-    [real(enc.lugar), real(enc.fecha) ? `Fecha: ${enc.fecha}` : null].filter(Boolean).join('   ·   '),
-  ].filter(Boolean)
-  const altoEncabezadoCompleto = (escuela ? linea(TIPOGRAFIA.escuela) : 0) + lineasEscuela.length * linea(TIPOGRAFIA.datosEscuela) + 16
-  const altoEncabezadoCompacto = linea(TIPOGRAFIA.encabezadoCompacto) + 14
-  const altoContenido = ALTO - MARGEN_SUP - MARGEN_INF
-  const { paginas, nivel } = paginarCompacto(NIVELES_COMPACTACION, construirCajas, (p) => altoContenido - (p === 0 ? altoEncabezadoCompleto : altoEncabezadoCompacto))
-
-  // --- Dibujo -------------------------------------------------------
-  const dibujarTokens = (pg: PDFPage, tokens: Token[], x: number, yBase: number, tam: number) => {
-    let cx = x
-    tokens.forEach((t, i) => {
-      const txt = paraPdf(t.texto)
-      if (i > 0) cx += medir(' ', t.fuente, tam)
-      pg.drawText(txt, { x: cx, y: yBase, size: tam, font: fuentes[t.fuente], color: color(t.tono ? TONOS[t.tono] ?? COLORES.texto : COLORES.texto) })
-      cx += medir(txt, t.fuente, tam)
-    })
-  }
-  const anchoTokens = (tokens: Token[], tam: number) => tokens.reduce((w, t, i) => w + (i ? medir(' ', t.fuente, tam) : 0) + medir(t.texto, t.fuente, tam), 0)
-  const centrado = (pg: PDFPage, texto: string, fuente: Fuente, tam: number, y: number, c: ColorRGB) => {
-    const t = paraPdf(texto)
-    pg.drawText(t, { x: (ANCHO - medir(t, fuente, tam)) / 2, y, size: tam, font: fuentes[fuente], color: color(c) })
-  }
+  const { paginas, nivel } = paginarCompacto(NIVELES_COMPACTACION, construirCajas, altoUtil)
 
   const total = paginas.length
   paginas.forEach((fragmentos, p) => {
     const pg = pdf.addPage([ANCHO, ALTO])
-    let tope = ALTO - MARGEN_SUP
-    if (p === 0) {
-      if (escuela) { centrado(pg, escuela, 'negrita', TIPOGRAFIA.escuela, tope - TIPOGRAFIA.escuela, COLORES.titulo); tope -= linea(TIPOGRAFIA.escuela) }
-      for (const l of lineasEscuela) { centrado(pg, l, 'regular', TIPOGRAFIA.datosEscuela, tope - TIPOGRAFIA.datosEscuela, COLORES.suave); tope -= linea(TIPOGRAFIA.datosEscuela) }
-      tope -= 6
-      pg.drawLine({ start: { x: MARGEN_X, y: tope }, end: { x: ANCHO - MARGEN_X, y: tope }, thickness: 1.2, color: color(COLORES.acento) })
-      tope -= 10
-    } else {
-      const izquierda = [escuela, [grado, grupo].filter(Boolean).join(' ')].filter(Boolean).join('  ·  ')
-      if (izquierda) dibujarTokens(pg, [{ texto: izquierda, fuente: 'regular', tono: 'tenue' }], MARGEN_X, tope - TIPOGRAFIA.encabezadoCompacto, TIPOGRAFIA.encabezadoCompacto)
-      // Sesión que viene de la página anterior: referencia discreta en el
-      // encabezado (no ocupa espacio ni altera la paginación).
-      const primero = fragmentos[0]?.caja.meta
-      const derecha = primero?.sesion && !primero.inicioSesion ? `Día ${primero.sesion} · Continuación` : 'Planeación didáctica'
-      dibujarTokens(pg, [{ texto: derecha, fuente: 'regular', tono: 'tenue' }], ANCHO - MARGEN_X - medir(derecha, 'regular', TIPOGRAFIA.encabezadoCompacto), tope - TIPOGRAFIA.encabezadoCompacto, TIPOGRAFIA.encabezadoCompacto)
-      tope -= linea(TIPOGRAFIA.encabezadoCompacto) + 4
-      pg.drawLine({ start: { x: MARGEN_X, y: tope }, end: { x: ANCHO - MARGEN_X, y: tope }, thickness: 0.5, color: color(COLORES.borde) })
-      tope -= 10
-    }
+    // Sesión que viene de la página anterior: referencia discreta en el
+    // encabezado (no ocupa espacio ni altera la paginación).
+    const primero = fragmentos[0]?.caja.meta
+    const tope = dibujarEncabezado(pg, p, primero?.sesion && !primero.inicioSesion ? `Día ${primero.sesion} · Continuación` : 'Planeación didáctica')
 
     for (const f of fragmentos) {
       const m = f.caja.meta
@@ -229,19 +134,7 @@ export async function generarPdfPlaneacion(texto: string, enc: EncabezadoDocumen
         pg.drawRectangle({ x: x - 8, y: yArriba - f.alto - 3, width: 2, height: f.alto + 6, color: color(COLORES.acento) })
       }
       if (m.panel) {
-        const pn = m.panel
-        pg.drawRectangle({ x: MARGEN_X, y: yArriba - pn.alto, width: ANCHO_UTIL, height: pn.alto, color: color(COLORES.fondoPanel), borderColor: color(COLORES.borde), borderWidth: 0.6 })
-        pg.drawRectangle({ x: MARGEN_X, y: yArriba - pn.alto, width: 2.5, height: pn.alto, color: color(COLORES.acento) })
-        let yf = yArriba - PANEL_RELLENO
-        pn.filas.forEach((fila, k) => {
-          let xc = MARGEN_X + PANEL_RELLENO
-          for (const c of fila) {
-            dibujarTokens(pg, [{ texto: c.etiqueta, fuente: 'negrita', tono: 'acento' }], xc, yf - TIPOGRAFIA.datoEtiqueta, TIPOGRAFIA.datoEtiqueta)
-            c.valor.forEach((ln, j) => dibujarTokens(pg, ln.map((t) => ({ ...t, tono: 'titulo' })), xc, yf - pn.alturaEtiqueta - j * pn.alturaValor - TIPOGRAFIA.datoValor, TIPOGRAFIA.datoValor))
-            xc += c.ancho + PANEL_COLUMNAS
-          }
-          yf -= pn.altos[k] + PANEL_FILAS
-        })
+        dibujarPanel(pg, m.panel, yArriba)
         continue
       }
       if (m.barra) pg.drawRectangle({ x: MARGEN_X, y: yArriba - f.alto - (f.ultimo ? 2 : 0), width: 3, height: f.alto + (f.ultimo ? 2 : 0), color: color(COLORES.acento) })
@@ -261,12 +154,7 @@ export async function generarPdfPlaneacion(texto: string, enc: EncabezadoDocumen
     }
 
     // Pie: versión real (si la hay) y numeración.
-    const yPie = MARGEN_INF - 30
-    pg.drawLine({ start: { x: MARGEN_X, y: yPie + 12 }, end: { x: ANCHO - MARGEN_X, y: yPie + 12 }, thickness: 0.5, color: color(COLORES.borde) })
-    const izquierda = version ? `Planeación didáctica  ·  Versión ${version}` : 'Planeación didáctica'
-    dibujarTokens(pg, [{ texto: izquierda, fuente: 'regular', tono: 'tenue' }], MARGEN_X, yPie, TIPOGRAFIA.pie)
-    const numero = `Página ${p + 1} de ${total}`
-    dibujarTokens(pg, [{ texto: numero, fuente: 'regular', tono: 'tenue' }], ANCHO - MARGEN_X - medir(numero, 'regular', TIPOGRAFIA.pie), yPie, TIPOGRAFIA.pie)
+    dibujarPie(pg, p, total, version ? `Planeación didáctica  ·  Versión ${version}` : 'Planeación didáctica')
   })
 
   return { bytes: await pdf.save(), paginas, nivel }

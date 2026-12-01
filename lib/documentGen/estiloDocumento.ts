@@ -69,3 +69,15 @@ export const NIVELES_COMPACTACION = [
   { espacios: 0.5, interlineado: 1.32 },
 ] as const
 export type NivelCompactacion = (typeof NIVELES_COMPACTACION)[number]
+
+// Niveles de desempeño en documentos (fichas y reportes, Hito 4b): mismos
+// tonos que la app, en versión imprimible — fondo muy claro con texto
+// oscuro (legible en blanco y negro: la etiqueta siempre va escrita) y un
+// tono sólido para las barras de distribución.
+export const NIVEL_DOCUMENTO: Record<'destacado' | 'logrado' | 'en_proceso' | 'requiere_apoyo' | 'no_evaluado', { fondo: string; texto: string; barra: string }> = {
+  destacado: { fondo: 'DCFCE7', texto: '166534', barra: '16A34A' },
+  logrado: { fondo: 'CCFBF1', texto: '115E59', barra: '14B8A6' },
+  en_proceso: { fondo: 'FEF3C7', texto: '92400E', barra: 'F59E0B' },
+  requiere_apoyo: { fondo: 'FEE2E2', texto: '991B1B', barra: 'EF4444' },
+  no_evaluado: { fondo: 'F3F4F6', texto: '4B5563', barra: 'D1D5DB' },
+}
