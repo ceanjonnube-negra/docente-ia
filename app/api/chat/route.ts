@@ -30,7 +30,7 @@ import {
 } from '@/lib/motorContexto'
 import { ejecutarHerramientaDeModulo } from '@/lib/asistente/herramientasModulo'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
-import { atenderDocumentoAcademico, esIntencionAcademica, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
+import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
 import { MARCO_CURRICULAR_VIGENTE } from '@/lib/asistente/marcoCurricular'
@@ -1181,7 +1181,16 @@ async function atenderChat(req: NextRequest) {
           // Hito 4d-3: un ajuste apunta al documento real (nombrado o el
           // inmediato); una generación solo toma el referente inmediato.
           const resolucion = clasificacion.intencion_principal === 'ajustar_documento_academico'
-            ? resolverAjusteAcademico({ ...base, referentes: referentesAcademicos })
+            ? await resolverAjusteAcademico({
+              ...base,
+              referentes: referentesAcademicos,
+              // Documentos guardados de la identidad canónica (sin IA), del
+              // grupo y ciclo activos, con la sesión del docente.
+              consultarAlcances: sesion.grupo_activo_id && sesion.ciclo_escolar_id
+                ? consultaAlcancesCanonicos(supabaseUser, userId, sesion.grupo_activo_id, sesion.ciclo_escolar_id)
+                : async () => ({ ok: false as const }),
+              continuacion: continuacionDeAclaracion(historialMensajes),
+            })
             : resolverSolicitudAcademica({ ...base, intencion: clasificacion.intencion_principal as IntencionAcademica, referente: referentesAcademicos.inmediato })
           console.log(`[NIVEL0] ${clasificacion.intencion_principal} — ${resolucion.tipo}`)
           if (resolucion.tipo === 'pregunta') respuestaAcademica = respuestaTexto(resolucion.texto)

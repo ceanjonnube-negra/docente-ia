@@ -163,47 +163,147 @@ export async function referentesDeConversacion(sb: SupabaseClient, conversacionI
   return error || !data ? vacio : referentesDeMensajes(data as FilaMensaje[])
 }
 
-// Resolución de un AJUSTE (Hito 4d-3): el documento al que apunta la
-// solicitud (nombrado, del alumno mencionado o el inmediato), del mismo
-// grupo y ciclo; la instrucción y las preferencias reutilizables.
+// Alcances de documentos académicos YA guardados (identidad canónica), con
+// la sesión del docente (RLS) y estrictamente del grupo y ciclo activos.
+// Solo lectura, sin IA. ok:false = no se pudo consultar (≠ no existe).
+export type AlcanceExistente = { tipo: TipoValoracion; alumnoId: string | null; alcance: AlcancePeriodo }
+export type ConsultaAlcances = (f: { tipos: TipoValoracion[]; alumnoId: string | null }) => Promise<{ ok: true; items: AlcanceExistente[] } | { ok: false }>
+export function consultaAlcancesCanonicos(sb: SupabaseClient, docenteId: string, grupoId: string, cicloEscolarId: string): ConsultaAlcances {
+  return async ({ tipos, alumnoId }) => {
+    try {
+      let q = sb.from('valoraciones_pedagogicas').select('tipo, alumno_id, alcance_tipo, periodo_id')
+        .eq('docente_id', docenteId).eq('grupo_id', grupoId).eq('ciclo_escolar_id', cicloEscolarId).eq('estado', 'completa').in('tipo', tipos)
+      q = alumnoId ? q.eq('alumno_id', alumnoId) : q.is('alumno_id', null)
+      const { data, error } = await q
+      if (error || !data) return { ok: false }
+      const items = new Map<string, AlcanceExistente>()
+      for (const f of data as { tipo: TipoValoracion; alumno_id: string | null; alcance_tipo: AlcancePeriodo['tipo']; periodo_id: string | null }[]) {
+        const alcance: AlcancePeriodo = f.alcance_tipo === 'periodo' && f.periodo_id ? { tipo: 'periodo', id: f.periodo_id } : f.alcance_tipo === 'sin_periodo' ? { tipo: 'sin_periodo' } : { tipo: 'ciclo' }
+        items.set(`${f.tipo}:${alcance.tipo}:${alcance.tipo === 'periodo' ? alcance.id : '-'}`, { tipo: f.tipo, alumnoId: f.alumno_id, alcance })
+      }
+      return { ok: true, items: [...items.values()] }
+    } catch {
+      return { ok: false }
+    }
+  }
+}
+
+const mismoAlcance = (a: AlcancePeriodo, b: AlcancePeriodo) => a.tipo === b.tipo && (a.tipo !== 'periodo' || (b.tipo === 'periodo' && a.id === b.id))
+const etiquetaDe = (a: AlcancePeriodo, periodos: EntradaResolucion['periodos']) =>
+  a.tipo === 'periodo' ? periodos.find((p) => p.id === a.id)?.nombre ?? 'el periodo' : a.tipo === 'sin_periodo' ? 'los proyectos sin periodo asignado' : 'el ciclo escolar'
+const conDe = (etiqueta: string) => (etiqueta.startsWith('el ') ? `del ${etiqueta.slice(3)}` : `de ${etiqueta}`)
+// Pregunta de aclaración del alcance: el texto la identifica en el turno
+// siguiente para continuar el ajuste original (ver resolverAjusteAcademico).
+export const PREFIJO_ACLARACION_ALCANCE = 'Tengo más de una versión de '
+
+// Resolución de un AJUSTE (Hito 4d-3).
+//   Implícito («hazla más breve»): solo el referente inmediato de la conversación.
+//   Explícito (nombra el documento y/o al alumno, o el reporte del grupo):
+//     1. periodo explícito → ese alcance, siempre;
+//     2. si no, el referente de la conversación que coincida inequívocamente;
+//     3. si no, los documentos guardados (identidad canónica, sin IA):
+//        uno → ese; varios → solo se aclara el alcance; ninguno → no existe;
+//        consulta fallida → se dice que no se pudo consultar (no que no existe).
+// continuacion: instrucción del mensaje original cuando el docente responde
+// a la aclaración del alcance («la del primer trimestre»).
 const TIPO_OBJETIVO: Record<string, TipoValoracion> = TIPO_POR_INTENCION
-export function resolverAjusteAcademico(e: Omit<EntradaResolucion, 'intencion' | 'referente'> & {
+export async function resolverAjusteAcademico(e: Omit<EntradaResolucion, 'intencion' | 'referente'> & {
   clasificacion: EntradaResolucion['clasificacion'] & Pick<ClasificacionNivel0, 'instruccion_ajuste' | 'preferencias_redaccion' | 'documento_objetivo'>
   referentes: ReferentesConversacion
-}): ResolucionAcademica {
+  consultarAlcances: ConsultaAlcances
+  continuacion?: { instruccion: string } | null
+}): Promise<ResolucionAcademica> {
   if (!e.grupoId || !e.cicloEscolarId) return { tipo: 'pregunta', texto: 'Para ajustar el documento necesito que tengas un grupo activo con su ciclo escolar.' }
   const c = e.clasificacion
-  const objetivo = c.documento_objetivo ? TIPO_OBJETIVO[c.documento_objetivo] : null
-  const alumnoNombrado = c.entidades_resueltas.alumno_id && e.alumnos.some((a) => a.alumno_id === c.entidades_resueltas.alumno_id) ? c.entidades_resueltas.alumno_id : null
-  if (c.entidades_resueltas.alumno_ambiguo && c.entidades_resueltas.opciones_alumno_ambiguo.length) {
-    return { tipo: 'pregunta', texto: `Tengo más de un alumno que coincide: ${c.entidades_resueltas.opciones_alumno_ambiguo.join(', ')}. ¿A cuál te refieres?` }
+  const er = c.entidades_resueltas
+  if (er.alumno_ambiguo && er.opciones_alumno_ambiguo.length) {
+    return { tipo: 'pregunta', texto: `Tengo más de un alumno que coincide: ${er.opciones_alumno_ambiguo.join(', ')}. ¿A cuál te refieres?` }
   }
-  const delGrupo = e.referentes.todos.filter((r) => r.grupoId === e.grupoId && r.cicloEscolarId === e.cicloEscolarId)
-  let ref: ReferenteDocumental | null
-  if (objetivo || alumnoNombrado) {
-    // El documento nombrado (y del alumno mencionado), el más reciente de esta conversación.
-    ref = delGrupo.find((r) => (!objetivo || r.tipo === objetivo) && (!alumnoNombrado || r.alumnoId === alumnoNombrado)) ?? null
-    if (!ref) {
-      const que = objetivo ? NOMBRE[objetivo] : { articulo: 'el', nombre: 'documento' }
-      return { tipo: 'pregunta', texto: `No encuentro ${que.articulo} ${que.nombre} que mencionas en esta conversación. ¿Quieres que lo prepare primero?` }
-    }
-  } else {
-    if (e.referentes.otroDocumentoMasReciente) return { tipo: 'no_academico' }
-    ref = e.referentes.inmediato && delGrupo.includes(e.referentes.inmediato) ? e.referentes.inmediato : null
-    if (!ref) return { tipo: 'pregunta', texto: '¿Qué documento quieres ajustar? Puedo ajustar la ficha descriptiva o el reporte de evaluación que te haya preparado en esta conversación.' }
-  }
-  const n = NOMBRE[ref.tipo]
-  const alumno = ref.alumnoId ? e.alumnos.find((a) => a.alumno_id === ref!.alumnoId) ?? null : null
-  if (ref.alumnoId && !alumno) return { tipo: 'pregunta', texto: `${capital(n.articulo)} ${n.nombre} que mencionas es de un alumno que ya no está en tu grupo activo.` }
-  const instruccion = c.instruccion_ajuste?.trim() || null
+  const instruccion = c.instruccion_ajuste?.trim() || e.continuacion?.instruccion || null
   const preferencias = combinarPreferencias(null, (c.preferencias_redaccion ?? null) as Parameters<typeof combinarPreferencias>[1])
-  if (!instruccion && !hayPreferencias(preferencias)) return { tipo: 'pregunta', texto: `¿Qué cambio quieres en ${n.articulo} ${n.nombre}?` }
-  const a = ref.alcance
-  const etiquetaAlcance = a.tipo === 'periodo' ? e.periodos.find((p) => p.id === a.id)?.nombre ?? 'el periodo' : a.tipo === 'sin_periodo' ? 'los proyectos sin periodo asignado' : 'el ciclo escolar'
-  return {
-    tipo: 'solicitud', esAjuste: true, sujeto: alumno?.nombre_completo ?? null, etiquetaAlcance,
-    solicitud: { tipo: ref.tipo, grupoId: e.grupoId, alumnoId: ref.alumnoId, alcance: a, instruccionDocente: instruccion, ...(hayPreferencias(preferencias) ? { preferenciasRedaccion: preferencias } : {}) },
+  const enGrupo = (id: string | null | undefined) => (id ? e.alumnos.find((a) => a.alumno_id === id) ?? null : null)
+  const alumnoNombrado = enGrupo(er.alumno_id)?.alumno_id ?? null
+  if (!alumnoNombrado && er.alumno_nombre_detectado?.trim()) return { tipo: 'pregunta', texto: `No encontré a «${er.alumno_nombre_detectado.trim()}» en tu grupo activo. ¿De qué alumno se trata?` }
+  const objetivo = c.documento_objetivo ? TIPO_OBJETIVO[c.documento_objetivo] : null
+  const delGrupo = e.referentes.todos.filter((r) => r.grupoId === e.grupoId && r.cicloEscolarId === e.cicloEscolarId)
+  const textoPeriodo = c.periodo_documento_academico?.trim() || null
+  const explicito = !!objetivo || !!alumnoNombrado || !!textoPeriodo
+
+  // Alcance pedido explícitamente (prioridad sobre cualquier referente).
+  let alcancePedido: AlcancePeriodo | null = null
+  if (textoPeriodo) {
+    if (CICLO_COMPLETO.test(normalizar(textoPeriodo))) alcancePedido = { tipo: 'ciclo' }
+    else {
+      const periodo = resolverPeriodoPorTexto(e.periodos as PeriodoEvaluacion[], textoPeriodo)
+      if (!periodo) {
+        const opciones = [...e.periodos].sort((a, b) => a.numero_periodo - b.numero_periodo).map((p) => p.nombre)
+        return { tipo: 'pregunta', texto: opciones.length ? `No encontré el periodo «${textoPeriodo}». Tus periodos son: ${opciones.join(', ')}. ¿Cuál quieres, o el ciclo escolar?` : 'No tienes periodos de evaluación registrados en este ciclo. ¿Te refieres a la del ciclo escolar?' }
+      }
+      alcancePedido = { tipo: 'periodo', id: periodo.id }
+    }
   }
+
+  let tipo: TipoValoracion | null = objetivo
+  let alumnoId: string | null = null
+  let alcance: AlcancePeriodo | null = null
+  if (!explicito) {
+    // Implícito: solo el referente inmediato.
+    if (e.referentes.otroDocumentoMasReciente) return { tipo: 'no_academico' }
+    const ref = e.referentes.inmediato && delGrupo.includes(e.referentes.inmediato) ? e.referentes.inmediato : null
+    if (!ref) return { tipo: 'pregunta', texto: '¿Qué documento quieres ajustar? Dime cuál (ficha descriptiva o reporte de evaluación) y de qué alumno o del grupo.' }
+    ;({ tipo, alumnoId, alcance } = { tipo: ref.tipo, alumnoId: ref.alumnoId, alcance: ref.alcance })
+  } else {
+    const inmediato = e.referentes.inmediato && delGrupo.includes(e.referentes.inmediato) ? e.referentes.inmediato : null
+    // Sujeto fijado por la solicitud: el alumno nombrado o, en el reporte grupal, el grupo.
+    let alumnoFijo: string | null | undefined = tipo === 'reporte_grupal' ? null : alumnoNombrado ?? undefined
+    // Solo se dijo el periodo: es el documento inmediato en ese alcance.
+    if (!tipo && alumnoFijo === undefined && inmediato) { tipo = inmediato.tipo; alumnoFijo = inmediato.alumnoId }
+    const tiposPosibles: TipoValoracion[] = tipo ? [tipo] : ['ficha_descriptiva', 'reporte_individual']
+    // 2. Referente de la conversación que coincida inequívocamente.
+    const compatibles = delGrupo.filter((r) => tiposPosibles.includes(r.tipo) && (alumnoFijo === undefined || r.alumnoId === alumnoFijo) && (!alcancePedido || mismoAlcance(r.alcance, alcancePedido)))
+    const distintos = [...new Map(compatibles.map((r) => [`${r.tipo}:${r.alumnoId}:${r.alcance.tipo}:${r.alcance.tipo === 'periodo' ? r.alcance.id : '-'}`, r])).values()]
+    if (distintos.length === 1) ({ tipo, alumnoId, alcance } = { tipo: distintos[0].tipo, alumnoId: distintos[0].alumnoId, alcance: distintos[0].alcance })
+    else {
+      alumnoId = alumnoFijo !== undefined ? alumnoFijo
+        : inmediato && tiposPosibles.includes(inmediato.tipo) && inmediato.alumnoId ? inmediato.alumnoId
+        : e.alumnoEnPantalla && enGrupo(e.alumnoEnPantalla.alumno_id) ? e.alumnoEnPantalla.alumno_id : null
+      if (tipo !== 'reporte_grupal' && !alumnoId) return { tipo: 'pregunta', texto: `¿De qué alumno quieres ajustar ${tipo ? `${NOMBRE[tipo].articulo} ${NOMBRE[tipo].nombre}` : 'el documento'}?` }
+      // 3. Documentos guardados (identidad canónica, sin IA).
+      const r = await e.consultarAlcances({ tipos: tiposPosibles, alumnoId })
+      if (!r.ok) return { tipo: 'pregunta', texto: 'No pude consultar tus documentos guardados en este momento. Intenta de nuevo en unos minutos.' }
+      const existentes = r.items.filter((x) => x.alumnoId === alumnoId && (!alcancePedido || mismoAlcance(x.alcance, alcancePedido)))
+      const nombreDoc = tipo ? `${NOMBRE[tipo].articulo} ${NOMBRE[tipo].nombre}` : 'la ficha descriptiva o el reporte de evaluación'
+      const de = alumnoId ? ` de ${enGrupo(alumnoId)?.nombre_completo ?? 'ese alumno'}` : ''
+      if (!existentes.length) {
+        return { tipo: 'pregunta', texto: `Aún no existe ${nombreDoc}${de}${alcancePedido ? ` ${conDe(etiquetaDe(alcancePedido, e.periodos))}` : ''}. ¿Quieres que lo prepare?` }
+      }
+      if (existentes.length > 1) {
+        const tiposDistintos = new Set(existentes.map((x) => x.tipo)).size > 1
+        const opciones = existentes.map((x) => `${tiposDistintos ? `${NOMBRE[x.tipo].nombre} ` : 'la '}${conDe(etiquetaDe(x.alcance, e.periodos))}`)
+        return { tipo: 'pregunta', texto: `${PREFIJO_ACLARACION_ALCANCE}${nombreDoc}${de}: ${opciones.join(' o ')}. ¿Cuál ajusto?` }
+      }
+      ;({ tipo, alcance } = { tipo: existentes[0].tipo, alcance: existentes[0].alcance })
+    }
+  }
+
+  const n = NOMBRE[tipo!]
+  const alumno = alumnoId ? enGrupo(alumnoId) : null
+  if (alumnoId && !alumno) return { tipo: 'pregunta', texto: `${capital(n.articulo)} ${n.nombre} que mencionas es de un alumno que ya no está en tu grupo activo.` }
+  if (!instruccion && !hayPreferencias(preferencias)) return { tipo: 'pregunta', texto: `¿Qué cambio quieres en ${n.articulo} ${n.nombre}?` }
+  return {
+    tipo: 'solicitud', esAjuste: true, sujeto: alumno?.nombre_completo ?? null, etiquetaAlcance: etiquetaDe(alcance!, e.periodos),
+    solicitud: { tipo: tipo!, grupoId: e.grupoId, alumnoId, alcance: alcance!, instruccionDocente: instruccion, ...(hayPreferencias(preferencias) ? { preferenciasRedaccion: preferencias } : {}) },
+  }
+}
+
+// Continuación tras la aclaración del alcance: si el último mensaje del
+// asistente fue esa pregunta, la instrucción original es el mensaje del
+// docente que la provocó (el docente no la repite).
+export function continuacionDeAclaracion(historial: { role: 'user' | 'assistant'; content: string }[]): { instruccion: string } | null {
+  const k = historial.length - 1
+  if (k < 1 || historial[k].role !== 'assistant' || !historial[k].content.startsWith(PREFIJO_ACLARACION_ALCANCE)) return null
+  const original = historial[k - 1]
+  return original?.role === 'user' && original.content.trim() ? { instruccion: original.content.trim() } : null
 }
 
 // El más reciente de la conversación (RLS: solo conversaciones del docente).

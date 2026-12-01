@@ -19,7 +19,7 @@ import { construirExpedienteAlumno, type EntradaExpedienteAlumno } from '../lib/
 import { combinarPreferencias, type SalidaIA } from '../lib/seguimiento/valoracionPedagogica'
 import { almacenEnMemoria } from '../lib/ia/generarValoracionPedagogica'
 import { generarDocumentoAcademico, type ArchivoGuardado, type ArchivosAcademicos, type DependenciasDocumento, type ReferenteDocumental, type SolicitudDocumentoAcademico } from '../lib/documentGen/generarDocumentoAcademico'
-import { atenderDocumentoAcademico, referentesDeMensajes, resolverAjusteAcademico, resolverSolicitudAcademica } from '../lib/asistente/documentoAcademicoChat'
+import { atenderDocumentoAcademico, continuacionDeAclaracion, referentesDeMensajes, resolverAjusteAcademico, resolverSolicitudAcademica, type ConsultaAlcances } from '../lib/asistente/documentoAcademicoChat'
 import { alumnoEnPantallaDelGrupo } from '../lib/seguimiento/consultaHistorial'
 import { contextoAplicacionATexto } from '../lib/asistente/perfilDocente'
 import { documentosAcademicosDeAlumno } from '../lib/documentGen/documentosAcademicosDeAlumno'
@@ -83,7 +83,8 @@ const REF = (o: Partial<ReferenteDocumental> = {}): ReferenteDocumental => ({ ve
 const tarjeta = (r: ReferenteDocumental) => ({ texto: 'Listo.', contenido: { archivos: [{ tipo: 'pdf', referente: r }] } })
 const ALUMNOS = [{ alumno_id: ANA, nombre_completo: 'Ana López Pérez' }, { alumno_id: LUIS, nombre_completo: 'Luis Ramírez Soto' }]
 const clasif = (o: Record<string, unknown> = {}) => ({ entidades_resueltas: { alumno_id: null, alumno_nombre_detectado: null, alumno_ambiguo: false, opciones_alumno_ambiguo: [] }, periodo_documento_academico: null, con_informacion_disponible: false, instruccion_ajuste: 'Hazla más breve', preferencias_redaccion: { extension: 'breve', registro: null, destinatario: null }, documento_objetivo: null, ...o }) as never
-const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = clasif()) => ({ clasificacion: c, grupoId: G, cicloEscolarId: C, alumnos: ALUMNOS, alumnoEnPantalla: null, periodos: [{ id: P1, nombre: 'Primer Trimestre', numero_periodo: 1 }], referentes })
+const sinGuardados: ConsultaAlcances = async () => ({ ok: true, items: [] })
+const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = clasif(), consultarAlcances: ConsultaAlcances = sinGuardados) => ({ clasificacion: c, grupoId: G, cicloEscolarId: C, alumnos: ALUMNOS, alumnoEnPantalla: null, periodos: [{ id: P1, nombre: 'Primer Trimestre', numero_periodo: 1 }], referentes, consultarAlcances })
 
 ;(async () => {
   // 1. Clasificador: intención y campos del ajuste en la misma llamada.
@@ -101,16 +102,16 @@ const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = cla
   const soloFicha = referentesDeMensajes([tarjeta(REF())])
   const planeacionDespues = referentesDeMensajes([{ texto: 'Planeación', contenido: { archivos: [{ tipo: 'word' }] } }, tarjeta(REF())])
   verificar(soloFicha.inmediato?.clave === REF().clave && planeacionDespues.inmediato === null && planeacionDespues.otroDocumentoMasReciente && planeacionDespues.todos.length === 1, '2a. Referente inmediato solo si el documento más reciente es académico; uno antiguo no se usa solo porque siga disponible')
-  const ajusteOtro = resolverAjusteAcademico(baseAjuste(planeacionDespues))
+  const ajusteOtro = await resolverAjusteAcademico(baseAjuste(planeacionDespues))
   const generaSinPantalla = resolverSolicitudAcademica({ ...baseAjuste(planeacionDespues), intencion: 'ficha_descriptiva', referente: planeacionDespues.inmediato, clasificacion: clasif() })
   verificar(ajusteOtro.tipo === 'no_academico' && generaSinPantalla.tipo === 'pregunta', '2b. Con otro documento más reciente, el ajuste sigue el flujo de ese documento y «su ficha» no toma el referente viejo')
   const conGrupal = referentesDeMensajes([tarjeta(REF({ tipo: 'reporte_grupal', alumnoId: null, inscripcionId: null, clave: 'b'.repeat(64) })), tarjeta(REF())])
-  const aInmediato = resolverAjusteAcademico(baseAjuste(conGrupal))
-  const aNombrado = resolverAjusteAcademico(baseAjuste(conGrupal, clasif({ documento_objetivo: 'ficha_descriptiva' })))
-  const aAlumno = resolverAjusteAcademico(baseAjuste(conGrupal, clasif({ entidades_resueltas: { alumno_id: LUIS, alumno_nombre_detectado: 'Luis', alumno_ambiguo: false, opciones_alumno_ambiguo: [] } })))
+  const aInmediato = await resolverAjusteAcademico(baseAjuste(conGrupal))
+  const aNombrado = await resolverAjusteAcademico(baseAjuste(conGrupal, clasif({ documento_objetivo: 'ficha_descriptiva' })))
+  const aAlumno = await resolverAjusteAcademico(baseAjuste(conGrupal, clasif({ entidades_resueltas: { alumno_id: LUIS, alumno_nombre_detectado: 'Luis', alumno_ambiguo: false, opciones_alumno_ambiguo: [] } })))
   verificar(aInmediato.tipo === 'solicitud' && aInmediato.solicitud.tipo === 'reporte_grupal' && aNombrado.tipo === 'solicitud' && aNombrado.solicitud.tipo === 'ficha_descriptiva' && aNombrado.solicitud.alumnoId === ANA && aAlumno.tipo === 'pregunta', '2c. Ajusta el documento inmediato, o el nombrado; si menciona a otro alumno sin documento en la conversación, pregunta')
-  const otroGrupo = resolverAjusteAcademico(baseAjuste(referentesDeMensajes([tarjeta(REF({ grupoId: OTRO_G }))])))
-  const sinCambioPedido = resolverAjusteAcademico(baseAjuste(soloFicha, clasif({ instruccion_ajuste: null, preferencias_redaccion: null })))
+  const otroGrupo = await resolverAjusteAcademico(baseAjuste(referentesDeMensajes([tarjeta(REF({ grupoId: OTRO_G }))])))
+  const sinCambioPedido = await resolverAjusteAcademico(baseAjuste(soloFicha, clasif({ instruccion_ajuste: null, preferencias_redaccion: null })))
   verificar(otroGrupo.tipo === 'pregunta' && sinCambioPedido.tipo === 'pregunta' && aInmediato.tipo === 'solicitud' && aInmediato.esAjuste === true, '2d. Referente de otro grupo ignorado; sin cambio pedido, solo la aclaración indispensable')
 
   // 3. Ajuste con una sola llamada: versión 2, archivos de esa versión.
@@ -191,6 +192,46 @@ const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = cla
   const pagina = readFileSync('app/dashboard/lista/[alumnoId]/page.tsx', 'utf-8')
   verificar(!existsSync('app/api/generar-ficha-descriptiva/route.ts') && !pagina.includes('generar-ficha-descriptiva') && !pagina.includes(".from('fichas_descriptivas')\n      .insert") && pagina.includes("from('fichas_descriptivas').select") && pagina.includes('Fichas anteriores (solo consulta)') && pagina.includes('asistente.enviarMensaje(`Hazme la ficha descriptiva de ${alumno.nombre}`)') && pagina.includes('recuperarArchivo({ archivoId: a.archivoId }'), '11b. Lista: sin segundo generador; fichas históricas conservadas en consulta; el botón usa el único Chat; las nuevas se abren con la recuperación autenticada')
   verificar(JSON.stringify(combinarPreferencias({ extension: 'breve' }, { extension: 'otra' as never, registro: 'formal' })) === JSON.stringify({ extension: 'breve', registro: 'formal' }), '12. Preferencias: solo valores reconocidos (no se aceptan valores arbitrarios del clasificador)')
+
+  // 13. Identidad canónica: documentos guardados, independientes de la conversación.
+  const llamadasConsulta: { tipos: string[]; alumnoId: string | null }[] = []
+  const guardados = (items: { tipo: string; alumnoId: string | null; alcance: { tipo: 'ciclo' } | { tipo: 'periodo'; id: string } }[]): ConsultaAlcances => async (f) => { llamadasConsulta.push(f); return { ok: true, items: items as never } }
+  const vacia = referentesDeMensajes([])
+  const explicitaAna = (o: Record<string, unknown> = {}) => clasif({ documento_objetivo: 'ficha_descriptiva', entidades_resueltas: { alumno_id: ANA, alumno_nombre_detectado: 'Ana', alumno_ambiguo: false, opciones_alumno_ambiguo: [] }, instruccion_ajuste: 'Haz más breve la ficha y usa lenguaje sencillo para los padres', preferencias_redaccion: { extension: 'breve', registro: 'sencillo', destinatario: 'familias' }, ...o })
+  const otraConv = await resolverAjusteAcademico(baseAjuste(vacia, explicitaAna(), guardados([{ tipo: 'ficha_descriptiva', alumnoId: ANA, alcance: { tipo: 'ciclo' } }])))
+  verificar(otraConv.tipo === 'solicitud' && otraConv.solicitud.tipo === 'ficha_descriptiva' && otraConv.solicitud.alumnoId === ANA && otraConv.solicitud.alcance.tipo === 'ciclo' && JSON.stringify(otraConv.solicitud.preferenciasRedaccion) === JSON.stringify({ extension: 'breve', registro: 'sencillo', destinatario: 'familias' }) && llamadasConsulta.at(-1)?.alumnoId === ANA, '13a. Ajuste explícito desde otra conversación: se resuelve con la identidad canónica (sin IA), con instrucción y preferencias')
+  const almO = almacenEnMemoria()
+  await generarDocumentoAcademico(FICHA, deps(cliente([SALIDA()]), almO, archivos()))
+  const cO = cliente([SALIDA('Leer en casa un cuento corto y platicar qué pasó.')])
+  const ajO = otraConv.tipo === 'solicitud' ? await generarDocumentoAcademico({ ...otraConv.solicitud, docenteId: D }, deps(cO, almO, archivos())) : null
+  verificar(ajO?.estado === 'listo' && ajO.valoracion.numero === 2 && ajO.valoracion.ajuste === 'aplicado' && cO.llamadas.length === 1 && almO.todas.length === 2, '13b. Ese ajuste versiona la valoración existente (versión 2, una llamada), sin crear un documento duplicado')
+  const grupal = await resolverAjusteAcademico(baseAjuste(vacia, clasif({ documento_objetivo: 'reporte_evaluacion_grupo', instruccion_ajuste: 'Hazlo más formal', preferencias_redaccion: { registro: 'formal' } }), guardados([{ tipo: 'reporte_grupal', alumnoId: null, alcance: { tipo: 'ciclo' } }])))
+  verificar(grupal.tipo === 'solicitud' && grupal.solicitud.tipo === 'reporte_grupal' && grupal.solicitud.alumnoId === null && llamadasConsulta.at(-1)?.alumnoId === null, '13c. Reporte grupal nombrado: se resuelve por la identidad canónica del grupo activo')
+  const conFichaCiclo = referentesDeMensajes([tarjeta(REF())])
+  const ambos = guardados([{ tipo: 'ficha_descriptiva', alumnoId: ANA, alcance: { tipo: 'ciclo' } }, { tipo: 'ficha_descriptiva', alumnoId: ANA, alcance: { tipo: 'periodo', id: P1 } }])
+  const porPeriodo = await resolverAjusteAcademico(baseAjuste(conFichaCiclo, explicitaAna({ periodo_documento_academico: 'primer trimestre' }), ambos))
+  const periodoInexistente = await resolverAjusteAcademico(baseAjuste(conFichaCiclo, explicitaAna({ periodo_documento_academico: 'primer trimestre' }), guardados([{ tipo: 'ficha_descriptiva', alumnoId: ANA, alcance: { tipo: 'ciclo' } }])))
+  verificar(porPeriodo.tipo === 'solicitud' && porPeriodo.solicitud.alcance.tipo === 'periodo' && (porPeriodo.solicitud.alcance as { id: string }).id === P1 && porPeriodo.etiquetaAlcance === 'Primer Trimestre' && periodoInexistente.tipo === 'pregunta' && periodoInexistente.texto.includes('Aún no existe') && periodoInexistente.texto.includes('Primer Trimestre'), '13d. Periodo explícito distinto del referente anterior: tiene prioridad; si ese alcance no existe, se dice (sin usar el del ciclo)')
+  const varios = await resolverAjusteAcademico(baseAjuste(vacia, explicitaAna(), ambos))
+  const hist = [{ role: 'user' as const, content: 'Haz más breve la ficha descriptiva de Ana y usa lenguaje sencillo para los padres' }, { role: 'assistant' as const, content: varios.tipo === 'pregunta' ? varios.texto : '' }]
+  const cont = continuacionDeAclaracion(hist)
+  const elegida = await resolverAjusteAcademico({ ...baseAjuste(vacia, explicitaAna({ instruccion_ajuste: null, preferencias_redaccion: null, periodo_documento_academico: 'la del primer trimestre' }), ambos), continuacion: cont })
+  verificar(varios.tipo === 'pregunta' && varios.texto.includes('la del ciclo escolar o la de Primer Trimestre') && cont?.instruccion === hist[0].content && elegida.tipo === 'solicitud' && (elegida.solicitud.alcance as { id: string }).id === P1 && elegida.solicitud.instruccionDocente === hist[0].content, '13e. Varios alcances: solo se aclara el alcance; la respuesta continúa el ajuste original sin repetirlo')
+  const inexistente = await resolverAjusteAcademico(baseAjuste(vacia, explicitaAna(), sinGuardados))
+  const fallida = await resolverAjusteAcademico(baseAjuste(vacia, explicitaAna(), async () => ({ ok: false })))
+  verificar(inexistente.tipo === 'pregunta' && inexistente.texto.startsWith('Aún no existe la ficha descriptiva de Ana López Pérez') && fallida.tipo === 'pregunta' && fallida.texto.startsWith('No pude consultar') && !fallida.texto.includes('no existe'), '13f. Documento inexistente vs. consulta fallida: nunca se afirma que no existe cuando falló la consulta')
+  const consultasSb: unknown[][] = []
+  const sbConsulta = (data: unknown[] | null, error: unknown = null) => ({ from: (tabla: string) => { consultasSb.push(['from', tabla]); const q: Record<string, unknown> = {}; for (const m of ['select', 'eq', 'in', 'is']) q[m] = (...a: unknown[]) => { consultasSb.push([m, ...a]); return q }; q.then = (ok: (x: unknown) => unknown) => Promise.resolve({ data, error }).then(ok); return q } }) as unknown as SupabaseClient
+  const { consultaAlcancesCanonicos } = await import('../lib/asistente/documentoAcademicoChat')
+  const rC = await consultaAlcancesCanonicos(sbConsulta([{ tipo: 'ficha_descriptiva', alumno_id: ANA, alcance_tipo: 'periodo', periodo_id: P1 }, { tipo: 'ficha_descriptiva', alumno_id: ANA, alcance_tipo: 'periodo', periodo_id: P1 }]), D, G, C)({ tipos: ['ficha_descriptiva'], alumnoId: ANA })
+  const rE = await consultaAlcancesCanonicos(sbConsulta(null, { message: 'red' }), D, G, C)({ tipos: ['ficha_descriptiva'], alumnoId: ANA })
+  const filtro = (k: string) => consultasSb.find((x) => x[0] === 'eq' && x[1] === k)?.[2]
+  const otroAlumno = await resolverAjusteAcademico(baseAjuste(vacia, explicitaAna(), guardados([{ tipo: 'ficha_descriptiva', alumnoId: LUIS, alcance: { tipo: 'ciclo' } }])))
+  verificar(rC.ok && rC.items.length === 1 && !rE.ok && filtro('docente_id') === D && filtro('grupo_id') === G && filtro('ciclo_escolar_id') === C && filtro('estado') === 'completa' && filtro('alumno_id') === ANA && otroAlumno.tipo === 'pregunta', '13g. Aislamiento: consulta por docente, grupo y ciclo activos y alumno (RLS del docente); documentos de otro alumno no se toman')
+  const n0 = llamadasConsulta.length
+  const implConRef = await resolverAjusteAcademico(baseAjuste(soloFicha, clasif(), guardados([])))
+  const implSinRef = await resolverAjusteAcademico(baseAjuste(vacia, clasif(), guardados([{ tipo: 'ficha_descriptiva', alumnoId: ANA, alcance: { tipo: 'ciclo' } }])))
+  verificar(implConRef.tipo === 'solicitud' && implConRef.solicitud.alumnoId === ANA && implSinRef.tipo === 'pregunta' && llamadasConsulta.length === n0, '13h. Ajuste implícito: con referente inmediato procede; sin él pregunta, sin consultar documentos por su cuenta')
 
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   if (fallos) process.exit(1)
