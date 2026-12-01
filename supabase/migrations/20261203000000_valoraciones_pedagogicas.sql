@@ -120,12 +120,18 @@ create index valoraciones_pedagogicas_grupo on public.valoraciones_pedagogicas (
 -- valoración grupal y la entrega al registrarla; si cambió durante la
 -- generación, el resultado se rechaza (no reintroduce datos de un alumno
 -- eliminado). Sin datos personales.
+-- Clave primaria propia y UNIQUE(grupo, ciclo): con la clave primaria
+-- compuesta por las dos llaves foráneas, PostgREST tomaba esta tabla como
+-- intermedia (many-to-many) entre grupos y ciclos_escolares y volvía
+-- ambigua la relación canónica grupos → ciclos_escolares (PGRST201). Se
+-- conservan ambas llaves foráneas, sus cascadas y el ON CONFLICT.
 create table public.valoraciones_pedagogicas_privacidad (
+  id uuid primary key default gen_random_uuid(),
   grupo_id uuid not null references public.grupos(id) on delete cascade,
   ciclo_escolar_id uuid not null references public.ciclos_escolares(id) on delete cascade,
   version bigint not null default 0 check (version >= 0),
   actualizada_en timestamptz not null default now(),
-  primary key (grupo_id, ciclo_escolar_id)
+  constraint valoraciones_pedagogicas_privacidad_grupo_ciclo_unico unique (grupo_id, ciclo_escolar_id)
 );
 alter table public.valoraciones_pedagogicas_privacidad enable row level security;
 revoke all on public.valoraciones_pedagogicas_privacidad from public, anon, authenticated, service_role;
