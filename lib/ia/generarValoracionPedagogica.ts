@@ -22,12 +22,12 @@ import {
   ErrorPrivacidadValoracion,
   combinarPreferencias,
   ensamblarValoracion,
-  excedeLimiteTecnico,
+  capacidadOperacion,
   hayPreferencias,
-  MAX_ELEMENTOS_TECNICO,
   maximosParaOperacion,
   mismaIdentidadAcademica,
   operacionValida,
+  seccionAmpliada,
   verificarOperacion,
   sanearTextoLibre,
   validarSalidaIA,
@@ -36,6 +36,7 @@ import {
   type AlmacenValoraciones,
   type ContextoPreparado,
   type ErrorValidacion,
+  type CapacidadOperacion,
   type IdentidadValoracion,
   type OperacionAjuste,
   type PreferenciasRedaccion,
@@ -50,6 +51,8 @@ export type ResultadoValoracion =
   | { estado: 'reutilizada' | 'generada' | 'evidencia_insuficiente'; valoracion: ValoracionPedagogicaV1; costo: UsoIA | null; sinCambios?: true }
   | { estado: 'error'; tipo: 'ia' | 'rechazo' | 'limite' | 'validacion' | 'privacidad' | 'almacen'; mensaje: string; errores: ErrorValidacion[]; costo: UsoIA | null }
   | { estado: 'error'; tipo: 'desactualizada'; mensaje: string; errores: ErrorValidacion[]; costo: UsoIA | null; vigente: ValoracionPedagogicaV1 }
+  // La cantidad pedida no cabe en la sección de la versión vigente: se aclara sin llamar al modelo.
+  | { estado: 'error'; tipo: 'capacidad'; mensaje: string; errores: ErrorValidacion[]; costo: null; capacidad: CapacidadOperacion }
 export type UsoIA = { modelo: string; llamadas: number; entrada: number; salida: number; cacheLectura: number; cacheEscritura: number }
 
 const INSTRUCCIONES = `Eres especialista en evaluación formativa de la Nueva Escuela Mexicana (educación básica: preescolar, primaria y secundaria). Redactas la valoración pedagógica de un documento académico (ficha descriptiva, reporte individual o reporte grupal) que el docente revisará y firmará.
@@ -71,7 +74,7 @@ Estilo:
 - Ajusta las recomendaciones al nivel y grado: en preescolar, experiencias de juego, exploración, oralidad y trabajo con la familia; en primaria, actividades concretas de aula y práctica guiada; en secundaria, estrategias de autonomía, metacognición y trabajo por disciplinas dentro de los campos formativos.
 - Las recomendaciones proponen acciones futuras concretas y aplicables (qué hacer, cómo y con qué apoyo); nunca las presentes como actividades ya realizadas.
 - Extensión "estandar": 2–4 oraciones por elemento, hasta 4 elementos por lista. "breve": 1–2 oraciones, hasta 3 elementos. "amplia": 3–5 oraciones, hasta 6 elementos.
-- Si recibes <operacion_solicitada>, aplícala SOLO a esa sección: "agregar" → conserva textualmente todos sus elementos y añade exactamente la cantidad indicada; "sustituir" → cambia solo los elementos indicados y conserva la cantidad; "eliminar" → retira solo los indicados y conserva los demás textualmente; "ampliar" → desarrolla esa sección; "resumir" → reduce su extensión conservando el significado; "reformular" → cambia la redacción según la indicación. Copia sin cambios las demás secciones (la síntesis puede ajustarse solo si la coherencia lo exige). La operación y la cantidad explícitas prevalecen sobre las preferencias de extensión.
+- Si recibes <operacion_solicitada>, aplícala SOLO a esa sección: "agregar" → conserva textualmente todos sus elementos y añade exactamente la cantidad indicada; "sustituir" → cambia solo los elementos indicados y conserva la cantidad; "eliminar" → retira solo los indicados y conserva los demás textualmente; "ampliar" → desarrolla esa sección; "resumir" → reduce su extensión conservando el significado; "reformular" → cambia la redacción según la indicación. Copia sin cambios las demás secciones (la síntesis puede ajustarse solo si la coherencia lo exige). La operación y la cantidad de <operacion_solicitada> prevalecen sobre las preferencias de extensión y sobre cualquier cantidad escrita en la instrucción.
 - Si recibes <preferencias_de_redaccion>, respétalas en todo el documento (extensión, registro formal o lenguaje sencillo, destinatario); nunca cambian las evidencias ni lo que puede afirmarse.
 
 Qué llenar según el tipo:
@@ -130,7 +133,7 @@ async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: 
     if (r.stop_reason === 'max_tokens') errores = [{ ruta: '', motivo: 'respuesta incompleta (límite de extensión)' }]
     else {
       try { salida = JSON.parse(texto) as SalidaIA } catch { errores = [{ ruta: '', motivo: 'respuesta sin JSON válido' }] }
-      if (salida) errores = [...validarSalidaIA(salida, p, redaccion, maximos), ...(ajuste?.anterior ? verificarOperacion(ajuste.anterior, salida, op) : [])]
+      if (salida) errores = [...validarSalidaIA(salida, p, redaccion, maximos, seccionAmpliada(op)), ...(ajuste?.anterior ? verificarOperacion(ajuste.anterior, salida, op) : [])]
     }
     if (salida && !errores.length) return { ok: true as const, salida, uso, intentos: intento }
     if (intento === 1) mensajes.push(
@@ -202,7 +205,8 @@ export async function ajustarValoracion(
   const redaccion = combinarPreferencias(vigente.preferenciasRedaccion, opciones.preferenciasRedaccion)
   const anterior = salidaDe(vigente)
   const operacion = operacionValida(opciones.operacion ?? null)
-  if (excedeLimiteTecnico(anterior, operacion)) return { estado: 'error', tipo: 'validacion', mensaje: `LIMITE_TECNICO: una sección admite como máximo ${MAX_ELEMENTOS_TECNICO} elementos.`, errores: [], costo: null }
+  const capacidad = capacidadOperacion(anterior, operacion)
+  if (capacidad) return { estado: 'error', tipo: 'capacidad', mensaje: 'La cantidad pedida no cabe en la sección.', errores: [], costo: null, capacidad }
   const r = await redactar(deps.cliente, p, { anterior, instruccion: instr }, redaccion, operacion)
   if (!r.ok) return { estado: 'error', tipo: r.tipo, mensaje: r.mensaje, errores: r.errores, costo: r.uso }
   if (textoComparable(r.salida) === textoComparable(anterior)) return { estado: 'reutilizada', valoracion: vigente, costo: r.uso, sinCambios: true }

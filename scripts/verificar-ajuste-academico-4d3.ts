@@ -16,10 +16,10 @@ import type { ResultadoProyectoGrupo } from '../lib/motorContexto'
 import { construirHistorialGrupo, metadataDeProyecto, organizarHistorialAlumno } from '../lib/seguimiento/historialGrupo'
 import { contratoAlumno } from '../lib/seguimiento/contratoHistorial'
 import { construirExpedienteAlumno, type EntradaExpedienteAlumno } from '../lib/seguimiento/expedienteAlumno'
-import { combinarPreferencias, operacionValida, prepararContextoAlumno, sanearTextoLibre, validarSalidaIA, type SalidaIA } from '../lib/seguimiento/valoracionPedagogica'
+import { combinarPreferencias, operacionValida, preferenciasDeAjuste, prepararContextoAlumno, sanearTextoLibre, validarSalidaIA, type SalidaIA } from '../lib/seguimiento/valoracionPedagogica'
 import { almacenEnMemoria } from '../lib/ia/generarValoracionPedagogica'
 import { generarDocumentoAcademico, type ArchivoGuardado, type ArchivosAcademicos, type DependenciasDocumento, type ReferenteDocumental, type SolicitudDocumentoAcademico } from '../lib/documentGen/generarDocumentoAcademico'
-import { atenderDocumentoAcademico, continuacionDeAclaracion, referentesDeMensajes, resolverAjusteAcademico, resolverSolicitudAcademica, type ConsultaAlcances } from '../lib/asistente/documentoAcademicoChat'
+import { aclaracionCantidad, atenderDocumentoAcademico, cantidadDeRespuesta, continuacionDeAclaracion, referentesDeMensajes, resolverAjusteAcademico, resolverSolicitudAcademica, type ConsultaAlcances } from '../lib/asistente/documentoAcademicoChat'
 import { alumnoEnPantallaDelGrupo } from '../lib/seguimiento/consultaHistorial'
 import { contextoAplicacionATexto } from '../lib/asistente/perfilDocente'
 import { documentosAcademicosDeAlumno } from '../lib/documentGen/documentosAcademicosDeAlumno'
@@ -271,7 +271,7 @@ const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = cla
   const toca = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Cambia una recomendación', operacion: operacionValida({ tipo: 'sustituir', seccion: 'recomendaciones', cantidad: 1 }) }, deps(cliente([conRecs([...REC5.slice(0, 3), 'Visitar la biblioteca pública y elegir un cuento juntos.'], { fortalezas: [{ texto: 'Fortaleza reescrita sin que se pidiera en esta ocasión.', evidencias: ['P1.1'] }] }), conRecs([...REC5.slice(0, 3), 'Visitar la biblioteca pública y elegir un cuento juntos.'], { fortalezas: [{ texto: 'Fortaleza reescrita sin que se pidiera en esta ocasión.', evidencias: ['P1.1'] }] })]), almF, archF))
   const resum = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Resume las recomendaciones', operacion: operacionValida({ tipo: 'resumir', seccion: 'recomendaciones', cantidad: null }) }, deps(cliente([conRecs(['Leer juntos un cuento corto en casa cada noche.', 'Contar con sus palabras un cuento escuchado.', 'Anotar juntos las palabras nuevas del cuento.', 'Inventar juntos el final de un cuento conocido.'])]), almF, archF))
   verificar(elim.estado === 'listo' && almF.todas.at(-2)?.recomendaciones.generales.length === 4 && toca.estado === 'error' && resum.estado === 'listo', '15d. Eliminar conserva el resto; cambiar una sección no pedida se rechaza; resumir reduce la extensión')
-  verificar(operacionValida({ tipo: 'borrar', seccion: 'x', cantidad: 2 }) === null && operacionValida({ tipo: 'agregar', seccion: 'inventada', cantidad: 50 })?.cantidad === null && operacionValida({ tipo: 'agregar', seccion: 'inventada', cantidad: 50 })?.seccion === null, '15e. Operación validada: tipos, secciones y cantidades fuera de rango se descartan')
+  verificar(operacionValida({ tipo: 'borrar', seccion: 'x', cantidad: 2 }) === null && operacionValida({ tipo: 'agregar', seccion: 'inventada', cantidad: 2.5 })?.cantidad === null && operacionValida({ tipo: 'agregar', seccion: 'inventada', cantidad: 50 })?.seccion === null, '15e. Operación validada: tipos, secciones y cantidades fuera de rango se descartan')
   const conOp = await resolverAjusteAcademico(baseAjuste(soloFicha, clasif({ instruccion_ajuste: 'Agrega dos recomendaciones', preferencias_redaccion: null, operacion_ajuste: 'agregar', seccion_ajuste: 'recomendaciones', cantidad_ajuste: 2 })))
   verificar(conOp.tipo === 'solicitud' && JSON.stringify(conOp.solicitud.operacion) === JSON.stringify({ tipo: 'agregar', seccion: 'recomendaciones', cantidad: 2 }), '15f. La operación del clasificador llega estructurada a la solicitud (no depende del texto saneado)')
 
@@ -297,7 +297,61 @@ const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = cla
   const cTope = cliente([])
   const tope = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Agrega diez recomendaciones', operacion: operacionValida({ tipo: 'agregar', seccion: 'recomendaciones', cantidad: 10 }) }, deps(cTope, almOp, archO))
   const msgTope = await atenderDocumentoAcademico({ tipo: 'solicitud', solicitud: FICHA, sujeto: 'Ana López Pérez', etiquetaAlcance: 'el ciclo escolar', esAjuste: true }, { sbDocente: {} as SupabaseClient, docenteId: D, generar: async () => tope })
-  verificar(invalida.tipo === 'pregunta' && cero.tipo === 'pregunta' && tipoMalo.tipo === 'pregunta' && tope.estado === 'error' && cTope.llamadas.length === 0 && almOp.todas.length === 4 && msgTope.includes('supera el límite'), '17e. Operación inválida o fuera del límite técnico: se aclara o se rechaza sin llamar al modelo; nunca se vuelve una reformulación general')
+  verificar(invalida.tipo === 'solicitud' && invalida.solicitud.operacion?.cantidad === 50 && cero.tipo === 'solicitud' && cero.solicitud.operacion?.cantidad === 0 && tipoMalo.tipo === 'pregunta' && tope.estado === 'error' && tope.capacidad?.disponible === 7 && cTope.llamadas.length === 0 && almOp.todas.length === 4 && msgTope === 'La ficha descriptiva de Ana López Pérez ya tiene cinco recomendaciones. Puedo agregar hasta siete más. ¿Cuántas quieres agregar?', '17e. Operación inválida o fuera del límite técnico: se aclara o se rechaza sin llamar al modelo; nunca se vuelve una reformulación general')
+
+  // 18. Operaciones locales vs. preferencias globales.
+  const pBreveAmplia = { extension: 'amplia' as const }
+  const local = preferenciasDeAjuste(pBreveAmplia, operacionValida({ tipo: 'ampliar', seccion: 'fortalezas', cantidad: null }), 'Amplía el apartado de fortalezas con un lenguaje sencillo')
+  const global = preferenciasDeAjuste(pBreveAmplia, null, 'Haz toda la ficha más amplia')
+  const mixta = preferenciasDeAjuste({ extension: 'amplia', registro: 'formal' }, operacionValida({ tipo: 'ampliar', seccion: 'fortalezas', cantidad: null }), 'Amplía las fortalezas y haz toda la ficha más formal')
+  const localGlobal = preferenciasDeAjuste(pBreveAmplia, operacionValida({ tipo: 'ampliar', seccion: 'fortalezas', cantidad: null }), 'Amplía las fortalezas y haz toda la ficha más amplia')
+  const reformLocal = preferenciasDeAjuste({ registro: 'formal' }, operacionValida({ tipo: 'reformular', seccion: 'recomendaciones', cantidad: null }), 'Reformula las recomendaciones de forma más formal')
+  verificar(local.extension === undefined && global.extension === 'amplia' && mixta.extension === undefined && mixta.registro === 'formal' && localGlobal.extension === 'amplia' && reformLocal.registro === undefined, '18a. «Amplía las fortalezas» es local (no cambia la extensión global); «toda la ficha más amplia» es global; la mixta conserva solo la preferencia global explícita')
+  const resLocal = await resolverAjusteAcademico(baseAjuste(soloFicha, clasif({ instruccion_ajuste: 'Amplía el apartado de fortalezas con un lenguaje sencillo para los padres de familia', preferencias_redaccion: { extension: 'amplia', registro: 'sencillo', destinatario: 'familias' }, operacion_ajuste: 'ampliar', seccion_ajuste: 'fortalezas', cantidad_ajuste: null })))
+  verificar(resLocal.tipo === 'solicitud' && JSON.stringify(resLocal.solicitud.preferenciasRedaccion) === JSON.stringify({ registro: 'sencillo', destinatario: 'familias' }), '18b. Protección del servidor: aunque el clasificador marque extensión «amplia» al ampliar una sección, no llega a la solicitud; registro y destinatario sí')
+  // Preferencias acumuladas: «breve» de la versión vigente se conserva tras ampliar una sección.
+  const almP = almacenEnMemoria(), archP = archivos()
+  await generarDocumentoAcademico(FICHA, deps(cliente([conRecs(REC3)]), almP, archP))
+  await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Hazla breve', preferenciasRedaccion: { extension: 'breve', registro: 'sencillo' } }, deps(cliente([conRecs(REC3, { fortalezas: [{ texto: 'Narra historias de su comunidad con orden.', evidencias: ['P1.1'] }] })]), almP, archP))
+  const FORT4 = [1, 2, 3, 4].map((k) => ({ texto: `Fortaleza desarrollada número ${['uno', 'dos', 'tres', 'cuatro'][k - 1]} con más detalle para la familia.`, evidencias: ['P1.1'] }))
+  const ampl = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Amplía las fortalezas', operacion: operacionValida({ tipo: 'ampliar', seccion: 'fortalezas', cantidad: null }), ...(resLocal.tipo === 'solicitud' ? { preferenciasRedaccion: resLocal.solicitud.preferenciasRedaccion } : {}) }, deps(cliente([conRecs(REC3, { fortalezas: FORT4 })]), almP, archP))
+  verificar(ampl.estado === 'listo' && JSON.stringify(almP.todas.at(-1)?.preferenciasRedaccion) === JSON.stringify({ extension: 'breve', registro: 'sencillo', destinatario: 'familias' }), '18c. Tras ampliar una sección, la extensión acumulada «breve» se conserva; solo se suman las preferencias pedidas expresamente')
+
+  // 19. Aclaración de cantidad: capacidad real y continuación.
+  const cCap = cliente([])
+  const cap = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Agrega 50 recomendaciones nuevas a la ficha descriptiva.', operacion: operacionValida({ tipo: 'agregar', seccion: 'recomendaciones', cantidad: 50 }) }, deps(cCap, almOp, archO))
+  const versionesAntes = almOp.todas.length, archivosAntes = archO.filas.length
+  const msgCap = await atenderDocumentoAcademico({ tipo: 'solicitud', solicitud: FICHA, sujeto: null, etiquetaAlcance: 'el ciclo escolar', esAjuste: true }, { sbDocente: {} as SupabaseClient, docenteId: D, generar: async () => cap })
+  verificar(cap.estado === 'error' && cap.capacidad?.existentes === 5 && cap.capacidad.disponible === 7 && cCap.llamadas.length === 0 && msgCap === 'La ficha descriptiva ya tiene cinco recomendaciones. Puedo agregar hasta siete más. ¿Cuántas quieres agregar?', '19a. 50 sobre 5 existentes: sin llamar al modelo ni guardar, «ya tiene cinco… Puedo agregar hasta siete más. ¿Cuántas quieres agregar?»')
+  const histCant = [{ role: 'user' as const, content: 'Agrega 50 recomendaciones nuevas a la ficha descriptiva.' }, { role: 'assistant' as const, content: msgCap }]
+  const contCant = continuacionDeAclaracion(histCant, 'tres')
+  const resCont = await resolverAjusteAcademico({ ...baseAjuste(soloFicha, clasif({ instruccion_ajuste: 'tres', preferencias_redaccion: null, operacion_ajuste: null, seccion_ajuste: null, cantidad_ajuste: null })), continuacion: contCant })
+  const REC8 = [...REC5, 'Leer juntos las etiquetas de los productos durante las compras.', 'Escribir una nota breve para un familiar sobre el día en la escuela.', 'Escuchar un cuento grabado y comentar el personaje favorito.']
+  const cCont = cliente([conRecs(REC8, { fortalezas: almOp.todas.at(-1)!.interpretaciones.fortalezas })])
+  const hecho = resCont.tipo === 'solicitud' ? await generarDocumentoAcademico({ ...resCont.solicitud, docenteId: D }, deps(cCont, almOp, archO)) : null
+  verificar(JSON.stringify(contCant?.operacion) === JSON.stringify({ tipo: 'agregar', seccion: 'recomendaciones', cantidad: 3 }) && resCont.tipo === 'solicitud' && !!resCont.solicitud.instruccionDocente?.includes('Cantidad confirmada por el docente: 3') && hecho?.estado === 'listo' && cCont.llamadas.length === 1 && String(cCont.llamadas[0].messages[0].content).includes('"cantidad":3') && almOp.todas.length === versionesAntes + 1 && archO.filas.length === archivosAntes + 2 && almOp.todas.at(-1)!.recomendaciones.generales.length === 8 && REC5.every((x) => almOp.todas.at(-1)!.recomendaciones.generales.some((r) => r.texto === x)), '19b. «tres»: continúa la misma operación y sección sobre el mismo documento (8 recomendaciones, las 5 anteriores intactas)')
+  const histEncadenado = [...histCant, { role: 'user' as const, content: 'diez' }, { role: 'assistant' as const, content: msgCap }]
+  const contEnc = continuacionDeAclaracion(histEncadenado, 'dos')
+  verificar(contEnc?.operacion?.cantidad === 2 && contEnc.instruccion.startsWith('Agrega 50 recomendaciones') && continuacionDeAclaracion(histCant, '¿qué recomendaciones tiene?') === null && continuacionDeAclaracion(histCant, 'tres o cuatro') === null && cantidadDeRespuesta('agrega 3') === 3 && cantidadDeRespuesta('una') === 1, '19c. Aclaraciones encadenadas conservan la instrucción original; una respuesta sin una cantidad única no se toma como continuación')
+  const lleno = aclaracionCantidad('La ficha descriptiva', { tipo: 'agregar', seccion: 'recomendaciones', existentes: 12, disponible: 0, pedida: 1 })
+  verificar(lleno.includes('el máximo por sección') && continuacionDeAclaracion([histCant[0], { role: 'assistant', content: lleno }], 'dos') === null && aclaracionCantidad('La ficha descriptiva', { tipo: 'eliminar', seccion: 'fortalezas', existentes: 2, disponible: 2, pedida: 5 }) === 'La ficha descriptiva ya tiene dos fortalezas. Puedo quitar hasta dos. ¿Cuántas quieres quitar?', '19d. Sección llena: se informa sin ofrecer continuación; quitar más de los existentes se aclara con la cantidad real')
+  const ruta = readFileSync('app/api/chat/route.ts', 'utf-8')
+  verificar(ruta.includes('const continuacionAcademica = continuacionDeAclaracion(historialMensajes,') && ruta.includes("|| continuacionAcademica?.operacion) && userId") && ruta.includes('continuacion: continuacionAcademica,'), '19e. La ruta reutiliza la continuación existente para entrar al ajuste aunque el clasificador no reconozca «tres»')
+
+  // 20. Documento activo al reabrir (referentes estructurados persistidos).
+  process.env.NEXT_PUBLIC_SUPABASE_URL ??= 'https://ejemplo.supabase.co'
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= 'x'
+  const { documentoVigente, elegirDocumentoActivo } = await import('../lib/asistente/persistencia')
+  const archivoAcad = (formato: string, ref = true) => ({ tipo: formato, url: '', nombre: `ficha.${formato}`, archivoId: `a-${formato}`, tipoDocumento: 'ficha_descriptiva', ...(ref ? { referente: REF() } : {}) })
+  const m = (id: string, creadoEn: number, o: Record<string, unknown>) => ({ id, rol: 'asistente', creadoEn, texto: '', ...o }) as never
+  const ordinario = m('doc', 1, { texto: '📄 CITATORIO A PADRES DE FAMILIA\n\nTexto.' })
+  const tarjetaV5 = m('v5', 2, { texto: 'Listo. Ajusté la ficha descriptiva (versión 5).', archivo: archivoAcad('pdf'), archivos: [archivoAcad('pdf'), archivoAcad('word')] })
+  const aclaracion = m('acl', 3, { texto: msgCap })
+  const reabierta = elegirDocumentoActivo({ id: 'v5', texto: 'Listo. Ajusté la ficha descriptiva (versión 5).' }, documentoVigente([ordinario, tarjetaV5, aclaracion]))
+  const sinRef = documentoVigente([ordinario, m('v5', 2, { texto: 'x', archivo: archivoAcad('pdf', false) })])
+  const otroDespues = documentoVigente([tarjetaV5, aclaracion, m('doc2', 4, { texto: '📄 CITATORIO A PADRES DE FAMILIA\n\nOtro.' })])
+  const otraConversacion = documentoVigente([ordinario])
+  verificar(reabierta?.id === 'v5' && reabierta.ultimoFormatoGenerado === undefined && documentoVigente([ordinario, tarjetaV5, aclaracion])?.ultimoFormatoGenerado === 'pdf' && sinRef?.id === 'doc' && otroDespues?.id === 'doc2' && otraConversacion?.id === 'doc', '20. Al reabrir, la tarjeta académica con referente persistido vuelve a ser el documento activo; una aclaración posterior no lo desactiva; un documento posterior sí lo releva; sin referente o en otra conversación no aplica')
 
   // 16. Coherencia de Lista.
   verificar(!pagina.includes("'No existen evidencias.'") && pagina.includes('historialAcademico?.proyectosConResultados.length ?? 0) === 0') && pagina.includes('if (!errorEvaluaciones) periodosEvaluacion.forEach') && pagina.includes('documentosAcademicos !== null && documentosAcademicos.length === 0 && fichasDescriptivas.length === 0'), '16. Lista: evidencia = resultados confirmados canónicos (sin afirmarlo si falló la carga); «Sin fichas…» solo si no hay nuevas ni anteriores ya cargadas')

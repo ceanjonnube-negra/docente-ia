@@ -462,7 +462,7 @@ function numerosPermitidos(c: ContextoValoracion): Set<string> {
   return s
 }
 
-export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccion?: PreferenciasRedaccion, maxPorSeccion?: Partial<Record<keyof SalidaIA, number>>): ErrorValidacion[] {
+export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccion?: PreferenciasRedaccion, maxPorSeccion?: Partial<Record<keyof SalidaIA, number>>, ampliada?: keyof SalidaIA): ErrorValidacion[] {
   const { contexto: c, evidencias } = p
   const errores: ErrorValidacion[] = []
   const porId = new Map(evidencias.map((x) => [x.id, x]))
@@ -507,7 +507,10 @@ export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccio
     if (!ids.some((id) => sustenta(porId.get(id)?.polaridad))) errores.push({ ruta, motivo: 'ninguna evidencia citada sustenta este tipo de afirmación' })
   }
 
-  revisarTexto('sintesis', salida.sintesis.texto, lim.sintesis, false)
+  // La sección que se pidió ampliar usa los límites de «amplia» aunque la
+  // preferencia global sea otra (la operación explícita prevalece).
+  const limDe = (k: keyof SalidaIA) => (k === ampliada ? LIMITES.amplia : lim)
+  revisarTexto('sintesis', salida.sintesis.texto, limDe('sintesis').sintesis, false)
   revisarEvidencias('sintesis', salida.sintesis.evidencias, ['favorable', 'oportunidad', 'contexto'])
   const listas: [keyof SalidaIA, Polaridad[], boolean][] = [
     ['fortalezas', ['favorable'], false],
@@ -518,9 +521,9 @@ export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccio
   for (const [k, pol, rec] of listas) {
     const items = salida[k] as ElementoRedactado[]
     // Una cantidad pedida explícitamente fija el máximo de su sección.
-    const maximo = Math.max(lim.items, maxPorSeccion?.[k] ?? 0)
+    const maximo = Math.max(limDe(k).items, maxPorSeccion?.[k] ?? 0)
     if (items.length > maximo) errores.push({ ruta: k, motivo: `más de ${maximo} elementos` })
-    items.forEach((it, j) => { revisarTexto(`${k}[${j}]`, it.texto, lim.caracteres, rec); revisarEvidencias(`${k}[${j}]`, it.evidencias, pol) })
+    items.forEach((it, j) => { revisarTexto(`${k}[${j}]`, it.texto, limDe(k).caracteres, rec); revisarEvidencias(`${k}[${j}]`, it.evidencias, pol) })
   }
   if (c.sujeto === 'alumno' && salida.estrategiasReforzamiento.length) errores.push({ ruta: 'estrategiasReforzamiento', motivo: 'solo corresponde al reporte grupal' })
   if (c.tipo === 'reporte_individual' && !salida.porCampo.length && camposValidos.size) errores.push({ ruta: 'porCampo', motivo: 'faltan las observaciones por campo formativo con evidencia' })
@@ -531,8 +534,8 @@ export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccio
     if (!camposValidos.has(x.campo)) errores.push({ ruta, motivo: `${x.campo} no tiene evidencia atribuida suficiente` })
     if (camposUsados.has(x.campo)) errores.push({ ruta, motivo: 'campo repetido' })
     camposUsados.add(x.campo)
-    revisarTexto(`${ruta}.observacion`, x.observacion, lim.caracteres, false)
-    revisarTexto(`${ruta}.recomendacion`, x.recomendacion, lim.caracteres, true)
+    revisarTexto(`${ruta}.observacion`, x.observacion, limDe('porCampo').caracteres, false)
+    revisarTexto(`${ruta}.recomendacion`, x.recomendacion, limDe('porCampo').caracteres, true)
     revisarEvidencias(ruta, x.evidencias, ['favorable', 'oportunidad'], x.campo)
   })
   if (c.suficiencia.general !== 'insuficiente' && !salida.fortalezas.length && !salida.areasOportunidad.length) errores.push({ ruta: 'fortalezas', motivo: 'sin fortalezas ni áreas de oportunidad' })
@@ -601,7 +604,10 @@ export const MAX_ELEMENTOS_TECNICO = 12
 export function operacionValida(x: { tipo?: unknown; seccion?: unknown; cantidad?: unknown } | null | undefined): OperacionAjuste | null {
   if (!x || !(TIPOS_OPERACION as readonly unknown[]).includes(x.tipo)) return null
   const seccion = typeof x.seccion === 'string' && x.seccion in CLAVE_SECCION ? (x.seccion as SeccionAjuste) : null
-  const cantidad = typeof x.cantidad === 'number' && Number.isInteger(x.cantidad) && x.cantidad >= 1 && x.cantidad <= MAX_ELEMENTOS_TECNICO ? x.cantidad : null
+  // Cantidad entera (también 0 o mayor que el límite técnico): la
+  // capacidad real de la sección se comprueba contra la versión vigente
+  // (capacidadOperacion), nunca se descarta en silencio.
+  const cantidad = typeof x.cantidad === 'number' && Number.isInteger(x.cantidad) && x.cantidad >= 0 && x.cantidad <= 999 ? x.cantidad : null
   return { tipo: x.tipo as OperacionAjuste['tipo'], seccion, cantidad }
 }
 const textosDe = (s: SalidaIA, k: keyof SalidaIA): string[] => {
@@ -623,9 +629,43 @@ export function maximosParaOperacion(anterior: SalidaIA, op: OperacionAjuste | n
   }
   return m
 }
-// Una operación de agregar que supera el límite técnico no se intenta.
-export function excedeLimiteTecnico(anterior: SalidaIA, op: OperacionAjuste | null): boolean {
-  return !!op && op.tipo === 'agregar' && !!op.seccion && op.seccion !== 'sintesis' && textosDe(anterior, CLAVE_SECCION[op.seccion]).length + (op.cantidad ?? 1) > MAX_ELEMENTOS_TECNICO
+// Sección que una operación local pide ampliar (para sus límites).
+export const seccionAmpliada = (op: OperacionAjuste | null): keyof SalidaIA | undefined => (op?.tipo === 'ampliar' && op.seccion ? CLAVE_SECCION[op.seccion] : undefined)
+
+// Capacidad real de una operación cuantificable sobre la versión vigente:
+// null si cabe; si no, lo necesario para aclarar sin llamar al modelo
+// (cuántos hay y cuántos se pueden agregar, quitar o cambiar).
+export type CapacidadOperacion = { tipo: 'agregar' | 'eliminar' | 'sustituir'; seccion: SeccionAjuste; existentes: number; disponible: number; pedida: number }
+export function capacidadOperacion(anterior: SalidaIA, op: OperacionAjuste | null): CapacidadOperacion | null {
+  if (!op || op.cantidad === null || !op.seccion || op.seccion === 'sintesis' || (op.tipo !== 'agregar' && op.tipo !== 'eliminar' && op.tipo !== 'sustituir')) return null
+  const existentes = textosDe(anterior, CLAVE_SECCION[op.seccion]).length
+  const disponible = op.tipo === 'agregar' ? Math.max(0, MAX_ELEMENTOS_TECNICO - existentes) : existentes
+  return op.cantidad >= 1 && op.cantidad <= disponible ? null : { tipo: op.tipo, seccion: op.seccion, existentes, disponible, pedida: op.cantidad }
+}
+
+// Operaciones locales vs. preferencias globales: una operación sobre UNA
+// sección («amplía las fortalezas») no cambia la preferencia global de la
+// dimensión que ella misma expresa (extensión al ampliar o resumir;
+// registro al reformular), salvo que la instrucción la dirija
+// explícitamente a todo el documento («haz toda la ficha más amplia»).
+// Las demás preferencias explícitas se conservan («… y haz toda la ficha
+// más formal» → registro formal).
+const DIMENSION_LOCAL: Partial<Record<OperacionAjuste['tipo'], { clave: keyof PreferenciasRedaccion; palabras: string }>> = {
+  ampliar: { clave: 'extension', palabras: 'ampli|extens|larg|detall|breve|cort|resum|concis' },
+  resumir: { clave: 'extension', palabras: 'ampli|extens|larg|detall|breve|cort|resum|concis' },
+  reformular: { clave: 'registro', palabras: 'formal|sencill|claro|clara|tecnic' },
+}
+const TODO_DOCUMENTO = '(?:tod[oa]s?\\s+(?:la|el|las|los)?\\s*(?:ficha|reporte|documento|texto|informe)|(?:la\\s+)?(?:ficha|reporte|documento|informe)\\s+(?:complet[oa]|enter[oa])|en\\s+general|todo\\s+el\\s+documento)'
+export function preferenciasDeAjuste(preferencias: PreferenciasRedaccion, op: OperacionAjuste | null, instruccion: string | null): PreferenciasRedaccion {
+  const local = op?.seccion ? DIMENSION_LOCAL[op.tipo] : undefined
+  if (!local || preferencias[local.clave] == null) return preferencias
+  const n = normalizar(instruccion ?? '')
+  // Global explícita: «todo el documento» y la palabra de esa dimensión en la misma cláusula.
+  const global = n.split(/[,;.]|\by\b/).some((clausula) => new RegExp(TODO_DOCUMENTO).test(clausula) && new RegExp(local.palabras).test(clausula))
+  if (global) return preferencias
+  const resto = { ...preferencias }
+  delete resto[local.clave]
+  return resto
 }
 export function verificarOperacion(anterior: SalidaIA, salida: SalidaIA, op: OperacionAjuste | null): ErrorValidacion[] {
   const errores: ErrorValidacion[] = []

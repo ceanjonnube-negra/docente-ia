@@ -44,6 +44,7 @@ import {
   type AlmacenValoraciones,
   type IdentidadValoracion,
   type Preferencias,
+  type CapacidadOperacion,
   type OperacionAjuste,
   type PreferenciasRedaccion,
   type TipoValoracion,
@@ -127,7 +128,9 @@ export type ResultadoDocumentoAcademico =
       costo: UsoIA | null
     }
   | { estado: 'sin_evidencia'; referente: ReferenteDocumental; explicacion: string; faltantes: string[]; costo: null }
-  | { estado: 'error'; etapa: 'contexto' | 'valoracion' | 'archivos'; mensaje: string; recuperable: boolean; referente: ReferenteDocumental | null; costo: UsoIA | null; desactualizada?: true }
+  | { estado: 'error'; etapa: 'contexto' | 'valoracion' | 'archivos'; mensaje: string; recuperable: boolean; referente: ReferenteDocumental | null; costo: UsoIA | null; desactualizada?: true
+      // La cantidad pedida no cabe: datos para aclarar (sin versión ni IA).
+      capacidad?: CapacidadOperacion }
 
 export type GrupoVerificado = { cicloEscolarId: string; cicloNombre: string | null; nivelEducativo: string | null; grado: string | null; grupo: string | null; nombre: string | null }
 
@@ -156,7 +159,7 @@ export type DependenciasDocumento = {
 
 const sha = (x: unknown) => createHash('sha256').update(typeof x === 'string' ? x : JSON.stringify(x)).digest('hex')
 const nombreSeguro = (t: string) => t.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
-const recuperableValoracion = (r: Extract<ResultadoValoracion, { estado: 'error' }>) => r.tipo !== 'rechazo'
+const recuperableValoracion = (r: Extract<ResultadoValoracion, { estado: 'error' }>) => r.tipo !== 'rechazo' && r.tipo !== 'capacidad'
 
 export async function generarDocumentoAcademico(s: SolicitudDocumentoAcademico, d: DependenciasDocumento): Promise<ResultadoDocumentoAcademico> {
   const errorContexto = (mensaje: string): ResultadoDocumentoAcademico => ({ estado: 'error', etapa: 'contexto', mensaje, recuperable: false, referente: null, costo: null })
@@ -227,7 +230,7 @@ export async function generarDocumentoAcademico(s: SolicitudDocumentoAcademico, 
   } catch (err) {
     return { estado: 'error', etapa: 'valoracion', mensaje: `No se pudo consultar las valoraciones guardadas: ${err instanceof Error ? err.message : String(err)}`, recuperable: true, referente: null, costo: null }
   }
-  if (r.estado === 'error') return { estado: 'error', etapa: 'valoracion', mensaje: r.mensaje, recuperable: recuperableValoracion(r), referente: r.tipo === 'desactualizada' ? referenteDe(r.vigente) : null, costo: r.costo, ...(r.tipo === 'desactualizada' ? { desactualizada: true as const } : {}) }
+  if (r.estado === 'error') return { estado: 'error', etapa: 'valoracion', mensaje: r.mensaje, recuperable: recuperableValoracion(r), referente: r.tipo === 'desactualizada' ? referenteDe(r.vigente) : null, costo: r.costo, ...(r.tipo === 'desactualizada' ? { desactualizada: true as const } : {}), ...(r.tipo === 'capacidad' ? { capacidad: r.capacidad } : {}) }
   const v = r.valoracion
   const referente = referenteDe(v)
 

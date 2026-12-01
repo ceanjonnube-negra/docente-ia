@@ -17,7 +17,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ClasificacionNivel0 } from '../clasificadorNivel0'
 import type { PeriodoEvaluacion } from '../motorContexto'
-import { combinarPreferencias, hayPreferencias, MAX_ELEMENTOS_TECNICO, operacionValida, type TipoValoracion } from '../seguimiento/valoracionPedagogica'
+import { combinarPreferencias, hayPreferencias, operacionValida, preferenciasDeAjuste, type CapacidadOperacion, type OperacionAjuste, type SeccionAjuste, type TipoValoracion } from '../seguimiento/valoracionPedagogica'
 import type { AlcancePeriodo } from '../documentGen/maquetaAcademica'
 import type { ReferenteDocumental, ResultadoDocumentoAcademico, SolicitudDocumentoAcademico } from '../documentGen/generarDocumentoAcademico'
 import { resolverPeriodoPorTexto } from './herramientasModulo'
@@ -196,6 +196,44 @@ const conDe = (etiqueta: string) => (etiqueta.startsWith('el ') ? `del ${etiquet
 // siguiente para continuar el ajuste original (ver resolverAjusteAcademico).
 export const PREFIJO_ACLARACION_ALCANCE = 'Tengo más de una versión de '
 
+// Aclaración de cantidad (la pedida no cabe en la sección de la versión
+// vigente). Su forma fija permite continuar en el turno siguiente con la
+// misma operación y sección (ver continuacionDeAclaracion).
+const NUMEROS = ['ninguna', 'una', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce', 'trece', 'catorce', 'quince', 'dieciséis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte']
+const enLetra = (x: number) => NUMEROS[x] ?? String(x)
+const SECCION_TEXTO: Record<Exclude<SeccionAjuste, 'sintesis'>, [string, string]> = {
+  recomendaciones: ['recomendación', 'recomendaciones'],
+  fortalezas: ['fortaleza', 'fortalezas'],
+  areas_oportunidad: ['área de oportunidad', 'áreas de oportunidad'],
+  por_campo: ['valoración por campo formativo', 'valoraciones por campo formativo'],
+  estrategias_reforzamiento: ['estrategia de reforzamiento', 'estrategias de reforzamiento'],
+}
+const VERBO: Record<CapacidadOperacion['tipo'], string> = { agregar: 'agregar', eliminar: 'quitar', sustituir: 'cambiar' }
+const FORMA_ACLARACION_CANTIDAD = / ya tiene (\S+) (.+?)\. Puedo (agregar|quitar|cambiar) hasta (\S+)(?: más)?\. ¿Cuántas quieres (?:agregar|quitar|cambiar)\?$/
+export function aclaracionCantidad(documento: string, c: CapacidadOperacion): string {
+  const [uno, varios] = SECCION_TEXTO[c.seccion as Exclude<SeccionAjuste, 'sintesis'>]
+  const tiene = `${documento} ya tiene ${enLetra(c.existentes)} ${c.existentes === 1 ? uno : varios}`
+  if (c.disponible === 0) return c.tipo === 'agregar'
+    ? `${tiene}, el máximo por sección, así que no puedo agregar más. La versión vigente se conserva sin cambios.`
+    : `${documento} no tiene ${varios} que ${VERBO[c.tipo]}. La versión vigente se conserva sin cambios.`
+  return `${tiene}. Puedo ${VERBO[c.tipo]} hasta ${enLetra(c.disponible)}${c.tipo === 'agregar' ? ' más' : ''}. ¿Cuántas quieres ${VERBO[c.tipo]}?`
+}
+function operacionDeAclaracion(texto: string): Omit<OperacionAjuste, 'cantidad'> | null {
+  const m = FORMA_ACLARACION_CANTIDAD.exec(texto.trim())
+  if (!m) return null
+  const seccion = (Object.entries(SECCION_TEXTO) as [SeccionAjuste, [string, string]][]).find(([, nombres]) => nombres.includes(m[2]))?.[0]
+  const tipo = (Object.entries(VERBO) as [CapacidadOperacion['tipo'], string][]).find(([, v]) => v === m[3])?.[0]
+  return seccion && tipo ? { tipo, seccion } : null
+}
+// Respuesta breve con una sola cantidad («tres», «3», «agrega 3»); si no, null.
+export function cantidadDeRespuesta(texto: string): number | null {
+  const palabras = texto.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('es').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean)
+  if (!palabras.length || palabras.length > 6) return null
+  const letras = NUMEROS.map((x) => x.normalize('NFD').replace(/\p{M}/gu, ''))
+  const numeros = palabras.flatMap((w) => (/^\d{1,3}$/.test(w) ? [Number(w)] : w === 'un' || w === 'uno' ? [1] : letras.indexOf(w) > 0 ? [letras.indexOf(w)] : []))
+  return numeros.length === 1 ? numeros[0] : null
+}
+
 // Resolución de un AJUSTE (Hito 4d-3).
 //   Implícito («hazla más breve»): solo el referente inmediato de la conversación.
 //   Explícito (nombra el documento y/o al alumno, o el reporte del grupo):
@@ -211,7 +249,7 @@ export async function resolverAjusteAcademico(e: Omit<EntradaResolucion, 'intenc
   clasificacion: EntradaResolucion['clasificacion'] & Pick<ClasificacionNivel0, 'instruccion_ajuste' | 'preferencias_redaccion' | 'documento_objetivo' | 'operacion_ajuste' | 'seccion_ajuste' | 'cantidad_ajuste'>
   referentes: ReferentesConversacion
   consultarAlcances: ConsultaAlcances
-  continuacion?: { instruccion: string } | null
+  continuacion?: { instruccion: string; operacion?: OperacionAjuste } | null
 }): Promise<ResolucionAcademica> {
   if (!e.grupoId || !e.cicloEscolarId) return { tipo: 'pregunta', texto: 'Para ajustar el documento necesito que tengas un grupo activo con su ciclo escolar.' }
   const c = e.clasificacion
@@ -219,15 +257,20 @@ export async function resolverAjusteAcademico(e: Omit<EntradaResolucion, 'intenc
   if (er.alumno_ambiguo && er.opciones_alumno_ambiguo.length) {
     return { tipo: 'pregunta', texto: `Tengo más de un alumno que coincide: ${er.opciones_alumno_ambiguo.join(', ')}. ¿A cuál te refieres?` }
   }
-  const instruccion = c.instruccion_ajuste?.trim() || e.continuacion?.instruccion || null
-  // Una operación explícita inválida o fuera del límite técnico no se
-  // convierte en una reformulación general: se aclara.
-  const operacion = operacionValida({ tipo: c.operacion_ajuste, seccion: c.seccion_ajuste, cantidad: c.cantidad_ajuste })
-  if (c.cantidad_ajuste != null && (!operacion || operacion.cantidad === null)) {
-    return { tipo: 'pregunta', texto: `Puedo agregar o quitar entre 1 y ${MAX_ELEMENTOS_TECNICO} elementos por sección. ¿Cuántos quieres?` }
+  // Respuesta a la aclaración de cantidad: la operación y la sección
+  // originales (deterministas) con la cantidad elegida.
+  const continuaOperacion = e.continuacion?.operacion ?? null
+  const instruccion = (continuaOperacion ? e.continuacion!.instruccion : null) || c.instruccion_ajuste?.trim() || e.continuacion?.instruccion || null
+  // Una operación explícita inválida no se convierte en una reformulación
+  // general: se aclara. La capacidad de la sección (cuántos caben) se
+  // comprueba contra la versión vigente en el motor, sin IA.
+  const operacion = continuaOperacion ?? operacionValida({ tipo: c.operacion_ajuste, seccion: c.seccion_ajuste, cantidad: c.cantidad_ajuste })
+  if (!continuaOperacion && c.cantidad_ajuste != null && (!operacion || operacion.cantidad === null)) {
+    return { tipo: 'pregunta', texto: '¿Cuántos elementos quieres agregar, quitar o cambiar? Indícalo con un número entero.' }
   }
-  if (c.operacion_ajuste != null && !operacion) return { tipo: 'pregunta', texto: '¿Qué cambio quieres exactamente: agregar, quitar, cambiar, ampliar, resumir o reformular?' }
-  const preferencias = combinarPreferencias(null, (c.preferencias_redaccion ?? null) as Parameters<typeof combinarPreferencias>[1])
+  if (!continuaOperacion && c.operacion_ajuste != null && !operacion) return { tipo: 'pregunta', texto: '¿Qué cambio quieres exactamente: agregar, quitar, cambiar, ampliar, resumir o reformular?' }
+  // Una operación sobre una sección no cambia la preferencia global de su dimensión.
+  const preferencias = preferenciasDeAjuste(combinarPreferencias(null, (c.preferencias_redaccion ?? null) as Parameters<typeof combinarPreferencias>[1]), operacion, c.instruccion_ajuste ?? null)
   const enGrupo = (id: string | null | undefined) => (id ? e.alumnos.find((a) => a.alumno_id === id) ?? null : null)
   const alumnoNombrado = enGrupo(er.alumno_id)?.alumno_id ?? null
   if (!alumnoNombrado && er.alumno_nombre_detectado?.trim()) return { tipo: 'pregunta', texto: `No encontré a «${er.alumno_nombre_detectado.trim()}» en tu grupo activo. ¿De qué alumno se trata?` }
@@ -306,9 +349,23 @@ export async function resolverAjusteAcademico(e: Omit<EntradaResolucion, 'intenc
 // Continuación tras la aclaración del alcance: si el último mensaje del
 // asistente fue esa pregunta, la instrucción original es el mensaje del
 // docente que la provocó (el docente no la repite).
-export function continuacionDeAclaracion(historial: { role: 'user' | 'assistant'; content: string }[]): { instruccion: string } | null {
+export function continuacionDeAclaracion(historial: { role: 'user' | 'assistant'; content: string }[], mensajeActual?: string): { instruccion: string; operacion?: OperacionAjuste } | null {
   const k = historial.length - 1
-  if (k < 1 || historial[k].role !== 'assistant' || !historial[k].content.startsWith(PREFIJO_ACLARACION_ALCANCE)) return null
+  if (k < 1 || historial[k].role !== 'assistant') return null
+  // Aclaración de cantidad: misma operación y sección; la cantidad es la
+  // respuesta del docente. La instrucción original es la del mensaje que
+  // abrió la aclaración (aunque haya habido varias seguidas).
+  const op = operacionDeAclaracion(historial[k].content)
+  if (op) {
+    const cantidad = mensajeActual ? cantidadDeRespuesta(mensajeActual) : null
+    if (cantidad === null) return null
+    let j = k
+    while (j >= 3 && historial[j - 1].role === 'user' && cantidadDeRespuesta(historial[j - 1].content) !== null && historial[j - 2].role === 'assistant' && operacionDeAclaracion(historial[j - 2].content)) j -= 2
+    const original = historial[j - 1]
+    if (original?.role !== 'user' || !original.content.trim()) return null
+    return { instruccion: `${original.content.trim()}\nCantidad confirmada por el docente: ${cantidad}.`, operacion: { ...op, cantidad } }
+  }
+  if (!historial[k].content.startsWith(PREFIJO_ACLARACION_ALCANCE)) return null
   const original = historial[k - 1]
   return original?.role === 'user' && original.content.trim() ? { instruccion: original.content.trim() } : null
 }
@@ -363,7 +420,7 @@ export async function atenderDocumentoAcademico(r: Extract<ResolucionAcademica, 
     console.error(`[DOC_ACADEMICO] etapa=${res.etapa} recuperable=${res.recuperable}: ${res.mensaje}`)
     if (res.etapa === 'contexto') return res.mensaje
     // Un ajuste que no se pudo aplicar nunca se presenta como realizado.
-    if (r.esAjuste && res.etapa === 'valoracion' && res.mensaje.startsWith('LIMITE_TECNICO')) return `Esa cantidad supera el límite de ${MAX_ELEMENTOS_TECNICO} elementos por sección, así que no apliqué el ajuste; la versión vigente se conserva sin cambios.`
+    if (r.esAjuste && res.capacidad) return aclaracionCantidad(`${capital(n.articulo)} ${n.nombre}${de}`, res.capacidad)
     if (r.esAjuste && res.etapa === 'valoracion') return `No pude aplicar el ajuste que pediste a ${n.articulo} ${n.nombre}${de}; la versión vigente se conserva sin cambios. ¿Quieres intentarlo de nuevo?`
     return res.recuperable
       ? `No pude terminar ${n.articulo} ${n.nombre}${de}. Intenta de nuevo en unos minutos; lo ya avanzado se conserva.`

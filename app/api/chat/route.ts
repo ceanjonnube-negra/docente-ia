@@ -1162,7 +1162,10 @@ async function atenderChat(req: NextRequest) {
       // maqueta); el modelo conversacional no redacta ni reescribe su
       // contenido. Alumno, grupo, ciclo y periodo salen de datos canónicos;
       // si algo es ambiguo o falta, se pregunta.
-      if ((esIntencionAcademica(clasificacion.intencion_principal) || clasificacion.intencion_principal === 'ajustar_documento_academico') && userId) {
+      // Respuesta a una aclaración de cantidad («tres»): continúa el ajuste
+      // original aunque el clasificador no lo reconozca como tal.
+      const continuacionAcademica = continuacionDeAclaracion(historialMensajes, esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) ?? '' : String(mensaje ?? ''))
+      if ((esIntencionAcademica(clasificacion.intencion_principal) || clasificacion.intencion_principal === 'ajustar_documento_academico' || continuacionAcademica?.operacion) && userId) {
         let respuestaAcademica: Response | null = null
         try {
           const conversacionAcademica = await conversacionPropia()
@@ -1180,7 +1183,7 @@ async function atenderChat(req: NextRequest) {
           }
           // Hito 4d-3: un ajuste apunta al documento real (nombrado o el
           // inmediato); una generación solo toma el referente inmediato.
-          const resolucion = clasificacion.intencion_principal === 'ajustar_documento_academico'
+          const resolucion = clasificacion.intencion_principal === 'ajustar_documento_academico' || continuacionAcademica?.operacion
             ? await resolverAjusteAcademico({
               ...base,
               referentes: referentesAcademicos,
@@ -1189,7 +1192,7 @@ async function atenderChat(req: NextRequest) {
               consultarAlcances: sesion.grupo_activo_id && sesion.ciclo_escolar_id
                 ? consultaAlcancesCanonicos(supabaseUser, userId, sesion.grupo_activo_id, sesion.ciclo_escolar_id)
                 : async () => ({ ok: false as const }),
-              continuacion: continuacionDeAclaracion(historialMensajes),
+              continuacion: continuacionAcademica,
             })
             : resolverSolicitudAcademica({ ...base, intencion: clasificacion.intencion_principal as IntencionAcademica, referente: referentesAcademicos.inmediato })
           console.log(`[NIVEL0] ${clasificacion.intencion_principal} — ${resolucion.tipo}`)

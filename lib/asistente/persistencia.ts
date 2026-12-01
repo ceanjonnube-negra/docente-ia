@@ -23,7 +23,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { esDocumentoFormal, PATRON_TITULO_DOCUMENTO_SQL } from './documentos'
 import { archivoSinTokenVistaPrevia, sinTokenVistaPrevia } from './textoFinalChat'
 import { extraerTitulo } from '../documentGen/parseContenido'
-import { propuestaListaParaGuardar, type ArchivoGeneradoInfo, type MensajeConversacion } from './tipos'
+import { esArchivoAcademico, propuestaListaParaGuardar, type ArchivoGeneradoInfo, type MensajeConversacion } from './tipos'
 
 const VERSION = 2
 const CLAVE_INDICE = 'docente-ia:conversaciones'
@@ -1141,7 +1141,18 @@ export function documentoRaizDe(m: Pick<MensajeConversacion, 'id' | 'documentoRa
 // generado, si lo tiene; la caché de archivos no se reconstruye (es por
 // versión exacta y vive solo en el documento activo del dispositivo).
 export function resolverDocumentoVigente(mensajes: MensajeConversacion[]): { documento: DocumentoActivoGuardado; origenId: string } | null {
-  const vigente = vigenteDeEventos(mensajes.flatMap((m) => eventoDocumentalDe(m) ?? []))
+  const eventos = mensajes.flatMap((m) => eventoDocumentalDe(m) ?? [])
+  // Hito 4d-3: una tarjeta académica (ficha o reporte con su referente
+  // estructurado persistido) posterior al último evento documental es el
+  // documento activo, igual que al recibirla; una aclaración o un mensaje
+  // sin documento no lo cambia. Solo con los mensajes de ESTA conversación.
+  const academica = [...mensajes].reverse().find(esTarjetaAcademica)
+  const ultimo = eventos[eventos.length - 1]
+  if (academica && (!ultimo || academica.creadoEn > ultimo.creadoEn)) {
+    const formato = academica.archivo?.tipo
+    return { documento: { id: academica.id, texto: academica.texto, ...(formato ? { ultimoFormatoGenerado: formato } : {}) }, origenId: academica.id }
+  }
+  const vigente = vigenteDeEventos(eventos)
   if (!vigente) return null
   const version = vigente.noRecuperado ? undefined : mensajes.find((m) => m.id === vigente.id)
   const texto = version ? contenidoDocumentoDe(version) : null
@@ -1149,6 +1160,9 @@ export function resolverDocumentoVigente(mensajes: MensajeConversacion[]): { doc
   const formato = version.archivo?.tipo
   return { documento: { id: version.id, texto, ...(formato ? { ultimoFormatoGenerado: formato } : {}) }, origenId: vigente.origenId }
 }
+
+const esTarjetaAcademica = (m: MensajeConversacion) =>
+  m.rol === 'asistente' && (m.archivos?.length ? m.archivos : m.archivo ? [m.archivo] : []).some((a) => esArchivoAcademico(a) && !!a.referente)
 
 // Eventos documentales (P3b): lo único que decide qué versión es la vigente
 // — una versión (un mensaje con documento), una restauración (P2c, con la
