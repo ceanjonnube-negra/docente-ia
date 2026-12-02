@@ -35,6 +35,13 @@ export function nombreOficialAlumno(alumno: { nombre: string }): string {
   return alumno.nombre
 }
 
+// Número de lista = posición en el orden alfabético del nombre oficial.
+// Única regla de orden y numeración; nunca se guarda en la base de datos
+// (inscripciones.numero_lista es legado y no se escribe ni se lee).
+export function conPosicionDeLista<T extends { nombre: string }>(alumnos: T[]): (T & { posicion: number })[] {
+  return [...alumnos].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')).map((a, index) => ({ ...a, posicion: index + 1 }))
+}
+
 // Única fuente de verdad para el número de lista: se calcula aquí, a partir
 // de la inscripción activa de cada alumno en el grupo, y nunca se guarda en
 // la base de datos. Lista y Ficha Inteligente llaman esta misma función para
@@ -57,14 +64,14 @@ export async function obtenerRosterConPosicion(
     return { data: [], error: error ?? new Error('Sin datos') }
   }
 
-  const roster = data
-    .map(i => {
-      const alumno = i.alumnos as unknown as Omit<AlumnoConPosicion, 'posicion' | 'inscripcion_id'> | null
-      return alumno ? { ...alumno, inscripcion_id: i.id as unknown as string } : null
-    })
-    .filter((a): a is Omit<AlumnoConPosicion, 'posicion'> => a !== null)
-    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
-    .map((a, index) => ({ ...a, posicion: index + 1 }))
+  const roster = conPosicionDeLista(
+    data
+      .map(i => {
+        const alumno = i.alumnos as unknown as Omit<AlumnoConPosicion, 'posicion' | 'inscripcion_id'> | null
+        return alumno ? { ...alumno, inscripcion_id: i.id as unknown as string } : null
+      })
+      .filter((a): a is Omit<AlumnoConPosicion, 'posicion'> => a !== null)
+  )
 
   return { data: roster, error: null }
 }

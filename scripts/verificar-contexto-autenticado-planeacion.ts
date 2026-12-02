@@ -250,8 +250,8 @@ async function main() {
       grupo_activo_id: GRUPO_ID,
       fecha_actual: HOY,
       alumnos_del_grupo_activo: [
-        { alumno_id: 'alumno-1', nombre_completo: 'Ana López', sexo: 'M', numero_lista: 1 },
-        { alumno_id: 'alumno-2', nombre_completo: 'Beto Ruiz', sexo: 'H', numero_lista: 2 },
+        { alumno_id: 'alumno-1', nombre_completo: 'Ana López', sexo: 'M', posicion_lista: 1 },
+        { alumno_id: 'alumno-2', nombre_completo: 'Beto Ruiz', sexo: 'H', posicion_lista: 2 },
       ],
     }
 

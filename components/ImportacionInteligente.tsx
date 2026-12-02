@@ -111,7 +111,7 @@ export default function ImportacionInteligente({
         i === index
           ? {
               ...a,
-              [campo]: campo === 'numero_lista' ? (valor ? parseInt(valor, 10) : null) : valor || null,
+              [campo]: valor || null,
               // Al corregir la CURP se asume que el docente ya resolvió el
               // duplicado; si vuelve a coincidir se detectará de nuevo al
               // reintentar la importación.
@@ -127,7 +127,7 @@ export default function ImportacionInteligente({
   }
 
   function agregarFilaVacia() {
-    setAlumnos((prev) => [...prev, { numero_lista: prev.length + 1, nombre: '', curp: null, sexo: null }])
+    setAlumnos((prev) => [...prev, { nombre: '', curp: null, sexo: null }])
   }
 
   function irACorregir() {
@@ -251,14 +251,9 @@ export default function ImportacionInteligente({
                                     : undefined
                               }
                             >
-                              <td className="px-2 py-1">
-                                <input
-                                  type="number"
-                                  value={a.numero_lista ?? ''}
-                                  onChange={(e) => actualizarAlumno(i, 'numero_lista', e.target.value)}
-                                  className="w-14 rounded-lg border border-gray-200 px-2 py-1 text-center"
-                                />
-                              </td>
+                              {/* Solo índice de esta vista: el número de lista real
+                                  es la posición alfabética que calcula Lista. */}
+                              <td className="px-3 py-1 text-center text-gray-500">{i + 1}</td>
                               <td className="px-2 py-1">
                                 <input
                                   ref={esPrimeraConAtencion ? primeraFilaConAtencionRef : undefined}

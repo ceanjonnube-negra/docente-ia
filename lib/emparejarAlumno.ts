@@ -1,11 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { obtenerRosterConPosicion } from './rosterGrupo'
 
 // Chat IA — Registro escolar: Claude lee nombres de una imagen (no
 // conoce los alumno_id reales de tu base). Esta funcion resuelve cada
-// nombre leido contra los alumnos REALES del grupo activo, usando
-// normalizacion de texto + distancia de Levenshtein — nunca inventa un
-// alumno_id, y nunca asume una coincidencia de baja confianza (mejor
-// reportar "no resuelto" que guardar en el alumno equivocado).
+// nombre leido contra los alumnos REALES del grupo activo (regla exacta
+// por palabras, ver resolverAlumnosPorNombre) — nunca inventa un
+// alumno_id, y nunca asume una coincidencia dudosa (mejor reportar
+// "no resuelto" que guardar en el alumno equivocado). normalizarNombre y
+// calcularSimilitud también los usa la lista oficial.
 
 export function normalizarNombre(nombre: string): string {
   return nombre
@@ -61,43 +63,48 @@ export type AlumnoResuelto = {
   confianza: number
 }
 
-const UMBRAL_CONFIANZA = 0.72
+// Regla de asociación segura (fail closed): un nombre leído se asocia a un
+// alumno solo si tiene las MISMAS palabras normalizadas (sin acentos,
+// mayúsculas ni espacios extra), en cualquier orden — «Hernández García
+// Ana» = «Ana Hernández García» — y exactamente UN alumno del grupo cumple.
+// Sin tolerancia por letra ni por similitud global: «Mario»/«María»,
+// «Luis»/«Luisa» o un apellido distinto con prefijo común son personas
+// distintas. Nombres parciales, con errores de lectura, empates o nombres
+// repetidos quedan sin resolver para revisión del docente: es preferible
+// no registrar que registrar en el alumno equivocado.
+const clavePalabras = (normalizado: string) => normalizado.split(' ').filter(Boolean).sort().join(' ')
 
 export async function resolverAlumnosPorNombre(
   sb: SupabaseClient,
   grupoId: string,
   nombres: string[]
 ): Promise<AlumnoResuelto[]> {
-  const { data: alumnos, error } = await sb
-    .from('alumnos')
-    .select('id, nombre')
-    .eq('grupo_id', grupoId)
+  // Alumnos del grupo = inscripciones activas del grupo (relación canónica
+  // alumno ↔ grupo/ciclo; mismo roster que Lista). alumnos.grupo_id es un
+  // campo legado que no se mantiene y no se consulta.
+  const { data: alumnos, error } = await obtenerRosterConPosicion(sb, grupoId)
 
-  if (error || !alumnos) {
+  if (error) {
     console.error('[EMPAREJAR_ALUMNO] No se pudo leer la lista de alumnos del grupo:', error)
     return nombres.map((n) => ({ nombreOriginal: n, alumnoId: null, nombreEmparejado: null, confianza: 0 }))
   }
 
-  const alumnosNormalizados = alumnos.map((a) => ({
-    id: a.id as string,
-    nombreOriginal: a.nombre as string,
-    nombreNormalizado: normalizarNombre(a.nombre as string),
-  }))
+  const alumnosNormalizados = alumnos.map((a) => {
+    const nombreNormalizado = normalizarNombre(a.nombre)
+    return { id: a.id, nombreOriginal: a.nombre, nombreNormalizado, clave: clavePalabras(nombreNormalizado) }
+  })
 
   return nombres.map((nombreLeido) => {
     const normalizado = normalizarNombre(nombreLeido)
-    let mejor: { id: string; nombre: string; score: number } | null = null
-
-    for (const alumno of alumnosNormalizados) {
-      const score = calcularSimilitud(normalizado, alumno.nombreNormalizado)
-      if (!mejor || score > mejor.score) {
-        mejor = { id: alumno.id, nombre: alumno.nombreOriginal, score }
-      }
+    const clave = clavePalabras(normalizado)
+    const coincidentes = clave ? alumnosNormalizados.filter((a) => a.clave === clave) : []
+    if (coincidentes.length === 1) {
+      const [alumno] = coincidentes
+      return { nombreOriginal: nombreLeido, alumnoId: alumno.id, nombreEmparejado: alumno.nombreOriginal, confianza: 1 }
     }
-
-    if (mejor && mejor.score >= UMBRAL_CONFIANZA) {
-      return { nombreOriginal: nombreLeido, alumnoId: mejor.id, nombreEmparejado: mejor.nombre, confianza: mejor.score }
-    }
-    return { nombreOriginal: nombreLeido, alumnoId: null, nombreEmparejado: null, confianza: mejor?.score ?? 0 }
+    // Sin resolver (ninguno o varios): la confianza solo informa qué tan
+    // cerca estuvo el mejor candidato; nunca decide.
+    const mejor = alumnosNormalizados.reduce((m, a) => Math.max(m, calcularSimilitud(normalizado, a.nombreNormalizado)), 0)
+    return { nombreOriginal: nombreLeido, alumnoId: null, nombreEmparejado: null, confianza: mejor }
   })
 }

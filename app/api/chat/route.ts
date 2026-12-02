@@ -870,13 +870,13 @@ async function atenderChat(req: NextRequest) {
       const alumnos = sesion.alumnos_del_grupo_activo
       const ninas = alumnos.filter((a) => a.sexo === 'M').length
       const ninos = alumnos.filter((a) => a.sexo === 'H').length
+      // Ya vienen en el orden de Lista; el número es la posición actual en
+      // Lista (posicion_lista), no un dato guardado.
       const listaConNumero = alumnos
-        .slice()
-        .sort((a, b) => (a.numero_lista ?? 999) - (b.numero_lista ?? 999))
-        .map((a) => `${a.numero_lista ?? '—'}. ${a.nombre_completo} (${a.sexo === 'M' ? 'niña' : a.sexo === 'H' ? 'niño' : 'sexo no registrado'})`)
+        .map((a) => `${a.posicion_lista}. ${a.nombre_completo} (${a.sexo === 'M' ? 'niña' : a.sexo === 'H' ? 'niño' : 'sexo no registrado'})`)
         .join('\n')
       return `Grupo activo: sí hay un grupo configurado (ID interno ${sesion.grupo_activo_id}).\nAlumnos inscritos activos: ${alumnos.length} (${ninas} niñas, ${ninos} niños${alumnos.length - ninas - ninos > 0 ? `, ${alumnos.length - ninas - ninos} sin sexo registrado` : ''}).${
-        alumnos.length > 0 ? `\nLista de alumnos con número de lista real (úsalo tal cual, nunca inventes uno distinto):\n${listaConNumero}` : ''
+        alumnos.length > 0 ? `\nLista de alumnos con su número en Lista (posición actual en orden alfabético, igual que la pantalla Lista; úsalo tal cual, nunca inventes uno distinto):\n${listaConNumero}` : ''
       }`
     }
     const noDisponible = mensajeGrupoNoDisponible(sesion)

@@ -6,7 +6,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fechaISOHoy } from './tiempo/TimeService';
-import { nombreOficialAlumno } from './rosterGrupo';
+import { conPosicionDeLista, nombreOficialAlumno } from './rosterGrupo';
 import { resolverGrupoActivo, rotuloGrupo } from './grupoActivo';
 import type { VinculoConversacion } from './vinculoConversacion';
 
@@ -15,7 +15,9 @@ export type AlumnoLigero = {
   nombre_completo: string;
   // 'M' = mujer, 'H' = hombre (valores reales de la columna alumnos.sexo).
   sexo: string | null;
-  numero_lista: number | null;
+  // Posición actual en Lista (orden alfabético del roster, 1..n). Derivada
+  // en cada consulta; no es un identificador ni un dato guardado.
+  posicion_lista: number;
 };
 
 // Por qué la sesión quedó SIN grupo a propósito (fail-closed), aunque el
@@ -130,28 +132,34 @@ export async function obtenerSesionContexto(
     `[ASISTENCIA][chat] ts=${new Date().toISOString()} fecha=${base.fecha_actual} grupo=${grupoActivo.id} grupo_creado_en=${grupoActivo.creado_en} ciclo=${grupoActivo.ciclo_escolar_id} resolucion=${resolucion.origen} origen=obtenerSesionContexto`
   );
 
-  // sexo y numero_lista van aquí (no solo el nombre) para que el Chat
-  // IA pueda contestar "¿cuántas niñas y niños hay?" o dar el número
-  // de lista real de un alumno sin inventarlo — antes esos datos no
-  // llegaban nunca al modelo y los adivinaba.
+  // sexo y la posición en Lista van aquí (no solo el nombre) para que el
+  // Chat IA pueda contestar "¿cuántas niñas y niños hay?" o dar el número
+  // de lista de un alumno sin inventarlo. El número es la posición actual
+  // en Lista (conPosicionDeLista, misma regla que Lista), nunca
+  // inscripciones.numero_lista (legado, no se escribe).
   const { data: inscritos } = await sb
     .from('inscripciones')
-    .select('alumno_id, numero_lista, alumnos(nombre, sexo)')
+    .select('alumno_id, alumnos(nombre, sexo)')
     .eq('grupo_id', grupoActivo.id)
     .eq('estatus', 'activo');
 
   if (inscritos) {
-    base.alumnos_del_grupo_activo = inscritos
+    const conNombre = inscritos
       .map((row: any) => ({
-        alumno_id: row.alumno_id,
+        alumno_id: row.alumno_id as string,
         // Fuente única de verdad — ver nombreOficialAlumno en
         // lib/rosterGrupo.ts. Nunca se reconstruye ni reformatea aquí
         // ni en ningún otro lugar de la aplicación.
-        nombre_completo: row.alumnos ? nombreOficialAlumno(row.alumnos) : '',
-        sexo: row.alumnos?.sexo ?? null,
-        numero_lista: row.numero_lista ?? null,
+        nombre: row.alumnos ? nombreOficialAlumno(row.alumnos) : '',
+        sexo: (row.alumnos?.sexo ?? null) as string | null,
       }))
-      .filter((a: AlumnoLigero) => a.nombre_completo);
+      .filter((a) => a.nombre);
+    base.alumnos_del_grupo_activo = conPosicionDeLista(conNombre).map((a) => ({
+      alumno_id: a.alumno_id,
+      nombre_completo: a.nombre,
+      sexo: a.sexo,
+      posicion_lista: a.posicion,
+    }));
   }
 
   return base;

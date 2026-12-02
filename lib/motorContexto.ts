@@ -947,7 +947,7 @@ export async function compartirGrupoConDocente(
 // vista previa del chat — ver SOLICITA_LISTA_ALUMNOS en
 // app/api/chat/route.ts, el único lugar que la invoca.
 export function construirTextoListaAlumnos(
-  alumnos: { alumno_id: string; nombre_completo: string; numero_lista: number | null }[],
+  alumnos: { alumno_id: string; nombre_completo: string }[],
   grado: string | null | undefined,
   grupo: string | null | undefined
 ): string {

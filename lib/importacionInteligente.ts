@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+// Sin número de lista: no se guarda (posición derivada del roster, ver
+// obtenerRosterConPosicion); la tabla de revisión solo numera sus filas.
 export type AlumnoPreview = {
-  numero_lista: number | null
   nombre: string
   curp: string | null
   sexo: string | null
@@ -103,7 +104,9 @@ export async function analizarArchivos(
     for (const detectado of detectadosEnArchivo) {
       if (!detectado.nombre?.trim()) continue
       const yaCombinado = combinados.some((c) => normalizar(c.nombre) === normalizar(detectado.nombre))
-      if (!yaCombinado) combinados.push(detectado)
+      // Solo los datos que se revisan y se guardan (el análisis puede traer
+      // un numero_lista del documento; no se conserva).
+      if (!yaCombinado) combinados.push({ nombre: detectado.nombre, curp: detectado.curp ?? null, sexo: detectado.sexo ?? null })
     }
   }
 
@@ -142,42 +145,28 @@ export type GrupoParaImportar = {
 
 // Alumno permanente (solo identidad); su relación con el grupo vive
 // únicamente en inscripciones (alumno + grupo + ciclo escolar) — Decisión 11.
+// La escritura ocurre por completo en la RPC importar_alumnos_a_grupo
+// (SECURITY DEFINER, una sola transacción: todo el lote o nada). Valida que
+// el grupo sea del docente autenticado y deriva de él docente, escuela y
+// ciclo; del cliente solo toma nombre, CURP y sexo. Las tablas no admiten
+// altas directas del cliente (RLS de alumnos e inscripciones).
 export async function guardarAlumnosImportados(
   sb: SupabaseClient,
   grupo: GrupoParaImportar,
   alumnosValidos: AlumnoPreview[]
 ): Promise<{ error: string | null }> {
-  const registrosAlumnos = alumnosValidos.map((a) => ({
-    institucion_id: grupo.institucion_id,
-    nombre: a.nombre.trim(),
-    curp: a.curp,
-    sexo: a.sexo,
-  }))
+  const { error } = await sb.rpc('importar_alumnos_a_grupo', {
+    p_grupo_id: grupo.id,
+    p_alumnos: alumnosValidos.map((a) => ({ nombre: a.nombre.trim(), curp: a.curp, sexo: a.sexo })),
+  })
 
-  const { data: alumnosCreados, error: insertError } = await sb
-    .from('alumnos')
-    .insert(registrosAlumnos)
-    .select('id')
-
-  if (insertError || !alumnosCreados) {
+  if (error) {
+    // P0001: mensaje propio de la RPC, ya redactado para el docente
+    // (CURP repetida, nombre vacío, demasiados alumnos…). 23505: nombre
+    // repetido para el mismo docente (alumnos_nombre_docente_id_key).
+    if (error.code === 'P0001' && error.message) return { error: `${error.message} No se guardó ningún alumno.` }
+    if (error.code === '23505') return { error: 'Ya tienes un alumno registrado con ese nombre. No se guardó ningún alumno.' }
     return { error: 'Ocurrió un error al guardar los alumnos. Intenta de nuevo.' }
-  }
-
-  const registrosInscripciones = alumnosCreados.map((nuevo, i) => ({
-    alumno_id: nuevo.id,
-    grupo_id: grupo.id,
-    ciclo_escolar_id: grupo.ciclo_escolar_id,
-    docente_id: grupo.docente_id,
-    numero_lista: alumnosValidos[i].numero_lista,
-    estatus: 'activo',
-  }))
-
-  const { error: inscripcionError } = await sb.from('inscripciones').insert(registrosInscripciones)
-
-  if (inscripcionError) {
-    return {
-      error: `Se guardaron los alumnos, pero no se pudo crear su inscripción al grupo (${inscripcionError.message}). No aparecerán en Lista hasta corregir esto.`,
-    }
   }
 
   return { error: null }
