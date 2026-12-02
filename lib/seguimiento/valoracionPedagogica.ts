@@ -445,7 +445,13 @@ const LIMITES = { estandar: { items: 4, campo: 4, caracteres: 600, sintesis: 900
 const DIAGNOSTICOS = /\b(tdah|deficit de atencion|hiperactiv\w*|dislexi\w*|discalcul\w*|disgrafi\w*|autism\w*|asperger|trastorn\w*|sindrome|diagnostic\w*|discapacidad|coeficiente intelectual|retraso)\b/
 const ETIQUETAS = /\b(flojo|floja|perezos[oa]|latos[oa]|burr[oa]|torpe|inmadur[oa]|problematic[oa]|desobediente|grosero|grosera|agresiv[oa]|berrinchud[oa]|distraid[oa]|desinteresad[oa]|irresponsable|mal alumn[oa]|buen alumn[oa]|excelente alumn[oa])\b/
 const CAUSALES = /\b(debido a|a causa de|se debe a|derivado de|por culpa de|ya que en casa|su familia no|en su casa no|falta de apoyo en casa)\b/
-const GENERICAS = /\b(sigue asi|echale ganas|echarle ganas|debe esforzarse mas|tiene que esforzarse|puede dar mas|es muy inteligente)\b/
+// Frases motivacionales vacías. Siempre genéricas (aunque continúen con un
+// objeto: centradas en el esfuerzo, no son estrategias de intervención).
+// «Puede dar más» solo cuando queda autónoma (fin de la oración o
+// puntuación); «puede dar más ejemplos de…» es una recomendación concreta.
+const GENERICAS_SIEMPRE = /\b(sigue asi|echale ganas|echarle ganas|es muy inteligente|debe esforzarse mas|tiene que esforzarse)\b/
+const GENERICAS_AUTONOMAS = /\bpuede dar mas\s*(?:[.!?,;:)»"'…]|$)/
+export const esFraseGenerica = (normalizado: string) => GENERICAS_SIEMPRE.test(normalizado) || GENERICAS_AUTONOMAS.test(normalizado)
 const EVOLUCION = /\b(mejoro|ha mejorado|avanzo|ha avanzado|progreso|ha progresado|retrocedio|empeoro|ha empeorado|evoluciono|ha evolucionado|en comparacion con el periodo|respecto al periodo anterior)\b/
 const PASADO_EN_RECOMENDACION = /\b(se realizo|se aplico|se implemento|se trabajo|se llevo a cabo|ya se|ya ha|ha participado en el taller|se le asigno)\b/
 const GENERO_EXPLICITO = /\b(el alumno|la alumna|del alumno|de la alumna|al alumno|a la alumna|el nino|la nina|del nino|de la nina|al nino|a la nina|el estudiante|la estudiante|el educando|la educanda)\b/
@@ -579,7 +585,7 @@ export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccio
     if (DIAGNOSTICOS.test(n)) errores.push({ ruta, motivo: 'contiene un término diagnóstico o clínico' })
     if (ETIQUETAS.test(n)) errores.push({ ruta, motivo: 'contiene una etiqueta personal' })
     if (CAUSALES.test(n)) errores.push({ ruta, motivo: 'atribuye causas sin evidencia' })
-    if (GENERICAS.test(n)) errores.push({ ruta, motivo: 'frase genérica' })
+    if (esFraseGenerica(n)) errores.push({ ruta, motivo: 'frase genérica' })
     if (!c.evolucionComparable && EVOLUCION.test(n)) errores.push({ ruta, motivo: 'infiere evolución entre indicadores no comparables' })
     if (recomendacion && PASADO_EN_RECOMENDACION.test(n)) errores.push({ ruta, motivo: 'presenta una recomendación como actividad ya realizada' })
     if (c.genero === 'neutral' && GENERO_EXPLICITO.test(n)) errores.push({ ruta, motivo: 'usa género o sujeto explícito; se requiere redacción neutral' })
