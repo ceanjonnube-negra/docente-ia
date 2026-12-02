@@ -28,7 +28,7 @@ import { analizarContenido, extraerTitulo } from '@/lib/documentGen/parseConteni
 import { formatearFecha, obtenerFechaHora, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
 import { clasificarTipoDocumento } from '@/lib/documentGen/extraerTextoDocumento'
 import { comprimirImagen, comprimirImagenes, verificarPresupuestoAdjuntos, MAXIMO_IMAGENES_POR_MENSAJE } from '@/lib/asistente/comprimirImagen'
-import { esArchivoAcademico, type AdjuntoImagen, type ArchivoGeneradoInfo } from '@/lib/asistente/tipos'
+import { esArchivoAcademico, MENSAJE_DOCUMENTO_NO_DISPONIBLE, type AdjuntoImagen, type ArchivoGeneradoInfo } from '@/lib/asistente/tipos'
 import TarjetaPropuestaLista from './TarjetaPropuestaLista'
 import CapturaHoja from './CapturaHoja'
 import { ocultarResumenParaGuardar } from '@/lib/planeacion/extraerBorrador'
@@ -505,7 +505,7 @@ function TarjetaDescarga({
               {estadoCopia === 'copiado' ? '✅ Texto copiado' : estadoCopia === 'fallo' ? 'No se pudo copiar' : '📋 Copiar texto'}
             </button>
           )}
-          {estadoCopia === 'no_disponible' && <p className="text-[11px] text-gray-400 text-center">Este documento ya no está disponible.</p>}
+          {estadoCopia === 'no_disponible' && <p className="text-[11px] text-gray-400 text-center">{MENSAJE_DOCUMENTO_NO_DISPONIBLE}</p>}
           {/* Compartir usa la URL firmada: solo mientras está vigente. */}
           {ocultarPorVencido ? null : archivos.length === 1 ? (
             <button

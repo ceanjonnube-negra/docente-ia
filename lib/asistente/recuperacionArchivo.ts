@@ -192,16 +192,16 @@ export async function generarArchivoDeVersion(versionId: string, formato: Format
 }
 
 // Texto completo de un documento académico (Copiar), desde su fuente
-// autorizada en el servidor. null si ya no está disponible o sin sesión.
+// autorizada en el servidor.
+// null: el documento ya no está disponible (eliminado o inexistente).
+// Rechaza ante un fallo pasajero (sesión, red, servidor): se puede reintentar.
 export async function obtenerTextoAcademico(archivoId: string): Promise<string | null> {
+  if (!UUID_ARCHIVO.test(archivoId)) return null
   const token = await tokenSesionVigente()
-  if (!token || !UUID_ARCHIVO.test(archivoId)) return null
-  try {
-    const r = await fetch('/api/documentos-academicos/texto', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ archivoId }), cache: 'no-store' })
-    if (!r.ok) return null
-    const datos = (await r.json()) as { texto?: unknown }
-    return typeof datos.texto === 'string' && datos.texto.trim() ? datos.texto : null
-  } catch {
-    return null
-  }
+  if (!token) throw new Error('sesion')
+  const r = await fetch('/api/documentos-academicos/texto', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ archivoId }), cache: 'no-store' })
+  if (r.status === 404 || r.status === 410) return null
+  if (!r.ok) throw new Error(`estado ${r.status}`)
+  const datos = (await r.json()) as { texto?: unknown }
+  return typeof datos.texto === 'string' && datos.texto.trim() ? datos.texto : null
 }

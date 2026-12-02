@@ -166,6 +166,20 @@ async function main() {
   verificar(!panel.includes('Enlace vencido — pide el documento de nuevo') && panel.includes('{ocultarPorVencido ? null : archivos.length === 1 ? ('),
     '7f. Ya no se ocultan las acciones al vencer; Compartir (usa la URL firmada) solo con el enlace vigente')
 
+  // Etapa 3: eliminado (sin objeto) frente a fallo pasajero de Storage o de consulta.
+  const { MENSAJE_DOCUMENTO_NO_DISPONIBLE, MENSAJE_DOCUMENTO_FALLO_TEMPORAL } = await import('../lib/asistente/tipos')
+  configurarClienteRegistroArchivos(clienteSimulado as never)
+  const storageOriginal = clienteSimulado.storage.from
+  clienteSimulado.storage.from = () => ({ ...storageOriginal('documentos-generados-ia'), download: async () => ({ data: null, error: { message: 'fetch failed', status: 500 } }) }) as never
+  const pasajero = await recuperarArchivoPropio(A, { archivoId: id(1) })
+  clienteSimulado.storage.from = storageOriginal
+  const fromOriginal = clienteSimulado.from
+  clienteSimulado.from = (() => { const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: null, error: { message: 'timeout' } }) }; return q }) as never
+  const consultaFallida = await recuperarArchivoPropio(A, { archivoId: id(1) })
+  clienteSimulado.from = fromOriginal
+  const eliminado = await recuperarArchivoPropio(A, { archivoId: id(6) })
+  verificar(!pasajero.ok && pasajero.estado === 503 && pasajero.mensaje === MENSAJE_DOCUMENTO_FALLO_TEMPORAL && !consultaFallida.ok && consultaFallida.estado === 503 && !eliminado.ok && eliminado.mensaje === MENSAJE_DOCUMENTO_NO_DISPONIBLE && !ajeno.ok && ajeno.mensaje === MENSAJE_DOCUMENTO_NO_DISPONIBLE,
+    'E3. Ver/Descargar: eliminado o ajeno → mensaje único «ya no está disponible»; fallo pasajero de Storage o de consulta → 503 «inténtalo de nuevo»')
   console.log(fallos === 0 ? '\nTODO OK' : `\n${fallos} verificación(es) fallaron`)
   process.exit(fallos === 0 ? 0 : 1)
 }

@@ -65,8 +65,8 @@ const REF: ReferenteDocumental = { version: 1, tipo: 'ficha_descriptiva', grupoI
     estado: 'listo', referente,
     valoracion: { estado: 'completa', origen: 'generada', numero: 1, reutilizada: false, suficiencia: 'suficiente' },
     archivos: {
-      pdf: { archivoId: u(501), ruta: `${D}/academicos/x.pdf`, nombre: 'Ficha descriptiva - Ana López Pérez.pdf', tamanoBytes: 1000, formato: 'pdf', url: 'https://firmada/x.pdf', urlVer: 'https://firmada/v', reutilizado: false },
-      word: { archivoId: u(502), ruta: `${D}/academicos/x.docx`, nombre: 'Ficha descriptiva - Ana López Pérez.docx', tamanoBytes: 900, formato: 'word', url: 'https://firmada/x.docx', reutilizado: false },
+      pdf: { archivoId: u(501), ruta: `${D}/academicos/x.pdf`, nombre: 'Ficha descriptiva - Ana López Pérez.pdf', tamanoBytes: 1000, formato: 'pdf', reutilizado: false },
+      word: { archivoId: u(502), ruta: `${D}/academicos/x.docx`, nombre: 'Ficha descriptiva - Ana López Pérez.docx', tamanoBytes: 900, formato: 'word', reutilizado: false },
     },
     texto: 'FICHA DESCRIPTIVA\nTEXTO ACADÉMICO COMPLETO', historial: { tipo: 'Ficha descriptiva', titulo: 'Ficha descriptiva - Ana López Pérez', grado: '3', grupo: 'A', archivoId: u(501), archivoFormato: 'pdf' }, costo: null, ...extra,
   })
@@ -110,7 +110,7 @@ const REF: ReferenteDocumental = { version: 1, tipo: 'ficha_descriptiva', grupoI
   const t3 = await textoDeDocumentoAcademico(sbArchivo(null), hist, D, u(501))
   const t4 = await textoDeDocumentoAcademico(sbArchivo({ docente_id: D, ruta: `${D}/1700-planeacion.pdf`, estado: 'activo' }), hist, D, u(501))
   const t5 = await textoDeDocumentoAcademico(sbArchivo({ docente_id: D, ruta: rutaAcad, estado: 'activo' }), sbArchivo(null), D, u(501))
-  verificar(t1.ok && t1.texto === 'TEXTO DEL HISTORIAL' && !t2.ok && t2.estado === 410 && t2.mensaje === 'Este documento ya no está disponible.' && !t3.ok && t3.estado === 404 && !t4.ok && t4.estado === 404 && !t5.ok && t5.estado === 410, '4a. Copiar: solo texto de un archivo académico propio y activo; eliminado → «ya no está disponible»; ajeno o no académico → no encontrado')
+  verificar(t1.ok && t1.texto === 'TEXTO DEL HISTORIAL' && !t2.ok && t2.estado === 410 && t2.mensaje === 'Este documento ya no está disponible. Si lo necesitas, pídelo de nuevo en el Chat.' && !t3.ok && t3.estado === 404 && !t4.ok && t4.estado === 404 && !t5.ok && t5.estado === 410, '4a. Copiar: solo texto de un archivo académico propio y activo; eliminado → «ya no está disponible»; ajeno o no académico → no encontrado')
   const escrito: unknown[] = []
   class ClipboardItemFalso { constructor(public datos: Record<string, Promise<Blob>>) {} }
   const entorno = (conItem: boolean) => ({ isSecureContext: true, ...(conItem ? { ClipboardItem: ClipboardItemFalso } : {}), navigator: { clipboard: { write: async (items: unknown[]) => { const b = await (items[0] as ClipboardItemFalso).datos['text/plain']; escrito.push(await b.text()) }, writeText: async (t: string) => { escrito.push(t) } } } })
@@ -118,6 +118,16 @@ const REF: ReferenteDocumental = { version: 1, tipo: 'ficha_descriptiva', grupoI
   const c2 = await copiarTextoDiferido(async () => null, entorno(true) as never)
   const c3 = await copiarTextoDiferido(async () => 'OTRO', entorno(false) as never)
   verificar(c1 === 'copiado' && c2 === 'no_disponible' && c3 === 'copiado' && escrito.join('|') === 'TEXTO|OTRO', '4b. Copiar en el mismo toque (ClipboardItem con promesa, compatible con Safari) o con writeText; sin texto → no disponible')
+  // Etapa 3: un fallo pasajero nunca se presenta como documento eliminado.
+  const sbFalla = { from: () => { const q = { select: () => q, eq: () => q, limit: () => q, maybeSingle: async () => ({ data: null, error: { message: 'conexión' } }) }; return q } } as unknown as SupabaseClient
+  const t6 = await textoDeDocumentoAcademico(sbFalla, hist, D, u(501))
+  const t7 = await textoDeDocumentoAcademico(sbArchivo({ docente_id: D, ruta: rutaAcad, estado: 'activo' }), sbFalla, D, u(501))
+  const c4 = await copiarTextoDiferido(async () => { throw new Error('red') }, entorno(true) as never)
+  const c5 = await copiarTextoDiferido(async () => { throw new Error('red') }, entorno(false) as never)
+  const panelCopiar = readFileSync('components/Asistente/AsistentePanel.tsx', 'utf-8')
+  const recuperacion = readFileSync('lib/asistente/recuperacionArchivo.ts', 'utf-8')
+  verificar(!t6.ok && t6.estado === 503 && !t7.ok && t7.estado === 503 && t6.mensaje.startsWith('No se pudo abrir el documento en este momento') && c4 === 'fallo' && c5 === 'fallo' && panelCopiar.includes('{MENSAJE_DOCUMENTO_NO_DISPONIBLE}') && /status === 404 \|\| r\.status === 410\) return null/.test(recuperacion) && recuperacion.includes("throw new Error(`estado ${r.status}`)"),
+    'E3. Copiar: un fallo de consulta o de red es pasajero (503 / «No se pudo copiar»), nunca «ya no está disponible»; la tarjeta usa el mensaje único')
 
   // 5. Tarjeta y clasificador.
   const panel = readFileSync('components/Asistente/AsistentePanel.tsx', 'utf-8')

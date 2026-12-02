@@ -65,7 +65,6 @@ function archivos() {
     filas: filasA,
     async buscarActivo(_d, prefijo, ext) { return [...filasA].reverse().find((f) => f.ruta.startsWith(`${prefijo}-`) && f.ruta.endsWith(`.${ext}`)) ?? null },
     async guardar(x) { const f = { archivoId: `arch-${filasA.length + 1}`, ruta: x.ruta, nombre: x.nombre, tamanoBytes: x.contenido.length }; filasA.push(f); return f },
-    async enlaces() { return { url: 'https://firmada/x' } },
   }
   return a
 }

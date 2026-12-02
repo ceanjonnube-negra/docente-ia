@@ -21,7 +21,7 @@ import { combinarPreferencias, hayPreferencias, operacionValida, preferenciasDeA
 import type { AlcancePeriodo } from '../documentGen/maquetaAcademica'
 import type { ReferenteDocumental, ResultadoDocumentoAcademico, SolicitudDocumentoAcademico } from '../documentGen/generarDocumentoAcademico'
 import { resolverPeriodoPorTexto } from './herramientasModulo'
-import type { ArchivoGeneradoInfo } from './tipos'
+import { MENSAJE_DOCUMENTO_FALLO_TEMPORAL, MENSAJE_DOCUMENTO_NO_DISPONIBLE, type ArchivoGeneradoInfo } from './tipos'
 import { esDocumentoFormal } from './documentos'
 
 export const TIPO_POR_INTENCION = {
@@ -504,15 +504,20 @@ export async function atenderDocumentoAcademico(r: Extract<ResolucionAcademica, 
 // ---------------------------------------------------------------------------
 // Copiar: texto desde el historial del docente, solo si el archivo sigue activo.
 // ---------------------------------------------------------------------------
-export type TextoAcademico = { ok: true; texto: string } | { ok: false; estado: 404 | 410; mensaje: string }
+export type TextoAcademico = { ok: true; texto: string } | { ok: false; estado: 404 | 410 | 503; mensaje: string }
 export async function textoDeDocumentoAcademico(sbServidor: SupabaseClient, sbDocente: SupabaseClient, docenteId: string, archivoId: string): Promise<TextoAcademico> {
-  const noDisponible: TextoAcademico = { ok: false, estado: 410, mensaje: 'Este documento ya no está disponible.' }
-  if (!UUID.test(docenteId) || !UUID.test(archivoId)) return { ok: false, estado: 404, mensaje: 'Documento no encontrado.' }
-  const { data: archivo } = await sbServidor.from('archivos_generados').select('docente_id, ruta, estado').eq('id', archivoId).eq('docente_id', docenteId).maybeSingle()
+  // Mismo criterio que Ver y Descargar: eliminado o inexistente → «ya no
+  // está disponible»; un fallo de consulta es pasajero (nunca se confunde).
+  const noDisponible: TextoAcademico = { ok: false, estado: 410, mensaje: MENSAJE_DOCUMENTO_NO_DISPONIBLE }
+  const temporal: TextoAcademico = { ok: false, estado: 503, mensaje: MENSAJE_DOCUMENTO_FALLO_TEMPORAL }
+  if (!UUID.test(docenteId) || !UUID.test(archivoId)) return { ok: false, estado: 404, mensaje: MENSAJE_DOCUMENTO_NO_DISPONIBLE }
+  const { data: archivo, error: errorArchivo } = await sbServidor.from('archivos_generados').select('docente_id, ruta, estado').eq('id', archivoId).eq('docente_id', docenteId).maybeSingle()
+  if (errorArchivo) return temporal
   const a = archivo as { docente_id: string; ruta: string; estado: string } | null
-  if (!a || a.docente_id !== docenteId || a.ruta.split('/')[0] !== docenteId || a.ruta.split('/')[1] !== 'academicos') return { ok: false, estado: 404, mensaje: 'Documento no encontrado.' }
+  if (!a || a.docente_id !== docenteId || a.ruta.split('/')[0] !== docenteId || a.ruta.split('/')[1] !== 'academicos') return { ok: false, estado: 404, mensaje: MENSAJE_DOCUMENTO_NO_DISPONIBLE }
   if (a.estado !== 'activo') return noDisponible
-  const { data: hist } = await sbDocente.from('documentos_generados').select('contenido').eq('archivo_id', archivoId).eq('user_id', docenteId).limit(1).maybeSingle()
+  const { data: hist, error: errorHist } = await sbDocente.from('documentos_generados').select('contenido').eq('archivo_id', archivoId).eq('user_id', docenteId).limit(1).maybeSingle()
+  if (errorHist) return temporal
   const texto = (hist as { contenido?: string } | null)?.contenido
   return texto ? { ok: true, texto } : noDisponible
 }

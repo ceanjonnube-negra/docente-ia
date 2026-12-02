@@ -11,7 +11,7 @@ import { textoDeDocumentoAcademico } from '@/lib/asistente/documentoAcademicoCha
 
 export const runtime = 'nodejs'
 
-const json = (cuerpo: unknown, status = 200) => Response.json(cuerpo, { status, headers: { 'Cache-Control': 'no-store' } })
+const json = (cuerpo: unknown, status = 200) => Response.json(cuerpo, { status, headers: { 'Cache-Control': 'private, no-store' } })
 
 export async function POST(request: Request): Promise<Response> {
   const auth = await autenticarRequestApi(extraerBearerToken(request))

@@ -37,6 +37,10 @@ export type TipoDocumentoPlaneacion = 'planeacion' | 'hoja_evaluacion'
 // los ids de archivo y el referente; nunca una URL firmada ni el texto.
 export type TipoDocumentoAcademico = 'ficha_descriptiva' | 'reporte_individual' | 'reporte_grupal'
 export const TIPOS_DOCUMENTO_ACADEMICO: readonly TipoDocumentoAcademico[] = ['ficha_descriptiva', 'reporte_individual', 'reporte_grupal']
+// Mensajes únicos de Ver, Descargar y Copiar (Chat y Lista): eliminación o
+// archivo inexistente (definitivo) frente a un fallo pasajero (reintentable).
+export const MENSAJE_DOCUMENTO_NO_DISPONIBLE = 'Este documento ya no está disponible. Si lo necesitas, pídelo de nuevo en el Chat.'
+export const MENSAJE_DOCUMENTO_FALLO_TEMPORAL = 'No se pudo abrir el documento en este momento. Intenta de nuevo en unos minutos.'
 export const esArchivoAcademico = (a: { tipoDocumento?: string; archivoId?: string }) =>
   !!a.archivoId && (TIPOS_DOCUMENTO_ACADEMICO as readonly string[]).includes(a.tipoDocumento ?? '')
 // Referente documental persistible (ids canónicos, sin datos personales).

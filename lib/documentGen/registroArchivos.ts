@@ -12,8 +12,9 @@
 // ('fallido' = nunca entregado). Nada aquí borra archivos ni registros.
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { BUCKET_DOCUMENTOS_GENERADOS, crearUrlFirmada, descargarBuffer } from './almacenamiento'
+import { BUCKET_DOCUMENTOS_GENERADOS, crearUrlFirmada } from './almacenamiento'
 import { TAMANO_MAXIMO_DESCARGA_PDF } from './descargaPdf'
+import { MENSAJE_DOCUMENTO_FALLO_TEMPORAL, MENSAJE_DOCUMENTO_NO_DISPONIBLE } from '../asistente/tipos'
 
 export type ClaseArchivo = 'conservar' | 'efimero'
 // Señal estructurada que un llamador puede pasar a ejecutarHerramientaDocumento.
@@ -199,9 +200,14 @@ export async function marcarArchivoNoEntregado(id: string, causa: string): Promi
 export type ReferenciaArchivo = { archivoId: string } | { bucket: string; ruta: string }
 export type ArchivoRecuperado =
   | { ok: true; nombre: string; tipoMime: string; contenido: Buffer }
-  | { ok: false; estado: 404 | 410 | 413 | 502; mensaje: string; motivo: string }
+  | { ok: false; estado: 404 | 410 | 413 | 503; mensaje: string; motivo: string }
 
-const NO_ENCONTRADO = 'No encontré ese archivo entre tus documentos. Pídelo de nuevo en el Chat.'
+const NO_ENCONTRADO = MENSAJE_DOCUMENTO_NO_DISPONIBLE
+// Storage: «no existe el objeto» (eliminado) frente a un fallo pasajero.
+export const objetoInexistente = (e: unknown) => {
+  const x = (e ?? {}) as { message?: unknown; status?: unknown; statusCode?: unknown }
+  return x.status === 404 || x.statusCode === '404' || x.statusCode === 404 || /not\s*found|no existe/i.test(String(x.message ?? ''))
+}
 
 export async function recuperarArchivoPropio(docenteId: string, referencia: ReferenciaArchivo): Promise<ArchivoRecuperado> {
   const noEncontrado = (motivo: string): ArchivoRecuperado => ({ ok: false, estado: 404, mensaje: NO_ENCONTRADO, motivo })
@@ -220,7 +226,7 @@ export async function recuperarArchivoPropio(docenteId: string, referencia: Refe
     data: { docente_id: string; bucket: string; ruta: string; nombre: string; tipo_mime: string; estado: string; tamano_bytes: number } | null
     error: ErrorBD
   }
-  if (error) return { ok: false, estado: 502, mensaje: 'No se pudo consultar el archivo. Intenta de nuevo.', motivo: 'consulta' }
+  if (error) return { ok: false, estado: 503, mensaje: MENSAJE_DOCUMENTO_FALLO_TEMPORAL, motivo: 'consulta' }
   // Comprobaciones explícitas además del filtro de la consulta.
   if (!data || data.docente_id !== docenteId) return noEncontrado('sin_registro_propio')
   if (data.bucket !== BUCKET_DOCUMENTOS_GENERADOS || !data.ruta.startsWith(`${docenteId}/`) || data.ruta.split('/').some((s) => s === '' || s === '.' || s === '..')) {
@@ -232,9 +238,15 @@ export async function recuperarArchivoPropio(docenteId: string, referencia: Refe
   }
   let contenido: Buffer
   try {
-    contenido = await descargarBuffer(cliente(), data.ruta, data.bucket)
+    const { data: blob, error: errorStorage } = await cliente().storage.from(data.bucket).download(data.ruta)
+    if (errorStorage || !blob) {
+      return objetoInexistente(errorStorage) || !errorStorage
+        ? { ok: false, estado: 410, mensaje: MENSAJE_DOCUMENTO_NO_DISPONIBLE, motivo: 'sin_objeto' }
+        : { ok: false, estado: 503, mensaje: MENSAJE_DOCUMENTO_FALLO_TEMPORAL, motivo: 'storage' }
+    }
+    contenido = Buffer.from(await blob.arrayBuffer())
   } catch {
-    return { ok: false, estado: 410, mensaje: 'El archivo ya no está disponible. Pídelo de nuevo en el Chat.', motivo: 'sin_objeto' }
+    return { ok: false, estado: 503, mensaje: MENSAJE_DOCUMENTO_FALLO_TEMPORAL, motivo: 'storage' }
   }
   if (contenido.byteLength > TAMANO_MAXIMO_DESCARGA_PDF) {
     return { ok: false, estado: 413, mensaje: 'El archivo es demasiado grande para abrirlo desde aquí. Pídelo de nuevo en el Chat.', motivo: 'tamano' }

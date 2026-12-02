@@ -57,17 +57,21 @@ import { generarPdfAcademico } from './pdfAcademico'
 import { construirWordAcademico } from './wordAcademico'
 import { perfilConGrupoAcademico, prepararEncabezado } from './encabezadoDocumento'
 import { clienteServidorArchivos, marcarArchivoFallido, registrarArchivo } from './registroArchivos'
-import { BUCKET_DOCUMENTOS_GENERADOS, crearUrlFirmada, eliminarArchivo, subirBuffer } from './almacenamiento'
+import { BUCKET_DOCUMENTOS_GENERADOS, eliminarArchivo, subirBuffer } from './almacenamiento'
 
 // Cambia si cambia la maqueta o los generadores: invalida la reutilización
 // de archivos (no la de valoraciones).
-export const VERSION_DOCUMENTO_ACADEMICO = 1
-// Enlaces firmados de documentos académicos: 15 minutos. Una tarjeta con el
-// enlace vencido se renueva por su archivoId (recuperarArchivoPropio), que
-// exige que el archivo siga activo y sea del docente.
-export const VENCIMIENTO_ENLACE_ACADEMICO_SEGUNDOS = 15 * 60
+export const VERSION_DOCUMENTO_ACADEMICO = 2
+// Privacidad (etapa 3): los documentos académicos NO tienen enlaces firmados.
+// La CDN de Storage conserva la respuesta de un enlace firmado y la sigue
+// entregando aunque el objeto se elimine (comprobado en E2E, incluso con
+// cacheControl 0). Ver, Descargar y Copiar se recuperan siempre por archivoId
+// con la sesión del docente (recuperarArchivoPropio), que exige que el
+// registro siga activo antes de leer el objeto.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// Fecha (AAAA-MM-DD) de un instante en la zona horaria indicada.
+const fechaLocal = (instante: string, zonaHoraria: string) => new Intl.DateTimeFormat('en-CA', { timeZone: zonaHoraria, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(instante))
 const MIME = { pdf: 'application/pdf', word: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } as const
 const EXT = { pdf: 'pdf', word: 'docx' } as const
 const ETIQUETA: Record<TipoValoracion, string> = { ficha_descriptiva: 'Ficha descriptiva', reporte_individual: 'Reporte de evaluación', reporte_grupal: 'Reporte de evaluación del grupo' }
@@ -110,8 +114,9 @@ export type ReferenteDocumental = {
   numero: number
 }
 
-export type ArchivoGuardado = { archivoId: string; ruta: string; nombre: string; tamanoBytes: number }
-export type ArchivoEntregable = ArchivoGuardado & { formato: 'pdf' | 'word'; url: string; urlVer?: string; reutilizado: boolean }
+// creadoEn: fecha de creación registrada (archivos_generados.creado_en).
+export type ArchivoGuardado = { archivoId: string; ruta: string; nombre: string; tamanoBytes: number; creadoEn?: string }
+export type ArchivoEntregable = ArchivoGuardado & { formato: 'pdf' | 'word'; reutilizado: boolean }
 
 export type ResultadoDocumentoAcademico =
   | {
@@ -139,7 +144,6 @@ export interface ArchivosAcademicos {
   // Se confirma contra la valoración exacta (clave y número): si se eliminó
   // durante la subida, el archivo no se entrega y su objeto se retira.
   guardar(datos: { docenteId: string; ruta: string; nombre: string; tipoMime: string; contenido: Buffer; clave: string; numero: number }): Promise<ArchivoGuardado>
-  enlaces(ruta: string, nombre: string, conVista: boolean): Promise<{ url: string; urlVer?: string }>
 }
 
 export type DependenciasDocumento = {
@@ -244,10 +248,16 @@ export async function generarDocumentoAcademico(s: SolicitudDocumentoAcademico, 
   const perfil = await d.contexto.perfil(s.docenteId)
   const enc = prepararEncabezado(perfilConGrupoAcademico(perfil ?? {}, { grado: grupo.grado, grupo: grupo.grupo }), d.zonaHoraria)
   const opciones = { fechaCorte: d.hoy }
-  const doc: DocumentoAcademico = s.tipo === 'ficha_descriptiva' ? componerFichaDescriptiva(e!, s.alcance, v, opciones)
-    : s.tipo === 'reporte_individual' ? componerReporteIndividual(e!, s.alcance, v, opciones)
-    : componerReporteGrupal(eg!, s.alcance, { nombre: grupo.nombre, nivelEducativo: grupo.nivelEducativo, cicloNombre: grupo.cicloNombre }, v, opciones)
-  const huellaDoc = sha([VERSION_DOCUMENTO_ACADEMICO, v.clave, v.numero, sha({ i: v.interpretaciones, r: v.recomendaciones, x: v.explicacion }), enc, s.alcance, s.tipo, opciones])
+  const componer = (o: typeof opciones): DocumentoAcademico => s.tipo === 'ficha_descriptiva' ? componerFichaDescriptiva(e!, s.alcance, v, o)
+    : s.tipo === 'reporte_individual' ? componerReporteIndividual(e!, s.alcance, v, o)
+    : componerReporteGrupal(eg!, s.alcance, { nombre: grupo.nombre, nivelEducativo: grupo.nivelEducativo, cicloNombre: grupo.cicloNombre }, v, o)
+  const doc = componer(opciones)
+  // Huella del documento SIN la fecha del día (encabezado ni fecha de corte):
+  // mientras no cambien la valoración (evidencias, versión, preferencias), la
+  // configuración documental ni el diseño, se reutilizan los mismos archivos
+  // en cualquier conversación y cualquier día (sin duplicar archivos,
+  // objetos ni historial). El archivo conserva la fecha en que se creó.
+  const huellaDoc = sha([VERSION_DOCUMENTO_ACADEMICO, v.clave, v.numero, sha({ i: v.interpretaciones, r: v.recomendaciones, x: v.explicacion }), { ...enc, fecha: '' }, s.alcance, s.tipo])
   // Segmento de 24 hex: 12 de la clave de la valoración (alcance, sujeto y
   // evidencias) + 12 de la huella del documento. Así la identidad y el
   // alcance quedan inequívocos en la ruta (Lista los resuelve por la clave).
@@ -267,12 +277,18 @@ export async function generarDocumentoAcademico(s: SolicitudDocumentoAcademico, 
         // enlace anterior jamás apunta a un objeto nuevo).
         guardado = await d.archivos.guardar({ docenteId: s.docenteId, ruta: `${prefijo}-${randomUUID()}.${EXT[formato]}`, nombre, tipoMime: MIME[formato], contenido, clave: v.clave, numero: v.numero })
       }
-      entregables[formato] = { ...guardado, formato, reutilizado, ...(await d.archivos.enlaces(guardado.ruta, guardado.nombre, formato === 'pdf')) }
+      entregables[formato] = { ...guardado, formato, reutilizado }
     }
   } catch (err) {
     // La valoración ya quedó guardada: reintentar regenera los archivos sin IA.
     return { estado: 'error', etapa: 'archivos', mensaje: `La valoración está guardada, pero no se pudo preparar el archivo: ${err instanceof Error ? err.message : String(err)}`, recuperable: true, referente, costo: r.costo }
   }
+
+  // Archivos reutilizados: su texto (Copiar, historial) conserva la fecha de
+  // corte con la que se emitieron, derivada de su fecha de creación
+  // registrada en la zona horaria del docente; nunca la del día de hoy.
+  const emitido = entregables.pdf!.reutilizado ? entregables.pdf!.creadoEn : undefined
+  const docTexto = emitido ? componer({ ...opciones, fechaCorte: fechaLocal(emitido, d.zonaHoraria) }) : doc
 
   return {
     estado: 'listo',
@@ -280,7 +296,7 @@ export async function generarDocumentoAcademico(s: SolicitudDocumentoAcademico, 
     valoracion: { estado: v.estado, origen: v.origen, numero: v.numero, reutilizada: r.estado === 'reutilizada', suficiencia: v.suficiencia.general,
       ...(ajuste ? { ajuste } : {}), ...(conservadas.length && r.estado === 'generada' ? { preferenciasConservadas: conservadas } : {}) },
     archivos: { pdf: entregables.pdf!, word: entregables.word! },
-    texto: textoDocumentoAcademico(doc).join('\n'),
+    texto: textoDocumentoAcademico(docTexto).join('\n'),
     historial: { tipo: ETIQUETA[s.tipo], titulo: nombreBase, grado: grupo.grado, grupo: grupo.grupo, archivoId: entregables.pdf!.archivoId, archivoFormato: 'pdf' },
     costo: r.costo,
   }
@@ -293,11 +309,11 @@ export function archivosAcademicosSupabase(sb: SupabaseClient = clienteServidorA
   return {
     async buscarActivo(docenteId, prefijo, ext) {
       // El prefijo solo contiene identificadores, hexadecimales y guiones (sin comodines).
-      const { data, error } = await sb.from('archivos_generados').select('id, ruta, nombre, tamano_bytes')
+      const { data, error } = await sb.from('archivos_generados').select('id, ruta, nombre, tamano_bytes, creado_en')
         .eq('docente_id', docenteId).eq('estado', 'activo').like('ruta', `${prefijo}-%.${ext}`)
         .order('creado_en', { ascending: false }).limit(1).maybeSingle()
       if (error) throw new Error(`No se pudo consultar los archivos: ${error.message}`)
-      return data ? { archivoId: data.id, ruta: data.ruta, nombre: data.nombre, tamanoBytes: Number(data.tamano_bytes) } : null
+      return data ? { archivoId: data.id, ruta: data.ruta, nombre: data.nombre, tamanoBytes: Number(data.tamano_bytes), ...(data.creado_en ? { creadoEn: data.creado_en } : {}) } : null
     },
     async guardar(x) {
       const { id } = await registrarArchivo({ docenteId: x.docenteId, ruta: x.ruta, nombre: x.nombre, tipoMime: x.tipoMime, tamanoBytes: x.contenido.length, clase: 'conservar', conversacionId: null })
@@ -317,10 +333,6 @@ export function archivosAcademicosSupabase(sb: SupabaseClient = clienteServidorA
         throw new Error(error ? `No se pudo confirmar el archivo: ${error.message}` : 'El documento dejó de estar disponible durante su preparación (se eliminaron datos).')
       }
       return { archivoId: id, ruta: x.ruta, nombre: x.nombre, tamanoBytes: x.contenido.length }
-    },
-    async enlaces(ruta, nombre, conVista) {
-      const ttl = VENCIMIENTO_ENLACE_ACADEMICO_SEGUNDOS
-      return { url: await crearUrlFirmada(sb, ruta, nombre, BUCKET_DOCUMENTOS_GENERADOS, ttl), ...(conVista ? { urlVer: await crearUrlFirmada(sb, ruta, undefined, BUCKET_DOCUMENTOS_GENERADOS, ttl) } : {}) }
     },
   }
 }

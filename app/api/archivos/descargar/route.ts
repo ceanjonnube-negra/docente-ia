@@ -21,7 +21,7 @@ export const runtime = 'nodejs'
 
 // Respuestas de error en texto plano: es una navegación del navegador.
 function error(estado: number, mensaje: string): Response {
-  return new Response(`${mensaje}\n`, { status: estado, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
+  return new Response(`${mensaje}\n`, { status: estado, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } })
 }
 
 export async function POST(request: Request): Promise<Response> {

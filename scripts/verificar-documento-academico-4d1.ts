@@ -6,6 +6,7 @@
 // adaptadores Supabase (parámetros de la RPC, errores, marcado de fallidos).
 //   npx tsx scripts/verificar-documento-academico-4d1.ts
 
+import { readFileSync } from 'node:fs'
 import type Anthropic from '@anthropic-ai/sdk'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ResultadoProyectoGrupo } from '../lib/motorContexto'
@@ -86,7 +87,6 @@ function archivosEnMemoria() {
       filas.push(f)
       return f
     },
-    async enlaces(ruta, nombre, conVista) { return { url: `https://firmada/${ruta}?d=${nombre}`, ...(conVista ? { urlVer: `https://firmada/${ruta}` } : {}) } },
   }
   return a
 }
@@ -154,7 +154,7 @@ function sbFalso(responder: (op: Op) => { data?: unknown; error?: { code?: strin
   const archivos = archivosEnMemoria()
   const cli = clienteSimulado([SALIDA])
   const r1 = await generarDocumentoAcademico(FICHA, dependencias({ cliente: cli, almacen, archivos }))
-  verificar(r1.estado === 'listo' && cli.llamadas.length === 1 && archivos.subidas === 2 && r1.archivos.pdf.urlVer !== undefined && r1.archivos.word.urlVer === undefined && !r1.archivos.pdf.reutilizado, '2a. Genera valoración y archivos PDF y Word (Ver solo para PDF)')
+  verificar(r1.estado === 'listo' && cli.llamadas.length === 1 && archivos.subidas === 2 && !('url' in r1.archivos.pdf) && !('url' in r1.archivos.word) && !r1.archivos.pdf.reutilizado, '2a. Genera valoración y archivos PDF y Word, sin enlaces firmados (solo archivoId)')
   verificar(r1.estado === 'listo' && r1.texto.includes(SALIDA.fortalezas[0].texto) && r1.texto.includes('Comprende las evidencias registradas hasta el 30 de noviembre de 2026.') && r1.historial.archivoId === r1.archivos.pdf.archivoId && r1.referente.inscripcionId === INS && r1.referente.numero === 1, '2b. Texto para Copiar idéntico al documento, nota de fecha de corte, referente persistible e historial')
   verificar(r1.estado === 'listo' && r1.archivos.pdf.ruta.startsWith(`${D}/academicos/${G}/${INS}/ficha-descriptiva-v1-`) && !r1.archivos.pdf.ruta.includes('Ana') && r1.archivos.pdf.nombre === 'Ficha descriptiva - Ana López Pérez.pdf', '2c. Ruta por docente/grupo/inscripción (sin nombres) y nombre de descarga legible')
 
@@ -259,10 +259,9 @@ function sbFalso(responder: (op: Op) => { data?: unknown; error?: { code?: strin
     verificar(rechazado && c.ops.some((o) => o.accion === 'remove' && String(o.valores).endsWith('y.pdf')), `11. Eliminación durante la subida (${nombre}): no se entrega y se retira el objeto subido`)
   }
   configurarClienteRegistroArchivos(null)
-  const fir = sbFalso(() => ({}))
-  await archivosAcademicosSupabase(fir.sb).enlaces(`${D}/academicos/z.pdf`, 'z.pdf', true)
   const rutaNueva = r1.estado === 'listo' ? r1.archivos.pdf.ruta : ''
-  verificar(fir.ops.filter((o) => o.accion === 'firmar').every((o) => o.valores === 900) && fir.ops.filter((o) => o.accion === 'firmar').length === 2 && /-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pdf$/.test(rutaNueva), '11c. Enlaces académicos de 15 minutos (Ver y Descargar) y rutas con UUID completo (nunca se reutilizan)')
+  const motor = readFileSync('lib/documentGen/generarDocumentoAcademico.ts', 'utf-8')
+  verificar(!/crearUrlFirmada|createSignedUrl|enlaces\(/.test(motor) && /-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pdf$/.test(rutaNueva), '11c. Documentos académicos sin enlaces firmados (la CDN los conserva tras eliminar); ruta con UUID que nunca se reutiliza')
 
   // 12. Limpieza recuperable por lotes: fallo parcial de Storage y reanudación.
   const D2 = u(8)
@@ -290,6 +289,27 @@ function sbFalso(responder: (op: Op) => { data?: unknown; error?: { code?: strin
   const solo = sbFalso(() => ({ data: [] }))
   await limpiarArchivosAcademicosPendientes(solo.sb, { docenteId: D, limite: 10000 })
   verificar(solo.ops[0].filtros.some(([o, k, v]) => o === 'eq' && k === 'docente_id' && v === D) && solo.ops[0].filtros.some(([o, k, v]) => o === 'eq' && k === 'estado' && v === 'eliminando'), '12c. Limpieza inmediata del docente: solo sus archivos en eliminando')
+
+  // Etapa 3 — reutilización entre conversaciones y días: sin cambios de
+  // evidencias, versión, preferencias ni configuración, los mismos archivos.
+  const almR = almacenEnMemoria(), archR = archivosEnMemoria(), cliR = clienteSimulado([SALIDA])
+  const dia1 = await generarDocumentoAcademico(FICHA, dependencias({ cliente: cliR, almacen: almR, archivos: archR }))
+  const dia2 = await generarDocumentoAcademico(FICHA, { ...dependencias({ cliente: cliR, almacen: almR, archivos: archR }), hoy: '2026-12-15' })
+  verificar(dia1.estado === 'listo' && dia2.estado === 'listo' && dia2.archivos.pdf.archivoId === dia1.archivos.pdf.archivoId && dia2.archivos.word.archivoId === dia1.archivos.word.archivoId && dia2.archivos.pdf.reutilizado && archR.subidas === 2 && cliR.llamadas.length === 1 && dia2.valoracion.reutilizada,
+    'E3a. Otro día (y cualquier conversación): misma valoración y mismos PDF/Word, sin IA ni archivos nuevos')
+  const otraEscuela = await generarDocumentoAcademico(FICHA, dependencias({ cliente: cliR, almacen: almR, archivos: archR, escuela: 'Escuela Primaria Renombrada' }))
+  verificar(otraEscuela.estado === 'listo' && dia1.estado === 'listo' && otraEscuela.archivos.pdf.archivoId !== dia1.archivos.pdf.archivoId && archR.subidas === 4 && cliR.llamadas.length === 1, 'E3b. Si cambia la configuración documental (encabezado institucional), se generan archivos nuevos sin volver a llamar a la IA')
+  // Fechas originales: el texto de un documento reutilizado conserva su fecha de
+  // corte (de la fecha de creación registrada), aunque se pida otro día.
+  for (const f of archR.filas) (f as { creadoEn?: string }).creadoEn = '2026-12-01T05:30:00Z' // 30 nov en Hermosillo
+  const dia3 = await generarDocumentoAcademico(FICHA, { ...dependencias({ cliente: cliR, almacen: almR, archivos: archR }), hoy: '2027-01-20' })
+  const nuevoDia = await generarDocumentoAcademico(FICHA, { ...dependencias({ cliente: cliR, almacen: almR, archivos: archivosEnMemoria() }), hoy: '2027-01-20' })
+  verificar(dia3.estado === 'listo' && dia3.archivos.pdf.reutilizado && dia3.texto.includes('Comprende las evidencias registradas hasta el 30 de noviembre de 2026.') && !dia3.texto.includes('20 de enero de 2027') && nuevoDia.estado === 'listo' && nuevoDia.texto.includes('hasta el 20 de enero de 2027'),
+    'E3d. Texto de un documento reutilizado: fecha de corte original (creación registrada, zona del docente), nunca la de hoy; un documento nuevo usa la fecha de hoy')
+  const rutas = ['app/api/documentos-academicos/texto/route.ts', 'app/api/documentos-academicos/del-alumno/route.ts', 'app/api/archivos/descargar/route.ts'].map((r) => readFileSync(r, 'utf-8'))
+  verificar(rutas.every((r) => r.includes("'Cache-Control': 'private, no-store'") && !/'Cache-Control': 'no-store'/.test(r)), 'E3e. Copiar, Lista y Ver/Descargar (también sus errores): Cache-Control: private, no-store')
+  const fuente = readFileSync('lib/documentGen/generarDocumentoAcademico.ts', 'utf-8')
+  verificar(/huellaDoc = sha\(\[VERSION_DOCUMENTO_ACADEMICO, v\.clave, v\.numero, [^\]]*\{ \.\.\.enc, fecha: '' \}, s\.alcance, s\.tipo\]\)/.test(fuente) && !/crearUrlFirmada/.test(fuente), 'E3c. La huella del documento no depende de la fecha del día; sin enlaces firmados para documentos académicos')
 
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   if (fallos) process.exit(1)

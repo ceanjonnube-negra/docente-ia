@@ -10,7 +10,7 @@ import { documentosAcademicosDeAlumno } from '@/lib/documentGen/documentosAcadem
 export const runtime = 'nodejs'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const json = (cuerpo: unknown, status = 200) => Response.json(cuerpo, { status, headers: { 'Cache-Control': 'no-store' } })
+const json = (cuerpo: unknown, status = 200) => Response.json(cuerpo, { status, headers: { 'Cache-Control': 'private, no-store' } })
 
 export async function POST(request: Request): Promise<Response> {
   const auth = await autenticarRequestApi(extraerBearerToken(request))
