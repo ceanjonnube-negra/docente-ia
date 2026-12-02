@@ -10,6 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { DiferenciaCalendario } from './asistente/tipos';
 import { FILTRO_DOCUMENTOS_HISTORIAL } from './asistente/documentos';
 import type { AspectoGeneral } from './seguimiento/tipos';
+import { leerTodasLasFilas } from './lecturaCompleta';
 import type { NivelTextoCanonico } from './seguimiento/conversionCalificacion';
 
 export type ExcepcionAsistencia = {
@@ -167,15 +168,17 @@ export async function asistenciaGrupoResumen(
 
   // Ranking de faltas en todo el ciclo (no solo hoy) — para "¿quién
   // tiene más faltas?". Se cuenta en memoria (grupos normalmente son
-  // ~20-35 alumnos, no vale la pena una RPC nueva para esto).
-  const { data: todosLosRegistros } = await sb
-    .from('asistencia_registro')
-    .select('inscripcion_id, estatus, fecha')
-    .in('inscripcion_id', inscripcionIds);
+  // ~20-35 alumnos, no vale la pena una RPC nueva para esto). Completo
+  // aunque supere el tope de filas por respuesta (lib/lecturaCompleta.ts).
+  const todosLosRegistros = await leerTodasLasFilas<{ id: string; inscripcion_id: string; estatus: string; fecha: string }>((conConteo) =>
+    sb
+      .from('asistencia_registro')
+      .select('id, inscripcion_id, estatus, fecha', conConteo ? { count: 'exact' } : undefined)
+      .in('inscripcion_id', inscripcionIds));
 
   const faltasPorInscripcion = new Map<string, number>();
   let ultimaFecha: string | null = null;
-  for (const r of (todosLosRegistros || []) as { inscripcion_id: string; estatus: string; fecha: string }[]) {
+  for (const r of todosLosRegistros) {
     if (r.estatus === 'falta') faltasPorInscripcion.set(r.inscripcion_id, (faltasPorInscripcion.get(r.inscripcion_id) || 0) + 1);
     if (!ultimaFecha || r.fecha > ultimaFecha) ultimaFecha = r.fecha;
   }

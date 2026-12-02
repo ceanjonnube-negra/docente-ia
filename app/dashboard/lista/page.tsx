@@ -10,6 +10,7 @@ import { useAsistente, useContextoAsistente, useHerramientasAsistente } from '@/
 import { herramientaMarcarAsistencia } from '@/lib/asistente/herramientas/asistencia'
 import { fechaISOHoy, formatearFecha, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
 import { clasificarEstadoAsistencia, contarEstadosAsistencia, type EstadoAsistenciaOficial } from '@/lib/motorContexto'
+import { leerTodasLasFilas } from '@/lib/lecturaCompleta'
 
 type Alumno = AlumnoConPosicion
 // Único origen de verdad: los 4 estados oficiales y su clasificación
@@ -143,13 +144,23 @@ function ListaPageContent() {
     // dos cifras venían de la tabla legada `asistencias`, que colapsaba
     // retardo -> presente (ver escribirAsistencia en motorContexto.ts);
     // asistencia_registro sí distingue los 3 estados, así que un retardo
-    // ya no infla "Asist" ni cuenta como falta.
-    const { data: registrosTodos } = inscripcionIds.length > 0
-      ? await supabase
-          .from('asistencia_registro')
-          .select('inscripcion_id, fecha, estatus')
-          .in('inscripcion_id', inscripcionIds)
-      : { data: [] as { inscripcion_id: string; fecha: string; estatus: string }[] }
+    // ya no infla "Asist" ni cuenta como falta. Completo aunque supere el
+    // tope de filas por respuesta (lib/lecturaCompleta.ts).
+    type RegistroAsistencia = { id: string; inscripcion_id: string; fecha: string; estatus: string }
+    let registrosTodos: RegistroAsistencia[] = []
+    try {
+      registrosTodos = inscripcionIds.length > 0
+        ? await leerTodasLasFilas<RegistroAsistencia>((conConteo) =>
+            supabase
+              .from('asistencia_registro')
+              .select('id, inscripcion_id, fecha, estatus', conConteo ? { count: 'exact' } : undefined)
+              .in('inscripcion_id', inscripcionIds))
+        : []
+    } catch {
+      setMensaje('No se pudo cargar la asistencia del grupo.')
+      setCargando(false)
+      return
+    }
 
     const estatusPorInscripcion = new Map(
       (registrosTodos || [])

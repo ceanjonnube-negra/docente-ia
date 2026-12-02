@@ -101,10 +101,10 @@ verificar(['preescolar', 'secundaria'].every((n) => construirExpedienteAlumno(ba
     periodos_evaluacion: PER.map((p) => ({ ...p, ciclo_escolar_id: C })),
     proyectos_seguimiento: [A, V].map((p) => ({ id: p.id, ...ps(p) })),
     asistencia_registro: [
-      { inscripcion_id: 'i-3b', fecha: '2026-07-20', estatus: 'falta', inscripciones: insFila(INS[1]) },
-      { inscripcion_id: 'i-3b', fecha: '2026-07-21', estatus: 'falta', inscripciones: insFila(INS[1]) },
-      { inscripcion_id: 'i-4b', fecha: '2026-08-31', estatus: 'presente', inscripciones: insFila(INS[0]) },
-      { inscripcion_id: 'i-4b', fecha: '2026-09-01', estatus: 'presente', inscripciones: insFila(INS[0]) },
+      { id: 'r1', inscripcion_id: 'i-3b', fecha: '2026-07-20', estatus: 'falta', inscripciones: insFila(INS[1]) },
+      { id: 'r2', inscripcion_id: 'i-3b', fecha: '2026-07-21', estatus: 'falta', inscripciones: insFila(INS[1]) },
+      { id: 'r3', inscripcion_id: 'i-4b', fecha: '2026-08-31', estatus: 'presente', inscripciones: insFila(INS[0]) },
+      { id: 'r4', inscripcion_id: 'i-4b', fecha: '2026-09-01', estatus: 'presente', inscripciones: insFila(INS[0]) },
     ],
     incidencias: [
       { id: 'i1', alumno_id: 'dylan', grupo_id: G0, fecha: '2026-07-21', tipo: 'Conducta', descripcion: 'otro grupo', inscripcion_id: null },
@@ -117,13 +117,17 @@ verificar(['preescolar', 'secundaria'].every((n) => construirExpedienteAlumno(ba
     from: (t: string) => {
       consultas.push(t)
       const filtros: ((f: Record<string, unknown>) => boolean)[] = []
+      let limite = Infinity
       const b: Record<string, unknown> = {
         select: () => b, order: () => b,
+        // Paginación de lib/lecturaCompleta.ts (cursor por id, límite y conteo exacto).
+        gt: (k: string, v: string) => { filtros.push((f) => String(valorEn(f, k)) > v); return b },
+        limit: (n: number) => { limite = n; return b },
         eq: (k: string, v: unknown) => { filtros.push((f) => valorEn(f, k) === v); return b },
         in: (k: string, vs: unknown[]) => { filtros.push((f) => vs.includes(valorEn(f, k))); return b },
         not: (k: string, op: string, v: unknown) => { if (op === 'is' && v === null) filtros.push((f) => valorEn(f, k) != null); return b },
         maybeSingle: async () => ({ data: (TABLAS[t] ?? []).filter((f) => filtros.every((p) => p(f)))[0] ?? null, error: null }),
-        then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: (TABLAS[t] ?? []).filter((f) => filtros.every((p) => p(f))), error: null }).then(ok),
+        then: (ok: (v: unknown) => unknown) => { const r = (TABLAS[t] ?? []).filter((f) => filtros.every((p) => p(f))); return Promise.resolve({ data: r.slice(0, limite), error: null, count: r.length }).then(ok) },
       }
       return b
     },

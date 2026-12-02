@@ -21,6 +21,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { cargarHistorialAlumno, datosConcentradoGrupo } from './historialAcademico'
 import { construirConcentradoGrupo, type FiltroHistorial } from './historialGrupo'
 import { contratoAlumno, contratoGrupo, type HistorialAcademicoAlumnoV1, type HistorialAcademicoGrupoV1, type PeriodoContrato } from './contratoHistorial'
+import { leerTodasLasFilas } from '../lecturaCompleta'
 
 export const VERSION_EXPEDIENTE = 1 as const
 
@@ -334,20 +335,22 @@ export async function obtenerExpedienteAlumno(sb: SupabaseClient, alumnoId: stri
 }
 
 export async function obtenerExpedienteGrupo(sb: SupabaseClient, alcance: { grupoId: string; grupoNombre: string | null; cicloEscolarId: string }, hoy: string, filtro: FiltroHistorial = {}): Promise<ExpedienteGrupoV1> {
+  // Asistencia completa aunque supere el tope de filas por respuesta
+  // (lib/lecturaCompleta.ts): el reporte nunca se redacta sobre una muestra.
   const [d, asistencia, incidencias] = await Promise.all([
     datosConcentradoGrupo(sb, alcance.grupoId, alcance.cicloEscolarId),
-    sb.from('asistencia_registro')
-      .select('inscripcion_id, fecha, estatus, inscripciones!inner(grupo_id, ciclo_escolar_id)')
-      .eq('inscripciones.grupo_id', alcance.grupoId).eq('inscripciones.ciclo_escolar_id', alcance.cicloEscolarId),
+    leerTodasLasFilas<{ id: string; inscripcion_id: string; fecha: string; estatus: string | null }>((conConteo) =>
+      sb.from('asistencia_registro')
+        .select('id, inscripcion_id, fecha, estatus, inscripciones!inner(grupo_id, ciclo_escolar_id)', conConteo ? { count: 'exact' } : undefined)
+        .eq('inscripciones.grupo_id', alcance.grupoId).eq('inscripciones.ciclo_escolar_id', alcance.cicloEscolarId)),
     sb.from('incidencias').select('alumno_id, fecha, inscripcion_id').eq('grupo_id', alcance.grupoId),
   ])
-  if (asistencia.error) throw asistencia.error
   if (incidencias.error) throw incidencias.error
   return construirExpedienteGrupo({
     historial: contratoGrupo(construirConcentradoGrupo(d.historial, d.inscripciones, filtro), { ...alcance, filtro }),
     periodos: d.periodos,
     vigencias: d.inscripciones.map((i) => ({ inscripcionId: i.inscripcionId, desde: i.fechaInscripcion ?? null, hasta: i.fechaBaja ?? null })),
-    asistencia: ((asistencia.data ?? []) as { inscripcion_id: string; fecha: string; estatus: string | null }[]).map((r) => ({ inscripcionId: r.inscripcion_id, fecha: r.fecha, estatus: r.estatus })),
+    asistencia: asistencia.map((r) => ({ inscripcionId: r.inscripcion_id, fecha: r.fecha, estatus: r.estatus })),
     incidencias: ((incidencias.data ?? []) as { alumno_id: string; fecha: string; inscripcion_id: string | null }[]).map((i) => ({ alumnoId: i.alumno_id, fecha: i.fecha, inscripcionId: i.inscripcion_id })),
     hoy,
   })
