@@ -27,6 +27,7 @@ import {
   maximosParaOperacion,
   mismaIdentidadAcademica,
   operacionValida,
+  resumenErroresValidacion,
   seccionAmpliada,
   textosPrevios,
   verificarOperacion,
@@ -146,6 +147,8 @@ async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: 
       if (salida) errores = [...validarSalidaIA(salida, p, redaccion, maximos, seccionAmpliada(op), previos), ...(ajuste?.anterior ? verificarOperacion(ajuste.anterior, salida, op) : [])]
     }
     if (salida && !errores.length) return { ok: true as const, salida, uso, intentos: intento }
+    // Rechazo del validador: solo códigos de regla y secciones (sin contenido).
+    console.log(`[VALORACION] rechazo ${intento === 1 ? 'intento=1' : 'intento=reintento'} modelo=${MODELO_VALORACION} stop=${r.stop_reason ?? 'null'} entrada=${r.usage.input_tokens} salida=${r.usage.output_tokens} errores=${errores.length} reglas=${JSON.stringify(resumenErroresValidacion(errores))}`)
     if (intento === 1) mensajes.push(
       { role: 'assistant', content: texto || '(sin contenido)' },
       { role: 'user', content: `La valoración no cumple estas reglas; corrígela conservando lo válido:\n${errores.map((x) => `- ${x.ruta || 'general'}: ${x.motivo}`).join('\n')}` },

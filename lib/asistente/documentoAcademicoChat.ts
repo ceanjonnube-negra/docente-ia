@@ -459,7 +459,7 @@ export async function atenderDocumentoAcademico(r: Extract<ResolucionAcademica, 
     if (res.etapa === 'contexto') return res.mensaje
     // Un ajuste que no se pudo aplicar nunca se presenta como realizado.
 
-    if (r.esAjuste && res.etapa === 'valoracion') return `No pude aplicar el ajuste que pediste a ${n.articulo} ${n.nombre}${de}; la versión vigente se conserva sin cambios. ¿Quieres intentarlo de nuevo?`
+    if (r.esAjuste && res.etapa === 'valoracion') return `No pude aplicar el ajuste que pediste ${n.articulo === 'el' ? 'al' : `a ${n.articulo}`} ${n.nombre}${de}; la versión vigente se conserva sin cambios. ¿Quieres intentarlo de nuevo?`
     return res.recuperable
       ? `No pude terminar ${n.articulo} ${n.nombre}${de}. Intenta de nuevo en unos minutos; lo ya avanzado se conserva.`
       : `No fue posible preparar ${n.articulo} ${n.nombre}${de}.`

@@ -477,6 +477,55 @@ const TERMINOS_INTERNOS = /\b(suficiencia|evidencia canonica|contexto json|ident
 
 export type ErrorValidacion = { ruta: string; motivo: string }
 
+// Observabilidad (etapa 4B): código estable de la regla y sección de un
+// error del validador, derivados del propio error. Solo códigos: nunca
+// texto generado, evidencias ni datos personales.
+const REGLAS: [RegExp, string][] = [
+  [/^conserva (exactamente )?sus \d+ elementos|^al (reformular|resumir|ampliar) se/, 'conservacion_cantidad'],
+  [/^debe (tener|quedar)|^al sustituir/, 'cantidad_operacion'],
+  [/^al (agregar|eliminar) se deben conservar/, 'conservacion_textual'],
+  [/^cambió una sección que no se pidió/, 'seccion_no_pedida'],
+  [/^se pidió (ampliar|resumir|reformular)/, 'operacion_sin_efecto'],
+  [/^ninguna evidencia citada sustenta/, 'evidencia_no_sustenta'],
+  [/^sin evidencias$/, 'sin_evidencias'],
+  [/^evidencia inexistente/, 'evidencia_inexistente'],
+  [/no tiene registro evaluado/, 'evidencia_sin_evaluar'],
+  [/no está atribuido a|no tiene evidencia atribuida suficiente/, 'evidencia_campo'],
+  [/^cifra .* ausente/, 'cifra_no_sustentada'],
+  [/^excede \d+ caracteres/, 'extension_caracteres'],
+  [/^más de \d+ elementos/, 'extension_elementos'],
+  [/prácticamente la misma actividad/, 'redundancia'],
+  [/^texto repetido/, 'texto_repetido'],
+  [/^establece comparaciones/, 'comparacion_no_sustentada'],
+  [/hábitos de asistencia/, 'asistencia_limitada'],
+  [/^menciona al docente con género/, 'genero_docente'],
+  [/^usa género o sujeto explícito/, 'genero_alumno'],
+  [/rasgos personales/, 'rasgos_personales'],
+  [/^atribuye causas/, 'causas'],
+  [/término diagnóstico/, 'diagnostico'],
+  [/etiqueta personal/, 'etiqueta_personal'],
+  [/^frase genérica/, 'frase_generica'],
+  [/^infiere evolución/, 'evolucion'],
+  [/actividad ya realizada/, 'recomendacion_pasado'],
+  [/identificadores internos/, 'identificadores_internos'],
+  [/términos internos/, 'terminos_internos'],
+  [/nombre personal/, 'nombre_personal'],
+  [/CURP/, 'curp'],
+  [/reproduce literalmente un indicador/, 'indicador_literal'],
+  [/vacío o demasiado breve/, 'texto_breve'],
+  [/sin JSON válido/, 'json_invalido'],
+  [/respuesta incompleta/, 'respuesta_incompleta'],
+  [/^campo repetido|faltan las observaciones|solo corresponde al reporte|sin fortalezas ni áreas/, 'estructura_documento'],
+]
+export const reglaDe = (e: ErrorValidacion): string => REGLAS.find(([r]) => r.test(e.motivo))?.[1] ?? 'otra'
+export const seccionDe = (e: ErrorValidacion): string => e.ruta.split(/[.[]/)[0] || 'general'
+// Resumen «sección:regla → cantidad», para registrar un rechazo.
+export function resumenErroresValidacion(errores: ErrorValidacion[]): Record<string, number> {
+  const r: Record<string, number> = {}
+  for (const e of errores) { const k = `${seccionDe(e)}:${reglaDe(e)}`; r[k] = (r[k] ?? 0) + 1 }
+  return r
+}
+
 function numerosPermitidos(c: ContextoValoracion): Set<string> {
   const s = new Set<string>()
   const recorrer = (x: unknown) => {
