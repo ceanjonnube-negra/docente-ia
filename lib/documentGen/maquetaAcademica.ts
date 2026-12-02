@@ -53,6 +53,8 @@ const NIVEL_LEGIBLE: Record<string, string> = { preescolar: 'Preescolar', primar
 const nivelLegible = (n: string | null) => (n ? NIVEL_LEGIBLE[n.toLowerCase()] ?? n : null)
 const gradoGrupo = (grado: string | null, grupo: string | null) => [grado ? `${grado}${String(grado).includes('°') ? '' : '°'}` : null, grupo].filter(Boolean).join(' ') || null
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
+// Cifra con su etiqueta en singular o plural según el valor.
+const cifra = (n: number, uno: string, varios: string) => ({ valor: String(n), etiqueta: n === 1 ? uno : varios })
 
 function etiquetaAlcance(a: AlcancePeriodo, periodos: { id: string; nombre: string }[]): string {
   if (a.tipo === 'ciclo') return 'Ciclo escolar completo'
@@ -94,22 +96,22 @@ function bloquesAsistencia(conteo: ConteoAsistenciaExpediente | null, nota: stri
   if (!conteo || conteo.registros === 0) b.push({ tipo: 'nota', texto: 'Sin registros de asistencia en este periodo; no es posible valorar la asistencia.' })
   else if (fechasGrupo !== undefined) {
     b.push({ tipo: 'cifras', items: [
-      { valor: String(fechasGrupo), etiqueta: 'Días con registro' },
-      { valor: String(conteo.registros), etiqueta: 'Registros alumno-día' },
-      { valor: String(conteo.presentes), etiqueta: 'Presentes' },
-      { valor: String(conteo.retardos), etiqueta: 'Retardos' },
-      { valor: String(conteo.faltas), etiqueta: 'Faltas' },
-      ...(conteo.justificadas ? [{ valor: String(conteo.justificadas), etiqueta: 'Justificadas' }] : []),
+      cifra(fechasGrupo, 'Día con registro', 'Días con registro'),
+      cifra(conteo.registros, 'Registro alumno-día', 'Registros alumno-día'),
+      cifra(conteo.presentes, 'Presente', 'Presentes'),
+      cifra(conteo.retardos, 'Retardo', 'Retardos'),
+      cifra(conteo.faltas, 'Falta', 'Faltas'),
+      ...(conteo.justificadas ? [cifra(conteo.justificadas, 'Justificada', 'Justificadas')] : []),
       { valor: `${conteo.porcentajeAsistencia}%`, etiqueta: 'Asistencia' },
     ] })
     if (fechasGrupo < 5) b.push({ tipo: 'nota', texto: `Solo hay ${plural(fechasGrupo, 'día con registro', 'días con registro')} de asistencia; la información es limitada. El porcentaje se calcula sobre los registros por alumno y día.` })
   } else {
     b.push({ tipo: 'cifras', items: [
-      { valor: String(conteo.registros), etiqueta: 'Días registrados' },
-      { valor: String(conteo.presentes), etiqueta: 'Presentes' },
-      { valor: String(conteo.retardos), etiqueta: 'Retardos' },
-      { valor: String(conteo.faltas), etiqueta: 'Faltas' },
-      ...(conteo.justificadas ? [{ valor: String(conteo.justificadas), etiqueta: 'Justificadas' }] : []),
+      cifra(conteo.registros, 'Día registrado', 'Días registrados'),
+      cifra(conteo.presentes, 'Presente', 'Presentes'),
+      cifra(conteo.retardos, 'Retardo', 'Retardos'),
+      cifra(conteo.faltas, 'Falta', 'Faltas'),
+      ...(conteo.justificadas ? [cifra(conteo.justificadas, 'Justificada', 'Justificadas')] : []),
       { valor: `${conteo.porcentajeAsistencia}%`, etiqueta: 'Asistencia' },
     ] })
     if (conteo.registros < 5) b.push({ tipo: 'nota', texto: `Solo hay ${plural(conteo.registros, 'día registrado', 'días registrados')}; la información de asistencia es limitada.` })
@@ -141,7 +143,8 @@ export type OpcionesComposicion = { fechaCorte?: string }
 const notaCorte = (a: AlcancePeriodo, o: OpcionesComposicion): BloqueAcademico[] =>
   a.tipo === 'ciclo' && o.fechaCorte ? [{ tipo: 'nota', texto: `Comprende las evidencias registradas hasta el ${fechaLegible(o.fechaCorte)}.` }] : []
 
-const NOTA_VALORACION = 'Interpretación pedagógica elaborada a partir de los resultados confirmados que presenta este documento.'
+// Hechos (secciones anteriores: registros confirmados) frente a interpretación.
+const NOTA_VALORACION = 'Interpretación y recomendaciones basadas en los resultados confirmados de este documento.'
 const listaValoracion = (titulo: string, items: ElementoRedactado[]): BloqueAcademico[] => [
   { tipo: 'subseccion', texto: titulo, detalle: null },
   items.length ? { tipo: 'lista', items: items.map((x) => x.texto) } : { tipo: 'nota', texto: 'Sin elementos con evidencia suficiente en este periodo.' },
@@ -295,16 +298,26 @@ export function componerReporteGrupal(e: ExpedienteGrupoV1, a: AlcancePeriodo, g
   // Requiere apoyo agrupado por indicador: el texto del indicador una sola
   // vez y los alumnos que lo tienen confirmado en ese nivel (escala con
   // grupos grandes y muchos proyectos, sin repetir información).
-  const porIndicador = new Map<string, { orden: string; indicador: string; alumnos: string[] }>()
+  // Agrupado por proyecto (en orden cronológico): el nombre del proyecto va
+  // una vez, sobre su tabla (y se repite si la tabla continúa en otra página).
+  const porIndicador = new Map<string, { proyecto: string; numero: number; indicador: string; alumnos: string[] }>()
   for (const x of alumnos) for (const r of x.rs) {
     if (r.estado !== 'con_resultados') continue
     for (const i of r.indicadores.filter((i) => i.nivel === 'requiere_apoyo')) {
       const clave = `${r.proyecto.proyectoId}:${i.numero}`
-      if (!porIndicador.has(clave)) porIndicador.set(clave, { orden: `${r.proyecto.confirmadoEn ?? ''}:${String(i.numero).padStart(3, '0')}`, indicador: `${r.proyecto.nombre ?? 'Proyecto'} · ${i.numero}. ${i.texto}`, alumnos: [] })
+      if (!porIndicador.has(clave)) porIndicador.set(clave, { proyecto: r.proyecto.proyectoId, numero: i.numero, indicador: i.texto, alumnos: [] })
       porIndicador.get(clave)!.alumnos.push(x.al.nombre)
     }
   }
-  const apoyo = [...porIndicador.values()].sort((a, b) => a.orden.localeCompare(b.orden))
+  const apoyo: BloqueAcademico[] = proyectos.flatMap((p) => {
+    const filas = [...porIndicador.values()].filter((x) => x.proyecto === p.proyecto.proyectoId).sort((a, b) => a.numero - b.numero)
+    if (!filas.length) return []
+    return [
+      { tipo: 'proyecto' as const, nombre: p.proyecto.nombre ?? 'Proyecto', detalle: [p.proyecto.camposFormativos.join(', ') || null, plural(filas.length, 'indicador en Requiere apoyo', 'indicadores en Requiere apoyo')].filter(Boolean).join(' · ') },
+      { tipo: 'tabla' as const, columnas: [{ titulo: '#', ancho: 0.06, centrada: true }, { titulo: 'Indicador', ancho: 0.5 }, { titulo: 'Alumnos', ancho: 0.36 }, { titulo: 'Total', ancho: 0.08, centrada: true }],
+        filas: filas.map((a) => [{ texto: String(a.numero), tenue: true }, { texto: a.indicador }, { texto: a.alumnos.join(', ') }, { texto: String(a.alumnos.length), negrita: true }]) },
+    ]
+  })
   return {
     tipo: 'reporte_grupal',
     etiqueta: `Reporte del grupo · ${alcance}`,
@@ -336,10 +349,7 @@ export function componerReporteGrupal(e: ExpedienteGrupoV1, a: AlcancePeriodo, g
           { texto: String(rs.filter((r) => r.estado === 'sin_registro').length) },
         ]) },
       { tipo: 'seccion', texto: 'Indicadores confirmados en Requiere apoyo' },
-      apoyo.length
-        ? { tipo: 'tabla', columnas: [{ titulo: 'Proyecto e indicador', ancho: 0.52 }, { titulo: 'Alumnos', ancho: 0.4 }, { titulo: 'Total', ancho: 0.08, centrada: true }],
-            filas: apoyo.map((a) => [{ texto: a.indicador }, { texto: a.alumnos.join(', ') }, { texto: String(a.alumnos.length), negrita: true }]) }
-        : { tipo: 'nota', texto: 'Ningún indicador confirmado en Requiere apoyo en este periodo.' },
+      ...(apoyo.length ? apoyo : [{ tipo: 'nota' as const, texto: 'Ningún indicador confirmado en Requiere apoyo en este periodo.' }]),
       ...bloquesAsistencia(totalAsis.conteo, totalAsis.nota, fechasDelAlcance).map((b) => (b.tipo === 'seccion' ? { ...b, texto: 'Asistencia del grupo' } : b)),
       { tipo: 'seccion', texto: 'Síntesis y recomendaciones' },
       ...(v ? bloquesValoracion(v, [['Fortalezas del grupo', 'fortalezas'], ['Áreas de oportunidad', 'areasOportunidad'], ['Recomendaciones', 'generales'], ['Estrategias de reforzamiento', 'estrategiasReforzamiento']], '', true) : [{ tipo: 'pendiente' as const, texto: 'Se redactarán a partir de los resultados confirmados del grupo.' }]),

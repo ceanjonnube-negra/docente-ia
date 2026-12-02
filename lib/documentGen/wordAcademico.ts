@@ -31,7 +31,10 @@ const parrafo = (runs: Run[], o: { espacio: { antes: number; despues: number }; 
   border: o.bordeInferior ? { bottom: { style: BorderStyle.SINGLE, size: 6, color: HEX.acentoClaro, space: 3 } } : undefined,
 })
 
-function tabla(b: Extract<BloqueAcademico, { tipo: 'tabla' }>): Table {
+// proyecto: su título (nombre y datos) es la primera fila de encabezado de
+// la tabla; Word la repite en cada página a la que continúa la tabla. En la
+// primera página se ve igual que los párrafos de título del PDF.
+function tabla(b: Extract<BloqueAcademico, { tipo: 'tabla' }>, proyecto?: Extract<BloqueAcademico, { tipo: 'proyecto' }>): Table {
   const anchos = b.columnas.map((c) => Math.round(c.ancho * ANCHO_UTIL))
   const celda = (contenido: Paragraph, k: number, opciones: { fondo?: string; cabecera?: boolean } = {}) => new TableCell({
     width: { size: anchos[k], type: WidthType.DXA },
@@ -46,6 +49,21 @@ function tabla(b: Extract<BloqueAcademico, { tipo: 'tabla' }>): Table {
     cantSplit: true,
     children: b.columnas.map((c, k) => celda(new Paragraph({ alignment: c.centrada ? AlignmentType.CENTER : AlignmentType.LEFT, keepNext: true, children: [run({ texto: c.titulo.toUpperCase(), negrita: true, color: HEX.suave, tamano: 7.5 })] }), k, { fondo: HEX.fondoEvaluacion })),
   })
+  const sinBordes = { top: sinBorde, left: sinBorde, right: sinBorde, bottom: sinBorde }
+  const contexto = proyecto ? [new TableRow({
+    tableHeader: true,
+    cantSplit: true,
+    children: [new TableCell({
+      columnSpan: b.columnas.length,
+      width: { size: ANCHO_UTIL, type: WidthType.DXA },
+      margins: { top: 0, bottom: tw(3), left: 0, right: 0 },
+      borders: sinBordes,
+      children: [
+        new Paragraph({ keepNext: true, spacing: { before: tw(2), after: 0, line: INTERLINEADO }, children: [run({ texto: proyecto.nombre, negrita: true, color: HEX.titulo, tamano: TIPOGRAFIA.cuerpo })] }),
+        new Paragraph({ keepNext: true, spacing: { before: 0, after: 0, line: INTERLINEADO }, children: [run({ texto: proyecto.detalle, color: HEX.tenue, tamano: TIPOGRAFIA.nota })] }),
+      ],
+    })],
+  })] : []
   const filas = b.filas.map((fila, r) => new TableRow({
     cantSplit: true,
     children: fila.map((c, k) => {
@@ -57,7 +75,7 @@ function tabla(b: Extract<BloqueAcademico, { tipo: 'tabla' }>): Table {
       return celda(new Paragraph({ alignment: b.columnas[k].centrada ? AlignmentType.CENTER : AlignmentType.LEFT, children: [run({ texto: c.texto, negrita: c.negrita, color: c.tenue ? HEX.tenue : HEX.titulo, tamano: 9 })] }), k, { fondo: r % 2 ? HEX.fondoPanel : undefined })
     }),
   }))
-  return new Table({ layout: TableLayoutType.FIXED, width: { size: ANCHO_UTIL, type: WidthType.DXA }, columnWidths: anchos, borders: { top: bordeFino, bottom: bordeFino, left: sinBorde, right: sinBorde, insideHorizontal: bordeFino, insideVertical: sinBorde }, rows: [encabezado, ...filas] })
+  return new Table({ layout: TableLayoutType.FIXED, width: { size: ANCHO_UTIL, type: WidthType.DXA }, columnWidths: anchos, borders: { top: proyecto ? sinBorde : bordeFino, bottom: bordeFino, left: sinBorde, right: sinBorde, insideHorizontal: bordeFino, insideVertical: sinBorde }, rows: [...contexto, encabezado, ...filas] })
 }
 
 // Barra de distribución editable: una fila de celdas con ancho proporcional.
@@ -116,11 +134,13 @@ export function construirWordAcademico(doc: DocumentoAcademico, enc: EncabezadoD
       case 'seccion': cuerpo.push(parrafo([{ texto: b.texto.toUpperCase(), negrita: true, color: HEX.acento, tamano: TIPOGRAFIA.seccion }], { espacio: ESPACIOS.seccion, unir: true, bordeInferior: true })); break
       case 'subseccion': cuerpo.push(parrafo([{ texto: b.texto, negrita: true, color: HEX.titulo, tamano: 11 }, ...(b.detalle ? [{ texto: ` · ${b.detalle}`, color: HEX.tenue, tamano: 9 }] : [])], { espacio: { antes: 10, despues: 3 }, unir: true })); break
       case 'proyecto':
+        // Con su tabla, el título va dentro de ella (encabezado repetido).
+        if (sig?.tipo === 'tabla') break
         cuerpo.push(parrafo([{ texto: b.nombre, negrita: true, color: HEX.titulo, tamano: TIPOGRAFIA.cuerpo }], { espacio: { antes: 2, despues: 0 }, unir: true }))
         cuerpo.push(parrafo([{ texto: b.detalle, color: HEX.tenue, tamano: TIPOGRAFIA.nota }], { espacio: { antes: 0, despues: 3 }, unir: true }))
         break
       case 'parrafo': cuerpo.push(parrafo([{ texto: b.texto, color: HEX.titulo, tamano: TIPOGRAFIA.cuerpo }], { espacio: ESPACIOS.parrafo, unir: sig?.tipo === 'tabla' })); break
-      case 'nota': cuerpo.push(parrafo([{ texto: b.texto, cursiva: true, color: HEX.suave, tamano: TIPOGRAFIA.nota }], { espacio: ESPACIOS.nota })); break
+      case 'nota': cuerpo.push(parrafo([{ texto: b.texto, cursiva: true, color: HEX.suave, tamano: TIPOGRAFIA.nota }], { espacio: ESPACIOS.nota, unir: sig?.tipo === 'proyecto' })); break
       case 'lista': for (const it of b.items) cuerpo.push(parrafo([{ texto: it, tamano: TIPOGRAFIA.cuerpo }], { espacio: ESPACIOS.item, vineta: true, sinPartir: true })); break
       case 'pendiente':
         cuerpo.push(new Paragraph({
@@ -131,7 +151,7 @@ export function construirWordAcademico(doc: DocumentoAcademico, enc: EncabezadoD
         break
       case 'cifras': cuerpo.push(cifras(b)); espacioTras(); break
       case 'distribucion': cuerpo.push(...distribucion(b)); break
-      case 'tabla': cuerpo.push(tabla(b)); espacioTras(); break
+      case 'tabla': cuerpo.push(tabla(b, doc.bloques[i - 1]?.tipo === 'proyecto' ? (doc.bloques[i - 1] as Extract<BloqueAcademico, { tipo: 'proyecto' }>) : undefined)); espacioTras(); break
       case 'firma':
         cuerpo.push(
           new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: tw(ESPACIOS.firma.antes), after: 0 }, keepNext: true, keepLines: true, children: [run({ texto: '______________________________', color: HEX.tenue, tamano: 10 })] }),

@@ -287,6 +287,7 @@ export function prepararContextoAlumno(e: ExpedienteAlumnoV1, tipo: 'ficha_descr
     }
   })
   // Asistencia del alcance: la del periodo solo si los periodos están delimitados.
+  // Con pocos registros (< MIN_REGISTROS_ASISTENCIA) solo es contexto.
   const delimitados = e.periodos.some((p) => p.delimitado)
   const conteo = a.tipo === 'periodo' ? (delimitados ? e.asistencia.porPeriodo.find((p) => p.periodo?.id === a.id)?.conteo ?? null : null) : e.asistencia.total
   let asistencia: ContextoValoracion['asistencia'] = null
@@ -294,7 +295,7 @@ export function prepararContextoAlumno(e: ExpedienteAlumnoV1, tipo: 'ficha_descr
     asistencia = conteo.registros
       ? { id: 'A1', registros: conteo.registros, presentes: conteo.presentes, retardos: conteo.retardos, faltas: conteo.faltas, justificadas: conteo.justificadas, porcentaje: conteo.porcentajeAsistencia }
       : { id: 'A1', registros: 0, nota: 'sin registros' }
-    evidencias.push({ id: 'A1', tipo: 'asistencia', polaridad: conteo.registros && conteo.porcentajeAsistencia !== null ? (conteo.porcentajeAsistencia >= 90 ? 'favorable' : conteo.porcentajeAsistencia < 85 ? 'oportunidad' : 'contexto') : 'sin_evaluar' })
+    evidencias.push({ id: 'A1', tipo: 'asistencia', polaridad: conteo.registros && conteo.porcentajeAsistencia !== null ? (asistenciaLimitada(conteo.registros, 1) ? 'contexto' : conteo.porcentajeAsistencia >= 90 ? 'favorable' : conteo.porcentajeAsistencia < 85 ? 'oportunidad' : 'contexto') : 'sin_evaluar' })
   }
   const incid = a.tipo === 'periodo' ? e.incidencias.items.filter((i) => i.periodoId === a.id) : e.incidencias.items
   const incidencias = incid.map((i, k) => {
@@ -357,7 +358,7 @@ export function prepararContextoGrupo(e: ExpedienteGrupoV1, a: AlcancePeriodo, g
   if (c) {
     const porcentaje = c.registros ? Math.round(((c.presentes + c.retardos) / c.registros) * 100) : null
     asistencia = c.registros ? { id: 'A1', registros: c.registros, presentes: c.presentes, retardos: c.retardos, faltas: c.faltas, justificadas: c.justificadas, porcentaje } : { id: 'A1', registros: 0, nota: 'sin registros' }
-    evidencias.push({ id: 'A1', tipo: 'asistencia', polaridad: porcentaje === null ? 'sin_evaluar' : porcentaje >= 90 ? 'favorable' : porcentaje < 85 ? 'oportunidad' : 'contexto' })
+    evidencias.push({ id: 'A1', tipo: 'asistencia', polaridad: porcentaje === null ? 'sin_evaluar' : asistenciaLimitada(c.registros, e.historial.alumnos.length) ? 'contexto' : porcentaje >= 90 ? 'favorable' : porcentaje < 85 ? 'oportunidad' : 'contexto' })
   }
   const suficiencia = { general: suficienciaGeneral(evaluados), porCampo: Object.fromEntries(Object.entries(evaluadosPorCampo).map(([k, n]) => [k, suficienciaDe(n)])) }
   const contexto: ContextoValoracion = {
@@ -448,6 +449,29 @@ const GENERICAS = /\b(sigue asi|echale ganas|echarle ganas|debe esforzarse mas|t
 const EVOLUCION = /\b(mejoro|ha mejorado|avanzo|ha avanzado|progreso|ha progresado|retrocedio|empeoro|ha empeorado|evoluciono|ha evolucionado|en comparacion con el periodo|respecto al periodo anterior)\b/
 const PASADO_EN_RECOMENDACION = /\b(se realizo|se aplico|se implemento|se trabajo|se llevo a cabo|ya se|ya ha|ha participado en el taller|se le asigno)\b/
 const GENERO_EXPLICITO = /\b(el alumno|la alumna|del alumno|de la alumna|al alumno|a la alumna|el nino|la nina|del nino|de la nina|al nino|a la nina|el estudiante|la estudiante|el educando|la educanda)\b/
+// Etapa 2 (precisión pedagógica): afirmaciones que el CONTEXTO nunca
+// sustenta. Frases concretas, no palabras sueltas, para no restar
+// naturalidad a la redacción.
+// Hábitos de asistencia (solo con registros suficientes).
+const HABITO_ASISTENCIA = /\b(asiste (de (forma|manera) )?(regular|regularmente|constante|constantemente|puntual|puntualmente|siempre)|asistencia (regular|constante|habitual|irregular|perfecta|excelente|ejemplar|deficiente)|siempre asiste|nunca falta|falta (con frecuencia|frecuentemente|seguido)|ausentismo|inasistencias (frecuentes|recurrentes)|es puntual|llega tarde con frecuencia)\b/
+// Comparaciones con compañeros, tendencias y jerarquías sin respaldo.
+const COMPARACIONES = /\b(mejor que|peor que|(mas|menos) que (sus|los demas|el resto de sus) companer\w*|por (encima|debajo) (del grupo|de sus companer\w*|del promedio)|(el|la) mejor del grupo|en comparacion con (sus|los demas) companer\w*|a diferencia de (sus|los demas) companer\w*|promedio del grupo|tendencia (a la alza|a la baja|ascendente|descendente|positiva|negativa|de mejora)|cada vez (mas|menos|mejor|peor)|de manera (creciente|progresiva)|su mayor (fortaleza|dificultad|debilidad)|la principal dificultad|lo mas importante es|prioridad (principal|maxima|numero uno))\b/
+// Género del docente (nunca está registrado): redacción neutral.
+const GENERO_DOCENTE = /\b(el maestro|la maestra|el profesor|la profesora|su maestro|su maestra|su profesor|su profesora|del maestro|de la maestra|del profesor|de la profesora)\b/
+// Rasgos de personalidad o condiciones no registrables como evidencia.
+const RASGOS = /\b(es (muy |una persona |un nino |una nina )?(timid[oa]|insegur[oa]|nervios[oa]|ansios[oa]|introvertid[oa]|extrovertid[oa]|impulsiv[oa]|inquiet[oa]|callad[oa]|inteligente|brillante|list[oa])|tiene (baja|poca) autoestima|problemas (emocionales|de conducta|familiares|de aprendizaje))\b/
+// Registros mínimos para valorar asistencia (por alumno): menos es contexto.
+export const MIN_REGISTROS_ASISTENCIA = 5
+const asistenciaLimitada = (registros: number, alumnos: number) => registros < MIN_REGISTROS_ASISTENCIA * Math.max(1, alumnos)
+// Recomendaciones casi idénticas: misma actividad con otras palabras.
+const VACIAS = new Set(['para', 'como', 'con', 'que', 'una', 'uno', 'los', 'las', 'del', 'por', 'sus', 'sobre', 'entre', 'cada', 'algun', 'alguna', 'esta', 'este', 'estas', 'estos', 'donde', 'cuando', 'mas', 'muy', 'tambien', 'casa', 'familia', 'escuela', 'aula', 'juntos', 'juntas'])
+const contenido = (t: string) => new Set(normalizar(t).split(/[^\p{L}]+/u).filter((w) => w.length > 3 && !VACIAS.has(w)).map((w) => w.slice(0, 6)))
+export function casiIguales(a: string, b: string): boolean {
+  const x = contenido(a), y = contenido(b)
+  if (x.size < 3 || y.size < 3) return false
+  const comunes = [...x].filter((w) => y.has(w)).length
+  return comunes / Math.min(x.size, y.size) >= 0.6
+}
 const ID_EN_TEXTO = /\b[PIOA]\d+(\.\d+)?\b/
 const TERMINOS_INTERNOS = /\b(suficiencia|evidencia canonica|contexto json|identificador)\b/
 
@@ -466,7 +490,9 @@ function numerosPermitidos(c: ContextoValoracion): Set<string> {
   return s
 }
 
-export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccion?: PreferenciasRedaccion, maxPorSeccion?: Partial<Record<keyof SalidaIA, number>>, ampliada?: keyof SalidaIA): ErrorValidacion[] {
+// previos: textos que ya estaban en la versión vigente (se conservan tal cual
+// en un ajuste; no se les exige de nuevo la diferencia entre sí).
+export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccion?: PreferenciasRedaccion, maxPorSeccion?: Partial<Record<keyof SalidaIA, number>>, ampliada?: keyof SalidaIA, previos?: Set<string>): ErrorValidacion[] {
   const { contexto: c, evidencias } = p
   const errores: ErrorValidacion[] = []
   const porId = new Map(evidencias.map((x) => [x.id, x]))
@@ -488,6 +514,10 @@ export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccio
     if (!c.evolucionComparable && EVOLUCION.test(n)) errores.push({ ruta, motivo: 'infiere evolución entre indicadores no comparables' })
     if (recomendacion && PASADO_EN_RECOMENDACION.test(n)) errores.push({ ruta, motivo: 'presenta una recomendación como actividad ya realizada' })
     if (c.genero === 'neutral' && GENERO_EXPLICITO.test(n)) errores.push({ ruta, motivo: 'usa género o sujeto explícito; se requiere redacción neutral' })
+    if (GENERO_DOCENTE.test(n)) errores.push({ ruta, motivo: 'menciona al docente con género; usa una forma neutral (p. ej., «con acompañamiento docente»)' })
+    if (COMPARACIONES.test(n)) errores.push({ ruta, motivo: 'establece comparaciones, tendencias o jerarquías sin respaldo en los resultados registrados' })
+    if (RASGOS.test(n)) errores.push({ ruta, motivo: 'atribuye rasgos personales o condiciones no registradas; describe lo observado en las evidencias' })
+    if (HABITO_ASISTENCIA.test(n) && (!c.asistencia || asistenciaLimitada(c.asistencia.registros, c.sujeto === 'grupo' ? c.alumnosEnGrupo ?? 1 : 1))) errores.push({ ruta, motivo: 'concluye sobre hábitos de asistencia sin registros suficientes' })
     if (ID_EN_TEXTO.test(texto)) errores.push({ ruta, motivo: 'incluye identificadores internos en el texto' })
     if (TERMINOS_INTERNOS.test(n)) errores.push({ ruta, motivo: 'usa términos internos del sistema' })
     for (const m of texto.match(/\d+/g) ?? []) if (!permitidos.has(String(Number(m)))) errores.push({ ruta, motivo: `cifra ${m} ausente de las evidencias` })
@@ -528,6 +558,12 @@ export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccio
     const maximo = Math.max(limDe(k).items, maxPorSeccion?.[k] ?? 0)
     if (items.length > maximo) errores.push({ ruta: k, motivo: `más de ${maximo} elementos` })
     items.forEach((it, j) => { revisarTexto(`${k}[${j}]`, it.texto, limDe(k).caracteres, rec); revisarEvidencias(`${k}[${j}]`, it.evidencias, pol) })
+    // Recomendaciones y estrategias variadas: dos elementos no proponen
+    // prácticamente la misma actividad (se pide reformular, nunca quitar).
+    if (rec) items.forEach((it, j) => items.slice(0, j).forEach((otro, q) => {
+      const yaEstaban = previos?.has(normalizar(it.texto)) && previos.has(normalizar(otro.texto))
+      if (!yaEstaban && casiIguales(it.texto, otro.texto)) errores.push({ ruta: `${k}[${j}]`, motivo: `propone prácticamente la misma actividad que ${k}[${q}]; reformúlala con una actividad distinta y vinculada a las evidencias (no la elimines)` })
+    }))
   }
   if (c.sujeto === 'alumno' && salida.estrategiasReforzamiento.length) errores.push({ ruta: 'estrategiasReforzamiento', motivo: 'solo corresponde al reporte grupal' })
   if (c.tipo === 'reporte_individual' && !salida.porCampo.length && camposValidos.size) errores.push({ ruta: 'porCampo', motivo: 'faltan las observaciones por campo formativo con evidencia' })
@@ -636,6 +672,8 @@ export function maximosParaOperacion(anterior: SalidaIA, op: OperacionAjuste | n
   }
   return m
 }
+// Textos normalizados de una versión (para no reexigir lo que se conserva).
+export const textosPrevios = (s: SalidaIA) => new Set(SECCIONES_LISTA.flatMap((k) => textosDe(s, k)).map((t) => normalizar(t)))
 // Sección que una operación local pide ampliar (para sus límites).
 export const seccionAmpliada = (op: OperacionAjuste | null): keyof SalidaIA | undefined => (op?.tipo === 'ampliar' && op.seccion ? CLAVE_SECCION[op.seccion] : undefined)
 

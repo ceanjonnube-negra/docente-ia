@@ -24,13 +24,17 @@ const TAM_ENCABEZADO_TABLA = 7.5
 const HUECO_MAXIMO = 0.3
 
 type CeldaDibujo = { lineas: Token[][]; celda: Celda }
+type ContextoTabla = { nombre: Token[][]; detalle: Token[][]; alto: number; lineaNombre: number; lineaDetalle: number }
+const TAM_CIFRA_ETIQUETA = 6.5
 type Meta =
   | { tipo: 'texto'; tamano: number; sangria: number; centrado?: boolean; vineta?: boolean; reglaInferior?: boolean; pendiente?: boolean }
   | { tipo: 'panel'; panel: Panel }
   | { tipo: 'distribucion'; distribucion: Record<NivelTextoCanonico, number>; leyenda: { nivel: NivelTextoCanonico; texto: string; x: number; linea: number }[]; altoBarra: number }
-  | { tipo: 'cifras'; items: { valor: string; etiqueta: string }[] }
+  | { tipo: 'cifras'; items: { valor: string; etiqueta: string }[]; etiquetas: Token[][][]; alto: number }
   | { tipo: 'encabezado_tabla'; columnas: ColumnaTabla[] }
-  | { tipo: 'fila'; columnas: ColumnaTabla[]; celdas: CeldaDibujo[]; lineaAlto: number; zebra: boolean }
+  // contexto: título del proyecto que se repite con el encabezado de la tabla
+  // cuando continúa en otra página (mismo dibujo que en la primera).
+  | { tipo: 'fila'; columnas: ColumnaTabla[]; celdas: CeldaDibujo[]; lineaAlto: number; zebra: boolean; contexto?: ContextoTabla }
   | { tipo: 'firma' }
 
 export type ResultadoPdfAcademico = { bytes: Uint8Array; paginas: Fragmento<Meta>[][]; nivel: NivelCompactacion }
@@ -49,9 +53,15 @@ export async function generarPdfAcademico(doc: DocumentoAcademico, enc: Encabeza
     }
     const fija = (alto: number, meta: Meta, o: { antes: number; despues: number; unir?: boolean }) => cajas.push({ lineas: [[]], interlineado: alto, antes: o.antes, despues: o.despues, unirConSiguiente: !!o.unir, indivisible: true, grupo: grupoActivo, meta })
 
-    const tabla = (b: Extract<BloqueAcademico, { tipo: 'tabla' }>) => {
+    const tabla = (b: Extract<BloqueAcademico, { tipo: 'tabla' }>, proyecto?: Extract<BloqueAcademico, { tipo: 'proyecto' }>) => {
       const anchos = b.columnas.map((c) => c.ancho * ANCHO_UTIL)
       const altoEnc = Math.max(...b.columnas.map((c, k) => envolver([{ texto: c.titulo.toUpperCase(), fuente: 'negrita' }], anchos[k] - RELLENO_CELDA * 2, medir, TAM_ENCABEZADO_TABLA).length)) * TAM_ENCABEZADO_TABLA * 1.35 + RELLENO_CELDA * 2
+      // Proyecto de la tabla: se repite sobre el encabezado si continúa.
+      const contexto: ContextoTabla | undefined = proyecto ? (() => {
+        const nombre = envolver([{ texto: proyecto.nombre, fuente: 'negrita', tono: 'titulo' }], ANCHO_UTIL, medir, TIPOGRAFIA.cuerpo)
+        const detalle = envolver([{ texto: proyecto.detalle, fuente: 'regular', tono: 'tenue' }], ANCHO_UTIL, medir, TIPOGRAFIA.nota)
+        return { nombre, detalle, lineaNombre: linea(TIPOGRAFIA.cuerpo), lineaDetalle: linea(TIPOGRAFIA.nota), alto: nombre.length * linea(TIPOGRAFIA.cuerpo) + detalle.length * linea(TIPOGRAFIA.nota) + 6 }
+      })() : undefined
       fija(altoEnc, { tipo: 'encabezado_tabla', columnas: b.columnas }, { antes: 4, despues: 0, unir: true })
       const lineaAlto = linea(TAM_TABLA)
       const n = b.filas.length
@@ -61,7 +71,7 @@ export async function generarPdfAcademico(doc: DocumentoAcademico, enc: Encabeza
         // Si la tabla llega a continuar en otra página: nunca una fila sola
         // (la primera va con la segunda; la penúltima con la última).
         const unir = n > 1 && (r === 0 || r === n - 2)
-        cajas.push({ lineas: [[]], interlineado: alto, antes: 0, despues: 0, unirConSiguiente: unir, indivisible: true, grupo: grupoActivo, encabezadoRepetido: altoEnc, meta: { tipo: 'fila', columnas: b.columnas, celdas, lineaAlto, zebra: r % 2 === 1 } })
+        cajas.push({ lineas: [[]], interlineado: alto, antes: 0, despues: 0, unirConSiguiente: unir, indivisible: true, grupo: grupoActivo, encabezadoRepetido: altoEnc + (contexto?.alto ?? 0), meta: { tipo: 'fila', columnas: b.columnas, celdas, lineaAlto, zebra: r % 2 === 1, ...(contexto ? { contexto } : {}) } })
       })
       const ultima = cajas[cajas.length - 1]
       ultima.despues = 6 * nivel.espacios
@@ -75,7 +85,11 @@ export async function generarPdfAcademico(doc: DocumentoAcademico, enc: Encabeza
       if (b.tipo !== 'proyecto' || doc.bloques[k + 1]?.tipo !== 'tabla') return
       const id = ++grupo
       let j = k
-      while (j > 0 && (doc.bloques[j - 1].tipo === 'seccion' || doc.bloques[j - 1].tipo === 'subseccion')) j--
+      const titulo = (x: number) => doc.bloques[x]?.tipo === 'seccion' || doc.bloques[x]?.tipo === 'subseccion'
+      // La nota aclaratoria justo antes del proyecto (p. ej. «Proyectos que
+      // integran varios campos») y los títulos que la preceden van con él.
+      if (doc.bloques[k - 1]?.tipo === 'nota' && titulo(k - 2)) j--
+      while (j > 0 && titulo(j - 1)) j--
       for (let x = j; x <= k + 1; x++) grupoDe.set(x, id)
     })
     doc.bloques.forEach((b, i) => {
@@ -105,7 +119,7 @@ export async function generarPdfAcademico(doc: DocumentoAcademico, enc: Encabeza
           texto([{ texto: b.detalle, fuente: 'regular', tono: 'tenue' }], { tipo: 'texto', tamano: TIPOGRAFIA.nota, sangria: 0 }, { antes: 0, despues: 2, unir: true })
           break
         case 'nota':
-          texto([{ texto: b.texto, fuente: 'cursiva', tono: 'suave' }], { tipo: 'texto', tamano: TIPOGRAFIA.nota, sangria: 0 }, e(ESPACIOS.nota))
+          texto([{ texto: b.texto, fuente: 'cursiva', tono: 'suave' }], { tipo: 'texto', tamano: TIPOGRAFIA.nota, sangria: 0 }, { ...e(ESPACIOS.nota), unir: sig?.tipo === 'proyecto' })
           break
         case 'lista':
           for (const it of b.items) texto([{ texto: it, fuente: 'regular' }], { tipo: 'texto', tamano: TIPOGRAFIA.cuerpo, sangria: 12, vineta: true }, { ...e(ESPACIOS.item), indivisible: true })
@@ -113,9 +127,14 @@ export async function generarPdfAcademico(doc: DocumentoAcademico, enc: Encabeza
         case 'pendiente':
           texto([{ texto: b.texto, fuente: 'cursiva', tono: 'tenue' }], { tipo: 'texto', tamano: TIPOGRAFIA.nota, sangria: 10, pendiente: true }, { ...e(ESPACIOS.evaluacion), indivisible: true, ancho: ANCHO_UTIL - 20 })
           break
-        case 'cifras':
-          fija(40, { tipo: 'cifras', items: b.items }, { antes: 4, despues: 6 })
+        case 'cifras': {
+          // Etiquetas que no caben en su recuadro pasan a dos líneas (mismo tamaño).
+          const w = (ANCHO_UTIL - 6 * (b.items.length - 1)) / b.items.length
+          const etiquetas = b.items.map((it) => envolver([{ texto: it.etiqueta.toUpperCase(), fuente: 'negrita', tono: 'tenue' }], w - 8, medir, TAM_CIFRA_ETIQUETA))
+          const alto = 40 + (Math.max(...etiquetas.map((l) => l.length)) - 1) * 8
+          fija(alto, { tipo: 'cifras', items: b.items, etiquetas, alto }, { antes: 4, despues: 6 })
           break
+        }
         case 'distribucion': {
           const leyenda: { nivel: NivelTextoCanonico; texto: string; x: number; linea: number }[] = []
           let x = 0
@@ -131,7 +150,7 @@ export async function generarPdfAcademico(doc: DocumentoAcademico, enc: Encabeza
           break
         }
         case 'tabla':
-          tabla(b)
+          tabla(b, doc.bloques[i - 1]?.tipo === 'proyecto' ? (doc.bloques[i - 1] as Extract<BloqueAcademico, { tipo: 'proyecto' }>) : undefined)
           break
         case 'firma':
           if (cajas.length) cajas[cajas.length - 1].unirConSiguiente = true
@@ -173,7 +192,16 @@ export async function generarPdfAcademico(doc: DocumentoAcademico, enc: Encabeza
     for (const f of fragmentos) {
       const m = f.caja.meta
       const yArriba = tope - f.y
-      if (f.conEncabezado && m.tipo === 'fila') encabezadoTabla(pg, m.columnas, tope, f.caja.encabezadoRepetido!)
+      if (f.conEncabezado && m.tipo === 'fila') {
+        // Continuación: el proyecto (si lo hay) y el encabezado de la tabla.
+        let y = tope
+        if (m.contexto) {
+          m.contexto.nombre.forEach((ln) => { dibujarTokens(pg, ln, MARGEN_X, y - TIPOGRAFIA.cuerpo, TIPOGRAFIA.cuerpo); y -= m.contexto!.lineaNombre })
+          m.contexto.detalle.forEach((ln) => { dibujarTokens(pg, ln, MARGEN_X, y - TIPOGRAFIA.nota, TIPOGRAFIA.nota); y -= m.contexto!.lineaDetalle })
+          y -= 6
+        }
+        encabezadoTabla(pg, m.columnas, y, f.caja.encabezadoRepetido! - (m.contexto?.alto ?? 0))
+      }
       switch (m.tipo) {
         case 'panel': dibujarPanel(pg, m.panel, yArriba); break
         case 'encabezado_tabla': encabezadoTabla(pg, m.columnas, yArriba, f.alto); break
@@ -216,11 +244,10 @@ export async function generarPdfAcademico(doc: DocumentoAcademico, enc: Encabeza
           const w = (ANCHO_UTIL - gap * (n - 1)) / n
           m.items.forEach((it, k) => {
             const x = MARGEN_X + k * (w + gap)
-            pg.drawRectangle({ x, y: yArriba - 40, width: w, height: 40, color: color(COLORES.fondoPanel), borderColor: color(COLORES.borde), borderWidth: 0.6 })
+            pg.drawRectangle({ x, y: yArriba - m.alto, width: w, height: m.alto, color: color(COLORES.fondoPanel), borderColor: color(COLORES.borde), borderWidth: 0.6 })
             const v = [{ texto: it.valor, fuente: 'negrita' as const, tono: 'titulo' }]
             dibujarTokens(pg, v, x + (w - anchoTokens(v, 14)) / 2, yArriba - 20, 14)
-            const et = [{ texto: it.etiqueta.toUpperCase(), fuente: 'negrita' as const, tono: 'tenue' }]
-            dibujarTokens(pg, et, x + (w - anchoTokens(et, 6.5)) / 2, yArriba - 33, 6.5)
+            m.etiquetas[k].forEach((ln, j) => dibujarTokens(pg, ln, x + (w - anchoTokens(ln, TAM_CIFRA_ETIQUETA)) / 2, yArriba - 33 - j * 8, TAM_CIFRA_ETIQUETA))
           })
           break
         }

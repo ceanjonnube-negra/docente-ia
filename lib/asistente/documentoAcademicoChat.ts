@@ -491,9 +491,12 @@ export async function atenderDocumentoAcademico(r: Extract<ResolucionAcademica, 
       : res.valoracion.suficiencia === 'parcial' ? 'La información disponible aún es limitada, así que la valoración es prudente.' : null,
   ].filter(Boolean).join(' ')
   const alcanceTexto = r.etiquetaAlcance === 'el ciclo escolar' ? 'ciclo escolar (evidencias hasta hoy)' : r.etiquetaAlcance
-  const encabezado = ajuste === 'aplicado' ? `Listo. Ajusté ${n.articulo} ${n.nombre}${de} — ${alcanceTexto} (versión ${res.valoracion.numero}).`
-    : ajuste ? `Revisé ${n.articulo} ${n.nombre}${de}.`
-    : `Listo. ${capital(n.nombre)}${de} — ${alcanceTexto}.`
+  // Reporte grupal: el grupo por su grado y grupo («del grupo 3° A»).
+  const grado = res.historial.grado ? `${res.historial.grado}${res.historial.grado.includes('°') ? '' : '°'}` : ''
+  const deGrupo = tipo === 'reporte_grupal' && (grado || res.historial.grupo) ? ` ${[grado, res.historial.grupo].filter(Boolean).join(' ')}` : de
+  const encabezado = ajuste === 'aplicado' ? `Listo. Ajusté ${n.articulo} ${n.nombre}${deGrupo} — ${alcanceTexto} (versión ${res.valoracion.numero}).`
+    : ajuste ? `Revisé ${n.articulo} ${n.nombre}${deGrupo}.`
+    : `Listo. ${capital(n.nombre)}${deGrupo} — ${alcanceTexto}.`
   const texto = avisos ? `${encabezado} ${avisos}` : encabezado
   return `${texto}\n${marcador(tarjeta('pdf'))}\n${marcador(tarjeta('word'))}`
 }

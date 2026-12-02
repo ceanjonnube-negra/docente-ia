@@ -28,6 +28,7 @@ import {
   mismaIdentidadAcademica,
   operacionValida,
   seccionAmpliada,
+  textosPrevios,
   verificarOperacion,
   sanearTextoLibre,
   validarSalidaIA,
@@ -66,13 +67,20 @@ Reglas de integridad:
 - Los indicadores son propios de cada proyecto: no infieras evolución, mejora ni retroceso comparando proyectos o periodos.
 - Un campo formativo solo puede comentarse en "porCampo" si el proyecto tiene ese campo atribuido ("campo" no nulo) y su suficiencia no es "insuficiente". No atribuyas a un campo indicadores de proyectos con varios campos.
 - No escribas nombres, identificadores internos (P1.3, A1…), términos del sistema («suficiencia», «evidencia canónica»), diagnósticos clínicos, etiquetas personales («distraído», «flojo»…) ni causas no registradas. No incluyas cifras que no aparezcan en el CONTEXTO.
+- Distingue hechos de interpretación: describe lo que muestran los resultados confirmados («en los proyectos confirmados logra…») y presenta las interpretaciones con prudencia; las recomendaciones son propuestas, no hechos.
+- Asistencia: con menos de 5 registros por alumno (o "sin registros") no concluyas hábitos (regularidad, puntualidad, ausentismo); a lo sumo menciona que la información es limitada.
+- No compares con compañeros ni con el grupo, no hables de tendencias («cada vez más») ni jerarquices («su mayor dificultad», «lo más importante») si el CONTEXTO no lo sustenta.
+- No atribuyas rasgos de personalidad (tímido, inseguro, inteligente…), conductas no registradas ni condiciones personales; describe desempeños observables.
+- Al referirte al docente usa formas neutrales («con acompañamiento docente», «en el aula»), nunca «el maestro» o «la maestra».
 - Si la suficiencia es "parcial" o la información proviene de pocos proyectos, dilo con lenguaje docente natural (por ejemplo, «la información disponible es aún limitada») y sé prudente en las conclusiones.
 
 Estilo:
 - Español de México, profesional, natural, específico y constructivo. Describe lo que se observa en los indicadores con tus palabras; no copies su redacción literal ni listes niveles.
 - Si "genero" es "neutral", redacta sin marcar género ni usar «el alumno», «la alumna», «el estudiante»: usa construcciones como «Muestra…», «Se observa…», «Logra…». Si es "femenino" o "masculino", concuerda el género con naturalidad.
 - Ajusta las recomendaciones al nivel y grado: en preescolar, experiencias de juego, exploración, oralidad y trabajo con la familia; en primaria, actividades concretas de aula y práctica guiada; en secundaria, estrategias de autonomía, metacognición y trabajo por disciplinas dentro de los campos formativos.
-- Las recomendaciones proponen acciones futuras concretas y aplicables (qué hacer, cómo y con qué apoyo); nunca las presentes como actividades ya realizadas.
+- Las recomendaciones proponen acciones futuras concretas y aplicables (qué hacer, cómo y con qué apoyo), vinculadas con las evidencias que citan; nunca las presentes como actividades ya realizadas.
+- Cada recomendación (y cada estrategia) propone una actividad distinta: varía el tipo de actividad, el contexto (aula, casa, comunidad) o el apoyo; no repitas la misma actividad con otras palabras. Respeta la cantidad pedida: diversifica en lugar de quitar elementos.
+- Adapta el registro al destinatario (familias: lenguaje cotidiano y actividades sencillas en casa; dirección o docentes: lenguaje profesional) sin perder naturalidad.
 - Extensión "estandar": 2–4 oraciones por elemento, hasta 4 elementos por lista. "breve": 1–2 oraciones, hasta 3 elementos. "amplia": 3–5 oraciones, hasta 6 elementos. Al AJUSTAR una versión anterior, la extensión y cualquier indicación general sin <operacion_solicitada> de cantidad cambian la redacción de cada elemento, nunca cuántos hay: conserva exactamente los elementos existentes.
 - Si recibes <operacion_solicitada>, aplícala SOLO a esa sección: "agregar" → conserva textualmente todos sus elementos y añade exactamente la cantidad indicada; "sustituir" → cambia solo los elementos indicados y conserva la cantidad; "eliminar" → retira solo los indicados y conserva los demás textualmente; "ampliar" → desarrolla la redacción de esa sección con exactamente los mismos elementos (no agregues ni quites); "resumir" sin cantidad → acorta la redacción de cada elemento conservando todos y su significado; "resumir" con cantidad → deja exactamente esa cantidad total de elementos, integrando lo esencial; "reformular" → cambia la redacción según la indicación, con los mismos elementos. Si la sección es null, la operación aplica a todo el documento con las mismas reglas. Copia sin cambios las demás secciones (la síntesis puede ajustarse solo si la coherencia lo exige). La operación y la cantidad de <operacion_solicitada> prevalecen sobre las preferencias de extensión y sobre cualquier cantidad escrita en la instrucción.
 - Si recibes <preferencias_de_redaccion>, respétalas en todo el documento (extensión, registro formal o lenguaje sencillo, destinatario); nunca cambian las evidencias ni lo que puede afirmarse.
@@ -107,6 +115,8 @@ async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: 
   // verificación determinista antes de aceptar la respuesta.
   const op = ajuste?.anterior ? operacion ?? null : null
   const maximos = ajuste?.anterior ? maximosParaOperacion(ajuste.anterior, op) : undefined
+  // Textos de la versión vigente (se conservan tal cual en un ajuste).
+  const previos = ajuste?.anterior ? textosPrevios(ajuste.anterior) : undefined
   let errores: ErrorValidacion[] = []
   // Un intento y, como máximo, un reintento controlado con los errores.
   for (let intento = 1; intento <= 2; intento++) {
@@ -133,7 +143,7 @@ async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: 
     if (r.stop_reason === 'max_tokens') errores = [{ ruta: '', motivo: 'respuesta incompleta (límite de extensión)' }]
     else {
       try { salida = JSON.parse(texto) as SalidaIA } catch { errores = [{ ruta: '', motivo: 'respuesta sin JSON válido' }] }
-      if (salida) errores = [...validarSalidaIA(salida, p, redaccion, maximos, seccionAmpliada(op)), ...(ajuste?.anterior ? verificarOperacion(ajuste.anterior, salida, op) : [])]
+      if (salida) errores = [...validarSalidaIA(salida, p, redaccion, maximos, seccionAmpliada(op), previos), ...(ajuste?.anterior ? verificarOperacion(ajuste.anterior, salida, op) : [])]
     }
     if (salida && !errores.length) return { ok: true as const, salida, uso, intentos: intento }
     if (intento === 1) mensajes.push(

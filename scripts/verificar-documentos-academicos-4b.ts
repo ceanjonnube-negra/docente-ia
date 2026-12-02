@@ -117,7 +117,7 @@ const enc = prepararEncabezado({ escuela: 'Escuela Primaria Prueba', nombre: 'Do
   const eg3 = construirExpedienteGrupo({ historial: contratoGrupo(construirConcentradoGrupo(construirHistorialGrupo(filasG.slice(0, 9), PER), insG.slice(0, 3)), { grupoId: G, grupoNombre: '3° A', cicloEscolarId: C, filtro: {} }), periodos: PER, vigencias: [],
     asistencia: ['i0', 'i1', 'i2'].flatMap((ins, k) => [{ inscripcionId: ins, fecha: '2026-09-01', estatus: 'presente' }, { inscripcionId: ins, fecha: '2026-09-02', estatus: k === 0 ? 'falta' : 'presente' }]), incidencias: [], hoy: HOY })
   const asisG = textoDocumentoAcademico(componerReporteGrupal(eg3, { tipo: 'periodo', id: 'p1' }, { nombre: '3° A', nivelEducativo: 'primaria', cicloNombre: '2026-2027' }))
-  verificar(eg3.fechasConRegistro.total === 2 && eg3.asistencia.registros === 6 && asisG.includes('2 Días con registro · 6 Registros alumno-día · 5 Presentes · 0 Retardos · 1 Faltas · 83% Asistencia'), '6c. Asistencia grupal: 2 días con registro y 6 registros alumno-día; % sobre registros')
+  verificar(eg3.fechasConRegistro.total === 2 && eg3.asistencia.registros === 6 && asisG.includes('2 Días con registro · 6 Registros alumno-día · 5 Presentes · 0 Retardos · 1 Falta · 83% Asistencia'), '6c. Asistencia grupal: 2 días con registro y 6 registros alumno-día; % sobre registros')
 
   // 6d. Paginación: sin huecos excesivos y sin romper tablas de forma insegura.
   const relleno = (n: number) => Array.from({ length: n }, (_, k) => `Elemento de relleno ${k + 1} para posicionar el contenido en la página.`)
@@ -138,8 +138,9 @@ const enc = prepararEncabezado({ escuela: 'Escuela Primaria Prueba', nombre: 'Do
   const rgT = textoDocumentoAcademico(rg)
   const filasAlumnos = rgT.filter((x) => /^Alumno \d\d \|/.test(x)).map((x) => x.slice(0, 9))
   verificar(filasAlumnos[0] === 'Alumno 01' && filasAlumnos[9] === 'Alumno 10' && filasAlumnos[39] === 'Alumno 40', '6f. Alumnos en orden natural')
-  const filasApoyo = rgT.slice(rgT.indexOf('Indicadores confirmados en Requiere apoyo') + 1).filter((x) => /^Cuentos de mi comunidad · \d\./.test(x))
-  verificar(filasApoyo.length === 3 && filasApoyo.every((x) => /\| Alumno \d\d(, Alumno \d\d)* \| \d+$/.test(x)), '6g. Requiere apoyo: una fila por indicador con sus alumnos (sin repetir el texto por alumno)')
+  const trasApoyo = rgT.slice(rgT.indexOf('Indicadores confirmados en Requiere apoyo') + 1)
+  const filasApoyo = trasApoyo.filter((x) => /^\d \| A\d: indicador \d/.test(x))
+  verificar(trasApoyo[0] === 'Cuentos de mi comunidad' && trasApoyo[2] === '# | Indicador | Alumnos | Total' && filasApoyo.length === 3 && filasApoyo.every((x) => /\| Alumno \d\d(, Alumno \d\d)* \| \d+$/.test(x)), '6g. Requiere apoyo: una tabla por proyecto (su nombre una vez) y una fila por indicador con sus alumnos')
   verificar(t.indexOf('Cuentos de mi comunidad') < t.indexOf('El agua en mi entorno') && textoDocumentoAcademico(componerFichaDescriptiva(e)).filter((x) => x.startsWith('Periodo:')).length === 0, '6h. Proyectos en orden cronológico; el periodo no se repite en el panel (ya está en el subtítulo)')
   const encLargo = prepararEncabezado({ escuela: 'Escuela Secundaria Técnica Federal Número 128 «Licenciado Benito Pablo Juárez García» Turno Matutino Extendido', nombre: 'Docente Prueba', grado: '2°', grupo: 'B' }, 'America/Hermosillo')
   const largo = await generarPdfAcademico(componerFichaDescriptiva(e), encLargo)
