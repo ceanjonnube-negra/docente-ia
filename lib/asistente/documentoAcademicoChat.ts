@@ -208,30 +208,61 @@ const SECCION_TEXTO: Record<Exclude<SeccionAjuste, 'sintesis'>, [string, string]
   por_campo: ['valoración por campo formativo', 'valoraciones por campo formativo'],
   estrategias_reforzamiento: ['estrategia de reforzamiento', 'estrategias de reforzamiento'],
 }
-const VERBO: Record<CapacidadOperacion['tipo'], string> = { agregar: 'agregar', eliminar: 'quitar', sustituir: 'cambiar' }
-const FORMA_ACLARACION_CANTIDAD = / ya tiene (\S+) (.+?)\. Puedo (agregar|quitar|cambiar) hasta (\S+)(?: más)?\. ¿Cuántas quieres (?:agregar|quitar|cambiar)\?$/
-export function aclaracionCantidad(documento: string, c: CapacidadOperacion): string {
+const VERBO: Record<CapacidadOperacion['tipo'], string> = { agregar: 'agregar', eliminar: 'quitar', sustituir: 'cambiar', resumir: 'dejar' }
+const FORMA_ACLARACION_CANTIDAD = /^(.+?) ya tiene (\S+) (.+?)\. Puedo (agregar|quitar|cambiar|dejar) hasta (\S+)(?: más)?\. ¿Cuántas quieres (?:agregar|quitar|cambiar|dejar)\?$/
+// documento: «La ficha descriptiva de <alumno>»; alcance: «del ciclo escolar»,
+// «del Primer Trimestre»… (identifican el documento sin volver a clasificar).
+export function aclaracionCantidad(documento: string, alcance: string, c: CapacidadOperacion): string {
   const [uno, varios] = SECCION_TEXTO[c.seccion as Exclude<SeccionAjuste, 'sintesis'>]
-  const tiene = `${documento} ya tiene ${enLetra(c.existentes)} ${c.existentes === 1 ? uno : varios}`
+  const tiene = `${documento} ${alcance} ya tiene ${enLetra(c.existentes)} ${c.existentes === 1 ? uno : varios}`
   if (c.disponible === 0) return c.tipo === 'agregar'
     ? `${tiene}, el máximo por sección, así que no puedo agregar más. La versión vigente se conserva sin cambios.`
-    : `${documento} no tiene ${varios} que ${VERBO[c.tipo]}. La versión vigente se conserva sin cambios.`
+    : `${documento} ${alcance} no tiene ${varios} que ${VERBO[c.tipo]}. La versión vigente se conserva sin cambios.`
   return `${tiene}. Puedo ${VERBO[c.tipo]} hasta ${enLetra(c.disponible)}${c.tipo === 'agregar' ? ' más' : ''}. ¿Cuántas quieres ${VERBO[c.tipo]}?`
 }
 function operacionDeAclaracion(texto: string): Omit<OperacionAjuste, 'cantidad'> | null {
   const m = FORMA_ACLARACION_CANTIDAD.exec(texto.trim())
   if (!m) return null
-  const seccion = (Object.entries(SECCION_TEXTO) as [SeccionAjuste, [string, string]][]).find(([, nombres]) => nombres.includes(m[2]))?.[0]
-  const tipo = (Object.entries(VERBO) as [CapacidadOperacion['tipo'], string][]).find(([, v]) => v === m[3])?.[0]
+  const seccion = (Object.entries(SECCION_TEXTO) as [SeccionAjuste, [string, string]][]).find(([, nombres]) => nombres.includes(m[3]))?.[0]
+  const tipo = (Object.entries(VERBO) as [CapacidadOperacion['tipo'], string][]).find(([, v]) => v === m[4])?.[0]
   return seccion && tipo ? { tipo, seccion } : null
 }
-// Respuesta breve con una sola cantidad («tres», «3», «agrega 3»); si no, null.
+// Documento de la aclaración (tipo, alumno exacto del grupo activo y
+// periodo), leído de su forma fija. null si algo no es inequívoco.
+export type IdentidadAclaracion = { documentoObjetivo: IntencionAcademica; alumnoId: string | null; alumnoNombre: string | null; periodo: string }
+export function identidadDeAclaracion(texto: string, alumnos: { alumno_id: string; nombre_completo: string }[]): IdentidadAclaracion | null {
+  const m = FORMA_ACLARACION_CANTIDAD.exec(texto.trim())
+  if (!m) return null
+  const cabeza = m[1]
+  const tipos = (Object.keys(NOMBRE) as TipoValoracion[]).sort((a, b) => NOMBRE[b].nombre.length - NOMBRE[a].nombre.length)
+  const tipo = tipos.find((t) => cabeza.startsWith(`${capital(NOMBRE[t].articulo)} ${NOMBRE[t].nombre} `))
+  if (!tipo) return null
+  let resto = cabeza.slice(`${capital(NOMBRE[tipo].articulo)} ${NOMBRE[tipo].nombre}`.length)
+  let alumno: { alumno_id: string; nombre_completo: string } | null = null
+  if (tipo !== 'reporte_grupal') {
+    const candidatos = alumnos.filter((a) => resto.startsWith(` de ${a.nombre_completo} `)).sort((a, b) => b.nombre_completo.length - a.nombre_completo.length)
+    if (!candidatos.length || (candidatos.length > 1 && candidatos[0].nombre_completo.length === candidatos[1].nombre_completo.length)) return null
+    alumno = candidatos[0]
+    resto = resto.slice(` de ${alumno.nombre_completo}`.length)
+  }
+  // Alcance: del ciclo escolar o de un periodo (sin periodo asignado → se clasifica).
+  const periodo = /^ del? (.+)$/.exec(resto)?.[1]
+  if (!periodo || periodo.startsWith('los proyectos sin periodo')) return null
+  const documentoObjetivo = (Object.keys(TIPO_POR_INTENCION) as IntencionAcademica[]).find((k) => TIPO_POR_INTENCION[k] === tipo)!
+  return { documentoObjetivo, alumnoId: alumno?.alumno_id ?? null, alumnoNombre: alumno?.nombre_completo ?? null, periodo: periodo === 'ciclo escolar' ? 'del ciclo escolar' : periodo }
+}
+// Respuesta que SOLO indica la cantidad («tres», «3», «agrega 3», «solo dos
+// por favor»); cualquier otra palabra (otra petición, otro tema) → null y
+// el mensaje sigue el flujo normal con el clasificador.
+const RELLENO_CANTIDAD = new Set(['agrega', 'agregar', 'agregale', 'quita', 'quitar', 'cambia', 'cambiar', 'deja', 'dejar', 'pon', 'ponle', 'solo', 'solamente', 'nada', 'mas', 'por', 'favor', 'porfa', 'gracias', 'si', 'ok', 'bueno', 'entonces', 'las', 'los', 'unas', 'unos', 'de', 'recomendacion', 'recomendaciones', 'fortaleza', 'fortalezas', 'area', 'areas', 'oportunidad', 'estrategia', 'estrategias', 'reforzamiento', 'valoracion', 'valoraciones', 'campo', 'formativo'])
 export function cantidadDeRespuesta(texto: string): number | null {
   const palabras = texto.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('es').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean)
   if (!palabras.length || palabras.length > 6) return null
   const letras = NUMEROS.map((x) => x.normalize('NFD').replace(/\p{M}/gu, ''))
-  const numeros = palabras.flatMap((w) => (/^\d{1,3}$/.test(w) ? [Number(w)] : w === 'un' || w === 'uno' ? [1] : letras.indexOf(w) > 0 ? [letras.indexOf(w)] : []))
-  return numeros.length === 1 ? numeros[0] : null
+  const numeroDe = (w: string) => (/^\d{1,3}$/.test(w) ? Number(w) : w === 'un' || w === 'uno' ? 1 : letras.indexOf(w) > 0 ? letras.indexOf(w) : null)
+  const numeros = palabras.map(numeroDe).filter((x): x is number => x !== null)
+  if (numeros.length !== 1 || palabras.some((w) => numeroDe(w) === null && !RELLENO_CANTIDAD.has(w))) return null
+  return numeros[0]
 }
 
 // Resolución de un AJUSTE (Hito 4d-3).
@@ -363,7 +394,8 @@ export function continuacionDeAclaracion(historial: { role: 'user' | 'assistant'
     while (j >= 3 && historial[j - 1].role === 'user' && cantidadDeRespuesta(historial[j - 1].content) !== null && historial[j - 2].role === 'assistant' && operacionDeAclaracion(historial[j - 2].content)) j -= 2
     const original = historial[j - 1]
     if (original?.role !== 'user' || !original.content.trim()) return null
-    return { instruccion: `${original.content.trim()}\nCantidad confirmada por el docente: ${cantidad}.`, operacion: { ...op, cantidad } }
+    // Instrucción original intacta; la cantidad confirmada viaja en la operación.
+    return { instruccion: original.content.trim(), operacion: { ...op, cantidad, confirmada: true } }
   }
   if (!historial[k].content.startsWith(PREFIJO_ACLARACION_ALCANCE)) return null
   const original = historial[k - 1]
@@ -416,11 +448,17 @@ export async function atenderDocumentoAcademico(r: Extract<ResolucionAcademica, 
   if (res.estado === 'error' && res.desactualizada) {
     return `${capital(n.articulo)} ${n.nombre}${de} cambió mientras preparaba tu ajuste${res.referente ? ` (ahora está en la versión ${res.referente.numero})` : ''}, así que tu solicitud no se aplicó. ¿Quieres que la aplique sobre la versión actual?`
   }
+  // Aclaración esperada (la cantidad no cabe), no un error técnico.
+  if (res.estado === 'error' && r.esAjuste && res.capacidad) {
+    const c = res.capacidad
+    console.log(`[DOC_ACADEMICO] aclaracion=capacidad tipo=${r.solicitud.tipo} op=${c.tipo} seccion=${c.seccion} existentes=${c.existentes} disponible=${c.disponible} pedida=${c.pedida}`)
+    return aclaracionCantidad(`${capital(n.articulo)} ${n.nombre}${de}`, conDe(r.etiquetaAlcance), c)
+  }
   if (res.estado === 'error') {
     console.error(`[DOC_ACADEMICO] etapa=${res.etapa} recuperable=${res.recuperable}: ${res.mensaje}`)
     if (res.etapa === 'contexto') return res.mensaje
     // Un ajuste que no se pudo aplicar nunca se presenta como realizado.
-    if (r.esAjuste && res.capacidad) return aclaracionCantidad(`${capital(n.articulo)} ${n.nombre}${de}`, res.capacidad)
+
     if (r.esAjuste && res.etapa === 'valoracion') return `No pude aplicar el ajuste que pediste a ${n.articulo} ${n.nombre}${de}; la versión vigente se conserva sin cambios. ¿Quieres intentarlo de nuevo?`
     return res.recuperable
       ? `No pude terminar ${n.articulo} ${n.nombre}${de}. Intenta de nuevo en unos minutos; lo ya avanzado se conserva.`

@@ -73,8 +73,8 @@ Estilo:
 - Si "genero" es "neutral", redacta sin marcar género ni usar «el alumno», «la alumna», «el estudiante»: usa construcciones como «Muestra…», «Se observa…», «Logra…». Si es "femenino" o "masculino", concuerda el género con naturalidad.
 - Ajusta las recomendaciones al nivel y grado: en preescolar, experiencias de juego, exploración, oralidad y trabajo con la familia; en primaria, actividades concretas de aula y práctica guiada; en secundaria, estrategias de autonomía, metacognición y trabajo por disciplinas dentro de los campos formativos.
 - Las recomendaciones proponen acciones futuras concretas y aplicables (qué hacer, cómo y con qué apoyo); nunca las presentes como actividades ya realizadas.
-- Extensión "estandar": 2–4 oraciones por elemento, hasta 4 elementos por lista. "breve": 1–2 oraciones, hasta 3 elementos. "amplia": 3–5 oraciones, hasta 6 elementos.
-- Si recibes <operacion_solicitada>, aplícala SOLO a esa sección: "agregar" → conserva textualmente todos sus elementos y añade exactamente la cantidad indicada; "sustituir" → cambia solo los elementos indicados y conserva la cantidad; "eliminar" → retira solo los indicados y conserva los demás textualmente; "ampliar" → desarrolla esa sección; "resumir" → reduce su extensión conservando el significado; "reformular" → cambia la redacción según la indicación. Copia sin cambios las demás secciones (la síntesis puede ajustarse solo si la coherencia lo exige). La operación y la cantidad de <operacion_solicitada> prevalecen sobre las preferencias de extensión y sobre cualquier cantidad escrita en la instrucción.
+- Extensión "estandar": 2–4 oraciones por elemento, hasta 4 elementos por lista. "breve": 1–2 oraciones, hasta 3 elementos. "amplia": 3–5 oraciones, hasta 6 elementos. Al AJUSTAR una versión anterior, la extensión y cualquier indicación general sin <operacion_solicitada> de cantidad cambian la redacción de cada elemento, nunca cuántos hay: conserva exactamente los elementos existentes.
+- Si recibes <operacion_solicitada>, aplícala SOLO a esa sección: "agregar" → conserva textualmente todos sus elementos y añade exactamente la cantidad indicada; "sustituir" → cambia solo los elementos indicados y conserva la cantidad; "eliminar" → retira solo los indicados y conserva los demás textualmente; "ampliar" → desarrolla la redacción de esa sección con exactamente los mismos elementos (no agregues ni quites); "resumir" sin cantidad → acorta la redacción de cada elemento conservando todos y su significado; "resumir" con cantidad → deja exactamente esa cantidad total de elementos, integrando lo esencial; "reformular" → cambia la redacción según la indicación, con los mismos elementos. Si la sección es null, la operación aplica a todo el documento con las mismas reglas. Copia sin cambios las demás secciones (la síntesis puede ajustarse solo si la coherencia lo exige). La operación y la cantidad de <operacion_solicitada> prevalecen sobre las preferencias de extensión y sobre cualquier cantidad escrita en la instrucción.
 - Si recibes <preferencias_de_redaccion>, respétalas en todo el documento (extensión, registro formal o lenguaje sencillo, destinatario); nunca cambian las evidencias ni lo que puede afirmarse.
 
 Qué llenar según el tipo:
@@ -85,7 +85,7 @@ Qué llenar según el tipo:
 type Ajuste = { anterior: SalidaIA | null; instruccion: string }
 const contenidoUsuario = (p: ContextoPreparado, ajuste: Ajuste | null, redaccion?: PreferenciasRedaccion, operacion?: OperacionAjuste | null) => [
   `<contexto>\n${JSON.stringify(p.contexto)}\n</contexto>`,
-  ...(operacion && ajuste?.anterior ? [`<operacion_solicitada>\n${JSON.stringify(operacion)}\n</operacion_solicitada>`] : []),
+  ...(operacion && ajuste?.anterior ? [`<operacion_solicitada>\n${JSON.stringify({ tipo: operacion.tipo, seccion: operacion.seccion, cantidad: operacion.cantidad })}\n</operacion_solicitada>`] : []),
   ...(hayPreferencias(redaccion) ? [`<preferencias_de_redaccion>\n${JSON.stringify(combinarPreferencias(null, redaccion))}\n</preferencias_de_redaccion>`] : []),
   !ajuste ? 'Redacta la valoración pedagógica.'
     : `${ajuste.anterior ? `<valoracion_vigente>\n${JSON.stringify(ajuste.anterior)}\n</valoracion_vigente>\n` : ''}<ajuste_solicitado_por_el_docente>\n${ajuste.instruccion}\n</ajuste_solicitado_por_el_docente>\n${ajuste.anterior ? 'Aplica el ajuste solo si es compatible con las reglas de integridad y con las evidencias; conserva lo demás.' : 'Redacta la valoración pedagógica atendiendo esta indicación solo en lo que sea compatible con las reglas de integridad y con las evidencias.'}`,
@@ -210,7 +210,7 @@ export async function ajustarValoracion(
   const r = await redactar(deps.cliente, p, { anterior, instruccion: instr }, redaccion, operacion)
   if (!r.ok) return { estado: 'error', tipo: r.tipo, mensaje: r.mensaje, errores: r.errores, costo: r.uso }
   if (textoComparable(r.salida) === textoComparable(anterior)) return { estado: 'reutilizada', valoracion: vigente, costo: r.uso, sinCambios: true }
-  const v = ensamblarValoracion(r.salida, p, vigente.identidad, { numero: vigente.numero + 1, origen: 'ajuste_docente', basadaEn: { clave: vigente.clave, numero: vigente.numero }, instruccionDocente: instr, ...(hayPreferencias(redaccion) ? { preferenciasRedaccion: redaccion } : {}) }, metadatos(r, deps.ahora))
+  const v = ensamblarValoracion(r.salida, p, vigente.identidad, { numero: vigente.numero + 1, origen: 'ajuste_docente', basadaEn: { clave: vigente.clave, numero: vigente.numero }, instruccionDocente: instr, ...(operacion ? { operacion } : {}), ...(hayPreferencias(redaccion) ? { preferenciasRedaccion: redaccion } : {}) }, metadatos(r, deps.ahora))
   return guardar(deps.almacen, v, opciones.versionPrivacidad, r.uso, true)
 }
 

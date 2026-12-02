@@ -110,6 +110,10 @@ export type ValoracionPedagogicaV1 = {
   instruccionDocente: string | null
   // Preferencias de redacción acumuladas de esta versión (Hito 4d-3).
   preferenciasRedaccion?: PreferenciasRedaccion
+  // Operación de edición aplicada (tipo, sección, cantidad), separada de la
+  // instrucción original del docente; confirmada: la cantidad se eligió en
+  // una aclaración.
+  operacion?: OperacionAjuste
   estado: 'completa' | 'evidencia_insuficiente'
   suficiencia: { general: Suficiencia; porCampo: Record<string, Suficiencia> }
   evidencias: EvidenciaCanonica[]
@@ -547,7 +551,7 @@ export function ensamblarValoracion(
   salida: SalidaIA,
   p: ContextoPreparado,
   identidad: IdentidadValoracion,
-  version: { numero: number; origen: 'generada' | 'ajuste_docente'; basadaEn: { clave: string; numero: number } | null; instruccionDocente: string | null; preferenciasRedaccion?: PreferenciasRedaccion },
+  version: { numero: number; origen: 'generada' | 'ajuste_docente'; basadaEn: { clave: string; numero: number } | null; instruccionDocente: string | null; preferenciasRedaccion?: PreferenciasRedaccion; operacion?: OperacionAjuste },
   generacion: NonNullable<ValoracionPedagogicaV1['generacion']>
 ): ValoracionPedagogicaV1 {
   return {
@@ -596,7 +600,10 @@ export function valoracionPorEvidenciaInsuficiente(p: ContextoPreparado, identid
 // determinista antes de guardar una versión.
 // ---------------------------------------------------------------------------
 export type SeccionAjuste = 'sintesis' | 'fortalezas' | 'areas_oportunidad' | 'recomendaciones' | 'por_campo' | 'estrategias_reforzamiento'
-export type OperacionAjuste = { tipo: 'agregar' | 'sustituir' | 'ampliar' | 'eliminar' | 'resumir' | 'reformular'; seccion: SeccionAjuste | null; cantidad: number | null }
+// cantidad: en agregar/eliminar/sustituir, cuántos elementos; en resumir,
+// cuántos deben quedar («deja solo tres») — sin cantidad, resumir acorta la
+// redacción y conserva todos los elementos.
+export type OperacionAjuste = { tipo: 'agregar' | 'sustituir' | 'ampliar' | 'eliminar' | 'resumir' | 'reformular'; seccion: SeccionAjuste | null; cantidad: number | null; confirmada?: true }
 const TIPOS_OPERACION = ['agregar', 'sustituir', 'ampliar', 'eliminar', 'resumir', 'reformular'] as const
 const CLAVE_SECCION: Record<SeccionAjuste, keyof SalidaIA> = { sintesis: 'sintesis', fortalezas: 'fortalezas', areas_oportunidad: 'areasOportunidad', recomendaciones: 'recomendaciones', por_campo: 'porCampo', estrategias_reforzamiento: 'estrategiasReforzamiento' }
 // Límite técnico por sección (no pedagógico): solo acota cantidades explícitas.
@@ -608,7 +615,7 @@ export function operacionValida(x: { tipo?: unknown; seccion?: unknown; cantidad
   // capacidad real de la sección se comprueba contra la versión vigente
   // (capacidadOperacion), nunca se descarta en silencio.
   const cantidad = typeof x.cantidad === 'number' && Number.isInteger(x.cantidad) && x.cantidad >= 0 && x.cantidad <= 999 ? x.cantidad : null
-  return { tipo: x.tipo as OperacionAjuste['tipo'], seccion, cantidad }
+  return { tipo: x.tipo as OperacionAjuste['tipo'], seccion, cantidad, ...((x as { confirmada?: unknown }).confirmada === true ? { confirmada: true as const } : {}) }
 }
 const textosDe = (s: SalidaIA, k: keyof SalidaIA): string[] => {
   const v = s[k] as unknown
@@ -635,9 +642,9 @@ export const seccionAmpliada = (op: OperacionAjuste | null): keyof SalidaIA | un
 // Capacidad real de una operación cuantificable sobre la versión vigente:
 // null si cabe; si no, lo necesario para aclarar sin llamar al modelo
 // (cuántos hay y cuántos se pueden agregar, quitar o cambiar).
-export type CapacidadOperacion = { tipo: 'agregar' | 'eliminar' | 'sustituir'; seccion: SeccionAjuste; existentes: number; disponible: number; pedida: number }
+export type CapacidadOperacion = { tipo: 'agregar' | 'eliminar' | 'sustituir' | 'resumir'; seccion: SeccionAjuste; existentes: number; disponible: number; pedida: number }
 export function capacidadOperacion(anterior: SalidaIA, op: OperacionAjuste | null): CapacidadOperacion | null {
-  if (!op || op.cantidad === null || !op.seccion || op.seccion === 'sintesis' || (op.tipo !== 'agregar' && op.tipo !== 'eliminar' && op.tipo !== 'sustituir')) return null
+  if (!op || op.cantidad === null || !op.seccion || op.seccion === 'sintesis' || (op.tipo !== 'agregar' && op.tipo !== 'eliminar' && op.tipo !== 'sustituir' && op.tipo !== 'resumir')) return null
   const existentes = textosDe(anterior, CLAVE_SECCION[op.seccion]).length
   const disponible = op.tipo === 'agregar' ? Math.max(0, MAX_ELEMENTOS_TECNICO - existentes) : existentes
   return op.cantidad >= 1 && op.cantidad <= disponible ? null : { tipo: op.tipo, seccion: op.seccion, existentes, disponible, pedida: op.cantidad }
@@ -667,13 +674,28 @@ export function preferenciasDeAjuste(preferencias: PreferenciasRedaccion, op: Op
   delete resto[local.clave]
   return resto
 }
+// Conservación del contenido (criterio reutilizable): resumir, ampliar,
+// reformular, las preferencias de extensión y una instrucción general sin
+// operación cambian la REDACCIÓN, nunca cuántos elementos hay. Solo una
+// operación explícita de cantidad (agregar, eliminar, sustituir o «deja
+// solo N») cambia ese número.
+// Devuelve, por sección, cómo puede variar su cantidad en este ajuste.
+type ReglaCantidad = 'igual' | 'no_menos' | 'libre'
+export function reglaCantidad(op: OperacionAjuste | null, seccion: keyof SalidaIA): ReglaCantidad {
+  const k = op?.seccion ? CLAVE_SECCION[op.seccion] : null
+  if (k && k !== seccion) return 'igual'
+  if (op && (op.tipo === 'agregar' || op.tipo === 'eliminar' || op.tipo === 'sustituir' || (op.tipo === 'resumir' && op.cantidad !== null))) return k ? 'libre' : op.tipo === 'agregar' ? 'no_menos' : 'libre'
+  return 'igual'
+}
 export function verificarOperacion(anterior: SalidaIA, salida: SalidaIA, op: OperacionAjuste | null): ErrorValidacion[] {
   const errores: ErrorValidacion[] = []
   const k = op?.seccion ? CLAVE_SECCION[op.seccion] : null
-  // Ajuste general (sin operación o sin sección): salvo resumir o eliminar,
-  // ninguna sección pierde elementos de la versión vigente.
-  if (!k && op?.tipo !== 'resumir' && op?.tipo !== 'eliminar') for (const sec of SECCIONES_LISTA) {
-    if (textosDe(salida, sec).length < textosDe(anterior, sec).length) errores.push({ ruta: sec, motivo: `conserva sus ${textosDe(anterior, sec).length} elementos: no se pidió quitar ninguno` })
+  for (const sec of SECCIONES_LISTA) {
+    if (sec === k) continue
+    const antes = textosDe(anterior, sec).length, despues = textosDe(salida, sec).length
+    const regla = reglaCantidad(op, sec)
+    if (regla === 'no_menos' && despues < antes) errores.push({ ruta: sec, motivo: `conserva sus ${antes} elementos: no se pidió quitar ninguno` })
+    if (regla === 'igual' && despues !== antes && !k) errores.push({ ruta: sec, motivo: `conserva exactamente sus ${antes} elementos: se pidió cambiar la redacción, no la cantidad` })
   }
   if (!op) return errores
   // Secciones no pedidas: intactas (la síntesis puede ajustarse por coherencia).
@@ -695,10 +717,15 @@ export function verificarOperacion(anterior: SalidaIA, salida: SalidaIA, op: Ope
     if (despues.length !== antes.length || cambiados < 1 || cambiados > (op.cantidad ?? antes.length)) errores.push({ ruta: k, motivo: `al sustituir se cambian solo ${op.cantidad ?? 'los'} elementos indicados y se conserva la cantidad` })
   } else if (op.tipo === 'ampliar') {
     if (largo(despues) <= largo(antes)) errores.push({ ruta: k, motivo: 'se pidió ampliar y el contenido no creció' })
+    if (despues.length !== antes.length) errores.push({ ruta: k, motivo: `al ampliar se desarrolla la redacción y se conservan exactamente sus ${antes.length} elementos` })
+  } else if (op.tipo === 'resumir' && op.cantidad !== null) {
+    if (despues.length !== op.cantidad) errores.push({ ruta: k, motivo: `debe quedar con exactamente ${op.cantidad} elementos: se pidió dejar ${op.cantidad}` })
   } else if (op.tipo === 'resumir') {
     if (largo(despues) >= largo(antes)) errores.push({ ruta: k, motivo: 'se pidió resumir y el contenido no se redujo' })
+    if (despues.length !== antes.length) errores.push({ ruta: k, motivo: `al resumir se acorta la redacción y se conservan sus ${antes.length} elementos` })
   } else if (op.tipo === 'reformular') {
     if (JSON.stringify(antes) === JSON.stringify(despues)) errores.push({ ruta: k, motivo: 'se pidió reformular y el texto no cambió' })
+    if (despues.length !== antes.length) errores.push({ ruta: k, motivo: `al reformular se conservan sus ${antes.length} elementos` })
   }
   return errores
 }

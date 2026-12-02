@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { gzipSync } from 'node:zlib'
 import Anthropic from '@anthropic-ai/sdk'
 import { createClient } from '@supabase/supabase-js'
-import { clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaPlaneacion, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico } from '@/lib/clasificadorNivel0'
+import { clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico } from '@/lib/clasificadorNivel0'
 import { aprobarAjusteSiCorresponde, avisoAjustePublicado, cicloDelAjuste, mensajeAjusteObsoleto, ordenAprobarDesdeEdicion } from '@/lib/planeacion/aprobarAjuste'
 import { ajusteDesdeConsultada, anotarFormatoPendiente, decidirEdicionGuardada, guardarReferenciaPlaneacion, resolverAjustePendiente, resolverVersionPedida, type ResolucionAjuste } from '@/lib/planeacion/consultaPlaneaciones'
 import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesdeResumen, sinPeticionDeFormato, soloPideFormato, type AjusteRegistrado, type FormatoAjuste, type ReferenciaAjuste } from '@/lib/planeacion/modificarPlaneacion'
@@ -30,7 +30,7 @@ import {
 } from '@/lib/motorContexto'
 import { ejecutarHerramientaDeModulo } from '@/lib/asistente/herramientasModulo'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
-import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
+import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
 import { MARCO_CURRICULAR_VIGENTE } from '@/lib/asistente/marcoCurricular'
@@ -363,7 +363,7 @@ async function atenderChat(req: NextRequest) {
   // en KB para detectar payloads truncados o vacíos silenciosamente.
   if (imagenBase64 || (Array.isArray(imagenesBase64) && imagenesBase64.length > 0)) {
     if (imagenBase64) {
-      console.log(`[IMAGEN][API] imagen recibida — tipo=${imagenTipo || 'desconocido'} tamañoBase64=${Math.round((imagenBase64.length * 3) / 4 / 1024)}KB nombreArchivo=${nombreArchivo || '(sin nombre)'}`)
+      console.log(`[IMAGEN][API] imagen recibida — tipo=${imagenTipo || 'desconocido'} tamañoBase64=${Math.round((imagenBase64.length * 3) / 4 / 1024)}KB extension=${nombreArchivo ? nombreArchivo.split('.').pop() : '(sin nombre)'}`)
     }
     if (Array.isArray(imagenesBase64) && imagenesBase64.length > 0) {
       console.log(
@@ -792,7 +792,7 @@ async function atenderChat(req: NextRequest) {
         // security policy" en la etapa de subida.
         const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoHerramientaSolicitado, documentoTexto, perfil, zonaHoraria, supabaseRAG, userId), 'generar-archivo')
         const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
-        console.log(`[PIPELINE ${ETIQUETA_MODULO[tipoHerramientaSolicitado]}:entrega] OK — ${archivo.nombre}`)
+        console.log(`[PIPELINE ${ETIQUETA_MODULO[tipoHerramientaSolicitado]}:entrega] OK — formato=${archivo.nombre.split('.').pop()}`)
         return respuestaTexto(`Documento generado correctamente.\n${marcador}`)
       } catch (err) {
         if (err instanceof HerramientaNoDisponibleError) {
@@ -961,7 +961,7 @@ async function atenderChat(req: NextRequest) {
           'generar-lista-alumnos'
         )
         const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
-        console.log(`[LISTA_ALUMNOS] entrega OK — ${archivo.nombre}`)
+        console.log(`[LISTA_ALUMNOS] entrega OK — formato=${archivo.nombre.split('.').pop()}`)
         return respuestaTexto(`Documento generado correctamente.\n${marcador}`)
       } catch (err) {
         if (err instanceof HerramientaNoDisponibleError) {
@@ -1109,6 +1109,14 @@ async function atenderChat(req: NextRequest) {
           : `${preguntaContenido.pregunta}\n\n[Pregunta sobre la planeación guardada que está abierta en esta conversación (versión ${preguntaContenido.numero}), de la que no hay texto completo guardado. Respóndela con lo que muestra la conversación, sin inventar ni modificar la planeación.]`
         console.log(`[PLANEACION_CONSULTA] pregunta sobre la versión ${preguntaContenido.numero} — sin clasificador`)
       }
+      // Respuesta a una aclaración de cantidad pendiente («tres»): si la
+      // aclaración identifica el documento sin ambigüedad y el mensaje solo
+      // indica la cantidad, se resuelve sin clasificador (misma continuación
+      // existente). Cualquier otra respuesta sigue el flujo normal.
+      const continuacionAcademica = continuacionDeAclaracion(historialMensajes, esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) ?? '' : String(mensaje ?? ''))
+      const identidadContinuacion = continuacionAcademica?.operacion && !ajusteDelTurno && !ordenAprobarPlaneacion && !consultaPlaneacion && !preguntaContenido
+        ? identidadDeAclaracion(historialMensajes[historialMensajes.length - 1]?.content ?? '', sesion.alumnos_del_grupo_activo)
+        : null
       const clasificacion = ajusteDelTurno
         ? clasificacionAjustePlaneacion()
         : ordenAprobarPlaneacion
@@ -1117,8 +1125,11 @@ async function atenderChat(req: NextRequest) {
           ? clasificacionConsultaPlaneacion(consultaPlaneacion)
           : preguntaContenido
             ? clasificacionPreguntaPlaneacion()
-            : await clasificarNivel0(mensaje, sesion, historialMensajes.slice(-4))
+            : identidadContinuacion
+              ? clasificacionContinuacionAcademica(identidadContinuacion)
+              : await clasificarNivel0(mensaje, sesion, historialMensajes.slice(-4))
       if (consultaPlaneacion) console.log(`[PLANEACION_CONSULTA] determinista tipo=${consultaPlaneacion.tipo} — sin clasificador`)
+      if (identidadContinuacion) console.log('[NIVEL0] continuación de aclaración de cantidad — sin clasificador')
       marcarTelemetria('intent:classification_finished')
       // Fallo técnico del clasificador (no una conversación general válida):
       // el respaldo nunca genera ni guarda documentos, valoraciones ni
@@ -1154,7 +1165,7 @@ async function atenderChat(req: NextRequest) {
       // viene null (el contexto activo del docente no tiene ciclo
       // escolar configurado), o si consultarAsistenciaAlumno falló.
       console.log(
-        `[NIVEL0] intencion=${clasificacion.intencion_principal} nivel=${clasificacion.nivel_ejecucion} alumno_id=${clasificacion.entidades_resueltas.alumno_id} alumno_detectado=${clasificacion.entidades_resueltas.alumno_nombre_detectado} datos_faltantes=${JSON.stringify(clasificacion.datos_faltantes)} ciclo_escolar_id=${sesion.ciclo_escolar_id}`
+        `[NIVEL0] intencion=${clasificacion.intencion_principal} nivel=${clasificacion.nivel_ejecucion} alumno_resuelto=${!!clasificacion.entidades_resueltas.alumno_id} alumno_mencionado=${!!clasificacion.entidades_resueltas.alumno_nombre_detectado} alumno_ambiguo=${clasificacion.entidades_resueltas.alumno_ambiguo} datos_faltantes=${clasificacion.datos_faltantes.length} ciclo_activo=${!!sesion.ciclo_escolar_id}`
       )
 
       // Hito 4d-2 — fichas descriptivas y reportes de evaluación: los
@@ -1162,9 +1173,6 @@ async function atenderChat(req: NextRequest) {
       // maqueta); el modelo conversacional no redacta ni reescribe su
       // contenido. Alumno, grupo, ciclo y periodo salen de datos canónicos;
       // si algo es ambiguo o falta, se pregunta.
-      // Respuesta a una aclaración de cantidad («tres»): continúa el ajuste
-      // original aunque el clasificador no lo reconozca como tal.
-      const continuacionAcademica = continuacionDeAclaracion(historialMensajes, esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) ?? '' : String(mensaje ?? ''))
       if ((esIntencionAcademica(clasificacion.intencion_principal) || clasificacion.intencion_principal === 'ajustar_documento_academico' || continuacionAcademica?.operacion) && userId) {
         let respuestaAcademica: Response | null = null
         try {
@@ -1195,7 +1203,9 @@ async function atenderChat(req: NextRequest) {
               continuacion: continuacionAcademica,
             })
             : resolverSolicitudAcademica({ ...base, intencion: clasificacion.intencion_principal as IntencionAcademica, referente: referentesAcademicos.inmediato })
-          console.log(`[NIVEL0] ${clasificacion.intencion_principal} — ${resolucion.tipo}`)
+          // Operación estructurada, sin texto libre ni datos personales.
+          const op = resolucion.tipo === 'solicitud' ? resolucion.solicitud.operacion : null
+          console.log(`[NIVEL0] ${clasificacion.intencion_principal} — ${resolucion.tipo}${op ? ` op=${op.tipo} seccion=${op.seccion ?? 'documento'} cantidad=${op.cantidad ?? 'ninguna'} confirmada=${!!op.confirmada}` : ''}${continuacionAcademica?.operacion ? ' continuacion=cantidad' : ''}`)
           if (resolucion.tipo === 'pregunta') respuestaAcademica = respuestaTexto(resolucion.texto)
           else if (resolucion.tipo === 'solicitud') {
             const depsDocumento = dependenciasDocumentoReales({ sbDocente: supabaseUser, sbServidor: supabaseRAG, cliente: client, hoy: fechaISOHoy(zonaHoraria), zonaHoraria: zonaHoraria || 'America/Mexico_City' })
@@ -1333,22 +1343,22 @@ async function atenderChat(req: NextRequest) {
         const nombreReal = clasificacion.entidades_resueltas.alumno_nombre_detectado || 'ese alumno'
 
         if (!alumnoId || !estado) {
-          console.log(`[NIVEL0] marcar_asistencia_individual sin alumno_id (${alumnoId}) o estado (${estado}) resuelto — cae al flujo normal`)
+          console.log(`[NIVEL0] marcar_asistencia_individual sin alumno (${!!alumnoId}) o estado (${!!estado}) resuelto — cae al flujo normal`)
         } else if (clasificacion.requiere_confirmacion) {
-          console.log(`[NIVEL0] marcar_asistencia_individual requiere confirmación (motivo=${clasificacion.motivo_confirmacion}) — alumno_id=${alumnoId}, todavía NO se escribió nada`)
+          console.log(`[NIVEL0] marcar_asistencia_individual requiere confirmación (motivo=${clasificacion.motivo_confirmacion}) — todavía NO se escribió nada`)
           return respuestaTexto(`¿Te refieres a ${nombreReal}? Confírmamelo y registro la asistencia.`)
         } else {
           try {
             const resultado = await escribirAsistencia(supabaseUser, [{ alumno_id: alumnoId, estado }], sesion.fecha_actual, sesion.grupo_activo_id)
             if (!resultado.exito) {
-              console.error(`[NIVEL0] marcar_asistencia_individual — Supabase rechazó la escritura, alumno_id=${alumnoId}:`, resultado.error)
+              console.error('[NIVEL0] marcar_asistencia_individual — Supabase rechazó la escritura:', resultado.error)
               return respuestaTexto('No fue posible guardar la asistencia. Intenta de nuevo en unos segundos.')
             }
             const etiqueta = estado === 'presente' ? 'presente' : estado === 'falta' ? 'con falta' : 'con retardo'
-            console.log(`[NIVEL0] marcar_asistencia_individual OK — alumno_id=${alumnoId} estado=${estado}`)
+            console.log(`[NIVEL0] marcar_asistencia_individual OK — estado=${estado}`)
             return respuestaTexto(`Listo, ${nombreReal} quedó registrado ${etiqueta} el día de hoy.`)
           } catch (e) {
-            console.error(`[NIVEL0] marcar_asistencia_individual — excepción escribiendo, alumno_id=${alumnoId}:`, e)
+            console.error('[NIVEL0] marcar_asistencia_individual — excepción escribiendo:', e instanceof Error ? e.name : 'error')
             return respuestaTexto('No fue posible guardar la asistencia. Intenta de nuevo en unos segundos.')
           }
         }
@@ -1370,18 +1380,18 @@ async function atenderChat(req: NextRequest) {
         const grupoId = sesion.grupo_activo_id
 
         if (!alumnoId || !descripcion || !grupoId) {
-          console.log(`[NIVEL0] registrar_incidencia sin alumno_id (${alumnoId}), descripcion (${descripcion}) o grupo_id (${grupoId}) resuelto — cae al flujo normal`)
+          console.log(`[NIVEL0] registrar_incidencia sin alumno (${!!alumnoId}), descripcion (${!!descripcion}) o grupo (${!!grupoId}) resuelto — cae al flujo normal`)
         } else {
           try {
             const resultado = await registrarIncidencia(supabaseUser, alumnoId, grupoId, userId, sesion.fecha_actual, tipo, descripcion)
             if (!resultado.exito) {
-              console.error(`[NIVEL0] registrar_incidencia — Supabase rechazó la escritura, alumno_id=${alumnoId}:`, resultado.error)
+              console.error('[NIVEL0] registrar_incidencia — Supabase rechazó la escritura:', resultado.error)
               return respuestaTexto('No fue posible registrar la incidencia. Intenta de nuevo en unos segundos.')
             }
-            console.log(`[NIVEL0] registrar_incidencia OK — alumno_id=${alumnoId} tipo=${tipo}`)
+            console.log(`[NIVEL0] registrar_incidencia OK — tipo=${tipo}`)
             return respuestaTexto(`Listo. Registré la incidencia de ${nombreReal} (${tipo}).`)
           } catch (e) {
-            console.error(`[NIVEL0] registrar_incidencia — excepción escribiendo, alumno_id=${alumnoId}:`, e)
+            console.error('[NIVEL0] registrar_incidencia — excepción escribiendo:', e instanceof Error ? e.name : 'error')
             return respuestaTexto('No fue posible registrar la incidencia. Intenta de nuevo en unos segundos.')
           }
         }
@@ -1523,7 +1533,7 @@ async function atenderChat(req: NextRequest) {
         const nombreReal = clasificacion.entidades_resueltas.alumno_nombre_detectado
 
         if (clasificacion.entidades_resueltas.alumno_ambiguo && clasificacion.entidades_resueltas.opciones_alumno_ambiguo.length > 0) {
-          console.log(`[NIVEL0] ${clasificacion.intencion_principal} — alumno ambiguo: ${clasificacion.entidades_resueltas.opciones_alumno_ambiguo.join(', ')}`)
+          console.log(`[NIVEL0] ${clasificacion.intencion_principal} — alumno ambiguo: ${clasificacion.entidades_resueltas.opciones_alumno_ambiguo.length} opciones`)
           return respuestaTexto(`¿Te refieres a ${clasificacion.entidades_resueltas.opciones_alumno_ambiguo.join(' o a ')}?`)
         }
 
@@ -1542,7 +1552,7 @@ async function atenderChat(req: NextRequest) {
           const texto = esNavegar
             ? `Abriendo a ${nombreReal} en Lista.`
             : `${nombreReal} está en tu grupo activo.`
-          console.log(`[NIVEL0] ${clasificacion.intencion_principal} OK — alumno_id=${alumnoId} pestana=${clasificacion.pestana_lista ?? '(ninguna)'}`)
+          console.log(`[NIVEL0] ${clasificacion.intencion_principal} OK — pestana=${clasificacion.pestana_lista ?? '(ninguna)'}`)
           return respuestaTexto(`${texto}\n${marcador}`)
         }
       }
@@ -2120,7 +2130,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         // el cliente para poblar documentoActivo.texto (fuente real
         // para conversiones futuras), nunca se muestra en pantalla.
         const marcadorContenido = `[[DOCUMENTO_CONTENIDO:${Buffer.from(texto, 'utf-8').toString('base64')}]]`
-        console.log(`[PIPELINE ${etiquetaCaso3}:entrega] OK — ${archivo.nombre}`)
+        console.log(`[PIPELINE ${etiquetaCaso3}:entrega] OK — formato=${archivo.nombre.split('.').pop()}`)
         return respuestaTexto(`Documento generado correctamente.\n${marcador}\n${marcadorContenido}`)
       }
       console.log(`[PIPELINE ${etiquetaCaso3}:contenido] Claude no produjo un documento formal — se entrega como respuesta normal`)

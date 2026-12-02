@@ -59,7 +59,7 @@ verificar(/decision === 'consulta' && !formatoOriginal\) \{\n\s+consultaDesdeEdi
   '1f. La pregunta se ata a la versión consultada por el servidor (su texto canónico, no el del cliente)')
 const iPregunta = ruta.indexOf('const preguntaContenido = !consultaPlaneacion && !ajusteDelTurno && !ordenAprobarPlaneacion ? preguntaSobreVersion : null')
 const iClasif = ruta.indexOf('const clasificacion = ajusteDelTurno', iPregunta)
-verificar(iPregunta > 0 && iClasif > iPregunta && /: preguntaContenido\n\s+\? clasificacionPreguntaPlaneacion\(\)\n\s+: await clasificarNivel0\(/.test(ruta),
+verificar(iPregunta > 0 && iClasif > iPregunta && /: preguntaContenido\n\s+\? clasificacionPreguntaPlaneacion\(\)\n\s+: identidadContinuacion\n\s+\? clasificacionContinuacionAcademica\(identidadContinuacion\)\n\s+: await clasificarNivel0\(/.test(ruta),
   '1g. Ajuste, aprobación y consultas de planeaciones conservan su prioridad; la pregunta evita el clasificador')
 const bloque = ruta.slice(iPregunta, iClasif)
 verificar(/mensajeConDocumento = preguntaContenido\.contenido\?\.trim\(\)/.test(bloque) && /no la reescribas ni la modifiques/.test(bloque) && !/construirPromptEdicion/.test(bloque),
