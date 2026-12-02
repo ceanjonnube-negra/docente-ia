@@ -1161,7 +1161,7 @@ export function resolverDocumentoVigente(mensajes: MensajeConversacion[]): { doc
   return { documento: { id: version.id, texto, ...(formato ? { ultimoFormatoGenerado: formato } : {}) }, origenId: vigente.origenId }
 }
 
-const esTarjetaAcademica = (m: MensajeConversacion) =>
+export const esTarjetaAcademica = (m: MensajeConversacion) =>
   m.rol === 'asistente' && (m.archivos?.length ? m.archivos : m.archivo ? [m.archivo] : []).some((a) => esArchivoAcademico(a) && !!a.referente)
 
 // Eventos documentales (P3b): lo único que decide qué versión es la vigente

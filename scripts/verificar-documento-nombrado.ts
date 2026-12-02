@@ -12,6 +12,7 @@
 // Se ejecuta con `npx tsx scripts/verificar-documento-nombrado.ts`.
 
 // Módulo (no script global): sus nombres no chocan con otros scripts.
+import { readFileSync } from 'node:fs'
 export {}
 
 let fallos = 0
@@ -333,6 +334,40 @@ async function main() {
   verificar(llamadas.length === 1 && !llamadas[0].edicion && !llamadas[0].finalizar && !docente().documentoDestinoId && chat.documentoActivo?.texto === CITATORIO(41), '10e. Crear un citatorio nuevo sigue el camino normal')
 
   console.log('')
+  // ---- 13. Documentos académicos: los resuelve el servidor (regresión 4B) ----
+  const tarjetaAcademica = (id: string, tipoDocumento: string) => ({ id, rol: 'asistente' as const, texto: 'Listo. Ficha descriptiva de Alumno Uno — ciclo escolar.', creadoEn: Date.now(),
+    archivo: { tipo: 'pdf', nombre: 'ficha.pdf', url: '', archivoId: '22222222-2222-4222-8222-222222222222', tipoDocumento, referente: { version: 1, tipo: tipoDocumento, clave: 'a'.repeat(64), numero: 4 } },
+    archivos: [{ tipo: 'pdf', nombre: 'ficha.pdf', url: '', archivoId: '22222222-2222-4222-8222-222222222222', tipoDocumento, referente: { version: 1, tipo: tipoDocumento, clave: 'a'.repeat(64), numero: 4 } }] })
+  chat.nuevaConversacion()
+  const fichaActiva = tarjetaAcademica('ficha-academica-1', 'ficha_descriptiva')
+  chat.mensajes.push(fichaActiva as unknown as Mensaje)
+  chat.documentoActivo = { id: fichaActiva.id, texto: fichaActiva.texto }
+  const reporteGrupal = await pedir('Reformula el reporte grupal de 3° A.')
+  verificar(reporteGrupal.resultado === 'enviado' && llamadas.length === 1 && !/No encuentro/.test(ultimo().texto), '13a. Ficha académica activa + «Reformula el reporte grupal de 3° A.»: no responde localmente; la solicitud llega al servidor')
+  chat.documentoActivo = { id: fichaActiva.id, texto: fichaActiva.texto }
+  const mismaFicha = await pedir('Haz toda la ficha más breve.')
+  verificar(mismaFicha.resultado === 'enviado' && llamadas.length === 1 && !/No encuentro/.test(ultimo().texto), '13b. Ficha académica activa + «Haz toda la ficha más breve.»: sigue llegando al servidor como hasta ahora')
+  chat.nuevaConversacion()
+  const examenActivo = (await pedir('Hazme un examen de fracciones', { texto: EXAMEN(9) })).m
+  const sinOficio = await pedir('Cambia la fecha del oficio')
+  verificar(chat.documentoActivo?.id === examenActivo.id && sinOficio.resultado === 'enviado' && llamadas.length === 0 && /No encuentro un oficio/.test(ultimo().texto), '13c. Documento ordinario activo + documento ordinario inexistente nombrado: conserva la protección local («No encuentro un oficio…»)')
+  chat.nuevaConversacion()
+  const sinActivo = await pedir('Reformula el reporte grupal de 3° A.')
+  verificar(chat.documentoActivo === null && sinActivo.resultado === 'enviado' && llamadas.length === 1 && !/No encuentro/.test(ultimo().texto), '13d. Sin documento activo + documento académico nombrado: llega al servidor')
+  chat.nuevaConversacion()
+  const citatorioOrd = (await pedir('Haz un citatorio para padres', { texto: CITATORIO(20) })).m
+  const fichaConCitatorio = tarjetaAcademica('ficha-academica-2', 'ficha_descriptiva')
+  chat.mensajes.push(fichaConCitatorio as unknown as Mensaje)
+  chat.documentoActivo = { id: fichaConCitatorio.id, texto: fichaConCitatorio.texto }
+  await pedir('Convierte el citatorio a PDF')
+  verificar(llamadas.length === 1 && llamadas[0].finalizar?.tipo === 'pdf' && llamadas[0].finalizar.documentoTexto === CITATORIO(20) && docente().documentoDestinoId === citatorioOrd.id, '13g. Ficha académica activa + «Convierte el citatorio a PDF» (ordinario existente): la protección y selección locales siguen intactas')
+  const sinCitatorio = await pedir('Cambia la fecha del oficio')
+  verificar(llamadas.length === 0 && /No encuentro un oficio/.test(sinCitatorio.m.texto), '13h. Ficha académica activa + documento ordinario inexistente: conserva el aviso local')
+  verificar(d.nombraDocumentoAcademico('Reformula el reporte grupal de 3° A.') && d.nombraDocumentoAcademico('la ficha descriptiva de Ana') && d.nombraDocumentoAcademico('el reporte de evaluación de Luis') && !d.nombraDocumentoAcademico('Cambia la fecha del citatorio') && !d.nombraDocumentoAcademico('Hazme un reporte de lectura') && !d.nombraDocumentoAcademico('Corrige la ficha de trabajo'), '13e. Detector: ficha descriptiva y reportes de evaluación (individual o del grupo); no fichas de trabajo, reportes de lectura ni otros documentos')
+  const fuenteServicio = readFileSync('lib/asistente/AsistenteService.ts', 'utf-8')
+  const tramo = fuenteServicio.slice(fuenteServicio.indexOf('private async atenderDocumentoNombrado('), fuenteServicio.indexOf('private async documentosCompletos('))
+  verificar(!/supabase|\.from\(|fetch\(|enviarTexto|clasificar/.test(tramo.slice(0, tramo.indexOf('let documentos = documentosDeConversacion'))), '13f. Sin consultas, llamadas de IA ni resolución paralela en el cliente: solo deja pasar al servidor')
+
   if (fallos > 0) {
     console.error(`${fallos} prueba(s) fallaron.`)
     process.exit(1)

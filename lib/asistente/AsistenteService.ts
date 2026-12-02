@@ -11,7 +11,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { MENSAJE_CONVERSACION_ELIMINADA } from '@/lib/vinculoConversacion'
 import { MotorTextoClaude } from './motores/motorTextoClaude'
 import { ConexionCanceladaError, MotorOpenAIRealtime } from './motores/motorOpenAIRealtime'
-import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, esConsultaDocumentoActual, esDocumentoFormal, pideOperacionDocumento, respuestaAclaracionDocumento, respuestaAclaracionVersion, tituloNombraTipo, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, identificadorDeDocumento, documentoTieneIdentificador, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
+import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, nombraDocumentoAcademico, esConsultaDocumentoActual, esDocumentoFormal, pideOperacionDocumento, respuestaAclaracionDocumento, respuestaAclaracionVersion, tituloNombraTipo, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, identificadorDeDocumento, documentoTieneIdentificador, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
 import { obtenerPerfilYSesion, type PerfilDocente } from './perfilDocente'
 import { fechaISOHoy, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
 import { esVerificacionCalendarioConImagen } from '@/lib/calendario/analisisCalendario'
@@ -20,6 +20,7 @@ import { esBorradorPlaneacion } from '@/lib/planeacion/extraerBorrador'
 import type { MarcaTurno } from './textoFinalChat'
 import { consultaPlaneacionEnServidor } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import {
+  esTarjetaAcademica,
   asegurarConversacionRemota,
   cargarConversacionPorId,
   combinarConversaciones,
@@ -2139,8 +2140,16 @@ class AsistenteServiceImpl {
   private async atenderDocumentoNombrado(limpio: string, adjunto: AdjuntoImagen | undefined, sinVerificar: boolean): Promise<ResultadoEnvio | null> {
     const activo = this.documentoActivo
     if (!activo || activo.noRecuperado || esPedidoDocumentoNuevo(limpio) || detectarAprobarPlaneacion(limpio, { hayBorradorPlaneacion: esBorradorPlaneacion(activo.texto) })) return null
+    // Documentos académicos (ficha descriptiva, reportes de evaluación): no
+    // se resuelven en el cliente con los documentos de la conversación; el
+    // servidor los resuelve por su identidad canónica (también desde otra
+    // conversación). Un documento ordinario nombrado (citatorio, examen…)
+    // sigue la protección de siempre aunque el activo sea académico.
+    if (nombraDocumentoAcademico(limpio)) return null
     const destino = destinoNombrado(limpio)
     if (!destino) return null
+    const mensajeActivo = this.mensajes.find((m) => m.id === activo.id)
+    if (mensajeActivo && esTarjetaAcademica(mensajeActivo) && destino.tipos.every((t) => t === 'ficha' || t === 'reporte')) return null
     let documentos = documentosDeConversacion(this.mensajes)
     let incompleta = this.mensajes.length >= TOPE_MENSAJES
     // Con la conversación posiblemente incompleta en el dispositivo y otro

@@ -371,6 +371,15 @@ const ANTES_DE_TEMA = /\b(sobre|acerca|respecto|relacionad[oa]s?\s+con|basad[oa]
 const PARTE_DE = new RegExp(`^\\s+(?:del|de\\s+la|de\\s+el)\\s+(?:${ORDINAL}\\s+)?${TIPOS_DOCUMENTO}\\b`)
 const SELECCION_EXPRESA = /\b(regresa|regresemos|vuelve|volvamos|trabajemos|trabaja|sigamos|continuemos|retoma|retomemos|selecciona|elige|usa|usemos|pasemos|cambiemos)\b|\bquedate\s+con\b/
 export type DestinoNombrado = { tipos: string[]; ordinal?: number; seleccion: boolean }
+// Documento académico nombrado (ficha descriptiva, reporte de evaluación
+// individual o del grupo): no es un documento de la conversación; lo
+// resuelve el servidor por su identidad canónica (docente, grupo, alumno,
+// ciclo, periodo y tipo).
+export function nombraDocumentoAcademico(texto: string): boolean {
+  const n = texto.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('es')
+  return /\bfichas? descriptivas?\b|\breportes? (grupal(es)?|del grupo|individual(es)?|de (la )?evaluacion)\b/.test(n)
+}
+
 export function destinoNombrado(texto: string): DestinoNombrado | null {
   const n = normalizar(texto)
   const tipos: string[] = []
