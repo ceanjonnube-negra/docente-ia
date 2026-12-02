@@ -434,52 +434,65 @@ export function respuestaAnteFalloTecnico(c: Pick<ClasificacionNivel0, 'fallo_te
 type ClienteClasificador = { messages: { create: (p: Anthropic.MessageCreateParamsNonStreaming, o?: { timeout?: number }) => Promise<Anthropic.Message> } };
 
 // Respaldo por fallo técnico: diagnóstico sin datos personales ni contenido
-// (solo motivo, stop_reason, longitud y tokens).
-function falloTecnico(motivo: NonNullable<ClasificacionNivel0['fallo_tecnico']>['motivo'], r: Anthropic.Message | null, longitud: number): ClasificacionNivel0 {
+// (solo intento, motivo, stop_reason, longitud y tokens).
+function falloTecnico(motivo: NonNullable<ClasificacionNivel0['fallo_tecnico']>['motivo'], r: Anthropic.Message | null, longitud: number, intento: number): ClasificacionNivel0 {
   const fallo = { motivo, stop_reason: r?.stop_reason ?? null, longitud, tokens_salida: r?.usage?.output_tokens ?? null };
-  console.error(`[NIVEL0] fallo técnico motivo=${fallo.motivo} stop_reason=${fallo.stop_reason} longitud=${fallo.longitud} tokens_entrada=${r?.usage?.input_tokens ?? null} tokens_salida=${fallo.tokens_salida}`);
+  console.error(`[NIVEL0] fallo técnico intento=${intento} motivo=${fallo.motivo} stop_reason=${fallo.stop_reason} longitud=${fallo.longitud} tokens_entrada=${r?.usage?.input_tokens ?? null} tokens_salida=${fallo.tokens_salida}`);
   return { ...FALLBACK, fallo_tecnico: fallo };
 }
 
 const MODELO_NIVEL0 = 'claude-sonnet-4-6';
+// Salida estructurada nativa no aplicable aquí: el contrato tiene 20 campos
+// anulables de tipo libre (cadena, número u objeto | null) y la API limita a
+// 16 los parámetros con tipos unión. Por eso, ante un JSON inválido (y solo
+// ante eso) se repite UNA vez la misma llamada, con el mismo mensaje y
+// contexto; ningún otro fallo se reintenta.
+export const INTENTOS_NIVEL0 = 2;
 export async function clasificarNivel0(
   mensaje: string,
   sesion: SesionContexto,
   historialReciente: TurnoReciente[] = [],
   cliente: ClienteClasificador = client
 ): Promise<ClasificacionNivel0> {
+  const parametros: Anthropic.MessageCreateParamsNonStreaming = {
+    model: MODELO_NIVEL0,
+    max_tokens: MAX_TOKENS_NIVEL0,
+    system: construirPrompt(sesion, historialReciente),
+    messages: [{ role: 'user', content: mensaje }],
+  };
+  let resultado = FALLBACK;
+  for (let intento = 1; intento <= INTENTOS_NIVEL0; intento++) {
+    resultado = await intentarClasificacion(parametros, cliente, intento);
+    if (resultado.fallo_tecnico?.motivo !== 'json_invalido') break;
+  }
+  return resultado;
+}
+
+async function intentarClasificacion(parametros: Anthropic.MessageCreateParamsNonStreaming, cliente: ClienteClasificador, intento: number): Promise<ClasificacionNivel0> {
   let respuesta: Anthropic.Message | null = null;
   const inicio = Date.now();
   try {
-    respuesta = await cliente.messages.create(
-      {
-        model: MODELO_NIVEL0,
-        max_tokens: MAX_TOKENS_NIVEL0,
-        system: construirPrompt(sesion, historialReciente),
-        messages: [{ role: 'user', content: mensaje }],
-      },
-      { timeout: TIMEOUT_NIVEL0_MS }
-    );
+    respuesta = await cliente.messages.create(parametros, { timeout: TIMEOUT_NIVEL0_MS });
   } catch (e) {
-    console.error(`[NIVEL0] fallo técnico motivo=error_llamada ${e instanceof Error ? e.name : 'error'} ms=${Date.now() - inicio}`);
+    console.error(`[NIVEL0] fallo técnico intento=${intento} motivo=error_llamada ${e instanceof Error ? e.name : 'error'} ms=${Date.now() - inicio}`);
     return { ...FALLBACK, fallo_tecnico: { motivo: 'error_llamada', stop_reason: null, longitud: 0, tokens_salida: null } };
   }
 
-  // Observabilidad sin contenido: modelo, duración y tokens.
+  // Observabilidad sin contenido: intento, modelo, duración y tokens.
   const u = respuesta.usage;
-  console.log(`[NIVEL0_USO] modelo=${MODELO_NIVEL0} ms=${Date.now() - inicio} entrada=${u?.input_tokens ?? null} salida=${u?.output_tokens ?? null} cache_lectura=${u?.cache_read_input_tokens ?? 0} cache_escritura=${u?.cache_creation_input_tokens ?? 0} stop=${respuesta.stop_reason ?? null}`);
+  console.log(`[NIVEL0_USO] intento=${intento} modelo=${MODELO_NIVEL0} ms=${Date.now() - inicio} entrada=${u?.input_tokens ?? null} salida=${u?.output_tokens ?? null} cache_lectura=${u?.cache_read_input_tokens ?? 0} cache_escritura=${u?.cache_creation_input_tokens ?? 0} stop=${respuesta.stop_reason ?? null}`);
   const bloque = respuesta.content.find((b) => b.type === 'text');
-  if (!bloque || bloque.type !== 'text') return falloTecnico('sin_texto', respuesta, 0);
+  if (!bloque || bloque.type !== 'text') return falloTecnico('sin_texto', respuesta, 0, intento);
   const limpio = bloque.text.replace(/```json|```/g, '').trim();
   let parsed: ClasificacionNivel0;
   try {
     parsed = JSON.parse(limpio) as ClasificacionNivel0;
   } catch {
-    return falloTecnico('json_invalido', respuesta, limpio.length);
+    return falloTecnico('json_invalido', respuesta, limpio.length, intento);
   }
   // Validación mínima de forma, para no confiar ciegamente en el JSON del modelo
   if (!parsed || !parsed.intencion_principal || typeof parsed.nivel_ejecucion !== 'number' || !parsed.entidades_resueltas) {
-    return falloTecnico('forma_invalida', respuesta, limpio.length);
+    return falloTecnico('forma_invalida', respuesta, limpio.length, intento);
   }
   // fallo_tecnico solo lo asigna el código.
   delete parsed.fallo_tecnico;

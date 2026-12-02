@@ -21,7 +21,7 @@ function verificar(ok: boolean, nombre: string) {
 
 ;(async () => {
   process.env.ANTHROPIC_API_KEY ??= 'prueba-sin-red'
-  const { clasificarNivel0, respuestaAnteFalloTecnico, MAX_TOKENS_NIVEL0, RESPUESTA_FALLO_CLASIFICACION } = await import('../lib/clasificadorNivel0')
+  const { clasificarNivel0, respuestaAnteFalloTecnico, MAX_TOKENS_NIVEL0, RESPUESTA_FALLO_CLASIFICACION, INTENTOS_NIVEL0 } = await import('../lib/clasificadorNivel0')
   const { esIntencionAcademica } = await import('../lib/asistente/documentoAcademicoChat')
   const { documentoParaHistorial, esDocumentoFormal } = await import('../lib/asistente/documentos')
   const { extraerArchivos } = await import('../lib/asistente/textoFinalChat')
@@ -55,7 +55,7 @@ function verificar(ok: boolean, nombre: string) {
   verificar(truncada.fallo_tecnico?.motivo === 'json_invalido' && truncada.fallo_tecnico.stop_reason === 'max_tokens' && truncada.fallo_tecnico.longitud === 900 && truncada.intencion_principal === 'conversacion_general', '2a. JSON cortado: fallo técnico con stop_reason, longitud y tokens (no una conversación válida)')
   verificar(invalida.fallo_tecnico?.motivo === 'json_invalido' && forma.fallo_tecnico?.motivo === 'forma_invalida' && sinTexto.fallo_tecnico?.motivo === 'sin_texto' && llamada.fallo_tecnico?.motivo === 'error_llamada', '2b. JSON inválido, forma incompleta, respuesta vacía y error de llamada: todos tipificados como fallo técnico')
   const diagnostico = errores.filter((e) => e.includes('[NIVEL0] fallo técnico'))
-  verificar(diagnostico.length === 5 && diagnostico.some((e) => /stop_reason=max_tokens longitud=900 tokens_entrada=3200 tokens_salida=\d+/.test(e)) && !diagnostico.some((e) => e.includes('Alumna') || e.includes('b3db5db7') || e.includes('{')), '2c. Diagnóstico registrado sin datos personales ni contenido de la respuesta')
+  verificar(diagnostico.length === 7 && diagnostico.some((e) => /stop_reason=max_tokens longitud=900 tokens_entrada=3200 tokens_salida=\d+/.test(e)) && !diagnostico.some((e) => e.includes('Alumna') || e.includes('b3db5db7') || e.includes('{')), '2c. Diagnóstico registrado sin datos personales ni contenido de la respuesta (JSON cortado y JSON inválido: un registro por intento)')
 
   // 3. Conversación general válida ≠ fallo; el modelo no puede marcar un fallo.
   const general = await clasificarNivel0('¿Qué opinas de la lectura en voz alta?', sesion, [], cliente(completa({ intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: false, entidades_resueltas: { alumno_id: null, alumno_nombre_detectado: null, alumno_ambiguo: false, opciones_alumno_ambiguo: [] } })))
@@ -81,6 +81,47 @@ function verificar(ok: boolean, nombre: string) {
   const ordinarios = ['📋 FICHA DE TRABAJO: FRACCIONES\n\nResuelve.', '📝 EXAMEN DE MATEMÁTICAS\n\n1.', '📄 CITATORIO A PADRES DE FAMILIA\n\nTexto.', '📖 CUENTO: EL COLIBRÍ\n\nHabía una vez.']
   verificar(documentoParaHistorial(fichaRespaldo) === null && documentoParaHistorial(reporteRespaldo) === null && ordinarios.every((t) => documentoParaHistorial(t)?.origen === 'texto'), '6a. Una ficha descriptiva o un reporte de evaluación redactado fuera del motor nunca se guarda; fichas de trabajo, exámenes, citatorios y cuentos se siguen guardando')
   verificar(ruta.includes('FICHAS DESCRIPTIVAS DE ALUMNOS Y REPORTES DE EVALUACIÓN') && ruta.includes('Esto NO aplica a fichas de trabajo'), '6b. MODO DOCUMENTO: regla del motor académico único, sin afectar fichas de trabajo ni documentos ordinarios')
+
+  // 7. Etapa 4B — reintento único solo ante json_invalido (sin salida estructurada:
+  // el contrato excede el límite de 16 parámetros con tipos unión de la API).
+  const secuencia = (textos: (string | null)[], errorEn?: number) => {
+    const p: Anthropic.MessageCreateParamsNonStreaming[] = []
+    let i = 0
+    return { p, messages: { create: async (x: Anthropic.MessageCreateParamsNonStreaming) => {
+      p.push(x); const k = i++
+      if (errorEn === k) throw new Error('timeout')
+      const texto = textos[Math.min(k, textos.length - 1)]
+      return { content: texto === null ? [] : [{ type: 'text', text: texto }], stop_reason: 'end_turn', usage: { input_tokens: 12000, output_tokens: 170 } } as unknown as Anthropic.Message
+    } } }
+  }
+  const usos: string[] = []
+  const logOriginal = console.log
+  console.log = (...a: unknown[]) => { const l = a.map(String).join(' '); if (l.includes('[NIVEL0_USO]')) usos.push(l); else logOriginal(...a) }
+  errores.length = 0
+  const fichaAlumno = completa()
+  const casos = {
+    valida: secuencia([fichaAlumno]),
+    prosa: secuencia(['Claro, con gusto te ayudo a reformular el reporte grupal.']),
+    alrededor: secuencia([`Aquí está la clasificación:\n${fichaAlumno}\nEspero que sirva.`]),
+    incompleto: secuencia([fichaAlumno.slice(0, 490)]),
+    semantica: secuencia(['{"intencion_principal": "ficha_descriptiva"}', fichaAlumno]),
+    recupera: secuencia(['Claro: {intencion', fichaAlumno]),
+    sinTexto: secuencia([null, fichaAlumno]),
+    errorLlamada: secuencia([fichaAlumno], 0),
+    trasError: secuencia(['{"x":', null]),
+  }
+  const r = Object.fromEntries(await Promise.all(Object.entries(casos).map(async ([k, c]) => [k, await clasificarNivel0('Reformula el reporte grupal de 3° A.', sesion, [], c)] as const)))
+  const n = (k: keyof typeof casos) => casos[k].p.length
+  verificar(INTENTOS_NIVEL0 === 2 && n('valida') === 1 && r.valida.intencion_principal === 'ficha_descriptiva' && !r.valida.fallo_tecnico, '7a. Respuesta válida: una sola llamada, sin reintento')
+  verificar(n('prosa') === 2 && n('alrededor') === 2 && n('incompleto') === 2 && [r.prosa, r.alrededor, r.incompleto].every((x) => x.fallo_tecnico?.motivo === 'json_invalido' && respuestaAnteFalloTecnico(x) === RESPUESTA_FALLO_CLASIFICACION), '7b. Prosa, JSON con texto alrededor y JSON incompleto: exactamente un segundo intento; si vuelve a fallar, mensaje seguro actual')
+  verificar(n('recupera') === 2 && r.recupera.intencion_principal === 'ficha_descriptiva' && !r.recupera.fallo_tecnico && casos.recupera.p[0] === casos.recupera.p[1], '7c. JSON inválido y luego válido: se recupera en el segundo intento con los mismos parámetros (mismo mensaje y contexto)')
+  verificar(n('semantica') === 1 && r.semantica.fallo_tecnico?.motivo === 'forma_invalida' && n('sinTexto') === 1 && r.sinTexto.fallo_tecnico?.motivo === 'sin_texto' && n('errorLlamada') === 1 && r.errorLlamada.fallo_tecnico?.motivo === 'error_llamada', '7d. Estructura válida pero semánticamente inválida, respuesta vacía y error de llamada: sin reintento')
+  verificar(n('trasError') === 2 && r.trasError.fallo_tecnico?.motivo === 'sin_texto', '7e. Como máximo dos llamadas: un reintento por json_invalido que falla por otra causa no se vuelve a reintentar')
+  const segundos = r.prosa
+  verificar(!esIntencionAcademica(segundos.intencion_principal) && segundos.intencion_principal === 'conversacion_general' && documentoParaHistorial(respuestaAnteFalloTecnico(segundos)!) === null && !extraerArchivos(respuestaAnteFalloTecnico(segundos)!).archivos && ruta.slice(iGuarda, iGuarda + 300).includes('return respuestaTexto(recuperacionClasificador)'), '7f. Tras dos fallos: sin motor académico ni herramientas (la guarda responde antes), sin archivos ni historial; un solo mensaje de respuesta')
+  const fallosLog = errores.filter((e) => e.includes('[NIVEL0] fallo técnico'))
+  verificar(usos.some((l) => /intento=1 modelo=claude-sonnet-4-6 .*entrada=12000 salida=170 .*stop=end_turn/.test(l)) && usos.some((l) => l.includes('intento=2')) && fallosLog.some((e) => /intento=2 motivo=json_invalido stop_reason=end_turn longitud=\d+ tokens_entrada=12000 tokens_salida=170/.test(e)) && ![...usos, ...fallosLog].some((e) => e.includes('Claro') || e.includes('Alumna') || e.includes('reporte') || e.includes('{')), '7g. Observabilidad por intento (intento, motivo, stop_reason, tokens, longitud) sin contenido del clasificador')
+  console.log = logOriginal
 
   console.error = errorOriginal
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
