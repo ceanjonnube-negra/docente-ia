@@ -477,11 +477,31 @@ const TERMINOS_INTERNOS = /\b(suficiencia|evidencia canonica|contexto json|ident
 
 export type ErrorValidacion = { ruta: string; motivo: string }
 
+// Criterio único de sustento (validador y conservación de elementos): alguna
+// evidencia citada tiene la polaridad que admite ese tipo de afirmación.
+const sustentaPolaridad = (pol: Polaridad | undefined, admitidas: Polaridad[]) => !!pol && (admitidas.includes(pol) || (pol === 'mixta' && (admitidas.includes('favorable') || admitidas.includes('oportunidad'))))
+const citaSustento = (ids: string[], admitidas: Polaridad[], porId: Map<string, EvidenciaCanonica>) => ids.some((id) => sustentaPolaridad(porId.get(id)?.polaridad, admitidas))
+// Polaridades que sustentan cada sección de lista (las mismas del validador).
+const POLARIDAD_SECCION: Partial<Record<keyof SalidaIA, Polaridad[]>> = { fortalezas: ['favorable'], areasOportunidad: ['oportunidad'], recomendaciones: ['oportunidad', 'favorable'], estrategiasReforzamiento: ['oportunidad'] }
+// Elementos de una versión anterior que ya no pueden conservarse: ninguna de
+// las evidencias que citan sustenta su tipo de afirmación con las reglas y
+// los datos vigentes (p. ej., solo citan una asistencia con registros
+// insuficientes). Lo calcula el validador, nunca el modelo.
+export function elementosNoConservables(anterior: SalidaIA, p: ContextoPreparado): Partial<Record<keyof SalidaIA, number>> {
+  const porId = new Map(p.evidencias.map((x) => [x.id, x]))
+  const r: Partial<Record<keyof SalidaIA, number>> = {}
+  for (const [k, admitidas] of Object.entries(POLARIDAD_SECCION) as [keyof SalidaIA, Polaridad[]][]) {
+    const n = ((anterior[k] ?? []) as ElementoRedactado[]).filter((x) => !citaSustento(x.evidencias ?? [], admitidas, porId)).length
+    if (n) r[k] = n
+  }
+  return r
+}
+
 // Observabilidad (etapa 4B): código estable de la regla y sección de un
 // error del validador, derivados del propio error. Solo códigos: nunca
 // texto generado, evidencias ni datos personales.
 const REGLAS: [RegExp, string][] = [
-  [/^conserva (exactamente )?sus \d+ elementos|^al (reformular|resumir|ampliar) se/, 'conservacion_cantidad'],
+  [/^conserva (exactamente )?sus \d+ elementos|^al (reformular|resumir|ampliar) se|^debe conservar entre/, 'conservacion_cantidad'],
   [/^debe (tener|quedar)|^al sustituir/, 'cantidad_operacion'],
   [/^al (agregar|eliminar) se deben conservar/, 'conservacion_textual'],
   [/^cambió una sección que no se pidió/, 'seccion_no_pedida'],
@@ -586,8 +606,7 @@ export function validarSalidaIA(salida: SalidaIA, p: ContextoPreparado, redaccio
       if (ev.polaridad === 'sin_evaluar') errores.push({ ruta, motivo: `${id} no tiene registro evaluado; no puede sustentar una valoración` })
       if (campo && (ev.tipo === 'indicador' || ev.tipo === 'indicador_grupo') && ev.campo !== campo) errores.push({ ruta, motivo: `${id} no está atribuido a ${campo}` })
     }
-    const sustenta = (pol: Polaridad | undefined) => !!pol && (admitidas.includes(pol) || (pol === 'mixta' && (admitidas.includes('favorable') || admitidas.includes('oportunidad'))))
-    if (!ids.some((id) => sustenta(porId.get(id)?.polaridad))) errores.push({ ruta, motivo: 'ninguna evidencia citada sustenta este tipo de afirmación' })
+    if (!citaSustento(ids, admitidas, porId)) errores.push({ ruta, motivo: 'ninguna evidencia citada sustenta este tipo de afirmación' })
   }
 
   // La sección que se pidió ampliar usa los límites de «amplia» aunque la
@@ -774,15 +793,24 @@ export function reglaCantidad(op: OperacionAjuste | null, seccion: keyof SalidaI
   if (op && (op.tipo === 'agregar' || op.tipo === 'eliminar' || op.tipo === 'sustituir' || (op.tipo === 'resumir' && op.cantidad !== null))) return k ? 'libre' : op.tipo === 'agregar' ? 'no_menos' : 'libre'
   return 'igual'
 }
-export function verificarOperacion(anterior: SalidaIA, salida: SalidaIA, op: OperacionAjuste | null): ErrorValidacion[] {
+// noConservables (solo al reformular): por sección, elementos de la versión
+// anterior que ya no tienen sustento (elementosNoConservables). Su cantidad
+// puede bajar hasta en ese número; nunca subir ni bajar más.
+export function verificarOperacion(anterior: SalidaIA, salida: SalidaIA, op: OperacionAjuste | null, noConservables?: Partial<Record<keyof SalidaIA, number>>): ErrorValidacion[] {
   const errores: ErrorValidacion[] = []
   const k = op?.seccion ? CLAVE_SECCION[op.seccion] : null
+  const rango = (sec: keyof SalidaIA, antes: number) => (op?.tipo === 'reformular' ? noConservables?.[sec] ?? 0 : 0) > 0 ? [antes - noConservables![sec]!, antes] as const : null
+  const fueraDeRango = (sec: keyof SalidaIA, antes: number, despues: number): ErrorValidacion | null => {
+    const r = rango(sec, antes)
+    if (!r) return despues !== antes ? { ruta: sec, motivo: `conserva exactamente sus ${antes} elementos: se pidió cambiar la redacción, no la cantidad` } : null
+    return despues < r[0] || despues > r[1] ? { ruta: sec, motivo: `debe conservar entre ${r[0]} y ${r[1]} elementos: solo pueden retirarse los que ya no tienen sustento` } : null
+  }
   for (const sec of SECCIONES_LISTA) {
     if (sec === k) continue
     const antes = textosDe(anterior, sec).length, despues = textosDe(salida, sec).length
     const regla = reglaCantidad(op, sec)
     if (regla === 'no_menos' && despues < antes) errores.push({ ruta: sec, motivo: `conserva sus ${antes} elementos: no se pidió quitar ninguno` })
-    if (regla === 'igual' && despues !== antes && !k) errores.push({ ruta: sec, motivo: `conserva exactamente sus ${antes} elementos: se pidió cambiar la redacción, no la cantidad` })
+    if (regla === 'igual' && !k) { const e = fueraDeRango(sec, antes, despues); if (e) errores.push(e) }
   }
   if (!op) return errores
   // Secciones no pedidas: intactas (la síntesis puede ajustarse por coherencia).
@@ -812,7 +840,8 @@ export function verificarOperacion(anterior: SalidaIA, salida: SalidaIA, op: Ope
     if (despues.length !== antes.length) errores.push({ ruta: k, motivo: `al resumir se acorta la redacción y se conservan sus ${antes.length} elementos` })
   } else if (op.tipo === 'reformular') {
     if (JSON.stringify(antes) === JSON.stringify(despues)) errores.push({ ruta: k, motivo: 'se pidió reformular y el texto no cambió' })
-    if (despues.length !== antes.length) errores.push({ ruta: k, motivo: `al reformular se conservan sus ${antes.length} elementos` })
+    const r = rango(k, antes.length)
+    if (r ? despues.length < r[0] || despues.length > r[1] : despues.length !== antes.length) errores.push({ ruta: k, motivo: r ? `debe conservar entre ${r[0]} y ${r[1]} elementos: solo pueden retirarse los que ya no tienen sustento` : `al reformular se conservan sus ${antes.length} elementos` })
   }
   return errores
 }

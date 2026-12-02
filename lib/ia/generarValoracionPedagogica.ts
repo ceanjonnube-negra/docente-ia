@@ -23,6 +23,7 @@ import {
   combinarPreferencias,
   ensamblarValoracion,
   capacidadOperacion,
+  elementosNoConservables,
   hayPreferencias,
   maximosParaOperacion,
   mismaIdentidadAcademica,
@@ -118,6 +119,8 @@ async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: 
   const maximos = ajuste?.anterior ? maximosParaOperacion(ajuste.anterior, op) : undefined
   // Textos de la versión vigente (se conservan tal cual en un ajuste).
   const previos = ajuste?.anterior ? textosPrevios(ajuste.anterior) : undefined
+  // Reformular: elementos anteriores sin sustento vigente (pueden retirarse).
+  const noConservables = ajuste?.anterior && op?.tipo === 'reformular' ? elementosNoConservables(ajuste.anterior, p) : undefined
   let errores: ErrorValidacion[] = []
   // Un intento y, como máximo, un reintento controlado con los errores.
   for (let intento = 1; intento <= 2; intento++) {
@@ -144,7 +147,7 @@ async function redactar(cliente: ClienteMensajes, p: ContextoPreparado, ajuste: 
     if (r.stop_reason === 'max_tokens') errores = [{ ruta: '', motivo: 'respuesta incompleta (límite de extensión)' }]
     else {
       try { salida = JSON.parse(texto) as SalidaIA } catch { errores = [{ ruta: '', motivo: 'respuesta sin JSON válido' }] }
-      if (salida) errores = [...validarSalidaIA(salida, p, redaccion, maximos, seccionAmpliada(op), previos), ...(ajuste?.anterior ? verificarOperacion(ajuste.anterior, salida, op) : [])]
+      if (salida) errores = [...validarSalidaIA(salida, p, redaccion, maximos, seccionAmpliada(op), previos), ...(ajuste?.anterior ? verificarOperacion(ajuste.anterior, salida, op, noConservables) : [])]
     }
     if (salida && !errores.length) return { ok: true as const, salida, uso, intentos: intento }
     // Rechazo del validador: solo códigos de regla y secciones (sin contenido).

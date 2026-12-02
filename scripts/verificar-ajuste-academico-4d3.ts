@@ -16,7 +16,7 @@ import type { ResultadoProyectoGrupo } from '../lib/motorContexto'
 import { construirHistorialGrupo, metadataDeProyecto, organizarHistorialAlumno } from '../lib/seguimiento/historialGrupo'
 import { contratoAlumno } from '../lib/seguimiento/contratoHistorial'
 import { construirExpedienteAlumno, type EntradaExpedienteAlumno } from '../lib/seguimiento/expedienteAlumno'
-import { combinarPreferencias, operacionValida, preferenciasDeAjuste, reglaCantidad, reglaDe, resumenErroresValidacion, prepararContextoAlumno, sanearTextoLibre, validarSalidaIA, type SalidaIA } from '../lib/seguimiento/valoracionPedagogica'
+import { combinarPreferencias, elementosNoConservables, operacionValida, preferenciasDeAjuste, reglaCantidad, reglaDe, resumenErroresValidacion, verificarOperacion, prepararContextoAlumno, sanearTextoLibre, validarSalidaIA, type SalidaIA } from '../lib/seguimiento/valoracionPedagogica'
 import { almacenEnMemoria } from '../lib/ia/generarValoracionPedagogica'
 import { generarDocumentoAcademico, type ArchivoGuardado, type ArchivosAcademicos, type DependenciasDocumento, type ReferenteDocumental, type SolicitudDocumentoAcademico } from '../lib/documentGen/generarDocumentoAcademico'
 import { aclaracionCantidad, atenderDocumentoAcademico, cantidadDeRespuesta, continuacionDeAclaracion, identidadDeAclaracion, referentesDeMensajes, resolverAjusteAcademico, resolverSolicitudAcademica, type ConsultaAlcances } from '../lib/asistente/documentoAcademicoChat'
@@ -443,6 +443,46 @@ const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = cla
   const msgGrupal = await atenderDocumentoAcademico({ tipo: 'solicitud', solicitud: { tipo: 'reporte_grupal', grupoId: G, alumnoId: null, alcance: { tipo: 'ciclo' } } as never, sujeto: null, etiquetaAlcance: 'el ciclo escolar', esAjuste: true }, { sbDocente: {} as SupabaseClient, docenteId: D, generar: async () => fallaGrupal })
   const msgFicha = await atenderDocumentoAcademico({ tipo: 'solicitud', solicitud: FICHA, sujeto: 'Ana López Pérez', etiquetaAlcance: 'el ciclo escolar', esAjuste: true }, { sbDocente: {} as SupabaseClient, docenteId: D, generar: async () => fallaGrupal })
   verificar(msgGrupal.startsWith('No pude aplicar el ajuste que pediste al reporte de evaluación del grupo;') && !msgGrupal.includes('a el ') && msgFicha.startsWith('No pude aplicar el ajuste que pediste a la ficha descriptiva de Ana López Pérez;'), '24d. Plantilla: «al reporte de evaluación del grupo» (y «a la ficha…» sin cambio)')
+
+  // 25. Etapa 4B — reformular: elementos base sin sustento vigente pueden retirarse.
+  const pNc = prepararContextoAlumno(expediente(4), 'ficha_descriptiva', { tipo: 'ciclo' })
+  const idsPol = (pol: string) => pNc.evidencias.filter((x) => x.polaridad === pol).map((x) => x.id)
+  const op_ = idsPol('oportunidad')
+  const area = (texto: string, evidencias: string[]) => ({ texto, evidencias })
+  const AREAS_OK = [area('Requiere acompañamiento para organizar sus ideas al escribir textos breves.', [op_[0]]), area('Está en proceso de revisar y corregir sus producciones escritas con apoyo.', [op_[op_.length - 1]]), area('Necesita práctica guiada para planear la secuencia de sus narraciones.', [op_[0]])]
+  const AREA_ASIS = area('La asistencia registrada es baja y conviene dar seguimiento con la familia.', ['A1'])
+  const baseNc: SalidaIA = { ...SALIDA(), areasOportunidad: [...AREAS_OK, AREA_ASIS] }
+  const nc = elementosNoConservables(baseNc, pNc)
+  const reform = operacionValida({ tipo: 'reformular', seccion: null, cantidad: null })
+  const conAreas = (areas: ReturnType<typeof area>[]) => ({ ...baseNc, areasOportunidad: areas })
+  const erroresAreas = (s: SalidaIA, o = reform, n = nc) => verificarOperacion(baseNc, s, o, n).filter((e) => e.ruta === 'areasOportunidad')
+  verificar(pNc.evidencias.find((x) => x.id === 'A1')?.polaridad === 'contexto' && nc.areasOportunidad === 1 && !nc.fortalezas && !nc.recomendaciones && erroresAreas(conAreas(AREAS_OK)).length === 0, `25A. 4 áreas con 1 sin sustento vigente (asistencia de un solo registro): el validador calcula 1 no conservable y acepta 3`)
+  const NUEVA = area('Está en proceso de presentar oralmente sus narraciones con claridad.', [op_[1] ?? op_[0]])
+  verificar(erroresAreas(conAreas([...AREAS_OK, NUEVA])).length === 0 && verificarOperacion(baseNc, conAreas([...AREAS_OK, NUEVA, NUEVA]), reform, nc).some((e) => e.ruta === 'areasOportunidad'), '25B. Sustituir la inválida por otra área sustentada: 4 se acepta (más de 4 se rechaza)')
+  const dos = erroresAreas(conAreas(AREAS_OK.slice(0, 2)))
+  verificar(dos.length === 1 && dos[0].motivo.startsWith('debe conservar entre 3 y 4 elementos') && reglaDe(dos[0]) === 'conservacion_cantidad', '25C. Quitar más de los no conservables (2 áreas): rechazado («entre 3 y 4», código conservacion_cantidad)')
+  const baseValida: SalidaIA = { ...SALIDA(), areasOportunidad: [...AREAS_OK, NUEVA] }
+  const ncValida = elementosNoConservables(baseValida, pNc)
+  const tres = verificarOperacion(baseValida, { ...baseValida, areasOportunidad: AREAS_OK }, reform, ncValida).filter((e) => e.ruta === 'areasOportunidad')
+  verificar(!ncValida.areasOportunidad && tres.length === 1 && tres[0].motivo.startsWith('conserva exactamente sus 4 elementos'), '25D. Las 4 áreas base válidas: quitar una sigue rechazándose como hoy (cantidad exacta)')
+  const REC_OK = (n: number) => ({ texto: `Recomendación concreta número ${['uno', 'dos', 'tres', 'cuatro', 'cinco'][n]} con práctica guiada y materiales del aula.`, evidencias: [op_[0]] })
+  const baseRec: SalidaIA = { ...SALIDA(), recomendaciones: [REC_OK(0), REC_OK(1), REC_OK(2), { texto: 'Mantener comunicación con las familias sobre la asistencia registrada.', evidencias: ['A1'] }] }
+  const ncRec = elementosNoConservables(baseRec, pNc)
+  const recCuatro = verificarOperacion(baseRec, { ...baseRec, recomendaciones: [REC_OK(0), REC_OK(1), REC_OK(2), REC_OK(3)] }, reform, ncRec).filter((e) => e.ruta === 'recomendaciones')
+  const recTres = verificarOperacion(baseRec, { ...baseRec, recomendaciones: [REC_OK(0), REC_OK(1), REC_OK(2)] }, reform, ncRec).filter((e) => e.ruta === 'recomendaciones')
+  verificar(ncRec.recomendaciones === 1 && recCuatro.length === 0 && recTres.length === 0, '25E. Recomendación base sin sustento sustituida por una válida: la cantidad original (4) se acepta; retirarla (3) también')
+  // F. Motor completo: versión base con un área de asistencia limitada; reformular retira esa área.
+  const almNc = almacenEnMemoria(), archNc = archivos()
+  await generarDocumentoAcademico(FICHA, deps(cliente([{ ...SALIDA(), areasOportunidad: AREAS_OK }]), almNc, archNc))
+  almNc.todas[0].interpretaciones.areasOportunidad.push(AREA_ASIS as never)
+  const cNc = cliente([{ ...SALIDA(), sintesis: { texto: 'En los proyectos confirmados muestra un desempeño favorable al narrar historias, con la escritura todavía en proceso.', evidencias: ['P1.1', 'P1.3'] }, areasOportunidad: AREAS_OK }])
+  const reformulada = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Reformula la ficha', operacion: reform }, deps(cNc, almNc, archNc))
+  verificar(reformulada.estado === 'listo' && cNc.llamadas.length === 1 && almNc.todas.at(-1)!.interpretaciones.areasOportunidad.length === 3 && !almNc.todas.at(-1)!.interpretaciones.areasOportunidad.some((x) => x.evidencias.includes('A1')), '25F. Motor: el área sustentada solo en asistencia limitada no obliga a conservarse; reformular la retira en el primer intento')
+  // G. Sin relajación para operaciones explícitas.
+  const resumirG = verificarOperacion(baseNc, conAreas(AREAS_OK), operacionValida({ tipo: 'resumir', seccion: null, cantidad: null }), nc).filter((e) => e.ruta === 'areasOportunidad')
+  const agregarG = verificarOperacion(baseRec, { ...baseRec, recomendaciones: [REC_OK(0), REC_OK(1), REC_OK(2), REC_OK(3), REC_OK(4)] }, operacionValida({ tipo: 'agregar', seccion: 'recomendaciones', cantidad: 2 }), ncRec)
+  const eliminarG = verificarOperacion(baseRec, { ...baseRec, recomendaciones: [REC_OK(0), REC_OK(1)] }, operacionValida({ tipo: 'eliminar', seccion: 'recomendaciones', cantidad: 1 }), ncRec)
+  verificar(resumirG.length === 1 && resumirG[0].motivo.startsWith('conserva exactamente sus 4') && agregarG.some((e) => e.motivo.startsWith('debe tener 6')) && eliminarG.some((e) => e.motivo.startsWith('debe tener 3')), '25G. Sin relajación para resumir, agregar ni eliminar: mantienen sus cantidades exactas')
 
   // 16. Coherencia de Lista.
   verificar(!pagina.includes("'No existen evidencias.'") && pagina.includes('historialAcademico?.proyectosConResultados.length ?? 0) === 0') && pagina.includes('if (!errorEvaluaciones) periodosEvaluacion.forEach') && pagina.includes('documentosAcademicos !== null && documentosAcademicos.length === 0 && fichasDescriptivas.length === 0'), '16. Lista: evidencia = resultados confirmados canónicos (sin afirmarlo si falló la carga); «Sin fichas…» solo si no hay nuevas ni anteriores ya cargadas')
