@@ -16,7 +16,7 @@ import type { ResultadoProyectoGrupo } from '../lib/motorContexto'
 import { construirHistorialGrupo, metadataDeProyecto, organizarHistorialAlumno } from '../lib/seguimiento/historialGrupo'
 import { contratoAlumno } from '../lib/seguimiento/contratoHistorial'
 import { construirExpedienteAlumno, type EntradaExpedienteAlumno } from '../lib/seguimiento/expedienteAlumno'
-import { combinarPreferencias, elementosNoConservables, operacionValida, preferenciasDeAjuste, reglaCantidad, reglaDe, resumenErroresValidacion, verificarOperacion, prepararContextoAlumno, sanearTextoLibre, validarSalidaIA, type SalidaIA } from '../lib/seguimiento/valoracionPedagogica'
+import { combinarPreferencias, elementosNoConservables, mismaIdentidadAcademica, operacionValida, preferenciasDeAjuste, reglaCantidad, reglaDe, resumenErroresValidacion, verificarOperacion, prepararContextoAlumno, sanearTextoLibre, validarSalidaIA, type SalidaIA } from '../lib/seguimiento/valoracionPedagogica'
 import { almacenEnMemoria } from '../lib/ia/generarValoracionPedagogica'
 import { generarDocumentoAcademico, type ArchivoGuardado, type ArchivosAcademicos, type DependenciasDocumento, type ReferenteDocumental, type SolicitudDocumentoAcademico } from '../lib/documentGen/generarDocumentoAcademico'
 import { aclaracionCantidad, atenderDocumentoAcademico, cantidadDeRespuesta, continuacionDeAclaracion, identidadDeAclaracion, referentesDeMensajes, resolverAjusteAcademico, resolverSolicitudAcademica, type ConsultaAlcances } from '../lib/asistente/documentoAcademicoChat'
@@ -40,9 +40,9 @@ const ps = { nombre: PROY.nombre, docente_id: D, grupo_id: G, ciclo_escolar_id: 
 const NIV = ['destacado', 'logrado', 'en_proceso', 'requiere_apoyo']
 const filas = (n: number) => Array.from({ length: n }, (_, k) => ({ proyecto_id: PROY.id, alumno_id: ANA, inscripcion_id: INS, indicador_numero: k + 1, indicador_especifico: `Indicador ${k + 1} del proyecto`, aspecto_general: 'logro_aprendizaje', nivel: NIV[k % 4], confianza: 1, corregido_manualmente: false, observacion: null, proyectos_seguimiento: ps })) as unknown as ResultadoProyectoGrupo[]
 const INSC = [{ inscripcionId: INS, grupoId: G, cicloEscolarId: C, estatus: 'activo', fechaInscripcion: '2026-08-20', grupoNombre: '3° A', cicloNombre: '2026-2027' }]
-const expediente = (n: number) => construirExpedienteAlumno({
+const expediente = (n: number, sexo: 'M' | 'H' = 'M') => construirExpedienteAlumno({
   historial: contratoAlumno(organizarHistorialAlumno(construirHistorialGrupo(filas(n), PER), INSC, [metadataDeProyecto(PROY.id, ps, PER)]), ANA, G, C)!,
-  alumno: { nombre: 'Ana López Pérez', sexo: 'M', fechaNacimiento: null, curp: null }, grupo: { nivelEducativo: 'primaria', grado: '3', grupo: 'A' },
+  alumno: { nombre: 'Ana López Pérez', sexo, fechaNacimiento: null, curp: null }, grupo: { nivelEducativo: 'primaria', grado: '3', grupo: 'A' },
   inscripcion: { observaciones: null, fechaInscripcion: '2026-08-20', fechaBaja: null }, periodos: PER, asistencia: [{ fecha: '2026-09-01', estatus: 'presente' }], incidencias: [], notas: [], hoy: HOY,
 } as EntradaExpedienteAlumno)
 
@@ -68,10 +68,10 @@ function archivos() {
   }
   return a
 }
-const deps = (c: ReturnType<typeof cliente>, almacen: ReturnType<typeof almacenEnMemoria>, arch: ReturnType<typeof archivos>, n = 4): DependenciasDocumento => ({
+const deps = (c: ReturnType<typeof cliente>, almacen: ReturnType<typeof almacenEnMemoria>, arch: ReturnType<typeof archivos>, n = 4, sexo: 'M' | 'H' = 'M'): DependenciasDocumento => ({
   contexto: {
     async grupo(g, d) { return g === G && d === D ? { cicloEscolarId: C, cicloNombre: '2026-2027', nivelEducativo: 'primaria', grado: '3', grupo: 'A', nombre: '3° A' } : null },
-    async expedienteAlumno(a) { return a === ANA ? expediente(n) : null },
+    async expedienteAlumno(a) { return a === ANA ? expediente(n, sexo) : null },
     async expedienteGrupo() { throw new Error('no aplica') },
     async perfil() { return { nombre: 'Docente', escuela: 'Escuela Primaria Prueba' } },
   },
@@ -147,7 +147,7 @@ const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = cla
   const nueva = await generarDocumentoAcademico(FICHA, deps(cN, almacen, arch, 6))
   const promptN = String(cN.llamadas[0]?.messages[0].content)
   const vN = almacen.todas[almacen.todas.length - 1]
-  verificar(nueva.estado === 'listo' && cN.llamadas.length === 1 && vN.numero === 1 && vN.origen === 'generada' && JSON.stringify(vN.preferenciasRedaccion) === JSON.stringify(v4.preferenciasRedaccion) && promptN.includes('<preferencias_de_redaccion>') && !promptN.includes('Amplía las recomendaciones') && !promptN.includes('<valoracion_vigente>') && nueva.valoracion.preferenciasConservadas?.join() === 'más amplia,lenguaje sencillo,dirigida a las familias', '7. Evidencias nuevas: una llamada que conserva las preferencias acumuladas, sin instrucciones puntuales ni afirmaciones anteriores')
+  verificar(nueva.estado === 'listo' && cN.llamadas.length === 1 && vN.numero === 5 && vN.basadaEn === null && vN.origen === 'generada' && JSON.stringify(vN.preferenciasRedaccion) === JSON.stringify(v4.preferenciasRedaccion) && promptN.includes('<preferencias_de_redaccion>') && !promptN.includes('Amplía las recomendaciones') && !promptN.includes('<valoracion_vigente>') && nueva.valoracion.preferenciasConservadas?.join() === 'más amplia,lenguaje sencillo,dirigida a las familias', '7. Evidencias nuevas: una llamada que conserva las preferencias acumuladas, sin instrucciones puntuales ni afirmaciones anteriores')
 
   // 8. Concurrencia y validador intacto.
   const almC = almacenEnMemoria()
@@ -492,6 +492,41 @@ const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = cla
   if (fallanR.length || fallanP.length) console.log('   frase_generica:', JSON.stringify({ noRechazadas: fallanR, rechazadasIndebidamente: fallanP }))
   verificar(fallanR.length === 0 && fallanP.length === 0, '26a. frase_generica: «esforzarse» siempre genérica (también con objeto), demás frases motivacionales con mayúsculas, puntuación y texto alrededor; «puede dar más» solo autónoma (permite «puede dar más ejemplos…»)')
   verificar(validarSalidaIA(SALIDA('Puede dar más ejemplos de relaciones de causa y efecto al leer cuentos en parejas.'), pNc).every((e) => reglaDe(e) !== 'frase_generica') && validarSalidaIA(SALIDA('Puede dar más ejemplos de relaciones de causa y efecto; la maestra lo acompaña.'), pNc).some((e) => reglaDe(e) === 'genero_docente'), '26b. Las demás reglas siguen activas (p. ej., género del docente) aunque la frase concreta ya no sea genérica')
+
+  // 27. Numeración visible por identidad académica (misma regla que registrar_valoracion_pedagogica).
+  {
+    const alm = almacenEnMemoria(), ar = archivos()
+    const reformular = operacionValida({ tipo: 'reformular', seccion: null, cantidad: null })
+    const historial27: Record<string, unknown>[] = []
+    const sbHist = { from: () => ({ insert: async (f: Record<string, unknown>) => { historial27.push(f); return { error: null } } }) } as unknown as SupabaseClient
+    const atender = (r: Awaited<ReturnType<typeof generarDocumentoAcademico>>) => atenderDocumentoAcademico({ tipo: 'solicitud', solicitud: FICHA, sujeto: 'Ana López Pérez', etiquetaAlcance: 'el ciclo escolar', esAjuste: true }, { sbDocente: sbHist, docenteId: D, generar: async () => r })
+    const ultima = () => alm.todas[alm.todas.length - 1]
+    // A. Primera ficha (dato canónico «H»).
+    const rA = await generarDocumentoAcademico(FICHA, deps(cliente([SALIDA()]), alm, ar, 4, 'H'))
+    const vA = ultima()
+    verificar(rA.estado === 'listo' && vA.numero === 1 && vA.origen === 'generada' && ar.filas.slice(-2).every((f) => f.ruta.includes(`/ficha-descriptiva-v1-${vA.clave.slice(0, 12)}`)), '27A. Primera ficha: versión 1, origen generada; archivos «-v1-{clave}»')
+    // B–C. Cambia un dato canónico que entra en la huella (sexo) y se pide reformular.
+    const cC = cliente([SALIDA('Leer en voz alta un cuento breve y conversar sobre el inicio, el desarrollo y el cierre.')])
+    const rC = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Reformula la ficha', operacion: reformular }, deps(cC, alm, ar, 4, 'M'))
+    const vC = ultima()
+    const msgC = await atender(rC)
+    verificar(rC.estado === 'listo' && cC.llamadas.length === 1 && vC.clave !== vA.clave && vC.identidad.huellaEvidencias !== vA.identidad.huellaEvidencias && mismaIdentidadAcademica(vC.identidad, vA.identidad) && vC.origen === 'generada' && vC.basadaEn === null && vC.numero === 2 && !String(cC.llamadas[0].messages[0].content).includes('<valoracion_vigente>'), '27C. Dato canónico cambiado + reformular: clave nueva, misma identidad, generada desde cero (sin base), versión 2')
+    verificar(msgC.startsWith('Listo. Generé una nueva ficha descriptiva de Ana López Pérez con los datos actuales — ciclo escolar (evidencias hasta hoy) (versión 2).') && !msgC.includes('Ajusté'), `27C. Mensaje: nueva ficha con los datos actuales, versión 2, sin «Ajusté» («${msgC.split('\n')[0].slice(0, 110)}…»)`)
+    verificar(ar.filas.slice(-2).length === 2 && ar.filas.slice(-2).every((f) => f.ruta.includes(`/ficha-descriptiva-v2-${vC.clave.slice(0, 12)}`)) && rC.estado === 'listo' && rC.referente.numero === 2 && rC.referente.clave === vC.clave, '27C. Archivos «-v2-{clave nueva}» y referente de la tarjeta en la versión 2')
+    // D. Reformular de nuevo sin cambiar datos: ajuste real sobre la clave nueva.
+    const cD = cliente([SALIDA('Escribir en parejas un final alternativo para un cuento y revisar juntos los conectores.')])
+    const rD = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Reformula la ficha', operacion: reformular }, deps(cD, alm, ar, 4, 'M'))
+    const vD = ultima()
+    const msgD = await atender(rD)
+    verificar(rD.estado === 'listo' && vD.clave === vC.clave && vD.origen === 'ajuste_docente' && vD.numero === 3 && vD.basadaEn?.numero === 2 && String(cD.llamadas[0].messages[0].content).includes('<valoracion_vigente>') && msgD.startsWith('Listo. Ajusté la ficha descriptiva de Ana López Pérez — ciclo escolar (evidencias hasta hoy) (versión 3).') && ar.filas.slice(-2).every((f) => f.ruta.includes(`/ficha-descriptiva-v3-${vD.clave.slice(0, 12)}`)), '27D. Reformular sin cambiar datos: ajuste_docente sobre la clave nueva, versión 3, base v2, mensaje «Ajusté… (versión 3)», archivos «-v3-»')
+    // Reutilización: pedir de nuevo con los mismos datos no crea versión ni llama a la IA.
+    const cR = cliente([])
+    const rR = await generarDocumentoAcademico(FICHA, deps(cR, alm, ar, 4, 'M'))
+    verificar(rR.estado === 'listo' && cR.llamadas.length === 0 && rR.valoracion.reutilizada && rR.valoracion.numero === 3 && alm.todas.length === 3, '27E. Misma clave: reutiliza la versión 3 sin IA y sin versión nueva')
+    // Otra identidad (otro tipo) empieza su propia secuencia.
+    const rI = await generarDocumentoAcademico({ ...FICHA, alcance: { tipo: 'periodo', id: P1 } }, deps(cliente([SALIDA()]), alm, ar, 4, 'M'))
+    verificar(rI.estado === 'listo' && ultima().numero === 1 && ultima().identidad.alcance.tipo === 'periodo' && !mismaIdentidadAcademica(ultima().identidad, vD.identidad), '27F. Otra identidad académica (misma ficha, alcance de periodo): su propia secuencia, versión 1')
+  }
 
   // 16. Coherencia de Lista.
   verificar(!pagina.includes("'No existen evidencias.'") && pagina.includes('historialAcademico?.proyectosConResultados.length ?? 0) === 0') && pagina.includes('if (!errorEvaluaciones) periodosEvaluacion.forEach') && pagina.includes('documentosAcademicos !== null && documentosAcademicos.length === 0 && fichasDescriptivas.length === 0'), '16. Lista: evidencia = resultados confirmados canónicos (sin afirmarlo si falló la carga); «Sin fichas…» solo si no hay nuevas ni anteriores ya cargadas')

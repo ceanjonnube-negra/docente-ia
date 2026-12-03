@@ -494,7 +494,12 @@ export async function atenderDocumentoAcademico(r: Extract<ResolucionAcademica, 
   // Reporte grupal: el grupo por su grado y grupo («del grupo 3° A»).
   const grado = res.historial.grado ? `${res.historial.grado}${res.historial.grado.includes('°') ? '' : '°'}` : ''
   const deGrupo = tipo === 'reporte_grupal' && (grado || res.historial.grupo) ? ` ${[grado, res.historial.grupo].filter(Boolean).join(' ')}` : de
-  const encabezado = ajuste === 'aplicado' ? `Listo. Ajusté ${n.articulo} ${n.nombre}${deGrupo} — ${alcanceTexto} (versión ${res.valoracion.numero}).`
+  // Ajuste real sobre la versión vigente (ajuste_docente) frente a una
+  // generación desde cero porque cambiaron los datos o las evidencias
+  // (origen generada aunque se haya pedido ajustar).
+  const regenerada = ajuste === 'aplicado' && res.valoracion.origen === 'generada'
+  const encabezado = regenerada ? `Listo. Generé ${n.articulo === 'la' ? 'una nueva' : 'un nuevo'} ${n.nombre}${deGrupo} con los datos actuales — ${alcanceTexto} (versión ${res.valoracion.numero}).`
+    : ajuste === 'aplicado' ? `Listo. Ajusté ${n.articulo} ${n.nombre}${deGrupo} — ${alcanceTexto} (versión ${res.valoracion.numero}).`
     : ajuste ? `Revisé ${n.articulo} ${n.nombre}${deGrupo}.`
     : `Listo. ${capital(n.nombre)}${deGrupo} — ${alcanceTexto}.`
   const texto = avisos ? `${encabezado} ${avisos}` : encabezado

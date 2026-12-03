@@ -174,7 +174,7 @@ function sbFalso(responder: (op: Op) => { data?: unknown; error?: { code?: strin
   const cliN = clienteSimulado([SALIDA])
   const r5 = await generarDocumentoAcademico({ ...FICHA, instruccionDocente: 'Enfatiza la lectura en voz alta' }, dependencias({ cliente: cliN, almacen, archivos, filas: filasAna(2) }))
   const v5 = almacen.todas[almacen.todas.length - 1]
-  verificar(r5.estado === 'listo' && r5.valoracion.origen === 'generada' && r5.valoracion.numero === 1 && v5.instruccionDocente === 'Enfatiza la lectura en voz alta' && String(cliN.llamadas[0].messages[0].content).includes('<ajuste_solicitado_por_el_docente>') && !String(cliN.llamadas[0].messages[0].content).includes('<valoracion_vigente>'), '4c. Cambiaron las evidencias: nueva valoración que conserva la instrucción del docente')
+  verificar(r5.estado === 'listo' && r5.valoracion.origen === 'generada' && r5.valoracion.numero === 3 && v5.basadaEn === null && v5.instruccionDocente === 'Enfatiza la lectura en voz alta' && String(cliN.llamadas[0].messages[0].content).includes('<ajuste_solicitado_por_el_docente>') && !String(cliN.llamadas[0].messages[0].content).includes('<valoracion_vigente>'), '4c. Cambiaron las evidencias: nueva valoración que conserva la instrucción del docente')
 
   // 5. Evidencia insuficiente: explicación sin documento; con solicitud expresa, documento.
   const cliI = clienteSimulado([])

@@ -241,11 +241,14 @@ export function almacenEnMemoria(inicial: ValoracionPedagogicaV1[] = [], privaci
     async ultimaDeIdentidad(i) { return [...todas].reverse().find((v) => mismaIdentidadAcademica(v.identidad, i)) ?? null },
     async guardar(v, extra) {
       if (v.identidad.tipo === 'reporte_grupal' && (extra?.versionPrivacidad ?? null) !== (privacidad[`${v.identidad.grupoId}:${v.identidad.cicloEscolarId}`] ?? 0)) throw new ErrorPrivacidadValoracion('VALORACION_PRIVACIDAD_CAMBIO')
+      // Misma regla que registrar_valoracion_pedagogica: reutilización y
+      // ajuste por clave; número visible por identidad académica.
       const misma = todas.filter((x) => x.identidad.docenteId === v.identidad.docenteId && x.clave === v.clave)
       const ultimo = misma.reduce((m, x) => Math.max(m, x.numero), 0)
       if (!v.basadaEn && ultimo) return { resultado: 'existente', valoracion: misma.find((x) => x.numero === ultimo)! }
       if (v.basadaEn && v.basadaEn.numero !== ultimo) return { resultado: 'desactualizada', valoracion: misma.find((x) => x.numero === ultimo)! }
-      const guardada = { ...v, numero: ultimo + 1 }
+      const maxIdentidad = todas.filter((x) => mismaIdentidadAcademica(x.identidad, v.identidad)).reduce((m, x) => Math.max(m, x.numero), 0)
+      const guardada = { ...v, numero: maxIdentidad + 1 }
       todas.push(guardada)
       return { resultado: 'registrada', valoracion: guardada }
     },
