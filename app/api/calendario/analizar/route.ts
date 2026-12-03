@@ -11,7 +11,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
-import { createClient } from '@supabase/supabase-js'
+import { autenticarRequestApi } from '@/lib/server/authApi'
 import { calendarioCicloCompleto } from '@/lib/motorContexto'
 import { analizarImagenCalendario, construirResumenAnalisis } from '@/lib/calendario/analisisCalendario'
 import { obtenerFechaHora } from '@/lib/tiempo/TimeService'
@@ -23,6 +23,7 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
 class ErrorLimiteDeTiempo extends Error {}
 const TIMEOUT_ANALISIS_MS = 45_000
+const TIMEOUT_SESION_MS = 10_000
 
 async function conLimiteDeTiempo<T>(promesa: Promise<T>, ms: number, mensaje: string): Promise<T> {
   let temporizador!: ReturnType<typeof setTimeout>
@@ -38,18 +39,22 @@ async function conLimiteDeTiempo<T>(promesa: Promise<T>, ms: number, mensaje: st
 
 export async function POST(req: NextRequest) {
   try {
-    const { mensaje, imagenBase64, imagenTipo, userId, accessToken, zonaHoraria } = await req.json()
+    const { mensaje, imagenBase64, imagenTipo, accessToken, zonaHoraria } = await req.json()
 
-    if (!userId || !accessToken) {
+    // Sesión validada contra Supabase ANTES de consultar el calendario o
+    // llamar al modelo (fail-closed). La identidad es la del token: el
+    // userId que mande el cliente no se usa.
+    const auth = await conLimiteDeTiempo(autenticarRequestApi(typeof accessToken === 'string' ? accessToken : null), TIMEOUT_SESION_MS, 'Tiempo de espera agotado validando la sesión')
+      .catch(() => ({ ok: false as const }))
+    if (!auth.ok) {
       return NextResponse.json({ error: 'Sesión no válida. Vuelve a iniciar sesión e intenta de nuevo.' }, { status: 401 })
     }
+    const { supabase: supabaseUser, user } = auth
+    const userId = user.id
+
     if (!imagenBase64 || typeof imagenTipo !== 'string' || !imagenTipo.startsWith('image/')) {
       return NextResponse.json({ error: 'Adjunta una foto del calendario oficial para poder compararlo.' }, { status: 400 })
     }
-
-    const supabaseUser = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-      global: { headers: { Authorization: `Bearer ${accessToken}` } },
-    })
 
     // Mismo cálculo de ciclo escolar (agosto→julio) que ya usa
     // app/dashboard/calendario/page.tsx (cargarCiclo) — para comparar

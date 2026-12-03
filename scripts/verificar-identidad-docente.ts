@@ -142,14 +142,15 @@ async function main() {
   }
 
   // ============================================================
-  // ESCENARIO 1b — Sesión rota (accessToken presente pero inválido):
-  // mensaje claro y determinista, nunca una respuesta genérica de
-  // Claude fingiendo tener acceso.
+  // ESCENARIO 1b — Sin sesión válida (sin token, token inválido o sin
+  // respuesta de auth): 401 JSON antes de llegar a Claude o a cualquier
+  // herramienta; ya no existe el asistente anónimo.
   // ============================================================
   {
-    verificar(rutaChat.includes('if (accessToken && !autenticacion?.ok) {'), '1e. Con un accessToken presente pero inválido, el servidor corta antes de llegar a Claude o a cualquier herramienta')
-    const bloque = rutaChat.slice(rutaChat.indexOf('if (accessToken && !autenticacion?.ok) {'), rutaChat.indexOf('if (accessToken && !autenticacion?.ok) {') + 300)
-    verificar(bloque.includes("respuestaTexto('Inicia sesión para cargar tu grupo.')"), '1f. El mensaje devuelto es exactamente el exigido: "Inicia sesión para cargar tu grupo."')
+    const guard = 'if (!autenticacion.ok || !supabaseUser || !userId) {'
+    verificar(rutaChat.includes(guard) && rutaChat.indexOf(guard) < rutaChat.indexOf('clasificarNivel0(mensaje') && !rutaChat.includes('if (accessToken && !autenticacion?.ok) {'), '1e. Sin sesión válida (con o sin token) el servidor corta antes de llegar a Claude o a cualquier herramienta')
+    const bloque = rutaChat.slice(rutaChat.indexOf(guard), rutaChat.indexOf(guard) + 200)
+    verificar(bloque.includes('return NextResponse.json({ error: MENSAJE_CHAT_SIN_SESION }, { status: 401 })') && rutaChat.includes("const MENSAJE_CHAT_SIN_SESION = 'Inicia sesión para usar el asistente.'"), '1f. Responde 401 JSON con «Inicia sesión para usar el asistente.»')
   }
 
   // ============================================================

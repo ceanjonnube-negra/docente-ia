@@ -184,6 +184,7 @@ const TIMEOUT_ANTHROPIC_DOCUMENTO_MS = 55_000
 // Claude más abajo.
 const TIMEOUT_RAG_MS = 10_000
 const TIMEOUT_SESION_MS = 10_000
+const MENSAJE_CHAT_SIN_SESION = 'Inicia sesión para usar el asistente.'
 
 class ErrorLimiteDeTiempo extends Error {}
 
@@ -338,6 +339,55 @@ async function atenderChat(req: NextRequest) {
   console.log('[STREAM][chat] chatRequestIniciado=true')
   const { mensaje, historial, contexto, imagenBase64, imagenTipo, nombreArchivo, imagenesBase64, userId: userIdCliente, accessToken, zonaHoraria, finalizarArchivo, esEdicionDocumento, formatoEntrega, channel, turnId, voiceDebug, conversacionId } = await req.json()
 
+  // Cliente con la sesión real del docente (necesario para que
+  // auth.uid() funcione dentro de las RPC del Motor de Contexto).
+  // supabaseRAG (service role) se sigue usando solo para RAG y
+  // procesos_activos, sin cambios.
+  //
+  // Identidad autoritativa resuelta EN EL SERVIDOR contra el propio
+  // accessToken (mismo patrón ya sancionado de lib/server/authApi.ts
+  // que usan los endpoints nuevos de C-005) — CAUSA RAÍZ real
+  // confirmada ("CORRECCIÓN CRÍTICA C-005 — contexto real del
+  // docente"): antes, supabaseUser se autenticaba con accessToken pero
+  // userId se tomaba tal cual del cuerpo de la petición, resuelto en
+  // el cliente con una llamada APARTE a supabase.auth.getUser()
+  // (validación de red independiente de session.access_token — ver
+  // lib/asistente/perfilDocente.ts). Si esa llamada del cliente fallaba
+  // o se demoraba (blip de red, típico justo después de un refresh de
+  // token), el cliente mandaba userId=null aunque accessToken siguiera
+  // siendo válido, y toda la sesión de contexto (grupo activo,
+  // calendario, alumnos) se perdía en el servidor sin ningún error
+  // visible — el Chat IA respondía como si no tuviera acceso a nada.
+  // Resolver aquí, contra el mismo accessToken que ya se usa para las
+  // consultas, elimina esa dependencia innecesaria y evita confiar en
+  // un userId no verificado que manda el cliente.
+  //
+  // AUTENTICACIÓN TEMPRANA (fail-closed): una sola validación por turno,
+  // antes de extraer adjuntos, consultar datos, clasificar (Nivel0),
+  // llamar a cualquier modelo o abrir el stream. Sin token, con token
+  // inválido o si la validación no responde a tiempo: 401 JSON y nada más
+  // (ya no existe un asistente anónimo).
+  const autenticacion = await conLimiteDeTiempo(autenticarRequestApi(accessToken), TIMEOUT_SESION_MS, 'Tiempo de espera agotado validando la sesión').catch(
+    () => ({ ok: false as const, status: 401 as const, mensaje: 'Tiempo de espera agotado validando la sesión' })
+  )
+  const supabaseUser = autenticacion.ok ? autenticacion.supabase : null
+  const userId = autenticacion.ok ? autenticacion.user.id : null
+
+  // Indicadores seguros de diagnóstico (nunca tokens, claves ni cookies
+  // completas) — permite confirmar en los logs de producción, sin
+  // exponer nada sensible, en qué punto se pierde el contexto si vuelve
+  // a pasar (ver "DIAGNÓSTICO OBLIGATORIO" en la corrección crítica).
+  console.log(
+    `[AUTH][chat] accessTokenPresente=${!!accessToken} usuarioPresente=${autenticacion.ok} docenteIdPresente=${!!userId}${userIdCliente && userId && userIdCliente !== userId ? ' userIdClienteNoCoincide=true' : ''}`
+  )
+
+  // Sin sesión válida (sin token, expirado, inválido o sin respuesta de
+  // auth.getUser()): nunca se responde como si se conociera al docente ni
+  // se llega al modelo. El cliente muestra el campo `error`.
+  if (!autenticacion.ok || !supabaseUser || !userId) {
+    return NextResponse.json({ error: MENSAJE_CHAT_SIN_SESION }, { status: 401 })
+  }
+
   // TELEMETRÍA TEMPORAL de latencia del modo voz (ver "Medir con
   // precisión el pipeline de voz antes de optimizar" — no cambia
   // NINGÚN comportamiento, solo mide). Bandera de diagnóstico explícita
@@ -432,36 +482,6 @@ async function atenderChat(req: NextRequest) {
       )
     : []
 
-  // Cliente con la sesión real del docente (necesario para que
-  // auth.uid() funcione dentro de las RPC del Motor de Contexto).
-  // supabaseRAG (service role) se sigue usando solo para RAG y
-  // procesos_activos, sin cambios.
-  //
-  // Identidad autoritativa resuelta EN EL SERVIDOR contra el propio
-  // accessToken (mismo patrón ya sancionado de lib/server/authApi.ts
-  // que usan los endpoints nuevos de C-005) — CAUSA RAÍZ real
-  // confirmada ("CORRECCIÓN CRÍTICA C-005 — contexto real del
-  // docente"): antes, supabaseUser se autenticaba con accessToken pero
-  // userId se tomaba tal cual del cuerpo de la petición, resuelto en
-  // el cliente con una llamada APARTE a supabase.auth.getUser()
-  // (validación de red independiente de session.access_token — ver
-  // lib/asistente/perfilDocente.ts). Si esa llamada del cliente fallaba
-  // o se demoraba (blip de red, típico justo después de un refresh de
-  // token), el cliente mandaba userId=null aunque accessToken siguiera
-  // siendo válido, y toda la sesión de contexto (grupo activo,
-  // calendario, alumnos) se perdía en el servidor sin ningún error
-  // visible — el Chat IA respondía como si no tuviera acceso a nada.
-  // Resolver aquí, contra el mismo accessToken que ya se usa para las
-  // consultas, elimina esa dependencia innecesaria y evita confiar en
-  // un userId no verificado que manda el cliente.
-  const autenticacion = accessToken
-    ? await conLimiteDeTiempo(autenticarRequestApi(accessToken), TIMEOUT_SESION_MS, 'Tiempo de espera agotado validando la sesión').catch(
-        () => ({ ok: false as const, status: 401 as const, mensaje: 'Tiempo de espera agotado validando la sesión' })
-      )
-    : null
-  const supabaseUser = autenticacion?.ok ? autenticacion.supabase : null
-  const userId = autenticacion?.ok ? autenticacion.user.id : null
-
   // CONVERSACIÓN REMOTA (LISTA-P5, etapa 1) — la fila canónica de
   // conversaciones_chat que el cliente crea con RLS (ver
   // asegurarConversacionRemota en lib/asistente/persistencia.ts). Nunca
@@ -503,28 +523,6 @@ async function atenderChat(req: NextRequest) {
     return conversacionAutorizadaPromise
   }
 
-  // Indicadores seguros de diagnóstico (nunca tokens, claves ni cookies
-  // completas) — permite confirmar en los logs de producción, sin
-  // exponer nada sensible, en qué punto se pierde el contexto si vuelve
-  // a pasar (ver "DIAGNÓSTICO OBLIGATORIO" en la corrección crítica).
-  console.log(
-    `[AUTH][chat] accessTokenPresente=${!!accessToken} usuarioPresente=${!!autenticacion?.ok} docenteIdPresente=${!!userId}${userIdCliente && userId && userIdCliente !== userId ? ' userIdClienteNoCoincide=true' : ''}`
-  )
-
-  // Sesión rota (el cliente mandó un accessToken, pero el servidor no
-  // pudo validarlo — expiró, es inválido, o auth.getUser() nunca
-  // devolvió usuario) — ver "CORRECCIÓN CRÍTICA — DOCENTE NO
-  // IDENTIFICADO". Nunca dejar que Claude conteste como si conociera
-  // al docente ni que vuelva a pedir grado/grupo/calendario: eso ya
-  // pasó una vez y fue exactamente el síntoma reportado. Distinto de
-  // "sin accessToken en absoluto" (ver más abajo), que sigue
-  // funcionando como el asistente general sin sesión (por ejemplo en
-  // la página pública antes de iniciar sesión) — aquí el cliente SÍ
-  // cree tener sesión y no la tiene, así que el mensaje debe ser
-  // explícito, nunca una degradación silenciosa.
-  if (accessToken && !autenticacion?.ok) {
-    return respuestaTexto('Inicia sesión para cargar tu grupo.')
-  }
 
   // FINALIZAR ARCHIVO — cuando el maestro pide el documento activo en un
   // formato real (Word/PDF/PowerPoint/Excel), se genera y sube el

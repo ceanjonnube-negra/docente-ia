@@ -42,14 +42,14 @@ verificar(MENSAJE_ARCHIVO_SIN_SESION === 'Tu sesión no está activa. Inicia ses
 const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
 const posAviso = ruta.indexOf('if (archivoSinSesion(tipoHerramientaSolicitado, userId)) {')
 const posTipo = ruta.indexOf('const tipoHerramientaSolicitado = tipoArchivoSolicitado(')
-const posAuth = ruta.indexOf('const userId = autenticacion?.ok')
+const posAuth = ruta.indexOf('const userId = autenticacion.ok')
 const posNivel0 = ruta.indexOf('await clasificarNivel0(')
 const llamadasModelo = [...ruta.matchAll(/client\.messages\.create\(/g)].map((m) => m.index ?? 0)
 const posConversion = ruta.indexOf('if (supabaseUser && userId && tipoHerramientaSolicitado && !esEdicionDocumento && !formatoDelAjuste) {')
-verificar(posAviso > posTipo && posAviso > posAuth && posTipo > 0, '2a. El aviso se decide con la sesión ya resuelta y el archivo ya detectado')
+verificar(posAviso > posTipo && posAviso > posAuth && posAuth > 0 && posTipo > 0, '2a. El aviso se decide con la sesión ya resuelta y el archivo ya detectado')
 verificar(posAviso < posNivel0 && llamadasModelo.length > 0 && llamadasModelo.every((p) => p > posAviso) && posAviso < posConversion, '2b. El aviso va antes de Nivel 0, de la conversión y de TODA llamada al modelo')
 verificar(/if \(archivoSinSesion\(tipoHerramientaSolicitado, userId\)\) \{[\s\S]{0,250}return respuestaTexto\(MENSAJE_ARCHIVO_SIN_SESION\)\s*\n\s*\}/.test(ruta), '2c. Sin sesión responde el aviso y termina (sin texto alternativo)')
-verificar(/if \(accessToken && !autenticacion\?\.ok\) \{\s*\n\s*return respuestaTexto\('Inicia sesión para cargar tu grupo\.'\)/.test(ruta), '2d. El aviso existente de token inválido no cambia')
+verificar(/if \(!autenticacion\.ok \|\| !supabaseUser \|\| !userId\) \{\s*\n\s*return NextResponse\.json\(\{ error: MENSAJE_CHAT_SIN_SESION \}, \{ status: 401 \}\)/.test(ruta) && ruta.indexOf('if (!autenticacion.ok || !supabaseUser || !userId) {') < posAviso, '2d. Sin sesión válida (con o sin token) el servidor responde 401 antes del aviso, de Nivel 0 y del modelo')
 
 // 3. Cliente: en modo conversión el aviso se ve y el documento activo queda intacto.
 const servicio = readFileSync('lib/asistente/AsistenteService.ts', 'utf8')
