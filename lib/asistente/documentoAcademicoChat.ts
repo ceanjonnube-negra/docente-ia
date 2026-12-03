@@ -496,8 +496,10 @@ export async function atenderDocumentoAcademico(r: Extract<ResolucionAcademica, 
   const deGrupo = tipo === 'reporte_grupal' && (grado || res.historial.grupo) ? ` ${[grado, res.historial.grupo].filter(Boolean).join(' ')}` : de
   // Ajuste real sobre la versión vigente (ajuste_docente) frente a una
   // generación desde cero porque cambiaron los datos o las evidencias
-  // (origen generada aunque se haya pedido ajustar).
-  const regenerada = ajuste === 'aplicado' && res.valoracion.origen === 'generada'
+  // (origen generada aunque se haya pedido ajustar). Una solicitud normal que
+  // crea una versión posterior a la primera también es una generación nueva.
+  const regenerada = (ajuste === 'aplicado' && res.valoracion.origen === 'generada')
+    || (!ajuste && !res.valoracion.reutilizada && res.valoracion.numero > 1)
   const encabezado = regenerada ? `Listo. Generé ${n.articulo === 'la' ? 'una nueva' : 'un nuevo'} ${n.nombre}${deGrupo} con los datos actuales — ${alcanceTexto} (versión ${res.valoracion.numero}).`
     : ajuste === 'aplicado' ? `Listo. Ajusté ${n.articulo} ${n.nombre}${deGrupo} — ${alcanceTexto} (versión ${res.valoracion.numero}).`
     : ajuste ? `Revisé ${n.articulo} ${n.nombre}${deGrupo}.`

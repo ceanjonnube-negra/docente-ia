@@ -531,6 +531,20 @@ const baseAjuste = (referentes: ReturnType<typeof referentesDeMensajes>, c = cla
   // 16. Coherencia de Lista.
   verificar(!pagina.includes("'No existen evidencias.'") && pagina.includes('historialAcademico?.proyectosConResultados.length ?? 0) === 0') && pagina.includes('if (!errorEvaluaciones) periodosEvaluacion.forEach') && pagina.includes('documentosAcademicos !== null && documentosAcademicos.length === 0 && fichasDescriptivas.length === 0'), '16. Lista: evidencia = resultados confirmados canónicos (sin afirmarlo si falló la carga); «Sin fichas…» solo si no hay nuevas ni anteriores ya cargadas')
 
+  // 28. Contrato del prompt de Nivel0 (estático: valida lo escrito, no el
+  // comportamiento probabilístico del modelo, que se prueba en Preview).
+  const p28 = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
+  const regla28 = p28.slice(p28.indexOf('   - AJUSTE:'), p28.indexOf('\n4. Si pide que el Chat IA'))
+  verificar(['"reformula"', '"reescribe"', '"resume"', '"hazla más breve"', '"amplía las recomendaciones"', '"agrega estrategias de reforzamiento"', '"quita"', '"elimina"', '"cambia"', '"sustituye"'].every((v) => regla28.includes(v))
+    && regla28.includes('el mismo documento del mismo alumno o grupo nombrado claramente') && p28.includes('"operacion_ajuste": "agregar" | "sustituir" | "ampliar" | "eliminar" | "resumir" | "reformular" | null'),
+  '28a. AJUSTE: instrucción explícita de modificación (reformula, resume, amplía, agrega, elimina, sustituye…) sobre la ficha entregada o nombrada; mismas seis operaciones')
+  verificar(regla28.includes('Sigue siendo AJUSTE aunque agregue "usando sus datos actuales"') && regla28.includes('"Reformula la ficha descriptiva de Ana usando sus datos actuales" → ajustar_documento_academico, reformular')
+    && regla28.includes('"Vuelve a hacer la ficha descriptiva de Ana desde cero" → ajustar_documento_academico, reformular'), '28b. «Reformula … usando sus datos actuales» y «Vuelve a hacer … desde cero» → ajuste, reformular')
+  verificar(regla28.includes('"Hazme la ficha descriptiva de Ana", "Hazme una nueva ficha descriptiva de Ana" y "Actualiza la ficha de Ana con las evidencias nuevas" son ficha_descriptiva')
+    && regla28.includes('pedir la ficha o el reporte de OTRO alumno tampoco es ajuste') && p28.includes('sin pedir modificar su redacción ("Hazme la ficha descriptiva de [alumno]"'), '28c. «Hazme la ficha», «una nueva ficha», «Actualiza … con evidencias nuevas» y otro alumno → solicitud normal')
+  verificar(!p28.includes('no lo uses para nada más') && p28.includes('ÚLTIMOS TURNOS DE LA CONVERSACIÓN (úsalos ÚNICAMENTE cuando una regla de este clasificador lo indique expresamente') && p28.includes('no los uses para ninguna otra inferencia'),
+    '28d. ÚLTIMOS TURNOS: solo cuando una regla lo indique (confirmación, documento recién entregado, borrador), sin la contradicción anterior')
+
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   if (fallos) process.exit(1)
 })()

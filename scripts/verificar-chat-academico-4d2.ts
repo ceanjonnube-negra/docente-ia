@@ -135,6 +135,24 @@ const REF: ReferenteDocumental = { version: 1, tipo: 'ficha_descriptiva', grupoI
   verificar(esArchivoAcademico({ tipoDocumento: 'reporte_grupal', archivoId: u(1) }) && !esArchivoAcademico({ tipoDocumento: 'planeacion', archivoId: u(1) }) && !esArchivoAcademico({ tipoDocumento: 'ficha_descriptiva' }) && panel.includes('const ocultarPorVencido = academico ||') && panel.includes("esArchivoAcademico(m.archivo)"), '5a. Tarjeta académica: Ver/Descargar siempre por recuperación autenticada (sin URL guardada ni Compartir) y visible sin URL')
   verificar(clasificador.includes('"reporte_evaluacion_alumno" | "reporte_evaluacion_grupo"') && clasificador.includes('"periodo_documento_academico": string | null') && clasificador.includes('DISTINGUE: preguntar "¿cómo va?"'), '5b. Clasificador: reportes individual y grupal, periodo textual y distinción con las consultas de resultados')
 
+  // 9. Encabezado de una versión nueva (sin IA): una solicitud normal que crea
+  // una versión posterior a la primera lo dice; la primera, la reutilización
+  // y el ajuste real conservan su mensaje.
+  const val = (o: Partial<Extract<ResultadoDocumentoAcademico, { estado: 'listo' }>['valoracion']>) => listo({ valoracion: { estado: 'completa', origen: 'generada', numero: 1, reutilizada: false, suficiencia: 'suficiente', ...o } })
+  const enc = (t: string) => t.split('\n')[0]
+  const v1 = enc(await atenderDocumentoAcademico(resolucion, ctx(val({}))))
+  const v2 = enc(await atenderDocumentoAcademico(resolucion, ctx(val({ numero: 2 }))))
+  const v2Reuso = enc(await atenderDocumentoAcademico(resolucion, ctx(val({ numero: 2, reutilizada: true }))))
+  const v3Ajuste = enc(await atenderDocumentoAcademico(resolucion, ctx(val({ numero: 3, origen: 'ajuste_docente', ajuste: 'aplicado' }))))
+  const v4Regenerada = enc(await atenderDocumentoAcademico(resolucion, ctx(val({ numero: 4, ajuste: 'aplicado' }))))
+  verificar(v1 === 'Listo. Ficha descriptiva de Ana López Pérez — ciclo escolar (evidencias hasta hoy).' && !/Generé|versión/.test(v1), '9a. Primera ficha (v1): «Listo. Ficha descriptiva…», sin anunciar versión nueva')
+  verificar(v2 === 'Listo. Generé una nueva ficha descriptiva de Ana López Pérez con los datos actuales — ciclo escolar (evidencias hasta hoy) (versión 2).', '9b. Solicitud normal que crea la v2: «Generé una nueva ficha … con los datos actuales … (versión 2)»')
+  verificar(v2Reuso.includes('Es la versión vigente') && !v2Reuso.includes('Generé'), '9c. Solicitud reutilizada: sigue siendo la versión vigente, sin mensaje de versión nueva')
+  verificar(v3Ajuste === 'Listo. Ajusté la ficha descriptiva de Ana López Pérez — ciclo escolar (evidencias hasta hoy) (versión 3).' && v4Regenerada === 'Listo. Generé una nueva ficha descriptiva de Ana López Pérez con los datos actuales — ciclo escolar (evidencias hasta hoy) (versión 4).', '9d. Ajuste real: «Ajusté… (versión 3)»; ajuste pedido con datos cambiados (origen generada): «Generé una nueva…»')
+  const grupal = r3 as Extract<typeof r3, { tipo: 'solicitud' }>
+  const g2 = enc(await atenderDocumentoAcademico(grupal, ctx(listo({ valoracion: { estado: 'completa', origen: 'generada', numero: 2, reutilizada: false, suficiencia: 'suficiente' } }))))
+  verificar(/^Listo\. Generé un nuevo reporte de evaluación del grupo 3° A con los datos actuales — .+ \(versión 2\)\.$/.test(g2), `9e. Reporte grupal v2: «Generé un nuevo reporte…» (${g2})`)
+
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   if (fallos) process.exit(1)
 })()
