@@ -66,8 +66,8 @@ export default function ImportacionInteligente({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  async function manejarArchivosSeleccionados(files: FileList) {
-    if (!files || files.length === 0) return
+  async function manejarArchivosSeleccionados(files: File[]) {
+    if (files.length === 0) return
 
     setError(null)
     setEstado('analizando')
@@ -182,9 +182,11 @@ export default function ImportacionInteligente({
         multiple
         className="hidden"
         onChange={(e) => {
-          const files = e.target.files
+          // Copia antes de limpiar: en Chromium value = '' vacía la misma
+          // FileList. Limpiar permite volver a elegir el mismo archivo.
+          const files = Array.from(e.target.files ?? [])
           e.target.value = ''
-          if (files && files.length > 0) manejarArchivosSeleccionados(files)
+          if (files.length > 0) manejarArchivosSeleccionados(files)
         }}
       />
       <button

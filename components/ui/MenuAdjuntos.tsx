@@ -50,7 +50,7 @@ export type OpcionAdjunto = {
 
 type Props = {
   opciones: OpcionAdjunto[]
-  onArchivos: (opcionId: string, files: FileList) => void
+  onArchivos: (opcionId: string, files: File[]) => void
   triggerLabel: React.ReactNode
   triggerClassName: string
   triggerAriaLabel: string
@@ -121,10 +121,12 @@ export default function MenuAdjuntos({
                   capture={op.capture}
                   multiple={op.multiple}
                   onChange={(e) => {
-                    const files = e.target.files
+                    // Copia antes de limpiar: en Chromium value = '' vacía la
+                    // misma FileList. Limpiar permite volver a elegir el mismo archivo.
+                    const files = Array.from(e.target.files ?? [])
                     e.target.value = ''
                     setAbierto(false)
-                    if (files && files.length > 0) onArchivos(op.id, files)
+                    if (files.length > 0) onArchivos(op.id, files)
                   }}
                   className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                 />
