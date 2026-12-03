@@ -209,17 +209,13 @@ function ListaPageContent() {
     setCargando(false)
   }
 
-  useEffect(() => {
-    cargarTodo()
-  }, [])
-
-  // Cubre el acceso por magic link: supabase-js procesa el token de la
-  // URL de forma asíncrona (detectSessionInUrl), así que la sesión puede
-  // no estar lista todavía cuando el efecto de arriba corre — sin este
-  // listener, getUser() regresa null de forma permanente y nunca se
-  // vuelve a intentar. Mismo patrón ya usado en
-  // lib/asistente/AsistenteService.ts (evento SIGNED_IN/INITIAL_SESSION/
-  // TOKEN_REFRESHED), replicado aquí en vez de reinventado.
+  // Única fuente de la carga inicial: supabase-js emite INITIAL_SESSION una
+  // vez por suscripción, en cada montaje, cuando ya terminó de inicializar
+  // (incluido el token de la URL de un magic link, detectSessionInUrl); con
+  // sesión null, cargarTodo redirige a /login. Un efecto de montaje aparte
+  // duplicaba la carga completa. SIGNED_IN y TOKEN_REFRESHED recargan
+  // (inicio de sesión, sesión recuperada al volver a la pestaña,
+  // renovación). Mismo patrón que lib/asistente/AsistenteService.ts.
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((evento) => {
       if (evento === 'SIGNED_IN' || evento === 'INITIAL_SESSION' || evento === 'TOKEN_REFRESHED') cargarTodo()
