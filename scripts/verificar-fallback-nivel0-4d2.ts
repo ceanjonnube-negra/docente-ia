@@ -124,6 +124,32 @@ function verificar(ok: boolean, nombre: string) {
   console.log = logOriginal
 
   console.error = errorOriginal
+  // 8. Salida compacta (VOZ-L1): el modelo omite lo que no aplica y el código
+  // reconstruye el mismo contrato completo; una salida completa con null da
+  // exactamente el mismo resultado que su versión compacta.
+  const ordenar = (v: unknown): unknown => Array.isArray(v) ? v.map(ordenar) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([x], [y]) => x.localeCompare(y)).map(([k, x]) => [k, ordenar(x)])) : v
+  const igual = (x: unknown, y: unknown) => JSON.stringify(ordenar(x)) === JSON.stringify(ordenar(y))
+  const minima = '{"intencion_principal": "conversacion_general", "nivel_ejecucion": 3, "requiere_ia": true, "requiere_contexto_memoria": true}'
+  const compacta = await clasificarNivel0('¿Qué grupo tengo actualmente?', sesion, [], cliente(minima))
+  const conNulos = await clasificarNivel0('¿Qué grupo tengo actualmente?', sesion, [], cliente(JSON.stringify({ ...Object.fromEntries(campos.map((c) => [c, null])), intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, entidades_resueltas: { alumno_id: null, alumno_nombre_detectado: null, alumno_ambiguo: false, opciones_alumno_ambiguo: [] }, datos_faltantes: [], nivel_confianza: 0, requiere_confirmacion: false, requiere_consulta_oficial: false, con_informacion_disponible: false })))
+  verificar(!compacta.fallo_tecnico && compacta.intencion_principal === 'conversacion_general' && campos.every((c) => c in compacta) && compacta.entidades_resueltas.alumno_ambiguo === false && Array.isArray(compacta.entidades_resueltas.opciones_alumno_ambiguo) && Array.isArray(compacta.datos_faltantes) && compacta.requiere_confirmacion === false && compacta.instruccion_ajuste === null,
+    `8a. Salida mínima (${minima.length} caracteres) → contrato completo: ${campos.length} campos presentes, booleanos en false, listas vacías, null en lo demás`)
+  verificar(igual(compacta, conNulos), '8b. La versión compacta y la versión con todos los null producen exactamente el mismo objeto interno')
+  const fichaCompacta = await clasificarNivel0('Hazme la ficha descriptiva de Alumna Dos', sesion, [], cliente('{"intencion_principal": "ficha_descriptiva", "nivel_ejecucion": 4, "requiere_ia": true, "requiere_contexto_memoria": true, "entidades_resueltas": {"alumno_id": "b3db5db7-824b-4a55-aef9-8bf088c5a90f", "alumno_nombre_detectado": "Alumna Dos"}, "periodo_documento_academico": "primer trimestre"}'))
+  const fichaCompleta = await clasificarNivel0('Hazme la ficha descriptiva de Alumna Dos', sesion, [], cliente(JSON.stringify({ ...Object.fromEntries(campos.map((c) => [c, null])), intencion_principal: 'ficha_descriptiva', nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, entidades_resueltas: { alumno_id: 'b3db5db7-824b-4a55-aef9-8bf088c5a90f', alumno_nombre_detectado: 'Alumna Dos', alumno_ambiguo: false, opciones_alumno_ambiguo: [] }, datos_faltantes: [], nivel_confianza: 0, requiere_confirmacion: false, requiere_consulta_oficial: false, con_informacion_disponible: false, periodo_documento_academico: 'primer trimestre' })))
+  verificar(igual(fichaCompacta, fichaCompleta) && fichaCompacta.entidades_resueltas.alumno_id === 'b3db5db7-824b-4a55-aef9-8bf088c5a90f' && fichaCompacta.periodo_documento_academico === 'primer trimestre' && fichaCompacta.entidades_resueltas.alumno_ambiguo === false,
+    '8c. Con entidades y periodo: compacta = completa (alumno, periodo y defaults de entidades intactos)')
+  const nulosEnListas = await clasificarNivel0('hola', sesion, [], cliente('{"intencion_principal": "conversacion_general", "nivel_ejecucion": 3, "requiere_ia": true, "requiere_contexto_memoria": false, "datos_faltantes": null, "entidades_resueltas": {"opciones_alumno_ambiguo": null}}'))
+  const sinNivel = await clasificarNivel0('hola', sesion, [], cliente('{"intencion_principal": "conversacion_general"}'))
+  const entidadesMal = await clasificarNivel0('hola', sesion, [], cliente('{"intencion_principal": "conversacion_general", "nivel_ejecucion": 3, "entidades_resueltas": "Alumna"}'))
+  verificar(Array.isArray(nulosEnListas.datos_faltantes) && Array.isArray(nulosEnListas.entidades_resueltas.opciones_alumno_ambiguo) && sinNivel.fallo_tecnico?.motivo === 'forma_invalida' && entidadesMal.fallo_tecnico?.motivo === 'forma_invalida',
+    '8d. null en listas → []; sin intencion o nivel_ejecucion, o entidades que no son objeto → fallo técnico (fail-closed, igual que antes)')
+  const prompt8 = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
+  verificar(prompt8.includes('SALIDA COMPACTA (obligatorio): incluye SIEMPRE "intencion_principal", "nivel_ejecucion", "requiere_ia" y "requiere_contexto_memoria"') && prompt8.includes('OMITE (no escribas) cualquier campo cuyo valor sería null, false, []') && campos.length === [...formato.matchAll(/^\s*"([a-z_]+)":/gm)].length - 4,
+    `8e. El prompt pide la salida compacta y conserva el formato completo de ${campos.length} campos (mismas reglas, mismo contrato)`)
+  const completaTipica = JSON.stringify({ ...Object.fromEntries(campos.map((c) => [c, null])), intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, entidades_resueltas: { alumno_id: null, alumno_nombre_detectado: null, alumno_ambiguo: false, opciones_alumno_ambiguo: [] }, datos_faltantes: [], nivel_confianza: 0.95, requiere_confirmacion: false, requiere_consulta_oficial: false, con_informacion_disponible: false }, null, 2)
+  console.log(`   (estimación) salida completa con formato: ${completaTipica.length} caracteres; salida mínima: ${minima.length} caracteres (${Math.round(100 - minima.length * 100 / completaTipica.length)} % menos)`)
+
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   if (fallos) process.exit(1)
 })()

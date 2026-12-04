@@ -350,6 +350,8 @@ Formato exacto de salida:
   "cantidad_ajuste": number | null
 }
 
+SALIDA COMPACTA (obligatorio): incluye SIEMPRE "intencion_principal", "nivel_ejecucion", "requiere_ia" y "requiere_contexto_memoria". Todos los demás campos inclúyelos SOLO si tienen un valor que aplique a este mensaje: OMITE (no escribas) cualquier campo cuyo valor sería null, false, [] o, en "entidades_resueltas" y "preferencias_redaccion", un objeto sin ningún valor aplicable. Omitir un campo significa exactamente lo mismo que darle null/false/[]; el código lo completa. Ej.: "¿Qué grupo tengo?" → {"intencion_principal": "conversacion_general", "nivel_ejecucion": 3, "requiere_ia": true, "requiere_contexto_memoria": true}.
+
 CONTEXTO DE SESIÓN (dato, no lo inventes, úsalo tal cual):
 grupo_activo_id: ${sesion.grupo_activo_id ?? 'ninguno'}
 ciclo_escolar_id: ${sesion.ciclo_escolar_id ?? 'ninguno'}
@@ -491,10 +493,24 @@ async function intentarClasificacion(parametros: Anthropic.MessageCreateParamsNo
     return falloTecnico('json_invalido', respuesta, limpio.length, intento);
   }
   // Validación mínima de forma, para no confiar ciegamente en el JSON del modelo
-  if (!parsed || !parsed.intencion_principal || typeof parsed.nivel_ejecucion !== 'number' || !parsed.entidades_resueltas) {
+  if (!parsed || typeof parsed !== 'object' || !parsed.intencion_principal || typeof parsed.nivel_ejecucion !== 'number'
+    || (parsed.entidades_resueltas != null && typeof parsed.entidades_resueltas !== 'object')) {
     return falloTecnico('forma_invalida', respuesta, limpio.length, intento);
   }
   // fallo_tecnico solo lo asigna el código.
   delete parsed.fallo_tecnico;
-  return parsed;
+  return normalizarClasificacion(parsed);
+}
+
+// El modelo responde en formato compacto (omite lo que no aplica): se
+// reconstruye de forma determinista el contrato completo de siempre. Un
+// campo ausente o null toma el valor de FALLBACK (null, false, [] o el
+// default de entidades_resueltas); los consumidores no notan el cambio.
+export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): ClasificacionNivel0 {
+  const r: Record<string, unknown> = { ...FALLBACK, ...p };
+  for (const [k, v] of Object.entries(FALLBACK)) if (r[k] === null || r[k] === undefined) r[k] = v;
+  const e: Record<string, unknown> = { ...FALLBACK.entidades_resueltas, ...(p.entidades_resueltas ?? {}) };
+  for (const [k, v] of Object.entries(FALLBACK.entidades_resueltas)) if (e[k] === null || e[k] === undefined) e[k] = v;
+  r.entidades_resueltas = e;
+  return r as unknown as ClasificacionNivel0;
 }
