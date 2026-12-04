@@ -639,36 +639,28 @@ export default function FichaAlumnoPage() {
                 </div>
                 <p className="text-xl font-bold text-gray-900">{historialAcademico?.proyectosConResultados.length ? `${historialAcademico.proyectosConResultados.length} ${historialAcademico.proyectosConResultados.length === 1 ? 'proyecto' : 'proyectos'}` : 'Sin registros'}</p>
               </button>
-              <button onClick={() => elegirPestana('evidencias')} className="col-span-2 text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
+              <button onClick={() => elegirPestana('evidencias')} className="text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
                 <div className="flex items-center gap-2 mb-2">
                   <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center text-sm flex-shrink-0">📎</span>
                   <p className="text-xs font-medium text-gray-500">Evidencias</p>
                 </div>
                 <p className="text-xl font-bold text-gray-900">{evidencias.length > 0 ? evidencias.length : 'Sin registros'}</p>
               </button>
-            </div>
-
-            <div className="bg-white border border-gray-100 rounded-2xl p-4 shadow-sm flex items-center gap-3">
-              <span aria-hidden="true" className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-base flex-shrink-0">🕓</span>
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-gray-500">Última actividad registrada</p>
-                <p className="text-sm font-semibold text-gray-900">{ultimaActividad ? formatFecha(ultimaActividad) : 'Sin registros'}</p>
-              </div>
-            </div>
-
-            <div>
-              <p className="text-xs font-medium text-gray-500 mb-2">Más del alumno</p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {pestanas.filter(p => p.id === 'datos' || p.id === 'fichas' || p.id === 'historial').map(p => (
-                  <button
-                    key={p.id}
-                    onClick={() => elegirPestana(p.id)}
-                    className="flex items-center justify-between gap-2 text-left bg-white border border-gray-100 rounded-xl px-4 py-3 text-sm font-medium text-gray-800 hover:bg-gray-50 active:bg-gray-100 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                  >
-                    {p.label}
-                    <span aria-hidden="true" className="text-gray-400">›</span>
-                  </button>
-                ))}
+              {pestanas.filter(p => p.id === 'datos' || p.id === 'fichas' || p.id === 'historial').map(p => (
+                <button key={p.id} onClick={() => elegirPestana(p.id)} className="text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
+                  <div className="flex items-center gap-2 mb-2">
+                    <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-gray-50 text-gray-600 flex items-center justify-center text-sm flex-shrink-0">{p.id === 'historial' ? '🕓' : '📝'}</span>
+                    <p className="text-xs font-medium text-gray-500">{p.label}</p>
+                  </div>
+                  <p className="text-xl font-bold text-gray-900">{p.id === 'datos' ? 'Ver datos' : p.id === 'fichas' ? 'Ver ficha' : 'Ver historial'}</p>
+                </button>
+              ))}
+              <div className="col-span-2 bg-white border border-gray-100 rounded-2xl p-4 shadow-sm flex items-center gap-3">
+                <span aria-hidden="true" className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-base flex-shrink-0">🕓</span>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-gray-500">Última actividad registrada</p>
+                  <p className="text-sm font-semibold text-gray-900">{ultimaActividad ? formatFecha(ultimaActividad) : 'Sin registros'}</p>
+                </div>
               </div>
             </div>
 
