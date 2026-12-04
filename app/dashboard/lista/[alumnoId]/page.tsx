@@ -177,7 +177,11 @@ export default function FichaAlumnoPage() {
   // ?tab se ajusta la pestaña durante el render (sin efecto ni recarga);
   // la navegación manual actualiza ?tab con history.replaceState (sin
   // solicitud al servidor ni nueva entrada de historial).
-  const tabUrl = useSearchParams().get('tab')
+  const parametrosUrl = useSearchParams()
+  const tabUrl = parametrosUrl.get('tab')
+  // Faltas abre la misma sección de asistencia filtrada (?estado=falta);
+  // cualquier otra navegación quita el filtro.
+  const soloFaltas = parametrosUrl.get('estado') === 'falta'
   const [pestana, setPestana] = useState<Pestana>(() => (esPestana(tabUrl) ? tabUrl : 'resumen'))
   const [tabSincronizada, setTabSincronizada] = useState(tabUrl)
   if (tabUrl !== tabSincronizada) {
@@ -185,9 +189,12 @@ export default function FichaAlumnoPage() {
     setTabSincronizada(ajuste.tabSincronizada)
     setPestana(ajuste.pestana)
   }
-  const elegirPestana = (p: Pestana) => {
+  const elegirPestana = (p: Pestana, filtroFaltas = false) => {
     setPestana(p)
-    window.history.replaceState(null, '', consultaConPestana(window.location.search, p))
+    const params = new URLSearchParams(consultaConPestana(window.location.search, p))
+    if (filtroFaltas) params.set('estado', 'falta')
+    else params.delete('estado')
+    window.history.replaceState(null, '', `?${params.toString()}`)
   }
   const [cargando, setCargando] = useState(true)
   const [guardando, setGuardando] = useState(false)
@@ -618,7 +625,7 @@ export default function FichaAlumnoPage() {
                 <p className="text-xl font-bold text-gray-900">{porcentajeAsistencia !== null ? `${porcentajeAsistencia}%` : 'Sin registros'}</p>
                 {porcentajeAsistencia !== null && <p className="text-xs text-gray-400 mt-0.5">{totalAsistencias} de {asistencias.length} días</p>}
               </button>
-              <button onClick={() => elegirPestana('asistencia')} className="text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
+              <button onClick={() => elegirPestana('asistencia', true)} className="text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
                 <div className="flex items-center gap-2 mb-2">
                   <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-red-50 text-red-600 flex items-center justify-center text-sm flex-shrink-0">❌</span>
                   <p className="text-xs font-medium text-gray-500">Faltas</p>
@@ -752,8 +759,15 @@ export default function FichaAlumnoPage() {
             </div>
             <div className="grid sm:grid-cols-2 gap-2.5">
               {errorAsistencia && <BannerError mensaje="No se pudieron cargar los registros de asistencia." />}
-              {!errorAsistencia && asistencias.length === 0 && <EstadoVacio icono="✅" mensaje="Sin registros de asistencia." />}
-              {asistencias.map((a, i) => (
+              {soloFaltas && !errorAsistencia && (
+                <p className="sm:col-span-2 flex items-center justify-between gap-2 text-xs text-gray-500">
+                  Mostrando solo faltas.
+                  <button onClick={() => elegirPestana('asistencia')} className="px-1 py-1 font-medium text-gray-700 underline underline-offset-2 focus:outline-none focus:ring-2 focus:ring-emerald-400 rounded">Ver toda la asistencia</button>
+                </p>
+              )}
+              {!soloFaltas && !errorAsistencia && asistencias.length === 0 && <EstadoVacio icono="✅" mensaje="Sin registros de asistencia." />}
+              {soloFaltas && !errorAsistencia && totalFaltas === 0 && <EstadoVacio icono="✅" mensaje="Sin faltas registradas." />}
+              {(soloFaltas ? asistencias.filter(r => estadoDeRegistro(r.estatus) === 'falta') : asistencias).map((a, i) => (
                 <div key={i} className="flex items-center justify-between px-4 py-3 bg-white border border-gray-100 rounded-2xl shadow-sm text-sm">
                   <span className="text-gray-700 font-medium">{formatFecha(a.fecha)}</span>
                   <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${ETIQUETA_REGISTRO[estadoDeRegistro(a.estatus)].clase}`}>
