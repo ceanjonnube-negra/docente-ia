@@ -66,9 +66,9 @@ export function mensajeGrupoNoDisponible(sesion: Pick<SesionContexto, 'grupo_no_
 export function textoGrupoAcademico(sesion: Pick<SesionContexto, 'grupo_activo_id' | 'grupo_activo_grado' | 'grupo_activo_letra'> | null): string {
   const rotulo = [sesion?.grupo_activo_grado, sesion?.grupo_activo_letra].filter(Boolean).join(' ');
   if (!sesion?.grupo_activo_id || !rotulo) {
-    return 'Grado y grupo: no hay un grado ni un grupo confirmados en esta conversación. No escribas ningún grado ni grupo (ni en respuestas ni en documentos) y nunca los inventes.';
+    return 'Grado y grupo: no hay un grado ni un grupo confirmados en esta conversación. No escribas ningún grado ni grupo (ni en respuestas ni en documentos) y nunca los inventes. Única excepción: si el maestro pide explícitamente un recurso generado para un grado (p. ej. «para cuarto grado»), escribe ese contenido para ese grado, sin inventar letra de grupo.';
   }
-  return `Grado y grupo de esta conversación: ${rotulo}. Son los únicos válidos para respuestas y documentos; nunca uses otro grado o grupo. En los documentos, la aplicación ya los imprime en el encabezado: no los repitas como encabezado ni en la firma; en el cuerpo úsalos solo cuando el contenido lo necesite.`;
+  return `Grado y grupo de esta conversación: ${rotulo}. Es el contexto predeterminado y el único válido para datos reales del grupo y sus alumnos (asistencia, faltas, incidencias, evaluaciones, historial, evidencias, documentos académicos); nunca inventes otro grado o grupo. Excepción: si el maestro pide explícitamente un recurso generado (actividad, ejercicios, examen, material, explicación, secuencia) para otro grado (p. ej. «para cuarto grado»), escribe ese contenido para el grado que pidió, sin cambiar el grupo activo, sin atribuirle los alumnos ni los datos de este grupo y sin inventar letra de grupo si no la dijo. En los documentos, la aplicación ya imprime el grado y grupo activos en el encabezado: no los repitas como encabezado ni en la firma; en el cuerpo úsalos solo cuando el contenido lo necesite.`;
 }
 
 export async function obtenerSesionContexto(

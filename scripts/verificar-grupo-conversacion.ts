@@ -201,6 +201,23 @@ async function main() {
   verificar(t.includes(SIN_GRADO) && !t.includes('°'), '8e. Error al leer el vínculo: sin grado ni grupo')
   verificar(textoGrupoAcademico({ grupo_activo_id: null }).includes(SIN_GRADO), '8f. Docente sin grupo configurado: sin grado ni grupo')
   verificar(textoGrupoAcademico(null).includes(SIN_GRADO), '8f2. Sin sesión (error o tiempo agotado): también llega la prohibición, sin grado ni grupo')
+  // Grado explícito en recursos generados (estático: valida el contrato del
+  // prompt, no la respuesta del modelo, que se prueba en Preview).
+  const conGrupo = textoGrupoAcademico((await sesionCon('c-3a')).sesion)
+  verificar(conGrupo.includes('3° A') && conGrupo.includes('Es el contexto predeterminado') && conGrupo.includes('único válido para datos reales del grupo y sus alumnos'),
+    '9a. Sin grado explícito («Hazme una actividad de matemáticas»): 3° A es el contexto predeterminado; datos reales («¿Cuántos alumnos tengo?») solo del grupo activo')
+  verificar(conGrupo.includes('si el maestro pide explícitamente un recurso generado') && conGrupo.includes('para otro grado (p. ej. «para cuarto grado»), escribe ese contenido para el grado que pidió') && conGrupo.includes('sin cambiar el grupo activo') && conGrupo.includes('sin atribuirle los alumnos ni los datos de este grupo') && !conGrupo.includes('nunca uses otro grado o grupo'),
+    '9b. Con grado explícito («para cuarto grado»): el recurso se escribe para ese grado, sin cambiar el grupo activo ni atribuirle sus alumnos; ya no existe la prohibición absoluta')
+  verificar(conGrupo.includes('sin inventar letra de grupo si no la dijo') && !/[1-6]° [A-E]\b/.test(conGrupo.replace('3° A', '')),
+    '9c. «Hazme un examen para quinto grado»: puede usar el grado pedido, sin inventar letra de grupo (el texto no trae ningún otro rótulo)')
+  const sinGrupoTexto = textoGrupoAcademico(null)
+  verificar(sinGrupoTexto.includes('nunca los inventes') && sinGrupoTexto.includes('Única excepción: si el maestro pide explícitamente un recurso generado para un grado') && sinGrupoTexto.includes('sin inventar letra de grupo') && !sinGrupoTexto.includes('°'),
+    '9d. Sin grupo confirmado: sigue prohibido inventar grado o grupo, salvo un recurso con grado explícito, sin letra inventada')
+  {
+    const clasificador = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
+    verificar(clasificador.includes('"Ya somos cuarto."') && /intencion_principal="actualizar_perfil_docente", nivel_ejecucion=1/.test(clasificador) && ruta.includes("clasificacion.intencion_principal === 'actualizar_perfil_docente' && clasificacion.nivel_ejecucion === 1"),
+      '9e. «Ya somos cuarto.» sigue siendo actualizar_perfil_docente (regla de Nivel0 y flujo del servidor sin cambios)')
+  }
   lecturas.length = 0
   textoGrupoAcademico((await sesionCon('c-3a')).sesion)
   const lecturasSesion = lecturas.length
