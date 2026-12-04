@@ -597,49 +597,80 @@ export default function FichaAlumnoPage() {
         </div>
       </header>
 
-      <nav aria-label="Secciones de la ficha" className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-gray-100 sm:px-6">
-        <div className="relative max-w-3xl mx-auto">
-          <div className="flex gap-1 sm:gap-0.5 px-4 py-2 sm:px-0 overflow-x-auto scroll-px-6 text-sm [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]" style={{ WebkitOverflowScrolling: 'touch' }}>
-            {pestanas.map(p => (
-              <button
-                key={p.id}
-                onClick={() => elegirPestana(p.id)}
-                aria-current={pestana === p.id ? 'page' : undefined}
-                className={`px-3 sm:px-2.5 py-1.5 rounded-full border whitespace-nowrap flex-shrink-0 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-400 ${pestana === p.id ? 'bg-emerald-50 text-emerald-700 font-semibold border-emerald-200' : 'text-gray-500 font-medium border-transparent hover:bg-gray-50 active:bg-gray-100'}`}
-              >
-                {p.label}
-              </button>
-            ))}
-            {/* Margen final: la última pestaña no queda bajo el degradado al desplazarse. */}
-            <span aria-hidden="true" className="w-6 flex-shrink-0 lg:hidden" />
-          </div>
-          <div aria-hidden="true" className="pointer-events-none absolute top-0 right-0 h-full w-8 bg-gradient-to-l from-white/95 to-transparent lg:hidden" />
-        </div>
-      </nav>
-
       <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
         <div className="max-w-3xl mx-auto">
+        {pestana !== 'resumen' && (
+          <button
+            onClick={() => elegirPestana('resumen')}
+            className="mb-3 -ml-1 px-1 py-1.5 text-sm font-medium text-gray-500 hover:text-gray-800 focus:outline-none focus:ring-2 focus:ring-emerald-400 rounded"
+          >
+            ← Volver al resumen
+          </button>
+        )}
         {pestana === 'resumen' && (
           <div className="space-y-3">
-            <section aria-label="Resumen del alumno" className="bg-white border border-gray-100 rounded-2xl px-4 py-3.5">
-              <dl className="flex flex-wrap gap-x-6 gap-y-3">
-                {[
-                  { valor: porcentajeAsistencia !== null ? `${porcentajeAsistencia}%` : 'Sin registros', etiqueta: porcentajeAsistencia !== null ? `asistencia · ${totalAsistencias} de ${asistencias.length} días` : 'asistencia', omitir: errorAsistencia },
-                  { valor: String(totalFaltas), etiqueta: totalFaltas === 1 ? 'falta' : 'faltas', omitir: errorAsistencia || asistencias.length === 0 },
-                  { valor: String(incidencias.length), etiqueta: incidencias.length === 1 ? 'incidencia' : 'incidencias', omitir: errorIncidencias },
-                  { valor: String(historialAcademico?.proyectosConResultados.length ?? 0), etiqueta: (historialAcademico?.proyectosConResultados.length ?? 0) === 1 ? 'proyecto evaluado' : 'proyectos evaluados', omitir: errorEvaluaciones },
-                  { valor: String(evidencias.length), etiqueta: evidencias.length === 1 ? 'evidencia' : 'evidencias', omitir: errorEvidencias },
-                ].filter(i => !i.omitir).map(i => (
-                  <div key={i.etiqueta} className="min-w-0 flex flex-col-reverse">
-                    <dt className="text-xs text-gray-500">{i.etiqueta}</dt>
-                    <dd className="text-lg font-semibold text-gray-900 leading-tight">{i.valor}</dd>
-                  </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button onClick={() => elegirPestana('asistencia')} className="text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
+                <div className="flex items-center gap-2 mb-2">
+                  <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-green-50 text-green-600 flex items-center justify-center text-sm flex-shrink-0">✅</span>
+                  <p className="text-xs font-medium text-gray-500">Asistencia</p>
+                </div>
+                <p className="text-xl font-bold text-gray-900">{porcentajeAsistencia !== null ? `${porcentajeAsistencia}%` : 'Sin registros'}</p>
+                {porcentajeAsistencia !== null && <p className="text-xs text-gray-400 mt-0.5">{totalAsistencias} de {asistencias.length} días</p>}
+              </button>
+              <button onClick={() => elegirPestana('asistencia')} className="text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
+                <div className="flex items-center gap-2 mb-2">
+                  <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-red-50 text-red-600 flex items-center justify-center text-sm flex-shrink-0">❌</span>
+                  <p className="text-xs font-medium text-gray-500">Faltas</p>
+                </div>
+                <p className="text-xl font-bold text-gray-900">{asistencias.length > 0 ? totalFaltas : 'Sin registros'}</p>
+              </button>
+              <button onClick={() => elegirPestana('incidencias')} className="text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
+                <div className="flex items-center gap-2 mb-2">
+                  <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center text-sm flex-shrink-0">⚠️</span>
+                  <p className="text-xs font-medium text-gray-500">Incidencias</p>
+                </div>
+                <p className="text-xl font-bold text-gray-900">{incidencias.length > 0 ? incidencias.length : 'Sin registros'}</p>
+              </button>
+              <button onClick={() => elegirPestana('evaluaciones')} className="text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
+                <div className="flex items-center gap-2 mb-2">
+                  <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-violet-50 text-violet-600 flex items-center justify-center text-sm flex-shrink-0">🏆</span>
+                  <p className="text-xs font-medium text-gray-500">Evaluaciones</p>
+                </div>
+                <p className="text-xl font-bold text-gray-900">{historialAcademico?.proyectosConResultados.length ? `${historialAcademico.proyectosConResultados.length} ${historialAcademico.proyectosConResultados.length === 1 ? 'proyecto' : 'proyectos'}` : 'Sin registros'}</p>
+              </button>
+              <button onClick={() => elegirPestana('evidencias')} className="col-span-2 text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
+                <div className="flex items-center gap-2 mb-2">
+                  <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center text-sm flex-shrink-0">📎</span>
+                  <p className="text-xs font-medium text-gray-500">Evidencias</p>
+                </div>
+                <p className="text-xl font-bold text-gray-900">{evidencias.length > 0 ? evidencias.length : 'Sin registros'}</p>
+              </button>
+            </div>
+
+            <div className="bg-white border border-gray-100 rounded-2xl p-4 shadow-sm flex items-center gap-3">
+              <span aria-hidden="true" className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-base flex-shrink-0">🕓</span>
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-gray-500">Última actividad registrada</p>
+                <p className="text-sm font-semibold text-gray-900">{ultimaActividad ? formatFecha(ultimaActividad) : 'Sin registros'}</p>
+              </div>
+            </div>
+
+            <div>
+              <p className="text-xs font-medium text-gray-500 mb-2">Más del alumno</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {pestanas.filter(p => p.id === 'datos' || p.id === 'fichas' || p.id === 'historial').map(p => (
+                  <button
+                    key={p.id}
+                    onClick={() => elegirPestana(p.id)}
+                    className="flex items-center justify-between gap-2 text-left bg-white border border-gray-100 rounded-xl px-4 py-3 text-sm font-medium text-gray-800 hover:bg-gray-50 active:bg-gray-100 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  >
+                    {p.label}
+                    <span aria-hidden="true" className="text-gray-400">›</span>
+                  </button>
                 ))}
-              </dl>
-              <p className="text-xs text-gray-500 mt-3 pt-3 border-t border-gray-100">
-                Última actividad: <span className="font-medium text-gray-700">{ultimaActividad ? formatFecha(ultimaActividad) : 'sin registros'}</span>
-              </p>
-            </section>
+              </div>
+            </div>
 
             {(errorAsistencia || errorIncidencias || errorEvaluaciones || errorEvidencias || errorNecesidades) && (
               <BannerError mensaje="Algunos datos no se pudieron cargar por completo." />
