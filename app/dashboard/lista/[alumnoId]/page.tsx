@@ -617,20 +617,17 @@ export default function FichaAlumnoPage() {
         {pestana === 'resumen' && (
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
-              <button onClick={() => elegirPestana('asistencia')} className="text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
+              <button onClick={() => elegirPestana('asistencia')} className="col-span-2 text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
                 <div className="flex items-center gap-2 mb-2">
                   <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-green-50 text-green-600 flex items-center justify-center text-sm flex-shrink-0">✅</span>
                   <p className="text-xs font-medium text-gray-500">Asistencia</p>
                 </div>
                 <p className="text-xl font-bold text-gray-900">{porcentajeAsistencia !== null ? `${porcentajeAsistencia}%` : 'Sin registros'}</p>
-                {porcentajeAsistencia !== null && <p className="text-xs text-gray-400 mt-0.5">{totalAsistencias} de {asistencias.length} días</p>}
-              </button>
-              <button onClick={() => elegirPestana('asistencia', true)} className="text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
-                <div className="flex items-center gap-2 mb-2">
-                  <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-red-50 text-red-600 flex items-center justify-center text-sm flex-shrink-0">❌</span>
-                  <p className="text-xs font-medium text-gray-500">Faltas</p>
-                </div>
-                <p className="text-xl font-bold text-gray-900">{asistencias.length > 0 ? totalFaltas : 'Sin registros'}</p>
+                {porcentajeAsistencia !== null && (
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {totalAsistencias} {totalAsistencias === 1 ? 'asistencia' : 'asistencias'} · {totalFaltas} {totalFaltas === 1 ? 'falta' : 'faltas'}
+                  </p>
+                )}
               </button>
               <button onClick={() => elegirPestana('incidencias')} className="text-left bg-white border border-gray-100 rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-[0.98] transition-all focus:outline-none focus:ring-2 focus:ring-purple-400">
                 <div className="flex items-center gap-2 mb-2">
@@ -752,10 +749,14 @@ export default function FichaAlumnoPage() {
                 <p className="font-bold text-green-700 text-lg">{totalAsistencias}</p>
                 <p className="text-green-600 font-medium">Asistencias</p>
               </div>
-              <div className="flex-1 bg-red-50 border border-red-100 rounded-2xl py-3 text-center shadow-sm">
+              <button
+                onClick={() => elegirPestana('asistencia', !soloFaltas)}
+                aria-pressed={soloFaltas}
+                className={`flex-1 bg-red-50 border rounded-2xl py-3 text-center shadow-sm focus:outline-none focus:ring-2 focus:ring-red-300 ${soloFaltas ? 'border-red-300' : 'border-red-100'}`}
+              >
                 <p className="font-bold text-red-700 text-lg">{totalFaltas}</p>
-                <p className="text-red-600 font-medium">Faltas</p>
-              </div>
+                <p className="text-red-600 font-medium">{soloFaltas ? 'Faltas · mostrando' : 'Faltas · ver'}</p>
+              </button>
             </div>
             <div className="grid sm:grid-cols-2 gap-2.5">
               {errorAsistencia && <BannerError mensaje="No se pudieron cargar los registros de asistencia." />}
