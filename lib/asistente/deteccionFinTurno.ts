@@ -48,7 +48,12 @@ export const CONFIG_FIN_TURNO = {
   // ver CONECTORES_COLGANTES abajo) — este margen extra en CASO A es
   // una capa adicional de tolerancia para el caso borde en que Whisper
   // puntúa el fragmento parcial como si ya hubiera cerrado una idea.
-  silencioFraseCompletaMs: 2500,
+  //
+  // AJUSTE (VOZ-L2, latencia medida en dispositivo real): 2500 → 1200ms.
+  // Con Nivel0 compacto esta espera fija pasó a ser el tramo más largo de
+  // una respuesta simple. Solo aplica a frases completas; CASO B (3500ms)
+  // y la espera explícita no cambian. Validar en dispositivo real.
+  silencioFraseCompletaMs: 1200,
   // CASO B — no hay señal clara de que la idea haya terminado (sin
   // puntuación de cierre, o termina en una palabra que normalmente
   // introduce algo más). Se espera más antes de cerrar, dándole al

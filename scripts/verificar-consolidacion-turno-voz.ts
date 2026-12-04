@@ -116,11 +116,19 @@ async function main() {
   verificar(analizarComplecionFrase('') === 'incompleta', '6b. Texto vacío se clasifica "incompleta" (sin cambios)')
 
   // ============================================================
-  // 7. Ajuste de tolerancia — silencioFraseCompletaMs subió (pequeña
-  //    ventana adicional, pedida explícitamente); silencioFraseIncompletaMs
-  //    y el techo de silencio prolongado quedaron intactos.
+  // 7. Tolerancias — VOZ-L2: silencioFraseCompletaMs bajó a 1200ms (solo
+  //    frases completas); silencioFraseIncompletaMs y el techo de
+  //    silencio prolongado quedaron intactos.
   // ============================================================
-  verificar(CONFIG_FIN_TURNO.silencioFraseCompletaMs === 2500, `7a. silencioFraseCompletaMs subió a 2500ms (obtenido: ${CONFIG_FIN_TURNO.silencioFraseCompletaMs})`)
+  verificar(CONFIG_FIN_TURNO.silencioFraseCompletaMs === 1200, `7a. silencioFraseCompletaMs = 1200ms (VOZ-L2; obtenido: ${CONFIG_FIN_TURNO.silencioFraseCompletaMs})`)
+  verificar(['¿Qué grupo tengo actualmente?', 'Gracias.', '¿Cuántos alumnos tengo?'].every((f) => analizarComplecionFrase(f) === 'completa')
+    && ['Quiero que me hagas una', 'También necesito'].every((f) => analizarComplecionFrase(f) === 'incompleta'),
+    '7c. Frases completas → espera de 1200ms; frases incompletas → espera de 3500ms (clasificación sin cambios)')
+  {
+    const motor = readFileSync('lib/asistente/motores/motorOpenAIRealtime.ts', 'utf-8')
+    verificar(/estado === 'completa'\s*\n?\s*\? CONFIG_FIN_TURNO\.silencioFraseCompletaMs\s*\n?\s*: CONFIG_FIN_TURNO\.silencioFraseIncompletaMs/.test(motor) && /if \(estado === 'espera_explicita'\) \{[\s\S]{0,400}return\s*\n\s*\}/.test(motor),
+      '7d. El motor usa la espera de frase completa solo para "completa", la de incompleta para lo demás, y no programa cierre ante una espera explícita')
+  }
   verificar(CONFIG_FIN_TURNO.silencioFraseIncompletaMs === 3500, `7b. silencioFraseIncompletaMs permanece en 3500ms, sin cambios (obtenido: ${CONFIG_FIN_TURNO.silencioFraseIncompletaMs})`)
 
   // ============================================================
