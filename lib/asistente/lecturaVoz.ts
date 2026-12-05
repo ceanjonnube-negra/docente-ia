@@ -7,6 +7,7 @@
 // gestiona el ciclo de vida de la sesión — solo transforma texto.
 
 import { ocultarResumenParaGuardar } from '../planeacion/extraerBorrador'
+import { esDocumentoFormal } from './documentos'
 
 // Limpia el texto de una respuesta para que no se lea en voz alta
 // símbolos de formato — conserva números, nombres, acentos y la
@@ -43,4 +44,43 @@ export function limpiarTextoParaVoz(texto: string): string {
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
+}
+
+// Respuestas largas (documento, archivo o texto extenso) no se leen
+// completas: el contenido sigue íntegro en pantalla y en el historial; la
+// voz dice solo una frase breve, decidida sin otra llamada de IA. Umbral
+// elegido con respuestas reales del Chat: ≈90 % de las conversacionales
+// mide menos de 450 caracteres (mediana ≈95).
+export const UMBRAL_LECTURA_COMPLETA = 450
+
+type TipoLecturaBreve = 'actividad' | 'examen' | 'planeacion' | 'documento' | null
+
+const FRASES_LECTURA_BREVE: Record<NonNullable<TipoLecturaBreve> | 'contenido', string> = {
+  actividad: 'Listo, te dejé la actividad completa en pantalla.',
+  examen: 'Listo, te dejé el examen completo en pantalla.',
+  planeacion: 'Listo, te dejé la planeación completa en pantalla.',
+  documento: 'Listo, te dejé el documento completo en pantalla.',
+  contenido: 'Listo, te dejé el contenido completo en pantalla.',
+}
+
+// Tipo solo cuando el título del documento formal lo dice sin ambigüedad
+// («EXAMEN / ACTIVIDAD» es ambiguo → genérico).
+function tipoDeTitulo(texto: string): TipoLecturaBreve {
+  const titulo = texto.trim().split('\n')[0].replace(/^\S+\s*/, '').trim().toUpperCase()
+  if (titulo.startsWith('PLANEACIÓN')) return 'planeacion'
+  if (titulo === 'EXAMEN') return 'examen'
+  if (titulo === 'ACTIVIDAD') return 'actividad'
+  return null
+}
+
+export function textoParaLeerEnVoz(texto: string, archivos: { tipoDocumento?: string }[] = []): string {
+  const largo = limpiarTextoParaVoz(texto).length
+  if (esDocumentoFormal(texto)) return FRASES_LECTURA_BREVE[tipoDeTitulo(texto) ?? 'contenido']
+  if (archivos.length > 0) {
+    // Con tarjeta, el texto suele ser ya un aviso breve («Listo. Generé…»):
+    // se lee tal cual si es corto; si no, la frase del documento.
+    if (largo <= UMBRAL_LECTURA_COMPLETA) return texto
+    return archivos.every((a) => a.tipoDocumento === 'planeacion') ? FRASES_LECTURA_BREVE.planeacion : FRASES_LECTURA_BREVE.documento
+  }
+  return largo > UMBRAL_LECTURA_COMPLETA ? FRASES_LECTURA_BREVE.contenido : texto
 }

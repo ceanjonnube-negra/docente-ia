@@ -10,6 +10,7 @@
 import { supabase } from '@/lib/supabaseClient'
 import { MENSAJE_CONVERSACION_ELIMINADA } from '@/lib/vinculoConversacion'
 import { MotorTextoClaude } from './motores/motorTextoClaude'
+import { textoParaLeerEnVoz } from './lecturaVoz'
 import { ConexionCanceladaError, MotorOpenAIRealtime } from './motores/motorOpenAIRealtime'
 import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, nombraDocumentoAcademico, esConsultaDocumentoActual, esDocumentoFormal, pideOperacionDocumento, respuestaAclaracionDocumento, respuestaAclaracionVersion, tituloNombraTipo, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, identificadorDeDocumento, documentoTieneIdentificador, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
 import { obtenerPerfilYSesion, type PerfilDocente } from './perfilDocente'
@@ -1775,7 +1776,9 @@ class AsistenteServiceImpl {
         // de response.done — este método no necesita saber nada más.
         if (this.modoVoz) {
           this.registrarPasoDebugVoz('chat:response_received', 'ok', `${evento.texto.length} caracteres`)
-          this.motorVoz?.reproducirRespuestaEnVoz(evento.texto)
+          // Respuestas largas: el mensaje completo ya quedó en pantalla y en el
+          // historial; la voz lee solo una frase breve (ver lecturaVoz.ts).
+          this.motorVoz?.reproducirRespuestaEnVoz(textoParaLeerEnVoz(evento.texto, evento.archivos ?? (evento.archivo ? [evento.archivo] : [])))
         }
         this.notificar()
         break
