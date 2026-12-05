@@ -121,3 +121,12 @@ export function analizarComplecionFrase(textoAcumulado: string): EstadoComplecio
 
   return 'incompleta'
 }
+
+// Comandos locales de voz para detener la lectura: solo cuando son el
+// turno COMPLETO (sin mayúsculas, espacios ni puntuación). «para» queda
+// fuera a propósito: es ambiguo («para cuarto grado»).
+export const COMANDOS_PARADA_VOZ = ['alto', 'detente', 'silencio', 'basta', 'ya'] as const
+export function esComandoDeParada(texto: string): boolean {
+  const normal = texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zñ\s]/g, ' ').replace(/\s+/g, ' ').trim()
+  return (COMANDOS_PARADA_VOZ as readonly string[]).includes(normal)
+}

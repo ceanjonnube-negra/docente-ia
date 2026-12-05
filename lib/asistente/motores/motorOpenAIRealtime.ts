@@ -56,7 +56,7 @@
 
 import { PERSONA_VOZ, MARCADOR_LECTURA_EXACTA } from '../personaVoz'
 import { limpiarTextoParaVoz } from '../lecturaVoz'
-import { analizarComplecionFrase, CONFIG_FIN_TURNO } from '../deteccionFinTurno'
+import { analizarComplecionFrase, CONFIG_FIN_TURNO, esComandoDeParada } from '../deteccionFinTurno'
 import { supabase } from '@/lib/supabaseClient'
 import { BUILD_ID } from '@/lib/buildInfo'
 import type {
@@ -1095,6 +1095,16 @@ export class MotorOpenAIRealtime implements MotorConversacional {
       }
       this.debug('turno-transcripcion-final', 'ok', textoFinal.slice(0, 60))
 
+      // Comando local («alto», «detente»…) como turno completo: detiene la
+      // lectura y vuelve a escuchar, sin enviarlo al Chat ni guardarlo.
+      if (esComandoDeParada(textoFinal)) {
+        this.debug('turno-comando-local-parada', 'ok', textoFinal.slice(0, 20))
+        if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
+        this.leyendoRespuestaClaude = false
+        this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
+        this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+        return
+      }
       if (!this.enviarComoMensaje) {
         console.error('[VOZ] No hay canal de texto configurado (establecerCanalDeTexto) — no se pudo enviar el turno reconocido.')
         this.emitir({ tipo: 'error', mensaje: 'No se pudo procesar lo que dijiste. Intenta de nuevo.' })
@@ -1214,13 +1224,13 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   private manejarEventoServidor(evento: EventoServidor) {
     switch (evento.type) {
       case 'input_audio_buffer.speech_started':
-        // Barge-in real: el docente SIEMPRE tiene prioridad. Si había
-        // una lectura en curso (respondiendoActivo), se corta de
-        // inmediato con el cancel nativo de Realtime — no hace falta
-        // esperar a que termine ni depender de un evento del
-        // reproductor de audio del navegador (ver "Rediseñar el modo
-        // voz como conversación continua").
-        if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
+        // Barge-in real: el docente SIEMPRE tiene prioridad. La sesión usa
+        // interrupt_response: true (ver app/api/realtime-token), así que
+        // Realtime ya cancela la lectura en curso al detectar la voz. Un
+        // response.cancel propio aquí llegaba después de esa cancelación y
+        // devolvía response_cancel_not_active (reproducción real con
+        // voiceDebug): no se envía. respondiendoActivo se actualiza con el
+        // response.done (cancelled) que llega a continuación.
         this.leyendoRespuestaClaude = false
         // Si el turno anterior todavía sigue esperando la respuesta
         // real (motorTexto/api/chat en vuelo), cancelarlo — así el
@@ -1406,6 +1416,14 @@ export class MotorOpenAIRealtime implements MotorConversacional {
         // invisible en un iPhone real sin Mac conectado por cable. debug()
         // sí llega al panel ?voiceDebug=1 en el propio dispositivo.
         this.debug('8-error-servidor-detalle', 'error', `type=${evento.error?.type || 'sin-tipo'} code=${evento.error?.code || 'sin-code'} · ${detalle}`)
+
+        // Cancelación de una respuesta que Realtime ya había cancelado (carrera
+        // residual con interrupt_response): benigno. Solo queda en el debug;
+        // no es un error para el docente ni se guarda en el historial.
+        if (evento.error?.code === 'response_cancel_not_active') {
+          this.registrar('cancelacion-sin-respuesta-activa', detalle)
+          break
+        }
 
         // "buffer too small" / "Expected at least Xms of audio": con la
         // validación de huboAudioSinConfirmar en finalizarTurno() esto ya
