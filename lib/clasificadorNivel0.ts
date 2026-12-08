@@ -298,8 +298,10 @@ export function clasificacionAprobarPlaneacion(): ClasificacionNivel0 {
 // mandarle la conversación completa, solo lo último.
 type TurnoReciente = { role: 'user' | 'assistant'; content: string };
 
-function construirPrompt(sesion: SesionContexto, historialReciente: TurnoReciente[]): string {
-  return `Eres el Clasificador de Nivel 0 de Docente IA. Analiza el mensaje del
+// Instrucciones fijas de Nivel0 (formato, salida compacta y reglas):
+// iguales para todos los docentes y sin ningún dato de la sesión. Van
+// primero y como bloque cacheable (prompt caching) — ver construirSistema.
+const INSTRUCCIONES_NIVEL0 = `Eres el Clasificador de Nivel 0 de Docente IA. Analiza el mensaje del
 docente y responde EXCLUSIVAMENTE con un objeto JSON, sin texto antes,
 después, sin explicaciones, sin marcadores de código.
 
@@ -352,14 +354,6 @@ Formato exacto de salida:
 
 SALIDA COMPACTA (obligatorio): incluye SIEMPRE "intencion_principal", "nivel_ejecucion", "requiere_ia" y "requiere_contexto_memoria". Todos los demás campos inclúyelos SOLO si tienen un valor que aplique a este mensaje: OMITE (no escribas) cualquier campo cuyo valor sería null, false, [] o, en "entidades_resueltas" y "preferencias_redaccion", un objeto sin ningún valor aplicable. Omitir un campo significa exactamente lo mismo que darle null/false/[]; el código lo completa. Ej.: "¿Qué grupo tengo?" → {"intencion_principal": "conversacion_general", "nivel_ejecucion": 3, "requiere_ia": true, "requiere_contexto_memoria": true}.
 
-CONTEXTO DE SESIÓN (dato, no lo inventes, úsalo tal cual):
-grupo_activo_id: ${sesion.grupo_activo_id ?? 'ninguno'}
-ciclo_escolar_id: ${sesion.ciclo_escolar_id ?? 'ninguno'}
-alumnos_del_grupo_activo: ${JSON.stringify(sesion.alumnos_del_grupo_activo)}
-
-ÚLTIMOS TURNOS DE LA CONVERSACIÓN (úsalos ÚNICAMENTE cuando una regla de este clasificador lo indique expresamente: resolver una confirmación (regla 13), reconocer una ficha o reporte académico recién entregado para editarlo (regla 3, AJUSTE) o continuar un borrador o flujo previsto por las reglas (p. ej. regla 4); no los uses para ninguna otra inferencia):
-${historialReciente.length > 0 ? historialReciente.map((t) => `${t.role === 'user' ? 'MAESTRO' : 'ASISTENTE'}: ${t.content}`).join('\n') : '(sin turnos previos)'}
-
 REGLAS:
 1. Si el mensaje pregunta por faltas/asistencia/retardos de un alumno específico → intencion_principal="consultar_asistencia", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false.
 2. Si el mensaje pide tomar/pasar/registrar la asistencia del día para TODO el grupo, sin mencionar a un alumno en particular → intencion_principal="registrar_asistencia", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false, entidades_resueltas.alumno_id=null, datos_faltantes=[]. Todas estas frases (y variantes equivalentes) significan exactamente lo mismo: "pasa lista", "toma asistencia", "vamos a pasar lista", "haz la lista", "registra asistencia", "ya pasaste lista hoy", "marca asistencia" — SIEMPRE que no nombren a un alumno específico.
@@ -407,6 +401,27 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
    - Si pregunta cómo va un alumno, sus resultados, niveles, logros, evaluaciones o en qué indicadores necesita mejorar o requiere apoyo → intencion_principal="consultar_resultados_alumno", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false. Ejemplos: "¿cómo va [nombre]?", "¿cómo va este alumno?", "¿cómo va esta alumna?", "¿en qué indicadores necesita mejorar [nombre]?", "¿qué resultados tiene [nombre] en el primer trimestre?", "muéstrame cómo le fue a [nombre] en Lenguajes". Resuelve el alumno como en la regla 9. Si dice "este alumno", "esta alumna", "él" o "ella" sin nombre: si el ÚLTIMO turno de la conversación habla de un alumno con nombre, usa ese; si no, deja entidades_resueltas.alumno_id=null y datos_faltantes=[] (el sistema usa el alumno abierto en pantalla).
    - Si pregunta cómo va el grupo, por los resultados/niveles/evaluaciones del grupo, de un periodo o trimestre, de un campo formativo o de un proyecto, o quiénes tienen indicadores en Requiere apoyo → intencion_principal="consultar_resultados_grupo", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false, entidades_resueltas.alumno_id=null. Ejemplos: "¿cómo va mi grupo?", "¿cómo vamos?", "muéstrame los resultados del primer trimestre", "¿qué resultados tenemos en Lenguajes?", "¿cómo salió el grupo en el proyecto de leyendas?", "¿quiénes tienen indicadores en requiere apoyo?".
    - DISTINGUE: asistencia/faltas → reglas 1 y 5; "¿qué alumnos requieren apoyo?" a secas → regla 6; ficha descriptiva → regla 3; ver o abrir la pestaña de evaluaciones de un alumno → reglas 14/14.1 con pestana_lista="evaluaciones"; planeaciones guardadas → regla 20. El periodo, campo o proyecto mencionados NO se devuelven en ningún campo: el sistema los lee del mensaje.`;
+
+// Contexto variable del turno (grupo, ciclo, alumnos y últimos turnos):
+// va después del bloque fijo y nunca se cachea.
+function contextoNivel0(sesion: SesionContexto, historialReciente: TurnoReciente[]): string {
+  return `CONTEXTO DE SESIÓN (dato, no lo inventes, úsalo tal cual):
+grupo_activo_id: ${sesion.grupo_activo_id ?? 'ninguno'}
+ciclo_escolar_id: ${sesion.ciclo_escolar_id ?? 'ninguno'}
+alumnos_del_grupo_activo: ${JSON.stringify(sesion.alumnos_del_grupo_activo)}
+
+ÚLTIMOS TURNOS DE LA CONVERSACIÓN (úsalos ÚNICAMENTE cuando una regla de este clasificador lo indique expresamente: resolver una confirmación (regla 13), reconocer una ficha o reporte académico recién entregado para editarlo (regla 3, AJUSTE) o continuar un borrador o flujo previsto por las reglas (p. ej. regla 4); no los uses para ninguna otra inferencia):
+${historialReciente.length > 0 ? historialReciente.map((t) => `${t.role === 'user' ? 'MAESTRO' : 'ASISTENTE'}: ${t.content}`).join('\n') : '(sin turnos previos)'}`;
+}
+
+// Bloque fijo cacheable → contexto variable; el mensaje del docente va en
+// messages. Mismo contenido que antes, solo reordenado para que el prefijo
+// fijo pueda leerse de la caché.
+function construirSistema(sesion: SesionContexto, historialReciente: TurnoReciente[]): Anthropic.TextBlockParam[] {
+  return [
+    { type: 'text', text: INSTRUCCIONES_NIVEL0, cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: contextoNivel0(sesion, historialReciente) },
+  ];
 }
 
 // CAUSA RAÍZ de "el chat se queda esperando indefinidamente" tras
@@ -459,7 +474,7 @@ export async function clasificarNivel0(
   const parametros: Anthropic.MessageCreateParamsNonStreaming = {
     model: MODELO_NIVEL0,
     max_tokens: MAX_TOKENS_NIVEL0,
-    system: construirPrompt(sesion, historialReciente),
+    system: construirSistema(sesion, historialReciente),
     messages: [{ role: 'user', content: mensaje }],
   };
   let resultado = FALLBACK;

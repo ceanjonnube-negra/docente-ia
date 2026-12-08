@@ -150,6 +150,26 @@ function verificar(ok: boolean, nombre: string) {
   const completaTipica = JSON.stringify({ ...Object.fromEntries(campos.map((c) => [c, null])), intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, entidades_resueltas: { alumno_id: null, alumno_nombre_detectado: null, alumno_ambiguo: false, opciones_alumno_ambiguo: [] }, datos_faltantes: [], nivel_confianza: 0.95, requiere_confirmacion: false, requiere_consulta_oficial: false, con_informacion_disponible: false }, null, 2)
   console.log(`   (estimación) salida completa con formato: ${completaTipica.length} caracteres; salida mínima: ${minima.length} caracteres (${Math.round(100 - minima.length * 100 / completaTipica.length)} % menos)`)
 
+  // 9. Prompt caching (VOZ-L3): bloque fijo cacheable primero, contexto del
+  // turno después y el mensaje en messages; sin datos de la sesión en el fijo.
+  llamadas.length = 0
+  await clasificarNivel0('Hazme la ficha descriptiva de Alumna Dos', Object.assign({}, sesion, { grupo_activo_id: 'grupo-privado-123', ciclo_escolar_id: 'ciclo-privado-456' }) as typeof sesion, [{ role: 'user', content: 'mensaje-previo-privado' }, { role: 'assistant', content: 'respuesta-previa-privada' }], cliente(minima))
+  const sistema = llamadas[0]?.system as { type: string; text: string; cache_control?: { type: string } }[] | undefined
+  const fijo = sistema?.[0]?.text ?? ''
+  const variable = sistema?.[1]?.text ?? ''
+  verificar(llamadas.length === 1 && llamadas[0].model === 'claude-sonnet-4-6' && Array.isArray(sistema) && sistema.length === 2 && sistema[0].cache_control?.type === 'ephemeral' && !sistema[1].cache_control,
+    '9a. Una sola llamada, mismo modelo; system = [bloque fijo con cache_control ephemeral, bloque variable sin caché]')
+  verificar(fijo.startsWith('Eres el Clasificador de Nivel 0') && fijo.includes('SALIDA COMPACTA (obligatorio)') && fijo.includes('\nREGLAS:') && !fijo.includes('CONTEXTO DE SESIÓN') && !fijo.includes('ÚLTIMOS TURNOS DE LA CONVERSACIÓN ('),
+    '9b. El bloque fijo trae formato, salida compacta y todas las reglas; no trae el contexto de la sesión')
+  verificar(!['grupo-privado-123', 'ciclo-privado-456', 'Alumna Dos', 'b3db5db7', 'mensaje-previo-privado', 'respuesta-previa-privada'].some((d) => fijo.includes(d))
+    && ['grupo-privado-123', 'ciclo-privado-456', 'Alumna Dos', 'mensaje-previo-privado', 'respuesta-previa-privada'].every((d) => variable.includes(d))
+    && JSON.stringify(llamadas[0].messages) === JSON.stringify([{ role: 'user', content: 'Hazme la ficha descriptiva de Alumna Dos' }]),
+    '9c. Ningún dato del docente (grupo, ciclo, alumnos, historial ni mensaje) entra al bloque compartido; todos van en el bloque variable o en messages')
+  llamadas.length = 0
+  await clasificarNivel0('hola', Object.assign({}, sesion, { grupo_activo_id: 'otro-grupo' }) as typeof sesion, [], cliente(minima))
+  const fijoOtro = (llamadas[0]?.system as { text: string }[])[0].text
+  verificar(fijoOtro === fijo, '9d. El bloque fijo es idéntico entre docentes y turnos distintos (prefijo reutilizable de la caché)')
+
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   if (fallos) process.exit(1)
 })()
