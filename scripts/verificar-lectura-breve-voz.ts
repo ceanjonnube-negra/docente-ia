@@ -50,8 +50,11 @@ function verificar(ok: boolean, nombre: string) {
     && textoParaLeerEnVoz(relleno(900), [{}, { tipoDocumento: 'hoja_evaluacion' }]) === 'Listo, te dejé el documento completo en pantalla.', '3b. Tarjeta con texto largo: frase de planeación o de documento según la tarjeta')
 
   // 4. Texto largo sin metadatos: respaldo por longitud.
-  verificar(textoParaLeerEnVoz(relleno(1553)) === CONTENIDO && textoParaLeerEnVoz(relleno(451)) === CONTENIDO && textoParaLeerEnVoz(relleno(450)) === relleno(450),
-    '4. Texto sin título ni tarjeta: >450 caracteres → frase genérica (1 553 del caso real incluido); 450 se lee completo')
+  // Contrato por tipo (ver verificar-lectura-por-tipo.ts): la conversación ya
+  // no se corta por longitud; solo un tope de seguridad con lectura real.
+  const largo = textoParaLeerEnVoz(relleno(1553))
+  verificar(textoParaLeerEnVoz(relleno(451)) === relleno(451) && textoParaLeerEnVoz(relleno(450)) === relleno(450) && largo !== CONTENIDO && largo.startsWith('Los alumnos resolverán') && largo.endsWith('El resto te lo dejé en pantalla.'),
+    '4. Texto conversacional sin título ni tarjeta: se lee (451 completo); 1 553 se lee hasta el tope y avisa del resto, nunca la frase genérica')
 
   // 5. Lo que llega a Realtime y la interrupción durante la frase breve.
   const motor = new MotorOpenAIRealtime()

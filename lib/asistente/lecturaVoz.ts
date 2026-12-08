@@ -6,7 +6,7 @@
 // voz como conversación continua"). Nunca decide CUÁNDO leer ni
 // gestiona el ciclo de vida de la sesión — solo transforma texto.
 
-import { ocultarResumenParaGuardar } from '../planeacion/extraerBorrador'
+import { esBorradorPlaneacion, ocultarResumenParaGuardar } from '../planeacion/extraerBorrador'
 import { esDocumentoFormal } from './documentos'
 
 // Limpia el texto de una respuesta para que no se lea en voz alta
@@ -46,11 +46,9 @@ export function limpiarTextoParaVoz(texto: string): string {
     .trim()
 }
 
-// Respuestas largas (documento, archivo o texto extenso) no se leen
-// completas: el contenido sigue íntegro en pantalla y en el historial; la
-// voz dice solo una frase breve, decidida sin otra llamada de IA. Umbral
-// elegido con respuestas reales del Chat: ≈90 % de las conversacionales
-// mide menos de 450 caracteres (mediana ≈95).
+// Solo para respuestas con archivo o tarjeta: un aviso de hasta 450
+// caracteres («Listo. Generé…») se dice tal cual; más largo, frase breve. La
+// conversación ya no se decide por longitud (ver modoLecturaVoz).
 export const UMBRAL_LECTURA_COMPLETA = 450
 
 type TipoLecturaBreve = 'actividad' | 'examen' | 'planeacion' | 'documento' | null
@@ -73,14 +71,57 @@ function tipoDeTitulo(texto: string): TipoLecturaBreve {
   return null
 }
 
+// Contrato de lectura (sin IA): qué se dice en voz depende del TIPO de
+// respuesta, no de su longitud.
+//   breve    → artefacto pensado para verse, usarse o imprimirse (documento
+//              formal, borrador de planeación, archivos o tarjetas con texto
+//              largo, material estructurado): queda completo en pantalla y se
+//              dice una frase breve. Un futuro «Léemelo» leerá este contenido
+//              a pedido.
+//   completa → conversación (consulta, orientación, recomendación, prioridad,
+//              seguimiento): se dice tal cual, con un tope de seguridad que
+//              lee hasta la última oración completa y avisa del resto.
+export type ModoLecturaVoz = 'completa' | 'breve'
+
+// Watchdog de experiencia (≈ 90 s de voz), no el criterio de tipo.
+export const TOPE_LECTURA_CONVERSACION = 1400
+const CIERRE_TRUNCADO = 'El resto te lo dejé en pantalla.'
+
+// Material estructurado sin título formal (p. ej. «dame 10 problemas»):
+// muchas líneas de lista o una tabla. Conservador: una explicación con
+// unas cuantas viñetas sigue siendo conversación.
+const MIN_LINEAS_DE_LISTA = 8
+const MIN_FILAS_DE_TABLA = 4
+export function esMaterialEstructurado(texto: string): boolean {
+  const lineas = texto.split('\n')
+  const deLista = lineas.filter((l) => /^\s*(\d{1,3}[.)]|[-*•])\s+\S/.test(l)).length
+  const deTabla = lineas.filter((l) => /^\s*\|.*\|\s*$/.test(l)).length
+  return deLista >= MIN_LINEAS_DE_LISTA || deTabla >= MIN_FILAS_DE_TABLA
+}
+
+export function modoLecturaVoz(texto: string, archivos: { tipoDocumento?: string }[] = []): ModoLecturaVoz {
+  if (esDocumentoFormal(texto) || esBorradorPlaneacion(texto)) return 'breve'
+  // Con archivo o tarjeta, un aviso corto («Listo. Generé…») se dice tal cual.
+  if (archivos.length > 0) return limpiarTextoParaVoz(texto).length <= UMBRAL_LECTURA_COMPLETA ? 'completa' : 'breve'
+  return esMaterialEstructurado(texto) ? 'breve' : 'completa'
+}
+
+// Conversación demasiado larga: desde el inicio hasta la última oración
+// completa dentro del tope, y un cierre que avisa del resto.
+function lecturaConTope(texto: string): string {
+  const limpio = limpiarTextoParaVoz(texto)
+  if (limpio.length <= TOPE_LECTURA_CONVERSACION) return texto
+  const tramo = limpio.slice(0, TOPE_LECTURA_CONVERSACION)
+  const corte = Math.max(...['. ', '? ', '! ', '.\n', '?\n', '!\n'].map((f) => tramo.lastIndexOf(f)))
+  const leido = corte > 0 ? tramo.slice(0, corte + 1) : tramo.slice(0, tramo.lastIndexOf(' ') > 0 ? tramo.lastIndexOf(' ') : tramo.length)
+  return `${leido.trim()} ${CIERRE_TRUNCADO}`
+}
+
+// Solo decide QUÉ se reproduce; el texto visible y guardado no cambia.
 export function textoParaLeerEnVoz(texto: string, archivos: { tipoDocumento?: string }[] = []): string {
-  const largo = limpiarTextoParaVoz(texto).length
+  if (modoLecturaVoz(texto, archivos) === 'completa') return lecturaConTope(texto)
   if (esDocumentoFormal(texto)) return FRASES_LECTURA_BREVE[tipoDeTitulo(texto) ?? 'contenido']
-  if (archivos.length > 0) {
-    // Con tarjeta, el texto suele ser ya un aviso breve («Listo. Generé…»):
-    // se lee tal cual si es corto; si no, la frase del documento.
-    if (largo <= UMBRAL_LECTURA_COMPLETA) return texto
-    return archivos.every((a) => a.tipoDocumento === 'planeacion') ? FRASES_LECTURA_BREVE.planeacion : FRASES_LECTURA_BREVE.documento
-  }
-  return largo > UMBRAL_LECTURA_COMPLETA ? FRASES_LECTURA_BREVE.contenido : texto
+  if (esBorradorPlaneacion(texto)) return FRASES_LECTURA_BREVE.planeacion
+  if (archivos.length > 0) return archivos.every((a) => a.tipoDocumento === 'planeacion') ? FRASES_LECTURA_BREVE.planeacion : FRASES_LECTURA_BREVE.documento
+  return FRASES_LECTURA_BREVE.contenido
 }
