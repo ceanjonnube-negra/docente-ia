@@ -287,12 +287,15 @@ const herramientaConsultarApoyo = definir({
   },
   formatearRespuesta: (datos: { necesidades: { nombre: string; tipo: string | null; descripcion: string | null }[]; academico: ConcentradoGrupo | 'error' | null }) => {
     const lineas: string[] = []
-    if (datos.necesidades.length === 0) lineas.push('No hay alumnos con necesidad de apoyo registrada todavía.')
+    const c = datos.academico
+    const hayIndicadoresEnApoyo = !!c && c !== 'error' && c.indicadoresRequierenApoyo > 0
+    // Dos fuentes distintas: necesidades de apoyo del expediente e
+    // indicadores de evaluación; sin necesidades, se dice de cuál se habla.
+    if (datos.necesidades.length === 0) lineas.push(hayIndicadoresEnApoyo ? 'No hay necesidades de apoyo registradas en los expedientes de los alumnos (esto es aparte de los resultados de evaluación).' : 'No hay alumnos con necesidad de apoyo registrada todavía.')
     else {
       lineas.push(`Alumnos con necesidad de apoyo registrada (${datos.necesidades.length}):`)
       datos.necesidades.forEach((a) => lineas.push(`• ${a.nombre}${a.tipo ? ` — ${a.tipo}` : ''}`))
     }
-    const c = datos.academico
     if (c === 'error') lineas.push('No pude consultar los resultados confirmados de las hojas de evaluación en este momento.')
     else if (c && c.proyectos.length) {
       if (c.indicadoresRequierenApoyo === 0) lineas.push('En las hojas de evaluación confirmadas, ningún indicador está en Requiere apoyo.')
@@ -627,33 +630,56 @@ const REGISTRO: Record<string, DefinicionHerramientaModulo<unknown>> = {
 }
 
 // Único punto de entrada: si la intención clasificada tiene una
-// Herramienta registrada, la ejecuta y regresa el texto final ya
-// formateado (éxito, aclaración, o error) — nunca null en ese caso.
-// Si la intención NO pertenece a ningún módulo interno (conversación
-// general, generación de documentos, calendario, navegación, una
-// escritura), regresa null para que el llamador siga con su propio
-// flujo — esta función nunca decide POR el resto de la app qué
-// intenciones existen, solo garantiza que las que SÍ están aquí jamás
-// se resuelven con texto libre del modelo.
+// Herramienta registrada, la ejecuta UNA vez y regresa su resultado; si la
+// intención NO pertenece a ningún módulo interno (conversación general,
+// generación de documentos, calendario, navegación, una escritura),
+// regresa null para que el llamador siga con su propio flujo.
+//   - modo 'respuesta': texto final determinista (éxito, aclaración o
+//     error), sin el modelo grande. Es el caso de proposito_respuesta
+//     'dato' — exactamente el comportamiento de siempre — y de cualquier
+//     aclaración o error (fail-closed: sin datos no se orienta).
+//   - modo 'contexto': el docente pidió orientación, una actividad o una
+//     prioridad. Los mismos datos, en su versión COMPLETA (nunca la breve
+//     de voz) y sin marcadores, para la llamada conversacional existente.
+export type ResultadoDespachoModulo = { modo: 'respuesta' | 'contexto'; texto: string }
+
+const sinMarcadores = (texto: string) => texto.replace(/\n?\[\[[A-Z_]+:[^\]]*\]\]/g, '').trim()
+
+export async function resolverHerramientaDeModulo(
+  clasificacion: ClasificacionNivel0,
+  ctx: ContextoEjecucionHerramienta
+): Promise<ResultadoDespachoModulo | null> {
+  const definicion = REGISTRO[clasificacion.intencion_principal]
+  if (!definicion) return null
+  const orientar = (clasificacion.proposito_respuesta ?? 'dato') !== 'dato'
+  const ctxConsulta: ContextoEjecucionHerramienta = orientar ? { ...ctx, canal: 'text' } : ctx
+
+  const disponibilidad = definicion.puedeEjecutar(clasificacion, ctxConsulta)
+  if (!disponibilidad.listo) {
+    console.log(`[HERRAMIENTA] ${definicion.intent} — no se pudo ejecutar: ${disponibilidad.mensaje}`)
+    return { modo: 'respuesta', texto: disponibilidad.mensaje }
+  }
+
+  const resultado = await definicion.ejecutar(clasificacion, ctxConsulta)
+  if (!resultado.exito) {
+    console.error(`[HERRAMIENTA] ${definicion.intent} — error real: ${resultado.error}`)
+    return { modo: 'respuesta', texto: `${resultado.error}. Intenta nuevamente.` }
+  }
+
+  const texto = definicion.formatearRespuesta(resultado.datos, clasificacion, ctxConsulta)
+  const esAclaracion = typeof resultado.datos === 'object' && resultado.datos !== null && 'aclaracion' in resultado.datos
+  if (!orientar || esAclaracion) {
+    console.log(`[HERRAMIENTA] ${definicion.intent} OK — respuesta construida desde datos reales, sin pasar por el modelo`)
+    return { modo: 'respuesta', texto }
+  }
+  console.log(`[HERRAMIENTA] ${definicion.intent} OK — datos confirmados para orientar (proposito=${clasificacion.proposito_respuesta})`)
+  return { modo: 'contexto', texto: sinMarcadores(texto) }
+}
+
+// Compatibilidad: solo el texto (pruebas y consumidores existentes).
 export async function ejecutarHerramientaDeModulo(
   clasificacion: ClasificacionNivel0,
   ctx: ContextoEjecucionHerramienta
 ): Promise<string | null> {
-  const definicion = REGISTRO[clasificacion.intencion_principal]
-  if (!definicion) return null
-
-  const disponibilidad = definicion.puedeEjecutar(clasificacion, ctx)
-  if (!disponibilidad.listo) {
-    console.log(`[HERRAMIENTA] ${definicion.intent} — no se pudo ejecutar: ${disponibilidad.mensaje}`)
-    return disponibilidad.mensaje
-  }
-
-  const resultado = await definicion.ejecutar(clasificacion, ctx)
-  if (!resultado.exito) {
-    console.error(`[HERRAMIENTA] ${definicion.intent} — error real: ${resultado.error}`)
-    return `${resultado.error}. Intenta nuevamente.`
-  }
-
-  console.log(`[HERRAMIENTA] ${definicion.intent} OK — respuesta construida desde datos reales, sin pasar por el modelo`)
-  return definicion.formatearRespuesta(resultado.datos, clasificacion, ctx)
+  return (await resolverHerramientaDeModulo(clasificacion, ctx))?.texto ?? null
 }

@@ -68,7 +68,7 @@ function verificar(ok: boolean, nombre: string) {
   const ruta = readFileSync('app/api/chat/route.ts', 'utf-8')
   const iGuarda = ruta.indexOf('const recuperacionClasificador = respuestaAnteFalloTecnico(clasificacion)')
   const despues = (marca: string) => ruta.indexOf(marca, iGuarda)
-  verificar(iGuarda > ruta.indexOf("marcarTelemetria('intent:classification_finished')") && [despues('if ((esIntencionAcademica(clasificacion.intencion_principal)'), despues('await ejecutarHerramientaDeModulo(clasificacion'), despues('client.messages.create({ ...parametrosClaude, stream: true }')].every((x) => x > iGuarda) && ruta.slice(iGuarda, iGuarda + 300).includes('return respuestaTexto(recuperacionClasificador)'), '4b. La guarda responde antes de la rama académica, de las herramientas operativas y de cualquier llamada al modelo grande')
+  verificar(iGuarda > ruta.indexOf("marcarTelemetria('intent:classification_finished')") && [despues('if ((esIntencionAcademica(clasificacion.intencion_principal)'), despues('await resolverHerramientaDeModulo(clasificacion'), despues('client.messages.create({ ...parametrosClaude, stream: true }')].every((x) => x > iGuarda) && ruta.slice(iGuarda, iGuarda + 300).includes('return respuestaTexto(recuperacionClasificador)'), '4b. La guarda responde antes de la rama académica, de las herramientas operativas y de cualquier llamada al modelo grande')
 
   // 5. Tres intenciones académicas con el nuevo límite.
   const intenciones = ['ficha_descriptiva', 'reporte_evaluacion_alumno', 'reporte_evaluacion_grupo']

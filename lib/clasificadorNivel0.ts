@@ -163,6 +163,12 @@ export type ClasificacionNivel0 = {
   // cualquier consulta de datos internos del grupo (asistencias,
   // alumnos, documentos ya guardados) o conversación casual.
   requiere_consulta_oficial: boolean;
+  // Qué quiere hacer el docente con los datos (independiente de
+  // intencion_principal, que decide QUÉ datos consultar): 'dato' = verlos
+  // (la herramienta responde sola, sin el modelo grande); 'orientacion',
+  // 'actividad' o 'prioridad' = la misma llamada conversacional recibe los
+  // datos confirmados y razona sobre ellos. Fail-closed: ausente = 'dato'.
+  proposito_respuesta?: PropositoRespuesta;
   // Hito 4d-2 — solo para ficha_descriptiva y reportes de evaluación: el
   // periodo tal como lo dijo el docente ("primer trimestre"); la
   // resolución exacta contra los periodos reales la hace el código. Y si
@@ -188,6 +194,9 @@ export type ClasificacionNivel0 = {
   // valoraciones ni acciones con una clasificación así.
   fallo_tecnico?: { motivo: 'json_invalido' | 'forma_invalida' | 'sin_texto' | 'error_llamada'; stop_reason: string | null; longitud: number; tokens_salida: number | null };
 };
+
+export const PROPOSITOS_RESPUESTA = ['dato', 'orientacion', 'actividad', 'prioridad'] as const;
+export type PropositoRespuesta = (typeof PROPOSITOS_RESPUESTA)[number];
 
 const FALLBACK: ClasificacionNivel0 = {
   intencion_principal: 'conversacion_general',
@@ -225,6 +234,7 @@ const FALLBACK: ClasificacionNivel0 = {
   requiere_confirmacion: false,
   motivo_confirmacion: null,
   requiere_consulta_oficial: false,
+  proposito_respuesta: 'dato',
   periodo_documento_academico: null,
   con_informacion_disponible: false,
   instruccion_ajuste: null,
@@ -342,6 +352,7 @@ Formato exacto de salida:
   "requiere_confirmacion": boolean,
   "motivo_confirmacion": string | null,
   "requiere_consulta_oficial": boolean,
+  "proposito_respuesta": "dato" | "orientacion" | "actividad" | "prioridad",
   "periodo_documento_academico": string | null,
   "con_informacion_disponible": boolean,
   "instruccion_ajuste": string | null,
@@ -352,7 +363,7 @@ Formato exacto de salida:
   "cantidad_ajuste": number | null
 }
 
-SALIDA COMPACTA (obligatorio): incluye SIEMPRE "intencion_principal", "nivel_ejecucion", "requiere_ia" y "requiere_contexto_memoria". Todos los demás campos inclúyelos SOLO si tienen un valor que aplique a este mensaje: OMITE (no escribas) cualquier campo cuyo valor sería null, false, [] o, en "entidades_resueltas" y "preferencias_redaccion", un objeto sin ningún valor aplicable. Omitir un campo significa exactamente lo mismo que darle null/false/[]; el código lo completa. Ej.: "¿Qué grupo tengo?" → {"intencion_principal": "conversacion_general", "nivel_ejecucion": 3, "requiere_ia": true, "requiere_contexto_memoria": true}.
+SALIDA COMPACTA (obligatorio): incluye SIEMPRE "intencion_principal", "nivel_ejecucion", "requiere_ia" y "requiere_contexto_memoria". Todos los demás campos inclúyelos SOLO si tienen un valor que aplique a este mensaje: OMITE (no escribas) cualquier campo cuyo valor sería null, false, [] o, en "entidades_resueltas" y "preferencias_redaccion", un objeto sin ningún valor aplicable. Omitir un campo significa exactamente lo mismo que darle null/false/[]; el código lo completa. "proposito_respuesta" se omite cuando es "dato". Ej.: "¿Qué grupo tengo?" → {"intencion_principal": "conversacion_general", "nivel_ejecucion": 3, "requiere_ia": true, "requiere_contexto_memoria": true}.
 
 REGLAS:
 1. Si el mensaje pregunta por faltas/asistencia/retardos de un alumno específico → intencion_principal="consultar_asistencia", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false.
@@ -400,7 +411,14 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
 21. RESULTADOS DE EVALUACIÓN (hojas de evaluación confirmadas):
    - Si pregunta cómo va un alumno, sus resultados, niveles, logros, evaluaciones o en qué indicadores necesita mejorar o requiere apoyo → intencion_principal="consultar_resultados_alumno", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false. Ejemplos: "¿cómo va [nombre]?", "¿cómo va este alumno?", "¿cómo va esta alumna?", "¿en qué indicadores necesita mejorar [nombre]?", "¿qué resultados tiene [nombre] en el primer trimestre?", "muéstrame cómo le fue a [nombre] en Lenguajes". Resuelve el alumno como en la regla 9. Si dice "este alumno", "esta alumna", "él" o "ella" sin nombre: si el ÚLTIMO turno de la conversación habla de un alumno con nombre, usa ese; si no, deja entidades_resueltas.alumno_id=null y datos_faltantes=[] (el sistema usa el alumno abierto en pantalla).
    - Si pregunta cómo va el grupo, por los resultados/niveles/evaluaciones del grupo, de un periodo o trimestre, de un campo formativo o de un proyecto, o quiénes tienen indicadores en Requiere apoyo → intencion_principal="consultar_resultados_grupo", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false, entidades_resueltas.alumno_id=null. Ejemplos: "¿cómo va mi grupo?", "¿cómo vamos?", "muéstrame los resultados del primer trimestre", "¿qué resultados tenemos en Lenguajes?", "¿cómo salió el grupo en el proyecto de leyendas?", "¿quiénes tienen indicadores en requiere apoyo?".
-   - DISTINGUE: asistencia/faltas → reglas 1 y 5; "¿qué alumnos requieren apoyo?" a secas → regla 6; ficha descriptiva → regla 3; ver o abrir la pestaña de evaluaciones de un alumno → reglas 14/14.1 con pestana_lista="evaluaciones"; planeaciones guardadas → regla 20. El periodo, campo o proyecto mencionados NO se devuelven en ningún campo: el sistema los lee del mensaje.`;
+   - DISTINGUE: asistencia/faltas → reglas 1 y 5; "¿qué alumnos requieren apoyo?" a secas → regla 6; ficha descriptiva → regla 3; ver o abrir la pestaña de evaluaciones de un alumno → reglas 14/14.1 con pestana_lista="evaluaciones"; planeaciones guardadas → regla 20. El periodo, campo o proyecto mencionados NO se devuelven en ningún campo: el sistema los lee del mensaje.
+22. PROPÓSITO DE LA RESPUESTA ("proposito_respuesta") — es INDEPENDIENTE de intencion_principal: la intención decide QUÉ DATOS se consultan; el propósito decide QUÉ QUIERE HACER el docente con ellos. Distingue CONSULTAR algo de PEDIR que lo propongas. Por omisión y ante cualquier duda: "dato".
+   - "dato": quiere CONOCER o VER información: cifras, listas, estados, resultados, lo que ya está registrado o programado. Ej.: "¿Cuántas faltas tiene Axel?", "¿Cómo va mi grupo?", "¿Qué evaluaciones tiene Ana?", "¿Quiénes requieren apoyo?", "¿En qué indicadores necesita mejorar Ana?", "¿Qué actividad aparece registrada?", "¿Qué actividades tengo el viernes?".
+   - "orientacion": pide consejo sobre QUÉ HACER o CÓMO actuar: recomendaciones, sugerencias, estrategias, cómo apoyar o atender. Ej.: "¿Qué me recomiendas trabajar con mi grupo?", "¿Qué sugerencias me das?", "¿Qué hago con estas faltas?", "¿Qué estrategias me sugieres?", "¿Cómo puedo apoyar a Ana?", "Juan tiene 4 faltas, ¿qué me recomiendas hacer?".
+   - "actividad": pide que PREPARES, DISEÑES o DES una actividad, ejercicio o dinámica NUEVA para trabajar con sus alumnos según su situación. Ej.: "Con esos resultados, dame una actividad", "Hazme una actividad para reforzar esto", "Prepárame algo para trabajar mañana con ellos". Pedir una planeación completa sigue siendo la regla 4.
+   - "prioridad": pide qué atender PRIMERO, qué es lo más urgente o por dónde empezar. Ej.: "¿Qué debería reforzar primero?", "¿Por dónde empiezo?", "¿Qué es lo más urgente?", "¿Qué atenderías primero?".
+   Si el propósito NO es "dato" y la petición trata de sus alumnos o su grupo, intencion_principal es la consulta cuyos datos necesita la respuesta (con su nivel_ejecucion, requiere_ia y requiere_contexto_memoria de siempre): resultados, indicadores, qué trabajar o reforzar con el grupo → "consultar_resultados_grupo"; lo mismo de un alumno o cómo apoyarlo → "consultar_resultados_alumno"; faltas o asistencia de un alumno → "consultar_asistencia"; asistencia del grupo → "consultar_asistencia_grupo"; incidencias de un alumno → "consultar_incidencias_alumno"; necesidades de apoyo registradas → "consultar_apoyo"; documentos o planeaciones ya guardados → "consultar_documentos" o "planeacion_consultar". Una fecha que solo dice CUÁNDO aplicar lo que pide ("para mañana", "el lunes") no lo convierte en consultar_calendario. Una pregunta pedagógica general que no depende de los datos de su grupo ("¿qué estrategias de lectura recomiendas para tercero?") → "conversacion_general" con su propósito.
+23. REFERENCIA AL TURNO ANTERIOR: si el mensaje no nombra la fuente de datos pero se refiere EXPLÍCITAMENTE a lo que se acaba de mostrar ("con esos resultados", "con eso", "según lo anterior", "a partir de lo que me dijiste", "entonces, ¿qué me recomiendas?", "¿y qué hago con eso?") Y el último turno del ASISTENTE en ÚLTIMOS TURNOS mostró datos de una consulta (resultados o evaluación, asistencia, incidencias, apoyo, documentos, planeaciones): usa la MISMA intención de consulta de ese turno y, si era de un alumno, el mismo alumno con su alumno_id tal como aparece en alumnos_del_grupo_activo. Solo eliges la fuente: los datos los vuelve a leer la aplicación. Si no hay un referente claro (el último turno no mostró datos de una consulta, o hay más de un alumno posible), NO heredes nada y aplica las demás reglas. Nunca inventes un alumno ni una fuente.`;
 
 // Contexto variable del turno (grupo, ciclo, alumnos y últimos turnos):
 // va después del bloque fijo y nunca se cachea.
@@ -410,7 +428,7 @@ grupo_activo_id: ${sesion.grupo_activo_id ?? 'ninguno'}
 ciclo_escolar_id: ${sesion.ciclo_escolar_id ?? 'ninguno'}
 alumnos_del_grupo_activo: ${JSON.stringify(sesion.alumnos_del_grupo_activo)}
 
-ÚLTIMOS TURNOS DE LA CONVERSACIÓN (úsalos ÚNICAMENTE cuando una regla de este clasificador lo indique expresamente: resolver una confirmación (regla 13), reconocer una ficha o reporte académico recién entregado para editarlo (regla 3, AJUSTE) o continuar un borrador o flujo previsto por las reglas (p. ej. regla 4); no los uses para ninguna otra inferencia):
+ÚLTIMOS TURNOS DE LA CONVERSACIÓN (úsalos ÚNICAMENTE cuando una regla de este clasificador lo indique expresamente: resolver una confirmación (regla 13), reconocer una ficha o reporte académico recién entregado para editarlo (regla 3, AJUSTE), continuar un borrador o flujo previsto por las reglas (p. ej. regla 4) o heredar la fuente de datos de una referencia explícita al turno anterior (regla 23); no los uses para ninguna otra inferencia):
 ${historialReciente.length > 0 ? historialReciente.map((t) => `${t.role === 'user' ? 'MAESTRO' : 'ASISTENTE'}: ${t.content}`).join('\n') : '(sin turnos previos)'}`;
 }
 
@@ -527,5 +545,7 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
   const e: Record<string, unknown> = { ...FALLBACK.entidades_resueltas, ...(p.entidades_resueltas ?? {}) };
   for (const [k, v] of Object.entries(FALLBACK.entidades_resueltas)) if (e[k] === null || e[k] === undefined) e[k] = v;
   r.entidades_resueltas = e;
+  // Valor desconocido del modelo → 'dato' (la herramienta responde sola).
+  if (!(PROPOSITOS_RESPUESTA as readonly unknown[]).includes(r.proposito_respuesta)) r.proposito_respuesta = 'dato';
   return r as unknown as ClasificacionNivel0;
 }

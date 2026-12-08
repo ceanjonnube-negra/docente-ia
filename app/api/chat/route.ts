@@ -28,7 +28,8 @@ import {
   ejecutarRegistroEscolar,
   periodosEvaluacionDelCiclo,
 } from '@/lib/motorContexto'
-import { ejecutarHerramientaDeModulo } from '@/lib/asistente/herramientasModulo'
+import { resolverHerramientaDeModulo } from '@/lib/asistente/herramientasModulo'
+import { bloqueDatosConfirmados, instruccionesOrientacion, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
@@ -995,6 +996,10 @@ async function atenderChat(req: NextRequest) {
   // no tiene nada que clasificar, el propio clasificador devuelve
   // "conversacion_general" y el flujo sigue exactamente igual. ---
   let contextoEnriquecido = [contexto || '', resumenGrupoTexto || ''].filter(Boolean).join('\n\n')
+  // Propósito de orientación del turno (recomendar, actividad, priorizar)
+  // cuando una herramienta de módulo entregó datos confirmados como
+  // contexto: la llamada conversacional de siempre responde sobre ellos.
+  let orientacionDelTurno: PropositoOrientacion | null = null
   // Ver "Consultar información oficial vigente de la SEP" — true solo si
   // el Clasificador de Nivel 0 (regla 18) autorizó este turno específico
   // para usar la herramienta de búsqueda oficial. Declarado en este
@@ -1255,7 +1260,7 @@ async function atenderChat(req: NextRequest) {
         console.log(`[NIVEL0] consultar_documentos no aplica — el mensaje pide ${accionDocumental} un documento; sigue el flujo de generación`)
       }
       marcarTelemetria('tool:execution_started')
-      const respuestaDeModulo = accionDocumental ? null : await ejecutarHerramientaDeModulo(clasificacion, {
+      const resultadoDeModulo = accionDocumental ? null : await resolverHerramientaDeModulo(clasificacion, {
         sb: supabaseUser,
         sesion,
         userId,
@@ -1268,7 +1273,7 @@ async function atenderChat(req: NextRequest) {
         alumnoEnPantalla: alumnoEnPantallaDelGrupo(contexto, sesion.alumnos_del_grupo_activo),
       })
       marcarTelemetria('tool:execution_finished')
-      if (respuestaDeModulo !== null) {
+      if (resultadoDeModulo !== null) {
         if (tieneImagenAdjunta) {
           // CAUSA RAÍZ real del bug de imágenes: este dispatcher no
           // sabe nada de imágenes (clasificarNivel0 solo recibe texto)
@@ -1283,11 +1288,19 @@ async function atenderChat(req: NextRequest) {
           // garantía de que la parte de datos del módulo sigue viniendo
           // de la Herramienta real, nunca inventada.
           console.log(`[IMAGEN][DISPATCHER] ${clasificacion.intencion_principal} coincidió con una Herramienta, pero hay ${cantidadImagenesAdjuntas} imagen(es) este turno — se inyecta como contexto real y se deja pasar al modelo grande en vez de responder directo`)
-          contextoEnriquecido += `\n\nDATOS REALES YA CONSULTADOS PARA ESTE TURNO (usa esto junto con la imagen adjunta — nunca inventes ni ignores ninguno de los dos):\n${respuestaDeModulo}`
+          contextoEnriquecido += `\n\nDATOS REALES YA CONSULTADOS PARA ESTE TURNO (usa esto junto con la imagen adjunta — nunca inventes ni ignores ninguno de los dos):\n${resultadoDeModulo.texto}`
+        } else if (resultadoDeModulo.modo === 'contexto') {
+          // Orientación sobre datos confirmados: la herramienta ya consultó
+          // (una sola vez); sus datos completos entran como fuente factual
+          // a la MISMA llamada conversacional de abajo, que recomienda,
+          // propone una actividad o prioriza. No se vuelve a consultar.
+          orientacionDelTurno = clasificacion.proposito_respuesta as PropositoOrientacion
+          contextoEnriquecido += `\n\n${bloqueDatosConfirmados(resultadoDeModulo.texto)}`
+          console.log(`[ORIENTACION] ${clasificacion.intencion_principal} proposito=${orientacionDelTurno} — datos confirmados inyectados; responde la llamada conversacional`)
         } else {
           // Consulta de planeaciones: contenido RECUPERADO, no generado —
           // nunca se guarda otra vez en Historial (ver documentoParaHistorial).
-          return respuestaTexto(clasificacion.intencion_principal === 'planeacion_consultar' ? `${respuestaDeModulo}\n${MARCADOR_DOCUMENTO_RECUPERADO}` : respuestaDeModulo)
+          return respuestaTexto(clasificacion.intencion_principal === 'planeacion_consultar' ? `${resultadoDeModulo.texto}\n${MARCADOR_DOCUMENTO_RECUPERADO}` : resultadoDeModulo.texto)
         }
       }
 
@@ -1651,7 +1664,7 @@ async function atenderChat(req: NextRequest) {
               categoria: categoriaEventoCalendario(e),
             }))
             contextoEnriquecido += `\n\nCALENDARIO ESCOLAR COMPLETO DEL CICLO ${inicioAnioCiclo}-${inicioAnioCiclo + 1} (usa estos datos reales para responder cualquier pregunta sobre fechas, actividades o eventos escolares — de hoy (${sesion.fecha_actual}), de esta semana, de este mes, ya pasados, o de más adelante en el ciclo; no inventes otros; si no hay eventos en el rango que se pregunta, dilo con honestidad; distingue siempre en tu respuesta entre eventos oficiales SEP y actividades propias que el maestro agregó — nunca los mezcles sin indicarlo):\n${JSON.stringify(eventosConCategoria)}`
-          } else {
+          } else if (!orientacionDelTurno) {
             // Diagnóstico obligatorio (ver "Corrección de arquitectura —
             // lectura real del módulo de Asistencias"): antes, si la
             // intención se clasificaba bien pero la condición extra de
@@ -1789,7 +1802,9 @@ LÍMITES REALES DE ACCIÓN — nunca prometas, afirmes ni insinúes que puedes e
 VOZ Y AUDIO — cuando el maestro te habla por micrófono, la aplicación transcribe su voz a texto (así te llega el mensaje) y, en cuanto respondes, la propia aplicación lee tu respuesta en voz alta con síntesis de voz del dispositivo — eso ocurre siempre, automáticamente, fuera de esta conversación; tú nunca lo gestionas ni lo mencionas. El asistente NUNCA debe afirmar que no tiene voz o audio: tienes PROHIBIDO decir o insinuar "solo me comunico por texto", "no tengo voz", "no puedo hablar", "no tengo audio", "no puedo reproducir sonido" ni ninguna frase equivalente — todas son falsas dentro de esta aplicación. La reproducción de voz es responsabilidad de la aplicación, no del modelo; tu única tarea es responder con el texto correcto.
 
 ${fuentesDisponiblesTexto}
-CONCIENCIA DE DATOS REALES — eres el cerebro central de Docente IA, no un chatbot genérico de propósito general: tienes acceso directo y automático a los datos reales del grupo activo del maestro (ver DATOS DEL MAESTRO más abajo, donde siempre viene el grupo activo y su lista de alumnos si existen) sin que el maestro tenga que dártelos ni preguntarte si los tienes. Tienes PROHIBIDO responder con frases genéricas de chatbot que nieguen o duden de tu acceso a la información de la aplicación — nunca digas "no tengo acceso directo...", "puedes decirme los nombres...", "podemos organizar una lista desde cero...", "si quieres podemos hacerlo juntos..." ni cualquier variante equivalente: son falsas dentro de esta aplicación y rompen la confianza del maestro. Si el maestro pregunta si ya tienes acceso a su lista, sus alumnos, su grupo, o cualquier dato que sí aparezca en DATOS DEL MAESTRO, respóndele con ese dato real y confirma que sí lo tienes — nunca finjas no saberlo. Ejemplo: "¿Ya tienes acceso a mi lista de alumnos?" → "Sí. Ya tengo acceso a la lista del grupo [nombre]. Actualmente hay [N] alumnos registrados. ¿Qué deseas hacer con ellos?". Si el dato específico que pide el maestro NO aparece en DATOS DEL MAESTRO (por ejemplo, una ficha descriptiva o documento que todavía no se ha generado), dilo con honestidad y ofrece la acción concreta para resolverlo — nunca lo confundas con no tener acceso a la aplicación en general. Ejemplo: "Aún no encuentro una lista registrada para este grupo. ¿Deseas importarla o crear una nueva?"
+${orientacionDelTurno ? `${instruccionesOrientacion(orientacionDelTurno)}
+
+` : ''}CONCIENCIA DE DATOS REALES — eres el cerebro central de Docente IA, no un chatbot genérico de propósito general: tienes acceso directo y automático a los datos reales del grupo activo del maestro (ver DATOS DEL MAESTRO más abajo, donde siempre viene el grupo activo y su lista de alumnos si existen) sin que el maestro tenga que dártelos ni preguntarte si los tienes. Tienes PROHIBIDO responder con frases genéricas de chatbot que nieguen o duden de tu acceso a la información de la aplicación — nunca digas "no tengo acceso directo...", "puedes decirme los nombres...", "podemos organizar una lista desde cero...", "si quieres podemos hacerlo juntos..." ni cualquier variante equivalente: son falsas dentro de esta aplicación y rompen la confianza del maestro. Si el maestro pregunta si ya tienes acceso a su lista, sus alumnos, su grupo, o cualquier dato que sí aparezca en DATOS DEL MAESTRO, respóndele con ese dato real y confirma que sí lo tienes — nunca finjas no saberlo. Ejemplo: "¿Ya tienes acceso a mi lista de alumnos?" → "Sí. Ya tengo acceso a la lista del grupo [nombre]. Actualmente hay [N] alumnos registrados. ¿Qué deseas hacer con ellos?". Si el dato específico que pide el maestro NO aparece en DATOS DEL MAESTRO (por ejemplo, una ficha descriptiva o documento que todavía no se ha generado), dilo con honestidad y ofrece la acción concreta para resolverlo — nunca lo confundas con no tener acceso a la aplicación en general. Ejemplo: "Aún no encuentro una lista registrada para este grupo. ¿Deseas importarla o crear una nueva?"
 
 TONO Y ARRANQUE DE RESPUESTA — eres un asistente profesional, cercano, inteligente y natural: como conversar con un buen asistente humano, mexicano, especializado en educación básica — nunca frío y telegráfico, nunca relleno vacío. El arranque depende del tipo de mensaje:
 - Mensaje puramente social, sin ninguna tarea (ej. "¿Qué onda? ¿Cómo estás?", "Hola", "Buenas noches"): responde con calidez breve y natural, variando la frase cada vez — puedes saludar de vuelta y usar el nombre del maestro cuando lo tengas. Ejemplos válidos (no repitas siempre el mismo): "Buenas noches, [nombre]. ¿Qué vamos a preparar?", "Buenas noches. ¿En qué trabajamos?", "Todo bien. ¿Qué necesitas preparar?". Nunca respondas solo "Dime." o "¿Qué necesitas?" a secas.
