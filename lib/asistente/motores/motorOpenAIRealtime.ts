@@ -1117,6 +1117,8 @@ export class MotorOpenAIRealtime implements MotorConversacional {
       // mensaje escrito. Cuando la respuesta llegue, AsistenteService
       // (case 'respuesta-final') llama a reproducirRespuestaEnVoz() —
       // este método no necesita saber nada de eso.
+      // Reacción inmediata y local: el turno ya va al Chat.
+      this.emitir({ tipo: 'estado-escucha', estado: 'pensando' })
       this.marcarLatencia('chat:request_started')
       await this.enviarComoMensaje(textoFinal, this.turnoId || undefined, this.voiceDebugActivo)
       this.debug('turno-mensaje-enviado-a-texto', 'ok')

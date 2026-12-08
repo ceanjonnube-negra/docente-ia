@@ -340,7 +340,7 @@ export type EventoMotor =
   // docente está hablando en este instante o en una pausa natural
   // entre frases — nunca se distingue eso visualmente. 'hablando': se
   // está reproduciendo la respuesta (ver reproducirRespuestaEnVoz).
-  | { tipo: 'estado-escucha'; estado: 'escuchando' | 'hablando' }
+  | { tipo: 'estado-escucha'; estado: 'escuchando' | 'pensando' | 'hablando' }
   | { tipo: 'transcripcion-parcial'; texto: string }
   | { tipo: 'mensaje-usuario'; texto: string }
   | { tipo: 'respuesta-parcial'; texto: string }

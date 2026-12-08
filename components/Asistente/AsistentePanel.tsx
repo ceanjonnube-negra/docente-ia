@@ -1425,7 +1425,7 @@ export default function AsistentePanel() {
             onChange={e => { if (!asistente.modoVoz) setInput(e.target.value) }}
             readOnly={asistente.modoVoz}
             onKeyDown={e => e.key === 'Enter' && !asistente.modoVoz && enviar()}
-            placeholder={asistente.modoVoz ? 'Escuchando…' : '¿Qué necesitas hoy, maestro?'}
+            placeholder={asistente.modoVoz ? (asistente.estadoEscucha === 'pensando' ? 'Pensando…' : asistente.estadoEscucha === 'hablando' ? 'Hablando…' : 'Escuchando…') : '¿Qué necesitas hoy, maestro?'}
             className="flex-1 bg-gray-100 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400"
           />
           {!asistente.modoVoz && (

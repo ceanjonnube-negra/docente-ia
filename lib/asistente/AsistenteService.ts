@@ -148,14 +148,15 @@ export type EstadoAsistente = {
   // debug está activo o no.
   debugVoz: PasoDebugVoz[]
   // Estado discreto del turno de voz (ver motorOpenAIRealtime.ts) —
-  // null cuando no aplica (modo voz inactivo). Solo dos valores reales:
-  // 'escuchando' (la sesión está captando audio) y 'hablando' (se está
+  // null cuando no aplica (modo voz inactivo). Tres valores reales:
+  // 'escuchando' (la sesión está captando audio), 'pensando' (el turno ya
+  // se envió al Chat y aún no empieza la lectura) y 'hablando' (se está
   // reproduciendo la respuesta, ver reproducirRespuestaEnVoz). Toda la
   // detección de turnos/pausas queda encapsulada dentro del motor — ver
   // "Rediseñar el modo voz como conversación continua": la interfaz ya
   // no distingue "escuchando activamente" de "en una pausa natural
   // entre frases", ni muestra ningún estado intermedio de envío.
-  estadoEscucha: 'escuchando' | 'hablando' | null
+  estadoEscucha: 'escuchando' | 'pensando' | 'hablando' | null
   // Aviso breve y temporal para fallas GENERANDO O EDITANDO UN DOCUMENTO
   // (nunca se guarda como mensaje del asistente — no es una respuesta,
   // es un estado transitorio de la interfaz, igual que avisoVoz). Se
@@ -377,7 +378,7 @@ class AsistenteServiceImpl {
   private avisoVozTimer: ReturnType<typeof setTimeout> | null = null
   private diagnosticoArranqueVoz: DiagnosticoArranqueVoz | null = null
   private debugVoz: PasoDebugVoz[] = []
-  private estadoEscucha: 'escuchando' | 'hablando' | null = null
+  private estadoEscucha: 'escuchando' | 'pensando' | 'hablando' | null = null
   private avisoGeneracion: string | null = null
   private avisoGeneracionTimer: ReturnType<typeof setTimeout> | null = null
   private documentoFinalizandoId: string | null = null
@@ -1347,7 +1348,15 @@ class AsistenteServiceImpl {
       // botón Enviar. motorOpenAIRealtime.ts nunca vuelve a generar su
       // propia respuesta; solo capta/transcribe audio y entrega el
       // texto reconocido aquí.
-      motor.establecerCanalDeTexto(async (texto, turnId, voiceDebug) => { await this.enviarMensaje(texto, undefined, undefined, 'voz', turnId, voiceDebug) })
+      motor.establecerCanalDeTexto(async (texto, turnId, voiceDebug) => {
+        await this.enviarMensaje(texto, undefined, undefined, 'voz', turnId, voiceDebug)
+        // Si el turno terminó sin pedir lectura (no se envió, respuesta local
+        // o vacía), «pensando» no debe quedarse pegado.
+        if (this.modoVoz && this.estadoEscucha === 'pensando') {
+          this.estadoEscucha = 'escuchando'
+          this.notificar()
+        }
+      })
       // Si el docente vuelve a hablar mientras la respuesta del turno
       // anterior todavía está en camino, esto la cancela — sin esto,
       // enviarMensaje() ignoraría en silencio el turno nuevo mientras
