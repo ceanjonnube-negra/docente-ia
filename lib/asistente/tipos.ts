@@ -11,6 +11,7 @@
 import type { PropuestaListaParaCliente, VistaOperacionPropuestaLista } from '../listaOficial/vistaPropuestaLista'
 import type { FormatoEntrega } from './documentos'
 import type { MarcaTurno } from './textoFinalChat'
+import type { FuenteConfirmada } from './fuentesConfirmadas'
 
 export type RolMensaje = 'usuario' | 'asistente' | 'herramienta'
 
@@ -141,6 +142,11 @@ export type MensajeConversacion = {
   rol: RolMensaje
   texto: string
   creadoEn: number
+  // Procedencia: la respuesta se construyó con datos canónicos de una
+  // herramienta (referencias, no hechos). Metadata que viaja en
+  // mensajes_chat.contenido; el servidor la usa como referente del turno
+  // siguiente, nunca como autorización (lib/asistente/fuentesConfirmadas.ts).
+  fuentesConfirmadas?: FuenteConfirmada[]
   archivo?: ArchivoGeneradoInfo
   // Varios archivos generados en ESTE mismo turno (ej. planeación +
   // hoja de evaluación en la misma respuesta) — campo nuevo y aditivo,
@@ -355,7 +361,7 @@ export type EventoMotor =
   // app/api/chat/route.ts) — AsistenteService lo usa como señal para
   // recargar EstadoAsistente.perfil, la única fuente que consumen el
   // menú lateral, /dashboard/inicio y el resto de la interfaz.
-  | { tipo: 'respuesta-final'; texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoOriginal?: string; acciones?: AccionMensaje[]; datosAccionCalendario?: DiferenciaCalendario[]; accionNavegacion?: AccionNavegacion; perfilActualizado?: boolean; propuestaLista?: PropuestaListaParaCliente; turno?: MarcaTurno | { estado: 'sin_confirmar'; requestId: string } }
+  | { tipo: 'respuesta-final'; texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoOriginal?: string; acciones?: AccionMensaje[]; datosAccionCalendario?: DiferenciaCalendario[]; accionNavegacion?: AccionNavegacion; perfilActualizado?: boolean; propuestaLista?: PropuestaListaParaCliente; fuentesConfirmadas?: FuenteConfirmada[]; turno?: MarcaTurno | { estado: 'sin_confirmar'; requestId: string } }
   // Turno duradero cuya respuesta no llegó completa por este stream: se
   // recupera consultando el servidor (nunca generando otra vez).
   // 'pendiente': se cortó la conexión o se agotó la inactividad del stream.

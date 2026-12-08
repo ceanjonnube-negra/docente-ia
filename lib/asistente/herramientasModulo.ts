@@ -48,9 +48,10 @@ import {
 } from '../motorContexto'
 import { formatearFecha } from '../tiempo/TimeService'
 import { datosConcentradoGrupo, historialAlumnoCompleto } from '../seguimiento/historialAcademico'
-import { construirConcentradoGrupo, type ConcentradoGrupo, type FiltroHistorial, type InscripcionEnHistorialAlumno } from '../seguimiento/historialGrupo'
+import { construirConcentradoGrupo, cumpleFiltro, type ConcentradoGrupo, type FiltroHistorial, type InscripcionEnHistorialAlumno } from '../seguimiento/historialGrupo'
 import { campoEnTexto, inscripcionActiva, periodoEnTexto, proyectoEnTexto, textoFiltro, textoResultadosAlumno, textoResultadosGrupo } from '../seguimiento/consultaHistorial'
 import type { AccionNavegacion } from './tipos'
+import type { FuenteConfirmada, RefProyecto } from './fuentesConfirmadas'
 import { listarPlaneaciones } from '../planeacion/persistencia'
 import {
   MAXIMO_OPCIONES,
@@ -105,6 +106,9 @@ export type DefinicionHerramientaModulo<TDatos> = {
   puedeEjecutar: (clasificacion: ClasificacionNivel0, ctx: ContextoEjecucionHerramienta) => DisponibilidadHerramienta
   ejecutar: (clasificacion: ClasificacionNivel0, ctx: ContextoEjecucionHerramienta) => Promise<ResultadoHerramientaModulo<TDatos>>
   formatearRespuesta: (datos: TDatos, clasificacion: ClasificacionNivel0, ctx: ContextoEjecucionHerramienta) => string
+  // Procedencia (lib/asistente/fuentesConfirmadas.ts): referencias exactas a
+  // los registros usados, solo en fuentes con identidad suficiente.
+  fuente?: (datos: TDatos, clasificacion: ClasificacionNivel0, ctx: ContextoEjecucionHerramienta) => FuenteConfirmada | null
 }
 
 function definir<T>(def: DefinicionHerramientaModulo<T>): DefinicionHerramientaModulo<unknown> {
@@ -254,12 +258,20 @@ const herramientaConsultarIncidencias = definir({
       return { exito: false, error: 'No fue posible consultar las incidencias registradas' }
     }
   },
-  formatearRespuesta: (datos: { total: number; incidencias: { fecha: string; tipo: string; descripcion: string }[] }, clasificacion) => {
-    const nombre = clasificacion.entidades_resueltas.alumno_nombre_detectado || 'ese alumno'
-    if (datos.total === 0) return `${nombre} no tiene incidencias registradas.`
-    return `${nombre} tiene ${datos.total} incidencia(s) registrada(s)${datos.incidencias[0] ? `; la más reciente es del ${datos.incidencias[0].fecha} (${datos.incidencias[0].tipo}).` : '.'}`
+  formatearRespuesta: (datos: DatosIncidencias, clasificacion) => textoIncidencias(clasificacion.entidades_resueltas.alumno_nombre_detectado || 'ese alumno', datos),
+  fuente: (datos: DatosIncidencias, clasificacion, ctx) => {
+    const alumnoId = clasificacion.entidades_resueltas.alumno_id
+    const ids = datos.incidencias.map((i) => i.id)
+    if (!alumnoId || !ctx.sesion.grupo_activo_id || ids.some((id) => !id)) return null
+    return { tipo: 'incidencias_alumno', grupoId: ctx.sesion.grupo_activo_id, alumnoId, nombre: clasificacion.entidades_resueltas.alumno_nombre_detectado || 'ese alumno', incidencias: ids as string[], consultadoEn: new Date().toISOString() }
   },
 })
+
+type DatosIncidencias = { total: number; incidencias: { id?: string; fecha: string; tipo: string; descripcion: string }[] }
+function textoIncidencias(nombre: string, datos: DatosIncidencias): string {
+  if (datos.total === 0) return `${nombre} no tiene incidencias registradas.`
+  return `${nombre} tiene ${datos.total} incidencia(s) registrada(s)${datos.incidencias[0] ? `; la más reciente es del ${datos.incidencias[0].fecha} (${datos.incidencias[0].tipo}).` : '.'}`
+}
 
 // --- Necesidades de apoyo del grupo ---
 const herramientaConsultarApoyo = definir({
@@ -285,7 +297,14 @@ const herramientaConsultarApoyo = definir({
       return { exito: false, error: 'No fue posible consultar las necesidades de apoyo registradas' }
     }
   },
-  formatearRespuesta: (datos: { necesidades: { nombre: string; tipo: string | null; descripcion: string | null }[]; academico: ConcentradoGrupo | 'error' | null }) => {
+  fuente: (datos: DatosApoyo, _clasificacion, ctx) => {
+    if (!ctx.sesion.grupo_activo_id || datos.academico === 'error' || datos.necesidades.some((n) => !n.id)) return null
+    return { tipo: 'apoyo', grupoId: ctx.sesion.grupo_activo_id, cicloId: ctx.sesion.ciclo_escolar_id, necesidades: datos.necesidades.map((n) => n.id!), proyectos: refsDeConcentrado(datos.academico), consultadoEn: new Date().toISOString() }
+  },
+  formatearRespuesta: (datos: DatosApoyo) => textoApoyo(datos),
+})
+type DatosApoyo = { necesidades: { id?: string; nombre: string; tipo: string | null; descripcion: string | null }[]; academico: ConcentradoGrupo | 'error' | null }
+function textoApoyo(datos: DatosApoyo): string {
     const lineas: string[] = []
     const c = datos.academico
     const hayIndicadoresEnApoyo = !!c && c !== 'error' && c.indicadoresRequierenApoyo > 0
@@ -305,8 +324,9 @@ const herramientaConsultarApoyo = definir({
       }
     }
     return lineas.join('\n')
-  },
-})
+}
+const refsDeConcentrado = (c: ConcentradoGrupo | null): RefProyecto[] =>
+  (c?.proyectos ?? []).filter((p) => p.proyecto.confirmadoEn).map((p) => ({ id: p.proyecto.proyectoId, confirmadoEn: p.proyecto.confirmadoEn! }))
 
 // --- Documentos ya generados por el docente ---
 const herramientaConsultarDocumentos = definir({
@@ -553,7 +573,7 @@ const nombreGrupo = (ctx: ContextoEjecucionHerramienta) => {
   return g?.grado ? `${g.grado}${String(g.grado).includes('°') ? '' : '°'} ${g.grupo ?? ''}`.trim() : null
 }
 
-type DatosResultadosGrupo = { aclaracion: string } | { concentrado: ConcentradoGrupo; filtroTexto: string }
+type DatosResultadosGrupo = { aclaracion: string } | { concentrado: ConcentradoGrupo; filtroTexto: string; filtro: FiltroHistorial }
 const herramientaResultadosGrupo = definir({
   intent: 'consultar_resultados_grupo',
   puedeEjecutar: (_clasificacion, ctx) => {
@@ -565,7 +585,7 @@ const herramientaResultadosGrupo = definir({
       const d = await datosConcentradoGrupo(ctx.sb, ctx.sesion.grupo_activo_id!, ctx.sesion.ciclo_escolar_id!)
       const pedido = filtroDelMensaje(ctx.mensaje ?? '', d.periodos, d.historial.proyectos, ctx.sesion.fecha_actual)
       if ('aclaracion' in pedido) return { exito: true, datos: pedido as DatosResultadosGrupo }
-      return { exito: true, datos: { concentrado: construirConcentradoGrupo(d.historial, d.inscripciones, pedido.filtro), filtroTexto: pedido.texto } as DatosResultadosGrupo }
+      return { exito: true, datos: { concentrado: construirConcentradoGrupo(d.historial, d.inscripciones, pedido.filtro), filtroTexto: pedido.texto, filtro: pedido.filtro } as DatosResultadosGrupo }
     } catch (e) {
       console.error('[HERRAMIENTA] consultar_resultados_grupo — fallo consultando:', e)
       return { exito: false, error: 'No fue posible consultar los resultados confirmados del grupo' }
@@ -573,7 +593,12 @@ const herramientaResultadosGrupo = definir({
   },
   formatearRespuesta: (datos: DatosResultadosGrupo, _clasificacion, ctx) =>
     'aclaracion' in datos ? datos.aclaracion : textoResultadosGrupo(datos.concentrado, nombreGrupo(ctx), datos.filtroTexto, ctx.canal === 'voice'),
+  fuente: (datos: DatosResultadosGrupo, _clasificacion, ctx) =>
+    'aclaracion' in datos || !ctx.sesion.grupo_activo_id || !ctx.sesion.ciclo_escolar_id ? null
+      : { tipo: 'resultados_grupo', grupoId: ctx.sesion.grupo_activo_id, cicloId: ctx.sesion.ciclo_escolar_id, filtro: filtroReferido(datos.filtro), proyectos: refsDeConcentrado(datos.concentrado), consultadoEn: new Date().toISOString() },
 })
+const filtroReferido = (f: FiltroHistorial) => ({ ...(f.periodoId ? { periodoId: f.periodoId } : {}), ...(f.campoFormativo ? { campoFormativo: f.campoFormativo } : {}), ...(f.proyectoId ? { proyectoId: f.proyectoId } : {}) })
+const itemsDelAlumno = (ins: InscripcionEnHistorialAlumno | null, filtro: FiltroHistorial) => (ins?.periodos ?? []).flatMap((g) => g.proyectos).filter((x) => cumpleFiltro(x.proyecto, filtro))
 
 // Alumno: el que nombró el docente o, si dijo «este alumno», el abierto en pantalla.
 const alumnoPedido = (clasificacion: ClasificacionNivel0, ctx: ContextoEjecucionHerramienta) =>
@@ -616,6 +641,11 @@ const herramientaResultadosAlumno = definir({
     const accion: AccionNavegacion = { modulo: 'lista', accion: 'abrir_registro', alumnoId: datos.alumnoId, pestana: 'evaluaciones', automatica: false }
     return `${texto}\n[[NAVEGACION:${Buffer.from(JSON.stringify(accion), 'utf-8').toString('base64')}]]`
   },
+  fuente: (datos: DatosResultadosAlumno, _clasificacion, ctx) => {
+    if ('aclaracion' in datos || !ctx.sesion.grupo_activo_id || !ctx.sesion.ciclo_escolar_id) return null
+    const proyectos = itemsDelAlumno(datos.ins, datos.filtro).filter((x) => x.proyecto.confirmadoEn).map((x) => ({ id: x.proyecto.proyectoId, confirmadoEn: x.proyecto.confirmadoEn! }))
+    return { tipo: 'resultados_alumno', grupoId: ctx.sesion.grupo_activo_id, cicloId: ctx.sesion.ciclo_escolar_id, alumnoId: datos.alumnoId, nombre: datos.nombre, filtro: filtroReferido(datos.filtro), proyectos, consultadoEn: new Date().toISOString() }
+  }
 })
 
 const REGISTRO: Record<string, DefinicionHerramientaModulo<unknown>> = {
@@ -641,7 +671,7 @@ const REGISTRO: Record<string, DefinicionHerramientaModulo<unknown>> = {
 //   - modo 'contexto': el docente pidió orientación, una actividad o una
 //     prioridad. Los mismos datos, en su versión COMPLETA (nunca la breve
 //     de voz) y sin marcadores, para la llamada conversacional existente.
-export type ResultadoDespachoModulo = { modo: 'respuesta' | 'contexto'; texto: string }
+export type ResultadoDespachoModulo = { modo: 'respuesta' | 'contexto'; texto: string; fuente?: FuenteConfirmada }
 
 const sinMarcadores = (texto: string) => texto.replace(/\n?\[\[[A-Z_]+:[^\]]*\]\]/g, '').trim()
 
@@ -668,13 +698,91 @@ export async function resolverHerramientaDeModulo(
 
   const texto = definicion.formatearRespuesta(resultado.datos, clasificacion, ctxConsulta)
   const esAclaracion = typeof resultado.datos === 'object' && resultado.datos !== null && 'aclaracion' in resultado.datos
+  // Procedencia: solo de datos reales (nunca de una aclaración).
+  const fuente = esAclaracion ? undefined : definicion.fuente?.(resultado.datos, clasificacion, ctxConsulta) ?? undefined
   if (!orientar || esAclaracion) {
     console.log(`[HERRAMIENTA] ${definicion.intent} OK — respuesta construida desde datos reales, sin pasar por el modelo`)
-    return { modo: 'respuesta', texto }
+    return { modo: 'respuesta', texto, ...(fuente ? { fuente } : {}) }
   }
   console.log(`[HERRAMIENTA] ${definicion.intent} OK — datos confirmados para orientar (proposito=${clasificacion.proposito_respuesta})`)
-  return { modo: 'contexto', texto: sinMarcadores(texto) }
+  return { modo: 'contexto', texto: sinMarcadores(texto), ...(fuente ? { fuente } : {}) }
 }
+
+// Reconstrucción server-side de la evidencia a la que se refiere el turno
+// anterior (fuentesConfirmadas). El referente viene del cliente: solo dice
+// QUÉ registros se usaron; aquí se vuelven a leer con la sesión del docente
+// (RLS), dentro del grupo y ciclo ACTIVOS y de alumnos de ese grupo. Nada
+// se sustituye en silencio: si un proyecto referido ya no está o cambió su
+// confirmación, o falta algún registro, la evidencia ya no es la misma y
+// se informa (ok:false), sin consultar datos distintos en su lugar.
+export type ReconstruccionFuente = { ok: true; texto: string; fuente: FuenteConfirmada } | { ok: false; motivo: 'otro_grupo' | 'otro_alumno' | 'evidencia_cambio' | 'error' }
+
+export async function reconstruirFuenteConfirmada(fuente: FuenteConfirmada, ctx: ContextoEjecucionHerramienta): Promise<ReconstruccionFuente> {
+  const grupoId = ctx.sesion.grupo_activo_id
+  if (!grupoId || fuente.grupoId !== grupoId) return { ok: false, motivo: 'otro_grupo' }
+  const alumnoDelGrupo = (id: string) => ctx.sesion.alumnos_del_grupo_activo.find((a) => a.alumno_id === id) ?? null
+  const ctxTexto: ContextoEjecucionHerramienta = { ...ctx, canal: 'text' }
+  try {
+    if (fuente.tipo === 'resultados_grupo' || fuente.tipo === 'apoyo') {
+      const cicloId = ctx.sesion.ciclo_escolar_id
+      let academico: ConcentradoGrupo | null = null
+      let etiquetasFiltro = ''
+      if (fuente.tipo === 'resultados_grupo' || fuente.proyectos.length) {
+        if (!cicloId || fuente.cicloId !== cicloId) return { ok: false, motivo: 'otro_grupo' }
+        const refs = new Map(fuente.proyectos.map((p) => [p.id, p.confirmadoEn]))
+        const d = await datosConcentradoGrupo(ctx.sb, grupoId, cicloId, (f) => refs.get(f.proyecto_id) === (f.proyectos_seguimiento?.confirmado_en ?? null))
+        if (d.historial.proyectos.length !== refs.size) return { ok: false, motivo: 'evidencia_cambio' }
+        const filtro = fuente.tipo === 'resultados_grupo' ? fuente.filtro : {}
+        academico = construirConcentradoGrupo(d.historial, d.inscripciones, filtro)
+        etiquetasFiltro = textoFiltro(filtro, {
+          periodo: d.periodos.find((p) => p.id === filtro.periodoId)?.nombre,
+          campo: filtro.campoFormativo,
+          proyecto: d.historial.proyectos.find((p) => p.proyectoId === filtro.proyectoId)?.nombre ?? undefined,
+        })
+      }
+      if (fuente.tipo === 'resultados_grupo') return { ok: true, texto: textoResultadosGrupo(academico!, nombreGrupo(ctxTexto), etiquetasFiltro, false), fuente }
+      // Necesidades de apoyo referidas, solo de alumnos del grupo activo.
+      let necesidades: DatosApoyo['necesidades'] = []
+      if (fuente.necesidades.length) {
+        const { data, error } = await ctx.sb.from('necesidades_apoyo').select('id, alumno_id, tipo, descripcion').in('id', fuente.necesidades)
+        if (error) return { ok: false, motivo: 'error' }
+        const filas = ((data ?? []) as { id: string; alumno_id: string; tipo: string | null; descripcion: string | null }[]).filter((n) => alumnoDelGrupo(n.alumno_id))
+        if (filas.length !== fuente.necesidades.length) return { ok: false, motivo: 'evidencia_cambio' }
+        necesidades = filas.map((n) => ({ id: n.id, nombre: alumnoDelGrupo(n.alumno_id)!.nombre_completo, tipo: n.tipo, descripcion: n.descripcion }))
+      }
+      return { ok: true, texto: textoApoyo({ necesidades, academico }), fuente }
+    }
+    const alumno = alumnoDelGrupo(fuente.alumnoId)
+    if (!alumno) return { ok: false, motivo: 'otro_alumno' }
+    if (fuente.tipo === 'resultados_alumno') {
+      const cicloId = ctx.sesion.ciclo_escolar_id
+      if (!cicloId || fuente.cicloId !== cicloId || !ctx.userId) return { ok: false, motivo: 'otro_grupo' }
+      const [h, periodos] = await Promise.all([historialAlumnoCompleto(ctx.sb, alumno.alumno_id, ctx.userId), periodosEvaluacionDeCiclos(ctx.sb, [cicloId])])
+      const ins = inscripcionActiva(h, grupoId, cicloId)
+      const refs = new Map(fuente.proyectos.map((p) => [p.id, p.confirmadoEn]))
+      const insReferida = ins ? { ...ins, periodos: ins.periodos.map((g) => ({ ...g, proyectos: g.proyectos.filter((x) => refs.get(x.proyecto.proyectoId) === x.proyecto.confirmadoEn) })) } : null
+      if (itemsDelAlumno(insReferida, {}).length !== refs.size) return { ok: false, motivo: 'evidencia_cambio' }
+      const filtroTexto = textoFiltro(fuente.filtro, {
+        periodo: periodos.find((p) => p.id === fuente.filtro.periodoId)?.nombre,
+        campo: fuente.filtro.campoFormativo,
+        proyecto: itemsDelAlumno(insReferida, {}).find((x) => x.proyecto.proyectoId === fuente.filtro.proyectoId)?.proyecto.nombre ?? undefined,
+      })
+      return { ok: true, texto: textoResultadosAlumno(alumno.nombre_completo, insReferida, fuente.filtro, filtroTexto, false), fuente }
+    }
+    // Incidencias referidas del alumno (insertadas, nunca editadas en la app).
+    if (!fuente.incidencias.length) return { ok: true, texto: textoIncidencias(alumno.nombre_completo, { total: 0, incidencias: [] }), fuente }
+    const { data, error } = await ctx.sb.from('incidencias').select('id, fecha, tipo, descripcion').in('id', fuente.incidencias).eq('alumno_id', alumno.alumno_id).order('fecha', { ascending: false })
+    if (error) return { ok: false, motivo: 'error' }
+    const incidencias = (data ?? []) as DatosIncidencias['incidencias']
+    if (incidencias.length !== fuente.incidencias.length) return { ok: false, motivo: 'evidencia_cambio' }
+    return { ok: true, texto: textoIncidencias(alumno.nombre_completo, { total: incidencias.length, incidencias }), fuente }
+  } catch (e) {
+    console.error(`[FUENTES] no se pudo reconstruir ${fuente.tipo}:`, e)
+    return { ok: false, motivo: 'error' }
+  }
+}
+
+export const esIntencionDeModulo = (intencion: string): boolean => intencion in REGISTRO
 
 // Compatibilidad: solo el texto (pruebas y consumidores existentes).
 export async function ejecutarHerramientaDeModulo(

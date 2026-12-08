@@ -84,7 +84,7 @@ const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
 const bloque = ruta.slice(ruta.indexOf('const accionDocumental'), ruta.indexOf("marcarTelemetria('tool:execution_finished')"))
 verificar(/const accionDocumental = clasificacion\.intencion_principal === 'consultar_documentos' \? pideProducirDocumento\(String\(mensaje \?\? ''\)\) : null/.test(bloque),
   '6a. La protección se aplica solo cuando Nivel0 devolvió consultar_documentos')
-verificar(/const resultadoDeModulo = accionDocumental \? null : await resolverHerramientaDeModulo\(clasificacion,/.test(bloque),
+verificar(/const resultadoDeModulo = accionDocumental \|\| continuaTurnoAnterior \? null : await resolverHerramientaDeModulo\(clasificacion,/.test(bloque),
   '6b. Si es incompatible, no se ejecuta la herramienta y el flujo continúa (resultadoDeModulo = null)')
 verificar(!/messages\.create|clasificarNivel0\(/.test(bloque), '6c. Sin llamadas adicionales al modelo')
 verificar((ruta.match(/resolverHerramientaDeModulo\(/g) || []).length === 1, '6d. Las demás herramientas siguen pasando por el mismo único atajo, sin cambios')

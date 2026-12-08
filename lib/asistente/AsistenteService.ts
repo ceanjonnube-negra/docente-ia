@@ -1786,6 +1786,12 @@ class AsistenteServiceImpl {
             ]
           }
         }
+        // Procedencia de la respuesta (metadata, nunca visible): se guarda en
+        // el mensaje y viaja en mensajes_chat.contenido.
+        if (evento.fuentesConfirmadas?.length && this.turnoAbierto) {
+          const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
+          if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], fuentesConfirmadas: evento.fuentesConfirmadas }, ...this.mensajes.slice(i + 1)]
+        }
         // Versión nueva (P2b): si la edición produjo un documento, queda
         // vinculada a la versión de la que salió y a la identidad estable
         // del documento. Solo se completa el mensaje de ESTE turno; los
@@ -2946,6 +2952,7 @@ class AsistenteServiceImpl {
       return texto ? { ...m, texto } : m
     })
     this.motorTexto?.establecerHistorial(historial)
+    this.motorTexto?.establecerFuentesReferidas(referenteDelHistorial(historial))
     this.motorTexto?.establecerConversacion(this.conversacionActivaId)
   }
 
@@ -3190,8 +3197,12 @@ class AsistenteServiceImpl {
     this.adopcionPendiente = null
     const mensaje = pendiente ? this.mensajes.find((m) => m.id === pendiente.id) : undefined
     if (!pendiente || !mensaje) return
+    // La fila que creó el servidor no lleva la procedencia (completar_turno_chat
+    // solo guarda archivo/archivos/contenidoDocumento): se registra sin ella,
+    // así la sincronización la agrega a esa MISMA fila (upsert por id).
+    const { fuentesConfirmadas: _procedencia, ...delServidor } = mensaje
     void supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user?.id) registrarMensajeDelServidor(session.user.id, pendiente.conversacionRemota, mensaje)
+      if (session?.user?.id) registrarMensajeDelServidor(session.user.id, pendiente.conversacionRemota, delServidor)
     })
   }
 
@@ -3422,7 +3433,10 @@ class AsistenteServiceImpl {
     try {
       await this.asegurarMotor()
       // El modelo ve la conversación de ANTES de ese mensaje (igual que al enviarlo).
-      this.motorTexto?.establecerHistorial(this.mensajes.slice(Math.max(0, indice - 20), indice))
+      const historialPrevio = this.mensajes.slice(Math.max(0, indice - 20), indice)
+      this.motorTexto?.establecerHistorial(historialPrevio)
+      // Mismo referente que tuvo ese mensaje al enviarse (nunca el de otro turno).
+      this.motorTexto?.establecerFuentesReferidas(referenteDelHistorial(historialPrevio))
       this.motorTexto?.establecerConversacion(this.conversacionActivaId)
       await this.persistirIdentidadDelTurno(actualizado)
       if (docente.turno.edicion && this.documentoActivo) {
@@ -3455,6 +3469,13 @@ class AsistenteServiceImpl {
 
 // Instancia única de todo el proceso del navegador — se crea una sola vez
 // al cargar el módulo, no dentro de ningún componente de React.
+// Referente de un turno: la procedencia del último mensaje del asistente
+// ANTES del mensaje que se envía. Solo un referente: el servidor lo valida y
+// reconstruye la evidencia (lib/asistente/fuentesConfirmadas.ts).
+export function referenteDelHistorial(historial: MensajeConversacion[]) {
+  return [...historial].reverse().find((m) => m.rol === 'asistente')?.fuentesConfirmadas
+}
+
 export const AsistenteService = new AsistenteServiceImpl()
 registrarAlRetirarConversacion((localId) => AsistenteService.alRetirarConversacion(localId))
 

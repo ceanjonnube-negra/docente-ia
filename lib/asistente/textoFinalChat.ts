@@ -9,6 +9,7 @@
 // historial. Sin marcador, nada cambia.
 
 import { extraerMarcadorRecuperado } from './documentos'
+import { leerFuentesConfirmadas, type FuenteConfirmada } from './fuentesConfirmadas'
 import type { ArchivoGeneradoInfo } from './tipos'
 
 export const PATRON_TEXTO_FINAL = /\[\[TEXTO_FINAL:([^\]]*)(\]\])?/
@@ -30,9 +31,9 @@ export function extraerTextoFinal(respuesta: string): { texto: string; textoFina
 // Texto parcial durante el streaming: sin los marcadores de cierre
 // (completos o a medias) ni un inicio de marcador cortado al final del
 // fragmento ("[[TEXTO_FI", "[[TUR"), que nunca debe verse ni un instante.
-const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:']
+const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:']
 export function sinTextoFinalParcial(texto: string): string {
-  const sinMarcador = texto.replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '')
+  const sinMarcador = texto.replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '')
   for (let n = Math.min(Math.max(...INICIOS_MARCADOR.map((m) => m.length)) - 1, sinMarcador.length); n > 0; n--) {
     if (INICIOS_MARCADOR.some((m) => n < m.length && sinMarcador.endsWith(m.slice(0, n)))) return sinMarcador.slice(0, -n)
   }
@@ -128,7 +129,7 @@ export function archivoSinTokenVistaPrevia(archivo: ArchivoGeneradoInfo): Archiv
 // propuesta de lista, perfil, proceso): esos mensajes los guarda el cliente.
 export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string }
 export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
-  const { texto: sinRecuperado } = extraerMarcadorRecuperado(crudo)
+  const { texto: sinRecuperado } = extraerMarcadorRecuperado(extraerFuentesConfirmadas(crudo).texto)
   const { texto: sinFinal, textoFinal } = extraerTextoFinal(sinRecuperado)
   const { texto: sinArchivo, archivo, archivos } = extraerArchivos(sinFinal)
   const { texto: restante, contenidoOriginal } = extraerContenidoDocumento(sinArchivo)
@@ -146,4 +147,28 @@ export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
 // materializa; el cliente, como texto del mensaje que adopta.
 export function textoVisibleDeRespuesta(crudo: string): string | null {
   return mensajeDeRespuesta(crudo)?.texto ?? null
+}
+
+// ---------------------------------------------------------------------
+// Procedencia confirmada (lib/asistente/fuentesConfirmadas.ts). El servidor
+// cierra el stream con [[FUENTES_CONFIRMADAS:base64(json)]] cuando la
+// respuesta se construyó con datos de una herramienta; el cliente lo quita
+// del texto y lo guarda como metadata del mensaje. Nunca se ve.
+export const PATRON_FUENTES = /\n*\[\[FUENTES_CONFIRMADAS:([^\]]*)(\]\])?/
+
+export function marcadorFuentesConfirmadas(fuentes: FuenteConfirmada[]): string {
+  return `\n\n[[FUENTES_CONFIRMADAS:${base64Utf8(JSON.stringify(fuentes))}]]`
+}
+
+export function extraerFuentesConfirmadas(respuesta: string): { texto: string; fuentesConfirmadas?: FuenteConfirmada[] } {
+  const match = respuesta.match(PATRON_FUENTES)
+  if (!match) return { texto: respuesta }
+  const texto = respuesta.replace(match[0], '').trimEnd()
+  if (!match[2]) return { texto }
+  try {
+    const fuentes = leerFuentesConfirmadas(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(match[1]), (c) => c.charCodeAt(0)))))
+    return fuentes.length ? { texto, fuentesConfirmadas: fuentes } : { texto }
+  } catch {
+    return { texto }
+  }
 }

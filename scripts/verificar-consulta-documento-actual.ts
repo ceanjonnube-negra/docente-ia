@@ -151,6 +151,7 @@ async function main() {
   const llamadas: { texto: string; finalizar?: { tipo: string; documentoTexto: string }; edicion?: boolean }[] = []
   const motor = {
     establecerHistorial: () => {},
+    establecerFuentesReferidas: () => {},
     establecerConversacion: () => {},
     enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string; documentoTexto: string }, edicion?: boolean) => {
       llamadas.push({ texto, finalizar, edicion })

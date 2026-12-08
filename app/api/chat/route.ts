@@ -28,8 +28,10 @@ import {
   ejecutarRegistroEscolar,
   periodosEvaluacionDelCiclo,
 } from '@/lib/motorContexto'
-import { resolverHerramientaDeModulo } from '@/lib/asistente/herramientasModulo'
-import { bloqueDatosConfirmados, instruccionesOrientacion, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
+import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
+import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
+import { leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
+import { marcadorFuentesConfirmadas } from '@/lib/asistente/textoFinalChat'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
@@ -338,7 +340,7 @@ async function atenderChat(req: NextRequest) {
   // closure del ReadableStream de más abajo.
   const inicioRequestMs = Date.now()
   console.log('[STREAM][chat] chatRequestIniciado=true')
-  const { mensaje, historial, contexto, imagenBase64, imagenTipo, nombreArchivo, imagenesBase64, userId: userIdCliente, accessToken, zonaHoraria, finalizarArchivo, esEdicionDocumento, formatoEntrega, channel, turnId, voiceDebug, conversacionId } = await req.json()
+  const { mensaje, historial, contexto, imagenBase64, imagenTipo, nombreArchivo, imagenesBase64, userId: userIdCliente, accessToken, zonaHoraria, finalizarArchivo, esEdicionDocumento, formatoEntrega, channel, turnId, voiceDebug, conversacionId, fuentesReferidas } = await req.json()
 
   // Cliente con la sesión real del docente (necesario para que
   // auth.uid() funcione dentro de las RPC del Motor de Contexto).
@@ -1000,6 +1002,15 @@ async function atenderChat(req: NextRequest) {
   // cuando una herramienta de módulo entregó datos confirmados como
   // contexto: la llamada conversacional de siempre responde sobre ellos.
   let orientacionDelTurno: PropositoOrientacion | null = null
+  // Procedencia (lib/asistente/fuentesConfirmadas.ts). fuentesReferidas es la
+  // del último mensaje del asistente, enviada por el cliente: solo un
+  // referente, nunca autorización ni hechos (se reconstruye con RLS).
+  // fuentesDelTurno: la procedencia de ESTA respuesta (marcador al final).
+  // procedenciaAnterior: el mensaje anterior tenía procedencia confirmada
+  // (regla de integridad) y si su evidencia se volvió a cargar.
+  const referenteAnterior: FuenteConfirmada | null = leerFuentesConfirmadas(fuentesReferidas)[0] ?? null
+  let fuentesDelTurno: FuenteConfirmada[] = []
+  let procedenciaAnterior: 'cargada' | 'no_cargada' | null = null
   // Ver "Consultar información oficial vigente de la SEP" — true solo si
   // el Clasificador de Nivel 0 (regla 18) autorizó este turno específico
   // para usar la herramienta de búsqueda oficial. Declarado en este
@@ -1260,7 +1271,7 @@ async function atenderChat(req: NextRequest) {
         console.log(`[NIVEL0] consultar_documentos no aplica — el mensaje pide ${accionDocumental} un documento; sigue el flujo de generación`)
       }
       marcarTelemetria('tool:execution_started')
-      const resultadoDeModulo = accionDocumental ? null : await resolverHerramientaDeModulo(clasificacion, {
+      const ctxHerramienta: ContextoEjecucionHerramienta = {
         sb: supabaseUser,
         sesion,
         userId,
@@ -1271,7 +1282,30 @@ async function atenderChat(req: NextRequest) {
         // = el abierto en pantalla, solo si es del grupo activo.
         mensaje: String(mensaje ?? ''),
         alumnoEnPantalla: alumnoEnPantallaDelGrupo(contexto, sesion.alumnos_del_grupo_activo),
-      })
+      }
+      // Continuidad: el mensaje se refiere a lo que se respondió antes con
+      // datos confirmados («con esos resultados», «¿por qué?», «dímelo»). La
+      // evidencia de ESE mensaje se reconstruye por sus referencias (no se
+      // consultan datos actuales distintos, ni se usa el texto anterior como
+      // fuente). Una consulta nueva explícita (referencia_turno_anterior
+      // false) siempre consulta datos actuales.
+      const continuaTurnoAnterior = !!referenteAnterior && !accionDocumental && !tieneImagenAdjunta
+        && (esIntencionDeModulo(clasificacion.intencion_principal) || clasificacion.intencion_principal === 'conversacion_general')
+        && (clasificacion.referencia_turno_anterior === true
+          || (clasificacion.intencion_principal === 'conversacion_general' && seRefiereAlTurnoAnterior(String(mensaje ?? ''))))
+      if (referenteAnterior) procedenciaAnterior = 'no_cargada'
+      if (continuaTurnoAnterior) {
+        const evidencia = await reconstruirFuenteConfirmada(referenteAnterior!, { ...ctxHerramienta, canal: 'text' })
+        if (evidencia.ok) {
+          procedenciaAnterior = 'cargada'
+          fuentesDelTurno = [evidencia.fuente]
+          const proposito = clasificacion.proposito_respuesta ?? 'dato'
+          orientacionDelTurno = proposito === 'dato' ? 'continuacion' : proposito
+          contextoEnriquecido += `\n\n${bloqueDatosConfirmados(evidencia.texto)}`
+        }
+        console.log(`[FUENTES] continuidad ${referenteAnterior!.tipo} — ${evidencia.ok ? 'evidencia reconstruida' : `no reconstruida (${evidencia.motivo})`}; responde la llamada conversacional`)
+      }
+      const resultadoDeModulo = accionDocumental || continuaTurnoAnterior ? null : await resolverHerramientaDeModulo(clasificacion, ctxHerramienta)
       marcarTelemetria('tool:execution_finished')
       if (resultadoDeModulo !== null) {
         if (tieneImagenAdjunta) {
@@ -1295,12 +1329,14 @@ async function atenderChat(req: NextRequest) {
           // a la MISMA llamada conversacional de abajo, que recomienda,
           // propone una actividad o prioriza. No se vuelve a consultar.
           orientacionDelTurno = clasificacion.proposito_respuesta as PropositoOrientacion
+          if (resultadoDeModulo.fuente) fuentesDelTurno = [resultadoDeModulo.fuente]
           contextoEnriquecido += `\n\n${bloqueDatosConfirmados(resultadoDeModulo.texto)}`
           console.log(`[ORIENTACION] ${clasificacion.intencion_principal} proposito=${orientacionDelTurno} — datos confirmados inyectados; responde la llamada conversacional`)
         } else {
           // Consulta de planeaciones: contenido RECUPERADO, no generado —
           // nunca se guarda otra vez en Historial (ver documentoParaHistorial).
-          return respuestaTexto(clasificacion.intencion_principal === 'planeacion_consultar' ? `${resultadoDeModulo.texto}\n${MARCADOR_DOCUMENTO_RECUPERADO}` : resultadoDeModulo.texto)
+          const marcaFuentes = resultadoDeModulo.fuente ? marcadorFuentesConfirmadas([resultadoDeModulo.fuente]) : ''
+          return respuestaTexto(clasificacion.intencion_principal === 'planeacion_consultar' ? `${resultadoDeModulo.texto}\n${MARCADOR_DOCUMENTO_RECUPERADO}` : `${resultadoDeModulo.texto}${marcaFuentes}`)
         }
       }
 
@@ -1802,7 +1838,9 @@ LÍMITES REALES DE ACCIÓN — nunca prometas, afirmes ni insinúes que puedes e
 VOZ Y AUDIO — cuando el maestro te habla por micrófono, la aplicación transcribe su voz a texto (así te llega el mensaje) y, en cuanto respondes, la propia aplicación lee tu respuesta en voz alta con síntesis de voz del dispositivo — eso ocurre siempre, automáticamente, fuera de esta conversación; tú nunca lo gestionas ni lo mencionas. El asistente NUNCA debe afirmar que no tiene voz o audio: tienes PROHIBIDO decir o insinuar "solo me comunico por texto", "no tengo voz", "no puedo hablar", "no tengo audio", "no puedo reproducir sonido" ni ninguna frase equivalente — todas son falsas dentro de esta aplicación. La reproducción de voz es responsabilidad de la aplicación, no del modelo; tu única tarea es responder con el texto correcto.
 
 ${fuentesDisponiblesTexto}
-${orientacionDelTurno ? `${instruccionesOrientacion(orientacionDelTurno)}
+${procedenciaAnterior ? `${reglaProcedenciaConfirmada(procedenciaAnterior === 'cargada')}
+
+` : ''}${orientacionDelTurno ? `${instruccionesOrientacion(orientacionDelTurno)}
 
 ` : ''}CONCIENCIA DE DATOS REALES — eres el cerebro central de Docente IA, no un chatbot genérico de propósito general: tienes acceso directo y automático a los datos reales del grupo activo del maestro (ver DATOS DEL MAESTRO más abajo, donde siempre viene el grupo activo y su lista de alumnos si existen) sin que el maestro tenga que dártelos ni preguntarte si los tienes. Tienes PROHIBIDO responder con frases genéricas de chatbot que nieguen o duden de tu acceso a la información de la aplicación — nunca digas "no tengo acceso directo...", "puedes decirme los nombres...", "podemos organizar una lista desde cero...", "si quieres podemos hacerlo juntos..." ni cualquier variante equivalente: son falsas dentro de esta aplicación y rompen la confianza del maestro. Si el maestro pregunta si ya tienes acceso a su lista, sus alumnos, su grupo, o cualquier dato que sí aparezca en DATOS DEL MAESTRO, respóndele con ese dato real y confirma que sí lo tienes — nunca finjas no saberlo. Ejemplo: "¿Ya tienes acceso a mi lista de alumnos?" → "Sí. Ya tengo acceso a la lista del grupo [nombre]. Actualmente hay [N] alumnos registrados. ¿Qué deseas hacer con ellos?". Si el dato específico que pide el maestro NO aparece en DATOS DEL MAESTRO (por ejemplo, una ficha descriptiva o documento que todavía no se ha generado), dilo con honestidad y ofrece la acción concreta para resolverlo — nunca lo confundas con no tener acceso a la aplicación en general. Ejemplo: "Aún no encuentro una lista registrada para este grupo. ¿Deseas importarla o crear una nueva?"
 
@@ -2501,6 +2539,8 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
             console.log(`[STREAM][chat] errorEtapa=hoja_pdf nombreError=${e instanceof Error ? e.name : 'desconocido'}`)
           }
         }
+        // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
+        if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcadorFuentesConfirmadas(fuentesDelTurno)))
         console.log(`[STREAM][chat] eventoFinalEnviado=true cantidadAdjuntos=${cantidadAdjuntos} duracionTotalMs=${Date.now() - inicioRequestMs}`)
       } catch (err) {
         // Ya se había empezado a mandar texto plano — no se puede

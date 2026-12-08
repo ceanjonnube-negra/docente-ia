@@ -24,7 +24,8 @@ import type {
   TurnoSolicitud,
 } from '../tipos'
 import { esPropuestaListaParaCliente, type PropuestaListaParaCliente } from '@/lib/listaOficial/vistaPropuestaLista'
-import { extraerArchivos, extraerContenidoDocumento, extraerMarcadorTurno, extraerTextoFinal, sinTextoFinalParcial } from '../textoFinalChat'
+import { extraerArchivos, extraerContenidoDocumento, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerTextoFinal, sinTextoFinalParcial } from '../textoFinalChat'
+import type { FuenteConfirmada } from '../fuentesConfirmadas'
 import { camposDeHistorial } from '../documentos'
 
 type TurnoHistorial = { role: 'user' | 'assistant'; content: string }
@@ -81,6 +82,9 @@ export class MotorTextoClaude implements MotorConversacional {
   private herramientas: Herramienta[] = []
   private controlador: AbortController | null = null
   private historial: TurnoHistorial[] = []
+  // Procedencia del último mensaje del asistente: referente del turno
+  // siguiente (el servidor la valida y reconstruye; ver /api/chat).
+  private fuentesReferidas: FuenteConfirmada[] = []
   // Distingue una interrupción real (el docente tocó "detener" o cambió
   // de turno) de un abort automático por timeout — ambos producen el
   // mismo AbortError del lado de fetch(), pero solo el primero debe
@@ -103,6 +107,10 @@ export class MotorTextoClaude implements MotorConversacional {
     this.historial = mensajes
       .filter(m => m.rol === 'usuario' || m.rol === 'asistente')
       .map(m => ({ role: m.rol === 'usuario' ? 'user' as const : 'assistant' as const, content: m.texto }))
+  }
+
+  establecerFuentesReferidas(fuentes: FuenteConfirmada[] | undefined) {
+    this.fuentesReferidas = fuentes ?? []
   }
 
   establecerConversacion(conversacionLocalId: string | null) {
@@ -196,6 +204,7 @@ export class MotorTextoClaude implements MotorConversacional {
         body: JSON.stringify({
           mensaje: texto,
           historial: this.historial,
+          fuentesReferidas: this.fuentesReferidas.length ? this.fuentesReferidas : null,
           contexto: contextoTexto,
           institucionId: perfil?.institucion_id || null,
           imagenBase64: adjunto?.base64 || null,
@@ -317,7 +326,8 @@ export class MotorTextoClaude implements MotorConversacional {
       // Confirmación de guardado del turno: solo el marcador del servidor
       // (emitido DESPUÉS de guardar) la da; sin él, el turno queda por
       // confirmar y el servicio lo consulta.
-      const { texto: respuestaSinTurno, turno: marcaTurno } = extraerMarcadorTurno(respuesta)
+      const { texto: respuestaSinFuentes, fuentesConfirmadas } = extraerFuentesConfirmadas(respuesta)
+      const { texto: respuestaSinTurno, turno: marcaTurno } = extraerMarcadorTurno(respuestaSinFuentes)
       // Texto final normalizado por el servidor (ver textoFinalChat.ts).
       const { texto: respuestaSinRecuperado, recuperado } = extraerMarcadorRecuperado(respuestaSinTurno)
       const { texto: respuestaSinFinal, textoFinal } = extraerTextoFinal(respuestaSinRecuperado)
@@ -329,7 +339,7 @@ export class MotorTextoClaude implements MotorConversacional {
       const { texto: sinPropuesta, propuestaLista } = this.procesarMarcadorDePropuestaLista(sinPerfil)
       const respuestaLimpia = textoFinal ?? sinPropuesta
       emitir({ tipo: 'respuesta-parcial', texto: respuestaLimpia })
-      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : {}) })
+      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(fuentesConfirmadas ? { fuentesConfirmadas } : {}), ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : {}) })
 
       // Solo los documentos van al historial de documentos (primero por los
       // metadatos de entrega del servidor); las respuestas conversacionales

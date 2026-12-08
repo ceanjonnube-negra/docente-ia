@@ -8,7 +8,7 @@
 // 0 IA. Un error de consulta se relanza: nunca se confunde con "sin datos".
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { periodosEvaluacionDeCiclos, resultadosProyectoAlumno, resultadosProyectoGrupo, type ProyectoDeResultado } from '../motorContexto'
+import { periodosEvaluacionDeCiclos, resultadosProyectoAlumno, resultadosProyectoGrupo, type ProyectoDeResultado, type ResultadoProyectoGrupo } from '../motorContexto'
 import { construirHistorialGrupo, metadataDeProyecto, organizarHistorialAlumno, type FiltroHistorial, type HistorialAlumno, type HistorialGrupo, type InscripcionDelGrupo, type InscripcionHistorial } from './historialGrupo'
 
 // Grupo + ciclo (el grupo ya verificado como del docente por quien llama).
@@ -98,11 +98,13 @@ export async function inscripcionesDelGrupo(sb: SupabaseClient, grupoId: string,
 // Datos del concentrado para el Chat IA (Hito 3d): resultados, periodos
 // del ciclo e inscripciones del grupo en 3 consultas paralelas; los
 // periodos se devuelven completos para leer «primer trimestre», etc.
-export async function datosConcentradoGrupo(sb: SupabaseClient, grupoId: string, cicloEscolarId: string) {
+// soloFilas: reconstrucción de una evidencia referida (fuentesConfirmadas):
+// solo las filas de los proyectos que se usaron entonces.
+export async function datosConcentradoGrupo(sb: SupabaseClient, grupoId: string, cicloEscolarId: string, soloFilas?: (fila: ResultadoProyectoGrupo) => boolean) {
   const [filas, periodos, inscripciones] = await Promise.all([
     resultadosProyectoGrupo(sb, grupoId, cicloEscolarId),
     periodosEvaluacionDeCiclos(sb, [cicloEscolarId]),
     inscripcionesDelGrupo(sb, grupoId, cicloEscolarId),
   ])
-  return { historial: construirHistorialGrupo(filas, periodos), periodos, inscripciones }
+  return { historial: construirHistorialGrupo(soloFilas ? filas.filter(soloFilas) : filas, periodos), periodos, inscripciones }
 }

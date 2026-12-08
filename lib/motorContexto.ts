@@ -220,7 +220,7 @@ export async function asistenciaGrupoResumen(
   return vacio;
 }
 
-export type ApoyoAlumno = { nombre: string; tipo: string | null; descripcion: string | null };
+export type ApoyoAlumno = { id?: string; nombre: string; tipo: string | null; descripcion: string | null };
 
 export async function necesidadesApoyoGrupo(sb: SupabaseClient, grupoId: string): Promise<ApoyoAlumno[]> {
   const { data: inscripciones } = await sb
@@ -241,11 +241,12 @@ export async function necesidadesApoyoGrupo(sb: SupabaseClient, grupoId: string)
 
   const { data: necesidades } = await sb
     .from('necesidades_apoyo')
-    .select('alumno_id, tipo, descripcion')
+    .select('id, alumno_id, tipo, descripcion')
     .in('alumno_id', alumnoIds)
     .eq('activa', true);
 
-  return ((necesidades || []) as { alumno_id: string; tipo: string | null; descripcion: string | null }[]).map((n) => ({
+  return ((necesidades || []) as { id: string; alumno_id: string; tipo: string | null; descripcion: string | null }[]).map((n) => ({
+    id: n.id,
     nombre: nombrePorAlumno.get(n.alumno_id) || 'Alumno',
     tipo: n.tipo,
     descripcion: n.descripcion,
@@ -569,7 +570,7 @@ export async function consultarAsistenciaAlumno(sb: SupabaseClient, alumnoId: st
   return data as { faltas: number; retardos: number; justificadas: number; dias_registrados: number };
 }
 
-export type IncidenciaResumen = { fecha: string; tipo: string; descripcion: string };
+export type IncidenciaResumen = { id?: string; fecha: string; tipo: string; descripcion: string };
 export type IncidenciasAlumnoResumen = { total: number; incidencias: IncidenciaResumen[] };
 
 // Consultas inteligentes entre módulos — "¿cuántas incidencias tiene
@@ -581,7 +582,7 @@ export type IncidenciasAlumnoResumen = { total: number; incidencias: IncidenciaR
 export async function incidenciasAlumno(sb: SupabaseClient, alumnoId: string): Promise<IncidenciasAlumnoResumen> {
   const { data } = await sb
     .from('incidencias')
-    .select('fecha, tipo, descripcion')
+    .select('id, fecha, tipo, descripcion')
     .eq('alumno_id', alumnoId)
     .order('fecha', { ascending: false });
   const incidencias = (data || []) as IncidenciaResumen[];

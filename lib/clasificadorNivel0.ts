@@ -169,6 +169,11 @@ export type ClasificacionNivel0 = {
   // 'actividad' o 'prioridad' = la misma llamada conversacional recibe los
   // datos confirmados y razona sobre ellos. Fail-closed: ausente = 'dato'.
   proposito_respuesta?: PropositoRespuesta;
+  // El mensaje continúa lo que el asistente acaba de decir sobre datos
+  // («con esos resultados», «¿por qué?», «dímelo», «¿cuál me sugieres?»).
+  // Solo señala continuidad: los datos los reconstruye el servidor desde la
+  // procedencia del mensaje anterior (fuentesConfirmadas), nunca de aquí.
+  referencia_turno_anterior?: boolean;
   // Hito 4d-2 — solo para ficha_descriptiva y reportes de evaluación: el
   // periodo tal como lo dijo el docente ("primer trimestre"); la
   // resolución exacta contra los periodos reales la hace el código. Y si
@@ -235,6 +240,7 @@ const FALLBACK: ClasificacionNivel0 = {
   motivo_confirmacion: null,
   requiere_consulta_oficial: false,
   proposito_respuesta: 'dato',
+  referencia_turno_anterior: false,
   periodo_documento_academico: null,
   con_informacion_disponible: false,
   instruccion_ajuste: null,
@@ -353,6 +359,7 @@ Formato exacto de salida:
   "motivo_confirmacion": string | null,
   "requiere_consulta_oficial": boolean,
   "proposito_respuesta": "dato" | "orientacion" | "actividad" | "prioridad",
+  "referencia_turno_anterior": boolean,
   "periodo_documento_academico": string | null,
   "con_informacion_disponible": boolean,
   "instruccion_ajuste": string | null,
@@ -418,7 +425,8 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
    - "actividad": pide que PREPARES, DISEÑES o DES una actividad, ejercicio o dinámica NUEVA para trabajar con sus alumnos según su situación. Ej.: "Con esos resultados, dame una actividad", "Hazme una actividad para reforzar esto", "Prepárame algo para trabajar mañana con ellos". Pedir una planeación completa sigue siendo la regla 4.
    - "prioridad": pide qué atender PRIMERO, qué es lo más urgente o por dónde empezar. Ej.: "¿Qué debería reforzar primero?", "¿Por dónde empiezo?", "¿Qué es lo más urgente?", "¿Qué atenderías primero?".
    Si el propósito NO es "dato" y la petición trata de sus alumnos o su grupo, intencion_principal es la consulta cuyos datos necesita la respuesta (con su nivel_ejecucion, requiere_ia y requiere_contexto_memoria de siempre): resultados, indicadores, qué trabajar o reforzar con el grupo → "consultar_resultados_grupo"; lo mismo de un alumno o cómo apoyarlo → "consultar_resultados_alumno"; faltas o asistencia de un alumno → "consultar_asistencia"; asistencia del grupo → "consultar_asistencia_grupo"; incidencias de un alumno → "consultar_incidencias_alumno"; necesidades de apoyo registradas → "consultar_apoyo"; documentos o planeaciones ya guardados → "consultar_documentos" o "planeacion_consultar". Una fecha que solo dice CUÁNDO aplicar lo que pide ("para mañana", "el lunes") no lo convierte en consultar_calendario. Una pregunta pedagógica general que no depende de los datos de su grupo ("¿qué estrategias de lectura recomiendas para tercero?") → "conversacion_general" con su propósito.
-23. REFERENCIA AL TURNO ANTERIOR: si el mensaje no nombra la fuente de datos pero se refiere EXPLÍCITAMENTE a lo que se acaba de mostrar ("con esos resultados", "con eso", "según lo anterior", "a partir de lo que me dijiste", "entonces, ¿qué me recomiendas?", "¿y qué hago con eso?") Y el último turno del ASISTENTE en ÚLTIMOS TURNOS mostró datos de una consulta (resultados o evaluación, asistencia, incidencias, apoyo, documentos, planeaciones): usa la MISMA intención de consulta de ese turno y, si era de un alumno, el mismo alumno con su alumno_id tal como aparece en alumnos_del_grupo_activo. Solo eliges la fuente: los datos los vuelve a leer la aplicación. Si no hay un referente claro (el último turno no mostró datos de una consulta, o hay más de un alumno posible), NO heredes nada y aplica las demás reglas. Nunca inventes un alumno ni una fuente.`;
+23. REFERENCIA AL TURNO ANTERIOR: si el mensaje no nombra la fuente de datos pero se refiere EXPLÍCITAMENTE a lo que se acaba de mostrar ("con esos resultados", "con eso", "según lo anterior", "a partir de lo que me dijiste", "entonces, ¿qué me recomiendas?", "¿y qué hago con eso?") Y el último turno del ASISTENTE en ÚLTIMOS TURNOS mostró datos de una consulta (resultados o evaluación, asistencia, incidencias, apoyo, documentos, planeaciones): usa la MISMA intención de consulta de ese turno y, si era de un alumno, el mismo alumno con su alumno_id tal como aparece en alumnos_del_grupo_activo. Solo eliges la fuente: los datos los vuelve a leer la aplicación. Si no hay un referente claro (el último turno no mostró datos de una consulta, o hay más de un alumno posible), NO heredes nada y aplica las demás reglas. Nunca inventes un alumno ni una fuente.
+   referencia_turno_anterior=true cuando el mensaje CONTINÚA lo que el asistente acaba de decir sobre esos datos, aunque no nombre la fuente: se refiere a ellos ("con esos resultados", "con eso", "según lo anterior") o pide explicarlo, repetirlo, justificarlo, ampliarlo o elegir entre lo propuesto ("¿por qué?", "dímelo", "dime más", "¿cuál me sugieres?", "¿y qué hago con eso?"). false si pide una consulta NUEVA de datos actuales, aunque sea del mismo tema ("¿cómo va mi grupo ahora?", "vuelve a revisar los resultados", "¿cuántas faltas tiene hoy?"): una consulta explícita siempre tiene prioridad. false también si no hay un turno anterior del asistente con datos.`;
 
 // Contexto variable del turno (grupo, ciclo, alumnos y últimos turnos):
 // va después del bloque fijo y nunca se cachea.
@@ -547,5 +555,6 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
   r.entidades_resueltas = e;
   // Valor desconocido del modelo → 'dato' (la herramienta responde sola).
   if (!(PROPOSITOS_RESPUESTA as readonly unknown[]).includes(r.proposito_respuesta)) r.proposito_respuesta = 'dato';
+  r.referencia_turno_anterior = r.referencia_turno_anterior === true;
   return r as unknown as ClasificacionNivel0;
 }
