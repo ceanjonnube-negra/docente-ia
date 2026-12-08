@@ -657,6 +657,24 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     this.audioEl = null
   }
 
+  // Nivel aproximado (0–1) del micrófono (media-source) y de la voz que se
+  // reproduce (inbound-rtp), tal como WebRTC ya lo calcula en getStats().
+  // Solo lectura: no abre AudioContext ni toca la ruta de audio. null en
+  // cada lado que el navegador no reporte.
+  async nivelesAudio(): Promise<{ entrada: number | null; salida: number | null }> {
+    const pc = this.pc
+    let entrada: number | null = null
+    let salida: number | null = null
+    if (!pc || pc.connectionState !== 'connected') return { entrada, salida }
+    const stats = await pc.getStats()
+    stats.forEach((s: { type?: string; kind?: string; audioLevel?: unknown }) => {
+      if (s.kind !== 'audio' || typeof s.audioLevel !== 'number') return
+      if (s.type === 'media-source') entrada = s.audioLevel
+      else if (s.type === 'inbound-rtp') salida = s.audioLevel
+    })
+    return { entrada, salida }
+  }
+
   // Una sola conexión WebRTC completa: PeerConnection, pista de audio
   // remota, canal de datos, oferta/respuesta SDP y espera a que el canal
   // abra. Aislado en su propio método para poder reintentarlo entero

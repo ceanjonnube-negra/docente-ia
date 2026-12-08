@@ -1422,6 +1422,12 @@ class AsistenteServiceImpl {
   // DataChannel, micrófono, fetches en vuelo) y la conexión en vuelo
   // termina resolviendo con ConexionCanceladaError (ver el catch de
   // activarModoVoz arriba), que la vuelve a idle en silencio.
+  // Para la superficie de voz: nivel de audio de la sesión activa (null si
+  // no hay sesión o el navegador no lo reporta). Función estable (flecha)
+  // para que la superficie no reinicie su lectura en cada render.
+  nivelAudioVoz = (): Promise<{ entrada: number | null; salida: number | null } | null> =>
+    this.motorVoz ? this.motorVoz.nivelesAudio().catch(() => null) : Promise.resolve(null)
+
   cancelarConexionVoz() {
     this.motorVozEnCurso?.cancelarConexion()
   }

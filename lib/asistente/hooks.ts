@@ -27,6 +27,7 @@ export function useAsistente() {
     activarModoVoz: () => AsistenteService.activarModoVoz(),
     desactivarModoVoz: () => AsistenteService.desactivarModoVoz(),
     cancelarConexionVoz: () => AsistenteService.cancelarConexionVoz(),
+    nivelAudioVoz: AsistenteService.nivelAudioVoz,
     actualizarMensaje: (id: string, nuevoTexto: string) => AsistenteService.actualizarMensaje(id, nuevoTexto),
     reintentarGeneracion: () => AsistenteService.reintentarGeneracion(),
     reintentarTurno: (mensajeId: string) => AsistenteService.reintentarTurno(mensajeId),

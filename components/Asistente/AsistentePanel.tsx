@@ -971,6 +971,7 @@ export default function AsistentePanel() {
           onMinimizar={() => setVozMinimizada(true)}
           onExpandir={() => setVozMinimizada(false)}
           onTerminar={toggleModoVoz}
+          leerNivel={asistente.nivelAudioVoz}
         />
       )}
       <header className="flex items-center gap-3 px-4 py-3 bg-white border-b border-gray-100 shadow-sm">
@@ -1434,6 +1435,7 @@ export default function AsistentePanel() {
             onMinimizar={() => setVozMinimizada(true)}
             onExpandir={() => setVozMinimizada(false)}
             onTerminar={toggleModoVoz}
+            leerNivel={asistente.nivelAudioVoz}
           />
         )}
         {!vozActiva && (
