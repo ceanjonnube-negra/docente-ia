@@ -24,3 +24,53 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Superficie de voz (components/Asistente/SuperficieVoz.tsx): orbe animado
+   solo con CSS. Un estado por clase; prefers-reduced-motion lo deja fijo. */
+.voz-orbe { position: relative; display: grid; place-items: center; flex-shrink: 0; }
+.voz-orbe-grande { width: 9.5rem; height: 9.5rem; }
+.voz-orbe-mini { width: 2.25rem; height: 2.25rem; }
+.voz-nucleo, .voz-onda { position: absolute; inset: 14%; border-radius: 9999px; }
+.voz-nucleo {
+  background: radial-gradient(circle at 32% 28%, #c4b5fd 0%, #7c3aed 45%, #3b82f6 100%);
+  box-shadow: 0 10px 40px rgba(124, 58, 237, 0.35);
+  will-change: transform, border-radius;
+}
+.voz-onda { background: rgba(124, 58, 237, 0.18); opacity: 0; will-change: transform, opacity; }
+
+.voz-escuchando .voz-nucleo { animation: voz-respira 3.2s ease-in-out infinite; }
+.voz-escuchando .voz-onda { animation: voz-onda 3.2s ease-out infinite; }
+.voz-escuchando .voz-onda-2 { animation-delay: 1.6s; }
+
+.voz-pensando .voz-nucleo { animation: voz-forma 2.4s ease-in-out infinite; }
+.voz-pensando .voz-onda {
+  inset: 4%;
+  opacity: 1;
+  background: conic-gradient(from 0deg, transparent 0deg, rgba(124, 58, 237, 0.5) 90deg, rgba(59, 130, 246, 0.35) 160deg, transparent 220deg);
+  -webkit-mask: radial-gradient(circle, transparent 62%, #000 64%);
+  mask: radial-gradient(circle, transparent 62%, #000 64%);
+  animation: voz-gira 1.6s linear infinite;
+}
+.voz-pensando .voz-onda-2 { display: none; }
+
+.voz-hablando .voz-nucleo { animation: voz-pulso 0.9s ease-in-out infinite; }
+.voz-hablando .voz-onda { animation: voz-onda 1.4s ease-out infinite; }
+.voz-hablando .voz-onda-2 { animation-delay: 0.7s; }
+
+.voz-conectando .voz-nucleo { opacity: 0.55; animation: voz-respira 1.6s ease-in-out infinite; }
+.voz-error .voz-nucleo { background: radial-gradient(circle at 32% 28%, #e5e7eb 0%, #9ca3af 60%, #6b7280 100%); box-shadow: none; }
+
+@keyframes voz-respira { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+@keyframes voz-pulso { 0%, 100% { transform: scale(1); } 35% { transform: scale(1.1); } 70% { transform: scale(0.97); } }
+@keyframes voz-gira { to { transform: rotate(360deg); } }
+@keyframes voz-forma {
+  0%, 100% { border-radius: 9999px; }
+  33% { border-radius: 46% 54% 52% 48% / 52% 46% 54% 48%; }
+  66% { border-radius: 54% 46% 48% 52% / 46% 54% 48% 52%; }
+}
+@keyframes voz-onda { 0% { transform: scale(1); opacity: 0.5; } 100% { transform: scale(1.55); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .voz-nucleo, .voz-onda { animation: none !important; }
+  .voz-hablando .voz-onda { opacity: 0.25; transform: scale(1.2); }
+}

@@ -31,6 +31,7 @@ import { comprimirImagen, comprimirImagenes, verificarPresupuestoAdjuntos, MAXIM
 import { esArchivoAcademico, MENSAJE_DOCUMENTO_NO_DISPONIBLE, type AdjuntoImagen, type ArchivoGeneradoInfo } from '@/lib/asistente/tipos'
 import TarjetaPropuestaLista from './TarjetaPropuestaLista'
 import CapturaHoja from './CapturaHoja'
+import SuperficieVoz, { estadoSuperficieVoz } from './SuperficieVoz'
 import { ocultarResumenParaGuardar } from '@/lib/planeacion/extraerBorrador'
 
 const saludoPorHora = (): string => obtenerFechaHora(obtenerZonaHorariaDispositivo()).saludo
@@ -667,6 +668,9 @@ export default function AsistentePanel() {
   const inputRef = useRef<HTMLInputElement>(null)
 
   const [menuAbierto, setMenuAbierto] = useState(false)
+  // Superficie de voz minimizada (la sesión sigue activa); al terminar la
+  // voz vuelve a abrirse ampliada la próxima vez.
+  const [vozMinimizada, setVozMinimizada] = useState(false)
   const [menuConfigAbierto, setMenuConfigAbierto] = useState(false)
   // Cerrar sesión desde el menú de la manzana: el flujo seguro vive en
   // AsistenteService.cerrarSesion() (guarda lo pendiente, una sola
@@ -926,8 +930,10 @@ export default function AsistentePanel() {
   const toggleModoVoz = () => {
     if (asistente.estadoMotor === 'conectando') asistente.cancelarConexionVoz()
     else if (asistente.modoVoz) asistente.desactivarModoVoz()
-    else asistente.activarModoVoz()
+    else { setVozMinimizada(false); asistente.activarModoVoz() }
   }
+  const vozActiva = asistente.modoVoz || asistente.estadoMotor === 'conectando'
+  const estadoVoz = estadoSuperficieVoz(asistente)
 
   useEffect(() => {
     return () => {
@@ -957,6 +963,16 @@ export default function AsistentePanel() {
   return (
     <>
     <div className="fixed inset-0 z-50 flex flex-col bg-gray-50 print:hidden">
+      {vozActiva && !vozMinimizada && (
+        <SuperficieVoz
+          estado={estadoVoz}
+          transcripcion={asistente.transcripcionParcial}
+          minimizada={false}
+          onMinimizar={() => setVozMinimizada(true)}
+          onExpandir={() => setVozMinimizada(false)}
+          onTerminar={toggleModoVoz}
+        />
+      )}
       <header className="flex items-center gap-3 px-4 py-3 bg-white border-b border-gray-100 shadow-sm">
         <div onClick={() => setMenuAbierto(true)} className="w-8 h-8 flex items-center justify-center text-2xl mr-2 flex-shrink-0 mt-1 cursor-pointer">🍎</div>
         <div className="flex-1">
@@ -1410,6 +1426,17 @@ export default function AsistentePanel() {
             {asistente.avisoGeneracion}
           </button>
         )}
+        {vozActiva && vozMinimizada && (
+          <SuperficieVoz
+            estado={estadoVoz}
+            transcripcion={asistente.transcripcionParcial}
+            minimizada
+            onMinimizar={() => setVozMinimizada(true)}
+            onExpandir={() => setVozMinimizada(false)}
+            onTerminar={toggleModoVoz}
+          />
+        )}
+        {!vozActiva && (
         <div className="flex gap-2 items-center">
           <input
             ref={inputRef}
@@ -1477,6 +1504,7 @@ export default function AsistentePanel() {
             ↑
           </button>
         </div>
+        )}
       </div>
     </div>
     </>

@@ -11,7 +11,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { MENSAJE_CONVERSACION_ELIMINADA } from '@/lib/vinculoConversacion'
 import { MotorTextoClaude } from './motores/motorTextoClaude'
 import { textoParaLeerEnVoz } from './lecturaVoz'
-import { ConexionCanceladaError, MotorOpenAIRealtime } from './motores/motorOpenAIRealtime'
+import { ConexionCanceladaError, MENSAJE_ERROR_VOZ, MotorOpenAIRealtime } from './motores/motorOpenAIRealtime'
 import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, nombraDocumentoAcademico, esConsultaDocumentoActual, esDocumentoFormal, pideOperacionDocumento, respuestaAclaracionDocumento, respuestaAclaracionVersion, tituloNombraTipo, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, identificadorDeDocumento, documentoTieneIdentificador, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
 import { obtenerPerfilYSesion, type PerfilDocente } from './perfilDocente'
 import { fechaISOHoy, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
@@ -1820,6 +1820,14 @@ class AsistenteServiceImpl {
           this.notificar()
           break
         }
+        // Error del motor de voz (no del Chat): se muestra en la superficie de
+        // voz y la sesión sigue escuchando; no se guarda como mensaje.
+        if (this.modoVoz && evento.mensaje === MENSAJE_ERROR_VOZ) {
+          this.estadoMotor = 'error'
+          this.estadoEscucha = 'escuchando'
+          this.notificar()
+          break
+        }
         this.generando = false
         this.estadoMotor = 'error'
         const estabaEditandoUnDocumento = this.editandoDocumentoId !== null
@@ -1872,6 +1880,8 @@ class AsistenteServiceImpl {
         break
       case 'estado-escucha':
         this.estadoEscucha = evento.estado
+        // Un turno nuevo (pensando/hablando) deja atrás un error de voz previo.
+        if (this.modoVoz && this.estadoMotor === 'error' && evento.estado !== 'escuchando') this.estadoMotor = 'activo'
         this.notificar()
         break
       default:

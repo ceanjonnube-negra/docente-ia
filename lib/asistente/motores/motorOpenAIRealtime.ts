@@ -57,6 +57,9 @@
 import { PERSONA_VOZ, MARCADOR_LECTURA_EXACTA } from '../personaVoz'
 import { limpiarTextoParaVoz } from '../lecturaVoz'
 import { analizarComplecionFrase, CONFIG_FIN_TURNO, esComandoDeParada } from '../deteccionFinTurno'
+
+// Error real del servidor de Realtime durante la sesión (no del Chat).
+export const MENSAJE_ERROR_VOZ = 'Ocurrió un problema con la voz. Toca para reintentar.'
 import { supabase } from '@/lib/supabaseClient'
 import { BUILD_ID } from '@/lib/buildInfo'
 import type {
@@ -1447,7 +1450,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
         // servidor-detalle, visible en ?voiceDebug=1) — el docente solo
         // debe ver un mensaje simple, ver ARQUITECTURA MAESTRA, principio
         // de ERRORES.
-        this.emitir({ tipo: 'error', mensaje: 'Ocurrió un problema con la voz. Toca para reintentar.' })
+        this.emitir({ tipo: 'error', mensaje: MENSAJE_ERROR_VOZ })
         break
       }
 
