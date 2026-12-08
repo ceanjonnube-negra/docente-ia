@@ -146,7 +146,7 @@ const consultasDe = (tabla: string) => llamadas.filter((l) => l.url.includes(`/r
     '2a. El bloque se identifica como DATOS CONFIRMADOS y fuente factual')
   verificar(ins.includes('salen SOLO de ese bloque') && ins.includes('No agregues hechos que no estén ahí') && ins.includes('sí razona pedagógicamente') && ins.includes('nunca como si fuera un registro existente') && ins.includes('no hacen falta encabezados'),
     '2b. Instrucciones: hechos solo del bloque, orientación permitida como propuesta, sin tono mecánico')
-  verificar(orientacion.instruccionesOrientacion('actividad').includes('no vuelvas a pedir información que ya está en los datos') && orientacion.instruccionesOrientacion('prioridad').includes('Nunca inventes urgencia, gravedad, diagnósticos'),
+  verificar(orientacion.instruccionesOrientacion('actividad').includes('no vuelvas a pedir información que ya está en los datos') && orientacion.instruccionesOrientacion('prioridad').includes('Nunca inventes urgencia, gravedad, impacto, dificultad ni diagnósticos'),
     '2c. Actividad sin volver a pedir datos; prioridad sin inventar urgencia ni gravedad')
 
   // ---------- 3. Ruta real: dato vs. orientación ----------

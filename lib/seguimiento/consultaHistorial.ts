@@ -123,6 +123,55 @@ export function textoResultadosGrupo(c: ConcentradoGrupo, grupo: string | null, 
   return lineas.join('\n')
 }
 
+// Contexto para ORIENTAR (no la respuesta visible: esa es textoResultadosGrupo
+// y no cambia). Estructura por alumno: cada alumno con sus propios
+// indicadores en Requiere apoyo y su proyecto, para que necesidades de
+// alumnos distintos nunca se lean como una misma cadena. Después, solo
+// hechos de grupo calculados de forma determinista: necesidades compartidas
+// por identidad canónica (proyecto + número de indicador, nunca por
+// parecido de texto) y la comparación observable (conteos). Sin matriz de
+// niveles: solo alumnos con indicadores en Requiere apoyo.
+export function lineasEvidenciaPorAlumno(c: ConcentradoGrupo): string[] {
+  const nombreProyecto = new Map(c.proyectos.map((p) => [p.proyecto.proyectoId, p.proyecto.nombre ?? 'Proyecto']))
+  const conApoyo = c.alumnos.filter((a) => a.apoyo.length)
+  if (!conApoyo.length) return ['Ningún indicador confirmado en Requiere apoyo.']
+  const lineas = ['EVIDENCIA POR ALUMNO (cada alumno trabaja sobre su propio producto; sus registros son independientes de los de otros alumnos, salvo una relación registrada expresamente):']
+  for (const a of conApoyo) {
+    lineas.push(`• ${a.inscripcion.nombre}`)
+    const porProyecto = new Map<string, string[]>()
+    for (const i of a.apoyo) porProyecto.set(i.proyectoId, [...(porProyecto.get(i.proyectoId) ?? []), i.indicadorEspecifico])
+    for (const [proyectoId, indicadores] of porProyecto) {
+      lineas.push(`  Proyecto «${nombreProyecto.get(proyectoId) ?? 'Proyecto'}» — Requiere apoyo (su propio trabajo):`)
+      indicadores.forEach((t) => lineas.push(`    – ${t}`))
+    }
+  }
+  // Necesidades compartidas: el MISMO indicador (proyecto + número) en 2+ alumnos.
+  const porIndicador = new Map<string, { texto: string; proyectoId: string; alumnos: string[] }>()
+  for (const a of conApoyo) for (const i of a.apoyo) {
+    const clave = `${i.proyectoId}#${i.indicadorNumero}`
+    const actual = porIndicador.get(clave) ?? { texto: i.indicadorEspecifico, proyectoId: i.proyectoId, alumnos: [] }
+    if (!actual.alumnos.includes(a.inscripcion.nombre)) actual.alumnos.push(a.inscripcion.nombre)
+    porIndicador.set(clave, actual)
+  }
+  const compartidas = [...porIndicador.values()].filter((x) => x.alumnos.length >= 2)
+  lineas.push('GRUPO')
+  if (!compartidas.length) lineas.push('• Necesidades compartidas: ninguna entre los indicadores en Requiere apoyo (ninguno se repite en dos o más alumnos).')
+  else compartidas.forEach((x) => lineas.push(`• Necesidad compartida: «${x.texto}» (proyecto «${nombreProyecto.get(x.proyectoId) ?? 'Proyecto'}») — ${x.alumnos.length} alumnos: ${x.alumnos.join(', ')}.`))
+  const conteos = conApoyo.map((a) => a.apoyo.length)
+  if (conApoyo.length === 1) lineas.push(`• Comparación: solo ${conApoyo[0].inscripcion.nombre} tiene indicadores en Requiere apoyo (${plural(conteos[0], 'indicador', 'indicadores')}).`)
+  else if (conteos.every((n) => n === conteos[0])) lineas.push(`• Comparación: cada uno de estos ${conApoyo.length} alumnos tiene ${plural(conteos[0], 'indicador', 'indicadores')} en Requiere apoyo; los datos no establecen cuál necesita atención primero.`)
+  else lineas.push(`• Comparación (conteo de indicadores en Requiere apoyo; no es una medida de gravedad ni de urgencia): ${conApoyo.map((a) => `${a.inscripcion.nombre}: ${a.apoyo.length}`).join(' · ')}.`)
+  return lineas
+}
+
+export function contextoOrientacionGrupo(c: ConcentradoGrupo, grupo: string | null, filtroTexto: string): string {
+  if (!c.proyectos.length) return textoResultadosGrupo(c, grupo, filtroTexto)
+  return [
+    `Resultados confirmados${grupo ? ` de ${grupo}` : ''}${filtroTexto} — ${plural(c.proyectos.length, 'proyecto', 'proyectos')}, ${plural(c.alumnos.length, 'alumno', 'alumnos')}. Niveles en el grupo (totales de todos los indicadores): ${textoDistribucion(c.distribucion)}.`,
+    ...lineasEvidenciaPorAlumno(c),
+  ].join('\n')
+}
+
 // Inscripción del alumno en el grupo y ciclo activos (separación estricta).
 export function inscripcionActiva(h: HistorialAlumno, grupoId: string, cicloId: string): InscripcionEnHistorialAlumno | null {
   return h.ciclos.flatMap((c) => c.inscripciones).find((i) => i.inscripcion.grupoId === grupoId && i.inscripcion.cicloEscolarId === cicloId) ?? null

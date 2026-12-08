@@ -49,7 +49,7 @@ import {
 import { formatearFecha } from '../tiempo/TimeService'
 import { datosConcentradoGrupo, historialAlumnoCompleto } from '../seguimiento/historialAcademico'
 import { construirConcentradoGrupo, cumpleFiltro, type ConcentradoGrupo, type FiltroHistorial, type InscripcionEnHistorialAlumno } from '../seguimiento/historialGrupo'
-import { campoEnTexto, inscripcionActiva, periodoEnTexto, proyectoEnTexto, textoFiltro, textoResultadosAlumno, textoResultadosGrupo } from '../seguimiento/consultaHistorial'
+import { campoEnTexto, contextoOrientacionGrupo, inscripcionActiva, lineasEvidenciaPorAlumno, periodoEnTexto, proyectoEnTexto, textoFiltro, textoResultadosAlumno, textoResultadosGrupo } from '../seguimiento/consultaHistorial'
 import type { AccionNavegacion } from './tipos'
 import type { FuenteConfirmada, RefProyecto } from './fuentesConfirmadas'
 import { listarPlaneaciones } from '../planeacion/persistencia'
@@ -109,6 +109,9 @@ export type DefinicionHerramientaModulo<TDatos> = {
   // Procedencia (lib/asistente/fuentesConfirmadas.ts): referencias exactas a
   // los registros usados, solo en fuentes con identidad suficiente.
   fuente?: (datos: TDatos, clasificacion: ClasificacionNivel0, ctx: ContextoEjecucionHerramienta) => FuenteConfirmada | null
+  // Representación para ORIENTAR (contexto del cerebro, nunca la respuesta
+  // visible): si existe, sustituye a formatearRespuesta en modo contexto.
+  formatearContexto?: (datos: TDatos, clasificacion: ClasificacionNivel0, ctx: ContextoEjecucionHerramienta) => string
 }
 
 function definir<T>(def: DefinicionHerramientaModulo<T>): DefinicionHerramientaModulo<unknown> {
@@ -302,7 +305,20 @@ const herramientaConsultarApoyo = definir({
     return { tipo: 'apoyo', grupoId: ctx.sesion.grupo_activo_id, cicloId: ctx.sesion.ciclo_escolar_id, necesidades: datos.necesidades.map((n) => n.id!), proyectos: refsDeConcentrado(datos.academico), consultadoEn: new Date().toISOString() }
   },
   formatearRespuesta: (datos: DatosApoyo) => textoApoyo(datos),
+  formatearContexto: (datos: DatosApoyo) => contextoApoyo(datos),
 })
+// Apoyo para ORIENTAR: necesidades registradas tal cual y, de evaluación, la
+// evidencia estructurada por alumno (consultaHistorial.lineasEvidenciaPorAlumno).
+function contextoApoyo(datos: DatosApoyo): string {
+  const c = datos.academico
+  const hayIndicadoresEnApoyo = !!c && c !== 'error' && c.indicadoresRequierenApoyo > 0
+  const lineas: string[] = datos.necesidades.length
+    ? [`Alumnos con necesidad de apoyo registrada (${datos.necesidades.length}):`, ...datos.necesidades.map((a) => `• ${a.nombre}${a.tipo ? ` — ${a.tipo}` : ''}`)]
+    : [hayIndicadoresEnApoyo ? 'No hay necesidades de apoyo registradas en los expedientes de los alumnos (esto es aparte de los resultados de evaluación).' : 'No hay alumnos con necesidad de apoyo registrada todavía.']
+  if (c === 'error') lineas.push('No pude consultar los resultados confirmados de las hojas de evaluación en este momento.')
+  else if (c && c.proyectos.length) lineas.push('Resultados de evaluación confirmados:', ...lineasEvidenciaPorAlumno(c))
+  return lineas.join('\n')
+}
 type DatosApoyo = { necesidades: { id?: string; nombre: string; tipo: string | null; descripcion: string | null }[]; academico: ConcentradoGrupo | 'error' | null }
 function textoApoyo(datos: DatosApoyo): string {
     const lineas: string[] = []
@@ -593,6 +609,8 @@ const herramientaResultadosGrupo = definir({
   },
   formatearRespuesta: (datos: DatosResultadosGrupo, _clasificacion, ctx) =>
     'aclaracion' in datos ? datos.aclaracion : textoResultadosGrupo(datos.concentrado, nombreGrupo(ctx), datos.filtroTexto, ctx.canal === 'voice'),
+  formatearContexto: (datos: DatosResultadosGrupo, _clasificacion, ctx) =>
+    'aclaracion' in datos ? datos.aclaracion : contextoOrientacionGrupo(datos.concentrado, nombreGrupo(ctx), datos.filtroTexto),
   fuente: (datos: DatosResultadosGrupo, _clasificacion, ctx) =>
     'aclaracion' in datos || !ctx.sesion.grupo_activo_id || !ctx.sesion.ciclo_escolar_id ? null
       : { tipo: 'resultados_grupo', grupoId: ctx.sesion.grupo_activo_id, cicloId: ctx.sesion.ciclo_escolar_id, filtro: filtroReferido(datos.filtro), proyectos: refsDeConcentrado(datos.concentrado), consultadoEn: new Date().toISOString() },
@@ -705,7 +723,8 @@ export async function resolverHerramientaDeModulo(
     return { modo: 'respuesta', texto, ...(fuente ? { fuente } : {}) }
   }
   console.log(`[HERRAMIENTA] ${definicion.intent} OK — datos confirmados para orientar (proposito=${clasificacion.proposito_respuesta})`)
-  return { modo: 'contexto', texto: sinMarcadores(texto), ...(fuente ? { fuente } : {}) }
+  const textoContexto = definicion.formatearContexto ? definicion.formatearContexto(resultado.datos, clasificacion, ctxConsulta) : texto
+  return { modo: 'contexto', texto: sinMarcadores(textoContexto), ...(fuente ? { fuente } : {}) }
 }
 
 // Reconstrucción server-side de la evidencia a la que se refiere el turno
@@ -740,7 +759,7 @@ export async function reconstruirFuenteConfirmada(fuente: FuenteConfirmada, ctx:
           proyecto: d.historial.proyectos.find((p) => p.proyectoId === filtro.proyectoId)?.nombre ?? undefined,
         })
       }
-      if (fuente.tipo === 'resultados_grupo') return { ok: true, texto: textoResultadosGrupo(academico!, nombreGrupo(ctxTexto), etiquetasFiltro, false), fuente }
+      if (fuente.tipo === 'resultados_grupo') return { ok: true, texto: contextoOrientacionGrupo(academico!, nombreGrupo(ctxTexto), etiquetasFiltro), fuente }
       // Necesidades de apoyo referidas, solo de alumnos del grupo activo.
       let necesidades: DatosApoyo['necesidades'] = []
       if (fuente.necesidades.length) {
@@ -750,7 +769,7 @@ export async function reconstruirFuenteConfirmada(fuente: FuenteConfirmada, ctx:
         if (filas.length !== fuente.necesidades.length) return { ok: false, motivo: 'evidencia_cambio' }
         necesidades = filas.map((n) => ({ id: n.id, nombre: alumnoDelGrupo(n.alumno_id)!.nombre_completo, tipo: n.tipo, descripcion: n.descripcion }))
       }
-      return { ok: true, texto: textoApoyo({ necesidades, academico }), fuente }
+      return { ok: true, texto: contextoApoyo({ necesidades, academico }), fuente }
     }
     const alumno = alumnoDelGrupo(fuente.alumnoId)
     if (!alumno) return { ok: false, motivo: 'otro_alumno' }

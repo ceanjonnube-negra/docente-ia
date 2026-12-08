@@ -44,11 +44,11 @@ verificar(todas.every((t) => t.includes('el mismo indicador en varios alumnos pa
 
 // D. Necesidades distintas: prioridad por criterio práctico, sin causalidad.
 const prioridad = instruccionesOrientacion('prioridad')
-verificar(prioridad.includes('Distingue el HECHO (lo que dicen los datos) de tu DECISIÓN PEDAGÓGICA'), 'D1. Prioridad: distingue el hecho de la decisión pedagógica')
-verificar(prioridad.includes('criterio práctico de intervención (que sea concreta y verificable)') && prioridad.includes('Si los datos no demuestran que una necesidad sea objetivamente más importante que otra, dilo así: ambas requieren atención'),
-  'D2. Sin evidencia de mayor importancia: lo dice y elige por un criterio práctico (concreto y verificable)')
-verificar(prioridad.includes('elegir una primero no la convierte en prerrequisito ni en causa de la otra') && prioridad.includes('ni relaciones de causa entre necesidades'),
-  'D3. Elegir una primero no la vuelve prerrequisito ni causa de la otra; no inventa relaciones de causa')
+verificar(prioridad.includes('Puedes recomendar un orden operativo, pero preséntalo como tu DECISIÓN PEDAGÓGICA, no como un hecho'), 'D1. Prioridad: orden operativo presentado como decisión pedagógica, no como hecho')
+verificar(prioridad.includes('Si los datos no establecen cuál necesita atención primero, reconoce que ambas requieren atención y elige por un criterio práctico') && prioridad.includes('la intervención más concreta, la más fácil de observar'),
+  'D2. Sin evidencia objetiva: reconoce que ambas requieren atención y elige por criterio práctico (concreta, observable, organización)')
+verificar(prioridad.includes('Ese orden no crea dependencia entre alumnos, no hace del progreso de uno un requisito del otro ni convierte una necesidad en causa de otra'),
+  'D3. El orden no crea dependencia, requisito ni causa entre alumnos o necesidades')
 verificar(!/Ambas necesidades requieren atención\. Si necesitas comenzar por una, priorizaría/.test(todas.join('\n')) && !/^(DATOS|RECOMENDACIÓN):/m.test(todas.join('\n')),
   'D4. Sin frases fijas ni encabezados obligatorios (la semántica, no un texto hardcodeado)')
 
