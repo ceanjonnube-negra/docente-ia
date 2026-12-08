@@ -213,6 +213,16 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   private transcripcionRespuesta = ''
   private transcripcionUsuarioParcial = ''
   private respondiendoActivo = false
+  // Fin de generación ≠ fin audible. Con WebRTC el servidor genera más
+  // rápido que el tiempo real y transmite el audio al ritmo en que suena:
+  // response.done llega cuando terminó de GENERAR, con audio todavía por
+  // oírse. Los eventos WebRTC output_audio_buffer.started / .stopped
+  // (buffer de salida vaciado, no viene más audio) / .cleared (cortado por
+  // interrupción) marcan lo que realmente suena. «Hablando» dura hasta
+  // .stopped o .cleared; sin .started (no hubo audio), response.done basta.
+  private idRespuestaAudible: string | null = null
+  private esperandoFinAudible = false
+  private finAudibleEsLectura = false
   // ID de la respuesta que estamos acumulando ahora mismo. Todo evento
   // con un response_id distinto es de una respuesta anterior ya
   // superada (cancelada por interrupción, o una que el servidor
@@ -951,6 +961,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     this.transcripcionUsuarioParcial = ''
     this.transcripcionUsuarioAcumulada = ''
     this.respondiendoActivo = false
+    this.olvidarReproduccion()
     this.marcasTurno = {}
     this.debug('voice:state_idle', 'ok')
     this.emitir({ tipo: 'estado', estado: 'inactivo' })
@@ -1122,6 +1133,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
         this.debug('turno-comando-local-parada', 'ok', textoFinal.slice(0, 20))
         if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
         this.leyendoRespuestaClaude = false
+        this.olvidarReproduccion()
         this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
         this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
         return
@@ -1185,6 +1197,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     // se espera antes de llegar aquí, pero es defensivo).
     if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
     this.leyendoRespuestaClaude = true
+    this.esperandoFinAudible = false
     this.emitir({ tipo: 'estado-escucha', estado: 'hablando' })
     this.debug('lectura-solicitada', 'info', `${textoLimpio.length} caracteres`)
     this.enviarEventoCliente({
@@ -1244,6 +1257,24 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     return typeof responseId === 'string' && this.idRespuestaActual !== null && responseId !== this.idRespuestaActual
   }
 
+  // Fin audible real (o respuesta sin audio): vuelve a «Te escucho».
+  private terminarReproduccion(eraLecturaCompleta: boolean) {
+    this.debug('voice:playback_finished', 'ok')
+    if (eraLecturaCompleta) this.marcarLatencia('playback:finished')
+    this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+    if (eraLecturaCompleta) {
+      this.marcarLatencia('voice:listening_resumed')
+      this.reportarTelemetriaTurno()
+    }
+  }
+
+  // Interrupción, comando local o cierre: lo que sonaba ya no decide el estado.
+  private olvidarReproduccion() {
+    this.idRespuestaAudible = null
+    this.esperandoFinAudible = false
+    this.finAudibleEsLectura = false
+  }
+
   private manejarEventoServidor(evento: EventoServidor) {
     switch (evento.type) {
       case 'input_audio_buffer.speech_started':
@@ -1255,6 +1286,9 @@ export class MotorOpenAIRealtime implements MotorConversacional {
         // voiceDebug): no se envía. respondiendoActivo se actualiza con el
         // response.done (cancelled) que llega a continuación.
         this.leyendoRespuestaClaude = false
+        // El audio que sonaba se corta del lado del servidor
+        // (output_audio_buffer.cleared llega después): «Te escucho» ya.
+        this.olvidarReproduccion()
         // Si el turno anterior todavía sigue esperando la respuesta
         // real (motorTexto/api/chat en vuelo), cancelarlo — así el
         // turno nuevo nunca se pierde en silencio (ver
@@ -1406,9 +1440,8 @@ export class MotorOpenAIRealtime implements MotorConversacional {
           // constancia, pero nunca es un error para el docente.
           this.registrar('respuesta-no-completada', `status=${status}`)
         }
-        this.debug('voice:playback_finished', status === 'completed' || !status ? 'ok' : 'info', status)
+        this.debug('voice:generation_finished', status === 'completed' || !status ? 'ok' : 'info', status)
         const eraLecturaDeUnaRespuestaReal = this.leyendoRespuestaClaude && (status === 'completed' || !status)
-        if (eraLecturaDeUnaRespuestaReal) this.marcarLatencia('playback:finished')
         // Diagnóstico temporal: compara lo que se le pidió leer contra
         // lo que Realtime realmente dijo (ver reproducirRespuestaEnVoz)
         // — si algún día difieren, esto lo hace visible de inmediato en
@@ -1424,10 +1457,37 @@ export class MotorOpenAIRealtime implements MotorConversacional {
         this.leyendoRespuestaClaude = false
         this.transcripcionRespuesta = ''
         this.idRespuestaActual = null
-        this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
-        if (eraLecturaDeUnaRespuestaReal) {
-          this.marcarLatencia('voice:listening_resumed')
-          this.reportarTelemetriaTurno()
+        // Generación terminada, pero si su audio empezó a sonar y no ha
+        // terminado, sigue «Hablando» hasta output_audio_buffer.stopped.
+        if (this.idRespuestaAudible !== null && (status === 'completed' || !status)) {
+          this.esperandoFinAudible = true
+          this.finAudibleEsLectura = eraLecturaDeUnaRespuestaReal
+          this.debug('voice:audio_todavia_audible', 'info')
+          break
+        }
+        this.idRespuestaAudible = null
+        this.terminarReproduccion(eraLecturaDeUnaRespuestaReal)
+        break
+      }
+
+      // WebRTC: el servidor empezó a transmitir el audio de una respuesta.
+      case 'output_audio_buffer.started':
+        this.idRespuestaAudible = typeof evento.response_id === 'string' ? evento.response_id : (this.idRespuestaActual ?? 'sin-id')
+        this.debug('voice:audible_started', 'ok')
+        break
+
+      // WebRTC: buffer de salida vaciado (ya no viene más audio) o cortado
+      // por una interrupción. Es el fin audible real de esa respuesta; si
+      // la generación ya había terminado, recién ahora vuelve «Te escucho».
+      case 'output_audio_buffer.stopped':
+      case 'output_audio_buffer.cleared': {
+        const id = typeof evento.response_id === 'string' ? evento.response_id : null
+        if (this.idRespuestaAudible === null || (id && this.idRespuestaAudible !== 'sin-id' && id !== this.idRespuestaAudible)) break
+        this.idRespuestaAudible = null
+        this.debug('voice:audible_finished', 'ok', evento.type)
+        if (this.esperandoFinAudible) {
+          this.esperandoFinAudible = false
+          this.terminarReproduccion(this.finAudibleEsLectura && evento.type === 'output_audio_buffer.stopped')
         }
         break
       }
