@@ -142,6 +142,17 @@ class ErrorEtapaVoz extends Error {
   }
 }
 
+// Etapas de sesión del arranque (antes del micrófono). Sin sesión en este
+// origen ≠ no se pudo verificar (red o Supabase): el docente ve un aviso
+// distinto en cada caso; cualquier otra etapa es un fallo técnico.
+export const ETAPA_SIN_SESION = '3-sin-sesion'
+export const ETAPA_SESION_NO_VERIFICABLE = '3-sesion-no-verificable'
+export function motivoFalloArranqueVoz(err: unknown): 'sin-sesion' | 'sesion-no-verificable' | 'tecnico' {
+  if (err instanceof ErrorEtapaVoz && err.etapa === ETAPA_SIN_SESION) return 'sin-sesion'
+  if (err instanceof ErrorEtapaVoz && err.etapa === ETAPA_SESION_NO_VERIFICABLE) return 'sesion-no-verificable'
+  return 'tecnico'
+}
+
 // Señal de que el intento de conexión fue cancelado a propósito (el
 // docente tocó el botón de nuevo mientras conectaba, o cambió de
 // pantalla) — NUNCA es un error real, así que AsistenteService lo debe
@@ -482,98 +493,117 @@ export class MotorOpenAIRealtime implements MotorConversacional {
       throw new ErrorEtapaVoz('1-permiso-microfono', 'navigator.mediaDevices.getUserMedia no existe en este navegador.')
     }
 
-    // --- Etapas 1 y 2: permiso + captura de audio. SIEMPRE lo primero. ---
-    this.debug('voice:permission_requested', 'info')
+    // --- Etapa 3 (autenticación docente) — ANTES del micrófono ---
+    // Sin sesión no se pide permiso ni se abre ninguna pista. Solo el
+    // access_token: perfil y contexto los relee /api/chat en cada turno.
+    // getSession() ya renueva un token vencido si la sesión es recuperable
+    // (supabase-js); aquí solo se distingue el resultado, sin reintentos:
+    //   error            → no se pudo verificar (red/Supabase), no es logout;
+    //   sin access_token → no hay sesión en este origen;
+    //   access_token     → sigue el flujo de siempre.
+    let sesionLeida: Awaited<ReturnType<typeof supabase.auth.getSession>>
     try {
-      // Constraints explícitas (no confiar en el default del navegador):
-      // sin cancelación de eco, el micrófono capta la propia voz del
-      // asistente saliendo por la bocina y el VAD la interpreta como el
-      // docente interrumpiendo — cancela la respuesta a medias y dispara
-      // una nueva, que es exactamente el patrón de "se corta y llega
-      // otra respuesta" reportado.
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      })
-      this.registrar('1-2-microfono', `Permiso concedido, ${this.stream.getAudioTracks().length} pista(s) de audio`)
-      this.debug('voice:permission_granted', 'ok')
-      const pista = this.stream.getAudioTracks()[0]
-      this.debug('voice:media_stream_created', 'ok', `${this.stream.getAudioTracks().length} pista(s), readyState=${pista?.readyState}`)
+      sesionLeida = await supabase.auth.getSession()
     } catch (err) {
-      // err aquí es típicamente un DOMException real de getUserMedia —
-      // describirError ya extrae err.name (NotAllowedError, NotFoundError,
-      // NotReadableError, AbortError, SecurityError...) y err.message tal
-      // cual, nunca un texto genérico inventado.
-      this.registrar('1-2-microfono-error', err)
-      this.capturarErrorArranque('1-2-microfono', err)
-      throw new ErrorEtapaVoz('1-2-microfono', err)
+      sesionLeida = { data: { session: null }, error: err as never }
     }
+    if (sesionLeida.error) {
+      this.registrar('3-sesion-docente-error', sesionLeida.error)
+      this.capturarErrorArranque(ETAPA_SESION_NO_VERIFICABLE, sesionLeida.error)
+      throw new ErrorEtapaVoz(ETAPA_SESION_NO_VERIFICABLE, sesionLeida.error)
+    }
+    if (!sesionLeida.data.session?.access_token) {
+      const sinSesion = new Error('No hay sesión activa en este origen (getSession sin access_token y sin error).')
+      this.registrar('3-sesion-docente-error', sinSesion)
+      this.capturarErrorArranque(ETAPA_SIN_SESION, sinSesion)
+      throw new ErrorEtapaVoz(ETAPA_SIN_SESION, sinSesion)
+    }
+    const accessToken = sesionLeida.data.session.access_token
+    this.registrar('3-sesion-docente', `Sesión válida (${sesionLeida.data.session.user?.email || 'sin email'})`)
     this.verificarIntentoVigente(idIntento)
 
-    // --- Etapa 3 (autenticación docente) ---
-    // Solo el access_token: este motor ya no necesita perfil ni sesión
-    // de contexto (grupo/alumnos) — nunca redacta nada con esos datos,
-    // eso lo hace Claude en /api/chat, que los vuelve a leer frescos en
-    // cada turno (ver "Rediseñar el modo voz como conversación
-    // continua"). Pedirlos aquí también era trabajo duplicado que
-    // nunca se llegaba a usar.
-    let accessToken: string
+    // A partir de aquí se adquieren recursos (micrófono, PeerConnection,
+    // canal, elemento de audio): cualquier fallo los libera TODOS antes de
+    // propagarse — nunca queda el micrófono abierto por un arranque fallido.
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session?.access_token) throw new Error('Supabase no devolvió access_token para la sesión activa.')
-      accessToken = session.access_token
-      this.registrar('3-sesion-docente', `Sesión válida (${session.user?.email || 'sin email'})`)
+      // --- Etapas 1 y 2: permiso + captura de audio (solo con sesión válida). ---
+      this.debug('voice:permission_requested', 'info')
+      try {
+        // Constraints explícitas (no confiar en el default del navegador):
+        // sin cancelación de eco, el micrófono capta la propia voz del
+        // asistente saliendo por la bocina y el VAD la interpreta como el
+        // docente interrumpiendo — cancela la respuesta a medias y dispara
+        // una nueva, que es exactamente el patrón de "se corta y llega
+        // otra respuesta" reportado.
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        })
+        this.registrar('1-2-microfono', `Permiso concedido, ${this.stream.getAudioTracks().length} pista(s) de audio`)
+        this.debug('voice:permission_granted', 'ok')
+        const pista = this.stream.getAudioTracks()[0]
+        this.debug('voice:media_stream_created', 'ok', `${this.stream.getAudioTracks().length} pista(s), readyState=${pista?.readyState}`)
+      } catch (err) {
+        // err aquí es típicamente un DOMException real de getUserMedia —
+        // describirError ya extrae err.name (NotAllowedError, NotFoundError,
+        // NotReadableError, AbortError, SecurityError...) y err.message tal
+        // cual, nunca un texto genérico inventado.
+        this.registrar('1-2-microfono-error', err)
+        this.capturarErrorArranque('1-2-microfono', err)
+        throw new ErrorEtapaVoz('1-2-microfono', err)
+      }
+      this.verificarIntentoVigente(idIntento)
+
+
+      // --- Techo duro para TODA la secuencia de token + WebRTC + canal de
+      // datos (con sus reintentos incluidos): si no se completó en ese
+      // tiempo, se cancela todo y se vuelve a idle en vez de dejar el
+      // indicador girando a la espera de un timeout interno más largo. El
+      // caso de éxito real nunca se acerca a este techo (conexiones limpias
+      // observadas en pruebas: 1.8-2.3s de punta a punta).
+      //
+      // CAUSA RAÍZ real de "No se pudo conectar la voz" en cuanto se
+      // presiona el micrófono (ver "Auditar el arranque de la sesión de
+      // voz"): este techo estaba en 12000ms, pero la SUMA de los propios
+      // timeouts internos de una sola conexión ya alcanza hasta 29000ms
+      // (token 8000 + espera de ICE gathering 3000 + POST del SDP 8000 +
+      // apertura del canal de datos 10000) — el techo global mataba la
+      // conexión ANTES de que sus propias etapas hubieran tenido chance de
+      // completarse en cualquier red que no fuera excelente (datos
+      // móviles, wifi de escuela), y de paso eliminaba en la práctica el
+      // segundo intento de intentarConexionConReintentos(): un primer
+      // intento lento ya consumía casi todo el presupuesto, sin dejar
+      // tiempo real para el reintento con token nuevo. 20000ms deja margen
+      // para un intento completo realista y todavía un segundo intento
+      // parcial si el primero falla rápido, sin llegar a los 58000ms del
+      // peor caso absoluto de dos intentos completos (que sí sería
+      // demasiado tiempo esperando con el indicador de "conectando").
+      const TECHO_CONEXION_MS = 20000
+      const promesaConexion = this.intentarConexionConReintentos(idIntento, accessToken)
+      let temporizadorTecho: ReturnType<typeof setTimeout> | null = null
+      const resultado = await Promise.race([
+        promesaConexion.then(() => 'listo' as const),
+        new Promise<'techo'>(resolve => { temporizadorTecho = setTimeout(() => resolve('techo'), TECHO_CONEXION_MS) }),
+      ])
+      if (temporizadorTecho) clearTimeout(temporizadorTecho)
+
+      if (resultado === 'techo') {
+        this.debug('techo-conexion', 'error', `No se completó en ${TECHO_CONEXION_MS / 1000}s`)
+        this.registrar('techo-conexion', `No se completó en ${TECHO_CONEXION_MS}ms — cancelando`)
+        this.cancelarConexion()
+        // promesaConexion sigue corriendo en segundo plano — al cancelar ya
+        // subió idIntentoActual, así que en cuanto llegue a su próximo
+        // verificarIntentoVigente() va a rechazar sola con
+        // ConexionCanceladaError. Nadie más la espera desde aquí en
+        // adelante; sin este catch, ese rechazo tardío aparecería como una
+        // promesa no manejada en la consola.
+        promesaConexion.catch(() => {})
+        this.capturarErrorArranque('techo-12s', new Error(`No se completó en ${TECHO_CONEXION_MS / 1000}s`))
+        throw new ErrorEtapaVoz('techo-12s', `La conexión de voz no se completó en ${TECHO_CONEXION_MS / 1000} segundos.`)
+      }
+
     } catch (err) {
-      this.registrar('3-sesion-docente-error', err)
-      this.capturarErrorArranque('3-sesion-docente', err)
-      throw new ErrorEtapaVoz('3-sesion-docente', err)
-    }
-    this.verificarIntentoVigente(idIntento)
-
-    // --- Techo duro para TODA la secuencia de token + WebRTC + canal de
-    // datos (con sus reintentos incluidos): si no se completó en ese
-    // tiempo, se cancela todo y se vuelve a idle en vez de dejar el
-    // indicador girando a la espera de un timeout interno más largo. El
-    // caso de éxito real nunca se acerca a este techo (conexiones limpias
-    // observadas en pruebas: 1.8-2.3s de punta a punta).
-    //
-    // CAUSA RAÍZ real de "No se pudo conectar la voz" en cuanto se
-    // presiona el micrófono (ver "Auditar el arranque de la sesión de
-    // voz"): este techo estaba en 12000ms, pero la SUMA de los propios
-    // timeouts internos de una sola conexión ya alcanza hasta 29000ms
-    // (token 8000 + espera de ICE gathering 3000 + POST del SDP 8000 +
-    // apertura del canal de datos 10000) — el techo global mataba la
-    // conexión ANTES de que sus propias etapas hubieran tenido chance de
-    // completarse en cualquier red que no fuera excelente (datos
-    // móviles, wifi de escuela), y de paso eliminaba en la práctica el
-    // segundo intento de intentarConexionConReintentos(): un primer
-    // intento lento ya consumía casi todo el presupuesto, sin dejar
-    // tiempo real para el reintento con token nuevo. 20000ms deja margen
-    // para un intento completo realista y todavía un segundo intento
-    // parcial si el primero falla rápido, sin llegar a los 58000ms del
-    // peor caso absoluto de dos intentos completos (que sí sería
-    // demasiado tiempo esperando con el indicador de "conectando").
-    const TECHO_CONEXION_MS = 20000
-    const promesaConexion = this.intentarConexionConReintentos(idIntento, accessToken)
-    let temporizadorTecho: ReturnType<typeof setTimeout> | null = null
-    const resultado = await Promise.race([
-      promesaConexion.then(() => 'listo' as const),
-      new Promise<'techo'>(resolve => { temporizadorTecho = setTimeout(() => resolve('techo'), TECHO_CONEXION_MS) }),
-    ])
-    if (temporizadorTecho) clearTimeout(temporizadorTecho)
-
-    if (resultado === 'techo') {
-      this.debug('techo-conexion', 'error', `No se completó en ${TECHO_CONEXION_MS / 1000}s`)
-      this.registrar('techo-conexion', `No se completó en ${TECHO_CONEXION_MS}ms — cancelando`)
-      this.cancelarConexion()
-      // promesaConexion sigue corriendo en segundo plano — al cancelar ya
-      // subió idIntentoActual, así que en cuanto llegue a su próximo
-      // verificarIntentoVigente() va a rechazar sola con
-      // ConexionCanceladaError. Nadie más la espera desde aquí en
-      // adelante; sin este catch, ese rechazo tardío aparecería como una
-      // promesa no manejada en la consola.
-      promesaConexion.catch(() => {})
-      this.capturarErrorArranque('techo-12s', new Error(`No se completó en ${TECHO_CONEXION_MS / 1000}s`))
-      throw new ErrorEtapaVoz('techo-12s', `La conexión de voz no se completó en ${TECHO_CONEXION_MS / 1000} segundos.`)
+      this.liberarRecursosArranque()
+      throw err
     }
   }
 
@@ -659,12 +689,26 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   }
 
   private limpiarConexionParcial() {
-    this.canal?.close()
-    this.pc?.close()
-    this.audioEl?.remove()
+    try { this.canal?.close() } catch { /* ya cerrado */ }
+    try { this.pc?.close() } catch { /* ya cerrada */ }
+    try {
+      if (this.audioEl) this.audioEl.srcObject = null
+      this.audioEl?.remove()
+    } catch { /* ya desconectado del DOM */ }
     this.pc = null
     this.canal = null
     this.audioEl = null
+  }
+
+  // Arranque fallido en cualquier etapa posterior a la sesión: corta
+  // fetches en vuelo y libera canal, PeerConnection, elemento de audio y
+  // TODAS las pistas del micrófono. Idempotente (detener() o
+  // cancelarConexion() posteriores no hacen nada de más).
+  private liberarRecursosArranque() {
+    try { this.controladorAbort?.abort() } catch { /* ya abortado */ }
+    this.limpiarConexionParcial()
+    try { this.stream?.getTracks().forEach(pista => pista.stop()) } catch { /* pistas ya detenidas */ }
+    this.stream = null
   }
 
   // Nivel aproximado (0–1) del micrófono (media-source) y de la voz que se
@@ -806,6 +850,10 @@ export class MotorOpenAIRealtime implements MotorConversacional {
         resolve()
       }, { once: true })
     })
+
+    // Si la conexión falla antes de llegar a esperarla (oferta, SDP), su
+    // rechazo por tiempo no debe quedar como promesa sin manejar.
+    canalListo.catch(() => {})
 
     const offer = await pc.createOffer()
     this.debug('voice:offer_created', 'ok')

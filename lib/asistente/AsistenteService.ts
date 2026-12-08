@@ -11,7 +11,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { MENSAJE_CONVERSACION_ELIMINADA } from '@/lib/vinculoConversacion'
 import { MotorTextoClaude } from './motores/motorTextoClaude'
 import { textoParaLeerEnVoz } from './lecturaVoz'
-import { ConexionCanceladaError, MENSAJE_ERROR_VOZ, MotorOpenAIRealtime } from './motores/motorOpenAIRealtime'
+import { ConexionCanceladaError, MENSAJE_ERROR_VOZ, MotorOpenAIRealtime, motivoFalloArranqueVoz } from './motores/motorOpenAIRealtime'
 import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, nombraDocumentoAcademico, esConsultaDocumentoActual, esDocumentoFormal, pideOperacionDocumento, respuestaAclaracionDocumento, respuestaAclaracionVersion, tituloNombraTipo, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, identificadorDeDocumento, documentoTieneIdentificador, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
 import { obtenerPerfilYSesion, type PerfilDocente } from './perfilDocente'
 import { fechaISOHoy, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
@@ -1331,6 +1331,9 @@ class AsistenteServiceImpl {
     this.registrarPasoDebugVoz('voice:start_button_pressed', 'ok')
     this.estadoEscucha = 'escuchando'
     this.abrirPanel()
+    // Motor de ESTE intento: si su arranque falla, se detiene aquí también
+    // (defensa adicional a la liberación de recursos dentro de iniciar()).
+    let motorDelIntento: MotorOpenAIRealtime | null = null
     try {
       // Red de seguridad: si por lo que sea ya había un motor de voz
       // vivo sin haberse cerrado, se cierra antes de abrir uno nuevo —
@@ -1341,6 +1344,7 @@ class AsistenteServiceImpl {
       }
 
       const motor = new MotorOpenAIRealtime()
+      motorDelIntento = motor
       motor.suscribir(evento => this.manejarEventoMotor(evento))
       // Único puente real hacia el pipeline de texto (ver
       // "Unificar el flujo de voz con el pipeline de texto") — es
@@ -1386,6 +1390,7 @@ class AsistenteServiceImpl {
       this.modoVoz = true
       this.notificar()
     } catch (err) {
+      if (motorDelIntento) await motorDelIntento.detener().catch(() => {})
       this.motorVoz = null
       this.motor = await this.asegurarMotorTexto()
       this.modoVoz = false
@@ -1406,7 +1411,14 @@ class AsistenteServiceImpl {
         // aquí, así que esto ya es un fallo real, no transitorio.
         console.error('[VOZ] No se pudo iniciar el modo de voz:', err)
         this.estadoMotor = 'inactivo'
-        this.mostrarAvisoVoz('No se pudo conectar la voz. Toca para reintentar.')
+        // Sin sesión en este origen ≠ sesión no verificable (red/Supabase)
+        // ≠ fallo técnico de Realtime/WebRTC; el detalle queda en voiceDebug.
+        const motivo = motivoFalloArranqueVoz(err)
+        this.mostrarAvisoVoz(
+          motivo === 'sin-sesion' ? 'Inicia sesión para usar la voz.'
+          : motivo === 'sesion-no-verificable' ? 'No pude verificar tu sesión. Revisa tu conexión y toca para reintentar.'
+          : 'No se pudo conectar la voz. Toca para reintentar.'
+        )
         this.notificar()
       }
     } finally {
