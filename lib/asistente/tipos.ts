@@ -348,6 +348,9 @@ export type EventoMotor =
   // está reproduciendo la respuesta (ver reproducirRespuestaEnVoz).
   | { tipo: 'estado-escucha'; estado: 'escuchando' | 'pensando' | 'hablando' }
   | { tipo: 'transcripcion-parcial'; texto: string }
+  // Aviso breve junto al micrófono (no es un mensaje del chat): p. ej. una
+  // lectura de «Léemelo» que no pudo completarse.
+  | { tipo: 'aviso-voz'; texto: string }
   | { tipo: 'mensaje-usuario'; texto: string }
   | { tipo: 'respuesta-parcial'; texto: string }
   // contenidoOriginal: solo presente cuando el servidor generó el

@@ -126,7 +126,32 @@ export function analizarComplecionFrase(textoAcumulado: string): EstadoComplecio
 // turno COMPLETO (sin mayúsculas, espacios ni puntuación). «para» queda
 // fuera a propósito: es ambiguo («para cuarto grado»).
 export const COMANDOS_PARADA_VOZ = ['alto', 'detente', 'silencio', 'basta', 'ya'] as const
+function normalizarComando(texto: string): string {
+  return texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zñ\s]/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
 export function esComandoDeParada(texto: string): boolean {
-  const normal = texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zñ\s]/g, ' ').replace(/\s+/g, ' ').trim()
-  return (COMANDOS_PARADA_VOZ as readonly string[]).includes(normal)
+  return (COMANDOS_PARADA_VOZ as readonly string[]).includes(normalizarComando(texto))
+}
+
+// «Léemelo» (V1): pedir que se lea en voz el último artefacto que quedó en
+// pantalla. Solo el turno COMPLETO y con forma cerrada — cualquier palabra
+// de más («léeme un cuento de dinosaurios», «léeme el examen de
+// fracciones», «léelo y corrígelo») es una solicitud y va al Chat. Las
+// formas ambiguas («dímelo con tu voz», «quiero escucharte») solo se
+// atienden localmente si hay un artefacto que leer (lo decide el motor).
+export type TipoArtefactoLectura = 'examen' | 'actividad' | 'planeacion' | 'documento'
+export type PeticionLectura = { tipo: TipoArtefactoLectura | null; ambigua: boolean }
+
+const RELLENO = '(?:por favor )?(?:me )?'
+const CIERRE = '(?: otra vez| de nuevo)?(?: por favor)?'
+const LEEMELO = 'lee ?me ?lo|lee ?lo|lee ?me ?la|lee ?la'
+const PETICION_LECTURA_CLARA = new RegExp(`^${RELLENO}(?:(?:${LEEMELO})(?: en voz alta)?|lee ?me (?:eso|esto|el contenido)|lee ?me (?:el|la) (examen|actividad|planeacion|documento)|quiero escucharlo|lee en voz alta)${CIERRE}$`)
+const PETICION_LECTURA_AMBIGUA = new RegExp(`^${RELLENO}(?:dimelo con tu voz|quiero escucharte)${CIERRE}$`)
+
+export function detectarPeticionLectura(texto: string): PeticionLectura | null {
+  const normal = normalizarComando(texto)
+  const clara = PETICION_LECTURA_CLARA.exec(normal)
+  if (clara) return { tipo: (clara[1] as TipoArtefactoLectura | undefined) ?? null, ambigua: false }
+  return PETICION_LECTURA_AMBIGUA.test(normal) ? { tipo: null, ambigua: true } : null
 }

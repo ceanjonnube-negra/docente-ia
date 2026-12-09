@@ -11,6 +11,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { MENSAJE_CONVERSACION_ELIMINADA } from '@/lib/vinculoConversacion'
 import { MotorTextoClaude } from './motores/motorTextoClaude'
 import { textoParaLeerEnVoz } from './lecturaVoz'
+import { obtenerArtefactoParaLectura } from './artefactoLectura'
 import { ConexionCanceladaError, MENSAJE_ERROR_VOZ, MotorOpenAIRealtime, motivoFalloArranqueVoz } from './motores/motorOpenAIRealtime'
 import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, nombraDocumentoAcademico, esConsultaDocumentoActual, esDocumentoFormal, pideOperacionDocumento, respuestaAclaracionDocumento, respuestaAclaracionVersion, tituloNombraTipo, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, identificadorDeDocumento, documentoTieneIdentificador, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
 import { obtenerPerfilYSesion, type PerfilDocente } from './perfilDocente'
@@ -1367,6 +1368,13 @@ class AsistenteServiceImpl {
       // "generando" siga en true (ver interrumpirTexto en
       // motorOpenAIRealtime.ts).
       motor.establecerInterruptorTexto(() => this.motorTexto?.interrumpir())
+      // «Léemelo»: el último artefacto en pantalla de esta conversación. Una
+      // respuesta todavía en curso no cuenta (no está completa).
+      motor.establecerLectorArtefactos((tipo) => {
+        const ultimo = this.mensajes[this.mensajes.length - 1]
+        const mensajes = this.generando && ultimo?.rol === 'asistente' ? this.mensajes.slice(0, -1) : this.mensajes
+        return obtenerArtefactoParaLectura(mensajes, tipo)
+      })
       // Expuesto para que cancelarConexionVoz() pueda cortarlo incluso
       // ANTES de que este await resuelva (motorVoz solo se asigna si la
       // conexión llega a completarse).
@@ -1893,6 +1901,10 @@ class AsistenteServiceImpl {
       }
       case 'turno':
         this.atenderEstadoDeTurno(evento.estado, evento.requestId)
+        break
+      case 'aviso-voz':
+        this.mostrarAvisoVoz(evento.texto)
+        this.notificar()
         break
       case 'debug-paso':
         this.registrarPasoDebugVoz(evento.paso, evento.resultado, evento.detalle, evento.ms)

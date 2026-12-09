@@ -54,12 +54,34 @@
 // visible en el chat incluye la etapa + el mensaje real del navegador o
 // de OpenAI — nunca un texto genérico que oculte la causa.
 
-import { PERSONA_VOZ, MARCADOR_LECTURA_EXACTA } from '../personaVoz'
-import { limpiarTextoParaVoz } from '../lecturaVoz'
-import { analizarComplecionFrase, CONFIG_FIN_TURNO, esComandoDeParada } from '../deteccionFinTurno'
+import { PERSONA_VOZ, MARCADOR_LECTURA_EXACTA, INSTRUCCIONES_LECTURA_LITERAL } from '../personaVoz'
+import { AVISO_SOLO_ARCHIVO, avisoSinArtefacto, limpiarTextoParaVoz, segmentarParaLectura, textoParaLecturaCompleta } from '../lecturaVoz'
+import type { ArtefactoParaLectura } from '../artefactoLectura'
+import { analizarComplecionFrase, CONFIG_FIN_TURNO, detectarPeticionLectura, esComandoDeParada, type TipoArtefactoLectura } from '../deteccionFinTurno'
 
 // Error real del servidor de Realtime durante la sesión (no del Chat).
 export const MENSAJE_ERROR_VOZ = 'Ocurrió un problema con la voz. Toca para reintentar.'
+export const AVISO_LECTURA_FALLIDA = 'No pude leer el contenido en voz. Intenta de nuevo.'
+// Un segmento de «Léemelo» que no empieza a sonar en este tiempo se da por
+// perdido: la lectura termina y vuelve a «Te escucho» (nunca se queda en
+// «Hablando»). No estima duraciones: el fin audible sigue siendo .stopped.
+export const CONFIG_LECTURA = { sinAudioMs: 8000 }
+
+// «Léemelo» (V1) en curso: un artefacto leído por segmentos, cada uno en
+// una respuesta FUERA de la conversación de Realtime.
+type LecturaArtefacto = {
+  generacion: number
+  mensajeId: string | null
+  segmentos: string[]
+  indice: number
+  idRespuesta: string | null
+  esperandoRespuesta: boolean
+  generada: boolean
+  sonando: boolean
+  audioTerminado: boolean
+  transcripcion: string
+}
+const normalFidelidad = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim()
 import { supabase } from '@/lib/supabaseClient'
 import { BUILD_ID } from '@/lib/buildInfo'
 import type {
@@ -312,6 +334,24 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   private generacionCierre = 0
   private cierreAbierto: number | null = null
 
+  // «Léemelo» (V1): lectura local del último artefacto, sin Chat. Cada
+  // segmento es un response.create con conversation:'none' (no entra a la
+  // conversación de Realtime ni la usa como contexto). El siguiente se pide
+  // solo tras el fin audible (output_audio_buffer.stopped) del actual, con
+  // «Hablando» sostenido hasta el último. La voz del docente la corta (Alto
+  // o cualquier frase) y deja la posición guardada para una futura V2
+  // («Sigue»); hoy un nuevo «Léemelo» empieza desde el principio.
+  private obtenerArtefacto: ((tipo: TipoArtefactoLectura | null) => ArtefactoParaLectura | null) | null = null
+  private lectura: LecturaArtefacto | null = null
+  private generacionLectura = 0
+  private posicionLecturaInterrumpida: { mensajeId: string | null; indice: number } | null = null
+  private vigilanteLectura: ReturnType<typeof setTimeout> | null = null
+  // Respuestas de lectura ya superadas: sus eventos tardíos no tocan el estado.
+  private respuestasLectura = new Set<string>()
+  // Cortada antes de conocer su response_id: si esa respuesta llega a
+  // crearse, se cancela al momento.
+  private lecturaPorCancelar: number | null = null
+
   private registrar(etapa: string, detalle: unknown) {
     console.log(`[VOZ][${etapa}]`, detalle)
   }
@@ -486,6 +526,11 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // Ver comentario junto a interrumpirTexto (campo privado).
   establecerInterruptorTexto(fn: () => void) {
     this.interrumpirTexto = fn
+  }
+
+  // «Léemelo»: AsistenteService entrega el último artefacto en pantalla.
+  establecerLectorArtefactos(fn: (tipo: TipoArtefactoLectura | null) => ArtefactoParaLectura | null) {
+    this.obtenerArtefacto = fn
   }
 
   // herramientas: parte de la interfaz MotorConversacional compartida
@@ -1026,6 +1071,10 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     this.olvidarReproduccion()
     this.docenteHablando = false
     this.cierreAbierto = null
+    this.lectura = null
+    this.lecturaPorCancelar = null
+    this.respuestasLectura.clear()
+    if (this.vigilanteLectura) { clearTimeout(this.vigilanteLectura); this.vigilanteLectura = null }
     this.marcasTurno = {}
     this.debug('voice:state_idle', 'ok')
     this.emitir({ tipo: 'estado', estado: 'inactivo' })
@@ -1063,6 +1112,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // 'input_audio_buffer.speech_started') — el usuario SIEMPRE tiene
   // prioridad, nunca hay que esperar a que termine de hablar la IA.
   interrumpir() {
+    this.cortarLecturaArtefacto('interrumpir')
     if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
     this.leyendoRespuestaClaude = false
   }
@@ -1220,6 +1270,19 @@ export class MotorOpenAIRealtime implements MotorConversacional {
         this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
         return
       }
+      // «Léemelo» y variantes: se lee el último artefacto aquí mismo — sin
+      // Pensando, sin burbuja, sin Nivel0 ni /api/chat. Las formas ambiguas
+      // («dímelo con tu voz») solo si hay un artefacto; si no, van al Chat.
+      const peticionLectura = detectarPeticionLectura(textoFinal)
+      if (peticionLectura && this.obtenerArtefacto) {
+        const artefacto = this.obtenerArtefacto(peticionLectura.tipo)
+        if (artefacto || !peticionLectura.ambigua) {
+          this.debug('turno-comando-local-lectura', 'ok', artefacto ? `mensaje=${artefacto.mensajeId} tipo=${artefacto.tipo ?? 'contenido'}` : 'sin artefacto')
+          this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
+          this.leerArtefacto(artefacto, peticionLectura.tipo)
+          return
+        }
+      }
       if (!this.enviarComoMensaje) {
         console.error('[VOZ] No hay canal de texto configurado (establecerCanalDeTexto) — no se pudo enviar el turno reconocido.')
         this.emitir({ tipo: 'error', mensaje: 'No se pudo procesar lo que dijiste. Intenta de nuevo.' })
@@ -1278,6 +1341,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     // Nunca se solapan dos lecturas — corta cualquiera en curso primero
     // (no debería haber ninguna normalmente, ya que enviarComoMensaje
     // se espera antes de llegar aquí, pero es defensivo).
+    this.cortarLecturaArtefacto('respuesta-nueva')
     if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
     this.leyendoRespuestaClaude = true
     this.esperandoFinAudible = false
@@ -1302,6 +1366,192 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     // pasaban por este método, solo la reproducción.
     this.enviarEventoCliente({ type: 'response.create', response: { output_modalities: ['audio'] } })
     this.debug('voice:response_create_sent', 'ok')
+  }
+
+  // «Léemelo»: prepara el texto del artefacto (o el aviso local si no hay
+  // nada que leer), lo segmenta y empieza a leerlo desde el principio.
+  private leerArtefacto(artefacto: ArtefactoParaLectura | null, tipo: TipoArtefactoLectura | null) {
+    const texto = !artefacto ? avisoSinArtefacto(tipo) : artefacto.texto ? textoParaLecturaCompleta(artefacto.texto) : AVISO_SOLO_ARCHIVO
+    const segmentos = segmentarParaLectura(texto)
+    if (segmentos.length === 0) segmentos.push(avisoSinArtefacto(tipo))
+    this.cortarLecturaArtefacto('reinicio')
+    this.posicionLecturaInterrumpida = null
+    if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
+    this.leyendoRespuestaClaude = false
+    this.olvidarReproduccion()
+    this.lectura = {
+      generacion: ++this.generacionLectura,
+      mensajeId: artefacto?.mensajeId ?? null,
+      segmentos,
+      indice: 0,
+      idRespuesta: null,
+      esperandoRespuesta: false,
+      generada: false,
+      sonando: false,
+      audioTerminado: false,
+      transcripcion: '',
+    }
+    this.debug('lectura-artefacto-iniciada', 'info', `${segmentos.length} segmento(s) · ${texto.length} caracteres`)
+    this.emitir({ tipo: 'estado-escucha', estado: 'hablando' })
+    this.pedirSegmentoLectura()
+  }
+
+  private pedirSegmentoLectura() {
+    const l = this.lectura
+    if (!l) return
+    if (this.canal?.readyState !== 'open') {
+      this.debug('lectura-artefacto-error', 'error', `DataChannel no está abierto (readyState=${this.canal?.readyState ?? 'sin-canal'})`)
+      this.abandonarLecturaArtefacto('sin canal', false)
+      this.emitir({ tipo: 'error', mensaje: 'Se perdió la conexión de voz. Toca para reintentar.' })
+      return
+    }
+    Object.assign(l, { idRespuesta: null, esperandoRespuesta: true, generada: false, sonando: false, audioTerminado: false, transcripcion: '' })
+    const segmento = l.segmentos[l.indice]
+    this.enviarEventoCliente({
+      type: 'response.create',
+      event_id: `lectura-segmento-${l.generacion}-${l.indice}`,
+      response: {
+        conversation: 'none',
+        output_modalities: ['audio'],
+        instructions: INSTRUCCIONES_LECTURA_LITERAL,
+        input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: `${MARCADOR_LECTURA_EXACTA}\n${segmento}` }] }],
+        metadata: { lectura: String(l.generacion), segmento: String(l.indice) },
+      },
+    })
+    this.debug('lectura-segmento-solicitado', 'info', `${l.indice + 1}/${l.segmentos.length} · ${segmento.length} caracteres`)
+    if (this.vigilanteLectura) clearTimeout(this.vigilanteLectura)
+    this.vigilanteLectura = setTimeout(() => {
+      this.vigilanteLectura = null
+      if (this.lectura !== l || l.sonando || l.audioTerminado) return
+      this.debug('lectura-artefacto-error', 'error', `segmento ${l.indice + 1} sin audio en ${CONFIG_LECTURA.sinAudioMs} ms`)
+      this.abandonarLecturaArtefacto('sin audio', true)
+    }, CONFIG_LECTURA.sinAudioMs)
+  }
+
+  // Corte por voz del docente, respuesta nueva o reinicio: deja de sonar,
+  // no se pide el siguiente segmento y la posición queda guardada (V2).
+  private cortarLecturaArtefacto(motivo: string) {
+    const l = this.lectura
+    if (!l) return
+    this.lectura = null
+    if (this.vigilanteLectura) { clearTimeout(this.vigilanteLectura); this.vigilanteLectura = null }
+    this.posicionLecturaInterrumpida = { mensajeId: l.mensajeId, indice: l.indice }
+    if (l.esperandoRespuesta) this.lecturaPorCancelar = l.generacion
+    if (l.idRespuesta && !l.generada) this.enviarEventoCliente({ type: 'response.cancel', response_id: l.idRespuesta, event_id: `lectura-cancelar-${l.generacion}-${l.indice}` })
+    if (l.sonando) this.enviarEventoCliente({ type: 'output_audio_buffer.clear', event_id: `lectura-silenciar-${l.generacion}-${l.indice}` })
+    this.debug('lectura-artefacto-interrumpida', 'info', `segmento ${l.indice + 1}/${l.segmentos.length} · ${motivo}`)
+  }
+
+  // Salida segura (sin audio, segmento rechazado o fallido): termina la
+  // lectura y vuelve a «Te escucho»; nunca se queda en «Hablando».
+  private abandonarLecturaArtefacto(motivo: string, avisar: boolean) {
+    if (!this.lectura) return
+    this.cortarLecturaArtefacto(motivo)
+    this.posicionLecturaInterrumpida = null
+    this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+    if (avisar) this.emitir({ tipo: 'aviso-voz', texto: AVISO_LECTURA_FALLIDA })
+  }
+
+  private avanzarLecturaArtefacto(l: LecturaArtefacto) {
+    if (!l.generada || !l.audioTerminado || this.lectura !== l) return
+    l.indice++
+    if (l.indice < l.segmentos.length) {
+      this.pedirSegmentoLectura()
+      return
+    }
+    this.lectura = null
+    this.posicionLecturaInterrumpida = null
+    this.debug('lectura-artefacto-terminada', 'ok', `${l.segmentos.length} segmento(s)`)
+    this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+  }
+
+  // Solo con ?voiceDebug=1: texto enviado vs. lo que Realtime dijo, para
+  // medir la fidelidad en E2E. Nunca en uso normal ni se persiste.
+  private registrarFidelidadLectura(l: LecturaArtefacto, status: unknown) {
+    if (!this.voiceDebugActivo) return
+    const enviado = l.segmentos[l.indice]
+    const coincide = normalFidelidad(enviado) === normalFidelidad(l.transcripcion)
+    this.debug('lectura-fidelidad', coincide ? 'ok' : 'info', `segmento ${l.indice + 1}/${l.segmentos.length} · response_id=${l.idRespuesta} · status=${String(status)} · coincide=${coincide}\nENVIADO: ${enviado}\nDICHO: ${l.transcripcion}`)
+  }
+
+  // Eventos de las respuestas de lectura. Devuelve true si el evento era de
+  // una lectura (vigente o superada) y ya quedó atendido aquí.
+  private manejarEventoLectura(evento: EventoServidor): boolean {
+    const tipo = String(evento.type ?? '')
+    if (!tipo.startsWith('response.') && !tipo.startsWith('output_audio_buffer.')) return false
+    const id: string | null = evento.response?.id ?? evento.response_id ?? null
+    const l = this.lectura
+
+    if (tipo === 'response.created') {
+      const meta = evento.response?.metadata
+      const deLectura = meta?.lectura !== undefined ? Number(meta.lectura) : null
+      if (l && l.esperandoRespuesta && (deLectura === null || deLectura === l.generacion)) {
+        l.esperandoRespuesta = false
+        l.idRespuesta = id
+        if (id) this.respuestasLectura.add(id)
+        this.respondiendoActivo = true
+        return true
+      }
+      // Lectura cortada antes de conocer su respuesta: se cancela al nacer.
+      const pendiente = this.lecturaPorCancelar
+      if (pendiente !== null && (deLectura === pendiente || (deLectura === null && !this.leyendoRespuestaClaude))) {
+        this.lecturaPorCancelar = null
+        if (id) {
+          this.respuestasLectura.add(id)
+          this.enviarEventoCliente({ type: 'response.cancel', response_id: id, event_id: `lectura-cancelar-${pendiente}-tardia` })
+        }
+        return true
+      }
+      if (deLectura !== null) return true
+      return false
+    }
+
+    if (!id && !(l && tipo.startsWith('output_audio_buffer.') && l.sonando)) return false
+    const esVigente = !!l && (id === null ? true : id === l.idRespuesta)
+    if (!esVigente) {
+      if (!id || !this.respuestasLectura.has(id)) return false
+      // Evento tardío de una lectura superada: no toca el estado actual.
+      if (tipo === 'response.done' && !this.lectura && !this.leyendoRespuestaClaude) this.respondiendoActivo = false
+      return true
+    }
+    const actual = l as LecturaArtefacto
+    switch (tipo) {
+      case 'response.output_audio_transcript.delta':
+        actual.transcripcion += evento.delta || ''
+        return true
+      case 'response.output_audio_transcript.done':
+        if (evento.transcript) actual.transcripcion = evento.transcript
+        return true
+      case 'response.done': {
+        this.respondiendoActivo = false
+        const status = evento.response?.status
+        this.registrarFidelidadLectura(actual, status)
+        if (status === 'failed' || status === 'cancelled') {
+          this.debug('lectura-artefacto-error', 'error', `segmento ${actual.indice + 1}: status=${status}`)
+          this.abandonarLecturaArtefacto(`status=${status}`, status === 'failed')
+          return true
+        }
+        actual.generada = true
+        this.avanzarLecturaArtefacto(actual)
+        return true
+      }
+      case 'output_audio_buffer.started':
+        actual.sonando = true
+        if (this.vigilanteLectura) { clearTimeout(this.vigilanteLectura); this.vigilanteLectura = null }
+        return true
+      case 'output_audio_buffer.stopped':
+        actual.sonando = false
+        actual.audioTerminado = true
+        this.avanzarLecturaArtefacto(actual)
+        return true
+      case 'output_audio_buffer.cleared':
+        // Cortado del lado del servidor: no se avanza; «Te escucho».
+        this.cortarLecturaArtefacto('audio cortado')
+        this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+        return true
+      default:
+        return true
+    }
   }
 
   suscribir(callback: (evento: EventoMotor) => void): DesuscribirFn {
@@ -1359,6 +1609,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   }
 
   private manejarEventoServidor(evento: EventoServidor) {
+    if (this.manejarEventoLectura(evento)) return
     switch (evento.type) {
       case 'input_audio_buffer.speech_stopped':
         this.docenteHablando = false
@@ -1366,6 +1617,8 @@ export class MotorOpenAIRealtime implements MotorConversacional {
 
       case 'input_audio_buffer.speech_started':
         this.docenteHablando = true
+        // Alto (o cualquier voz) durante «Léemelo»: corta ya y guarda la posición.
+        this.cortarLecturaArtefacto('voz')
         // Retomó antes de que el turno saliera: ese intento de cierre (o su
         // reintento diferido) ya no envía el fragmento; se une al nuevo.
         if (this.cierreAbierto !== null) {
@@ -1616,6 +1869,14 @@ export class MotorOpenAIRealtime implements MotorConversacional {
         // Cancelación de una respuesta que Realtime ya había cancelado (carrera
         // residual con interrupt_response): benigno. Solo queda en el debug;
         // no es un error para el docente ni se guarda en el historial.
+        // Eventos propios de «Léemelo» (event_id «lectura-…»): un cancel o
+        // clear que llegó tarde no es un problema de la voz; un segmento que
+        // el servidor rechazó termina la lectura con un aviso breve.
+        const eventoCliente = String(evento.error?.event_id ?? '')
+        if (eventoCliente.startsWith('lectura-')) {
+          if (eventoCliente.startsWith('lectura-segmento-') && this.lectura) this.abandonarLecturaArtefacto('segmento rechazado', true)
+          break
+        }
         if (evento.error?.code === 'response_cancel_not_active') {
           this.registrar('cancelacion-sin-respuesta-activa', detalle)
           break
