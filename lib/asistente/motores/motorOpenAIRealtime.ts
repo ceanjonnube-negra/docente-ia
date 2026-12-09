@@ -297,6 +297,20 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // ya sabe no hacer nada (ver el `if (!textoFinal) return` de abajo)
   // — nunca produce un envío duplicado.
   private reintentoFinTurno: ReturnType<typeof setTimeout> | null = null
+  // Fragmentación del dictado (carrera real en E2E): el docente retoma la
+  // frase ANTES de que llegue la transcripción del segmento anterior; esa
+  // transcripción armaba el cierre adaptativo con el docente todavía
+  // hablando y se enviaba solo el fragmento previo. docenteHablando cubre
+  // ese tramo (speech_started → speech_stopped del VAD del servidor): con
+  // el docente hablando, el cierre no se ejecuta; lo vuelve a programar la
+  // transcripción del segmento nuevo. generacionCierre/cierreAbierto cubren
+  // la otra ventana: si retoma mientras finalizarTurno() espera el commit,
+  // ese intento se invalida sin enviar ni limpiar nada. Una vez llamado
+  // enviarComoMensaje, el turno ya salió: no se fusiona (interrupción de
+  // siempre).
+  private docenteHablando = false
+  private generacionCierre = 0
+  private cierreAbierto: number | null = null
 
   private registrar(etapa: string, detalle: unknown) {
     console.log(`[VOZ][${etapa}]`, detalle)
@@ -1010,6 +1024,8 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     this.transcripcionUsuarioAcumulada = ''
     this.respondiendoActivo = false
     this.olvidarReproduccion()
+    this.docenteHablando = false
+    this.cierreAbierto = null
     this.marcasTurno = {}
     this.debug('voice:state_idle', 'ok')
     this.emitir({ tipo: 'estado', estado: 'inactivo' })
@@ -1103,6 +1119,13 @@ export class MotorOpenAIRealtime implements MotorConversacional {
       ? CONFIG_FIN_TURNO.silencioFraseCompletaMs
       : CONFIG_FIN_TURNO.silencioFraseIncompletaMs
     this.temporizadorFinTurno = setTimeout(() => {
+      this.temporizadorFinTurno = null
+      // Con el docente hablando el turno no termina: la transcripción de lo
+      // que está diciendo vuelve a programar este cierre.
+      if (this.docenteHablando) {
+        this.debug('turno-cierre-diferido', 'info', 'el docente sigue hablando')
+        return
+      }
       this.registrar('fin-turno-adaptativo', `estado=${estado}, espera=${espera}ms`)
       this.finalizarTurno()
     }, espera)
@@ -1139,6 +1162,8 @@ export class MotorOpenAIRealtime implements MotorConversacional {
       return
     }
     this.finalizandoTurno = true
+    const cierre = ++this.generacionCierre
+    this.cierreAbierto = cierre
     this.cancelarTemporizadorFinTurno()
     if (this.temporizadorSilencio) { clearTimeout(this.temporizadorSilencio); this.temporizadorSilencio = null }
     this.marcarLatencia('voice:turn_committed')
@@ -1164,6 +1189,15 @@ export class MotorOpenAIRealtime implements MotorConversacional {
       await promesaTranscripcion
       this.resolverCommitFinal = null
 
+      // El docente retomó la frase durante el cierre: no se envía ni se
+      // limpia nada; lo acumulado espera al segmento nuevo.
+      if (this.cierreAbierto !== cierre) {
+        this.debug('turno-cierre-invalidado', 'info', 'se conserva lo acumulado para el turno completo')
+        return
+      }
+      // Punto de no retorno: desde aquí el turno sale (texto leído y limpiado
+      // y enviarComoMensaje, sin más esperas de por medio).
+      this.cierreAbierto = null
       const textoFinal = this.transcripcionUsuarioAcumulada.trim()
       this.transcripcionUsuarioAcumulada = ''
       this.marcarLatencia('voice:transcript_final')
@@ -1204,6 +1238,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
       await this.enviarComoMensaje(textoFinal, this.turnoId || undefined, this.voiceDebugActivo)
       this.debug('turno-mensaje-enviado-a-texto', 'ok')
     } finally {
+      if (this.cierreAbierto === cierre) this.cierreAbierto = null
       this.finalizandoTurno = false
     }
   }
@@ -1325,7 +1360,19 @@ export class MotorOpenAIRealtime implements MotorConversacional {
 
   private manejarEventoServidor(evento: EventoServidor) {
     switch (evento.type) {
+      case 'input_audio_buffer.speech_stopped':
+        this.docenteHablando = false
+        break
+
       case 'input_audio_buffer.speech_started':
+        this.docenteHablando = true
+        // Retomó antes de que el turno saliera: ese intento de cierre (o su
+        // reintento diferido) ya no envía el fragmento; se une al nuevo.
+        if (this.cierreAbierto !== null) {
+          this.cierreAbierto = null
+          this.debug('turno-cierre-cancelado', 'info', 'el docente siguió hablando antes del envío — se une al segmento nuevo')
+        }
+        if (this.reintentoFinTurno) { clearTimeout(this.reintentoFinTurno); this.reintentoFinTurno = null }
         // Barge-in real: el docente SIEMPRE tiene prioridad. La sesión usa
         // interrupt_response: true (ver app/api/realtime-token), así que
         // Realtime ya cancela la lectura en curso al detectar la voz. Un
@@ -1388,8 +1435,9 @@ export class MotorOpenAIRealtime implements MotorConversacional {
         // Este evento solo llega DESPUÉS de un commit ya resuelto (auto o
         // manual) — el fragmento que acaba de transcribirse ya quedó
         // confirmado del lado del servidor, así que ya no hay nada
-        // pendiente de comitear para él.
-        this.huboAudioSinConfirmar = false
+        // pendiente de comitear para él. Si el docente ya retomó la frase,
+        // el audio de lo que está diciendo sigue sin confirmar.
+        if (!this.docenteHablando) this.huboAudioSinConfirmar = false
         this.marcarLatencia('voice:last_audio_detected')
         const texto = evento.transcript ? String(evento.transcript).trim() : ''
         const msDesdeUltimoParcial = this.ultimoDeltaTranscripcionMs ? Date.now() - this.ultimoDeltaTranscripcionMs : null
@@ -1398,7 +1446,19 @@ export class MotorOpenAIRealtime implements MotorConversacional {
           texto ? 'ok' : 'info',
           `"${texto.slice(0, 60)}"${msDesdeUltimoParcial !== null ? ` · ${msDesdeUltimoParcial}ms desde el último parcial` : ''}`
         )
-        if (texto) {
+        if (texto && this.transcripcionUsuarioAcumulada.trim() && esComandoDeParada(texto)) {
+          // «Alto» después de un fragmento que todavía no salió: es una
+          // parada, nunca parte de la solicitud. No se envía nada.
+          this.debug('turno-comando-local-parada', 'ok', `${texto.slice(0, 20)} (descarta lo pendiente sin enviar)`)
+          if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
+          this.leyendoRespuestaClaude = false
+          this.olvidarReproduccion()
+          this.cancelarTemporizadorFinTurno()
+          this.cierreAbierto = null
+          this.transcripcionUsuarioAcumulada = ''
+          this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
+          this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+        } else if (texto) {
           this.transcripcionUsuarioAcumulada = this.transcripcionUsuarioAcumulada
             ? `${this.transcripcionUsuarioAcumulada} ${texto}`
             : texto
@@ -1407,6 +1467,10 @@ export class MotorOpenAIRealtime implements MotorConversacional {
           // si el docente hace una pausa larga antes de seguir).
           this.emitir({ tipo: 'transcripcion-parcial', texto: this.textoReconocidoHastaAhora() })
           this.reiniciarTemporizadorSilencio()
+          this.programarEvaluacionFinTurno()
+        } else if (!texto && this.transcripcionUsuarioAcumulada.trim()) {
+          // Voz que no produjo texto (ruido, falsa alarma del VAD) con un
+          // fragmento pendiente: el cierre normal vuelve a programarse.
           this.programarEvaluacionFinTurno()
         }
         if (this.resolverCommitFinal) {
@@ -1420,6 +1484,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
       case 'conversation.item.input_audio_transcription.failed':
         this.transcripcionUsuarioParcial = ''
         this.huboAudioSinConfirmar = false
+        if (this.transcripcionUsuarioAcumulada.trim()) this.programarEvaluacionFinTurno()
         if (this.resolverCommitFinal) {
           const resolver = this.resolverCommitFinal
           this.resolverCommitFinal = null
