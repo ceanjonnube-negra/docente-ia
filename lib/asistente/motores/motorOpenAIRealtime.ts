@@ -57,6 +57,7 @@
 import { PERSONA_VOZ, MARCADOR_LECTURA_EXACTA, INSTRUCCIONES_LECTURA_LITERAL } from '../personaVoz'
 import { AVISO_SOLO_ARCHIVO, avisoSinArtefacto, limpiarTextoParaVoz, segmentarParaLectura, textoParaLecturaCompleta } from '../lecturaVoz'
 import type { ArtefactoParaLectura } from '../artefactoLectura'
+import { acumularFondo, calcularMetricasSegmento, fondoVacio, formatearEvidenciaAcustica, leerMuestraMicrofono, muestraNoDisponible, resumirFondo, type ContextoSegmento, type EstadoSegmento, type FondoRuido, type MuestraMicrofono, type ResumenFondo } from '../telemetriaAcustica'
 import { analizarComplecionFrase, CONFIG_FIN_TURNO, detectarPeticionLectura, esComandoDeParada, type TipoArtefactoLectura } from '../deteccionFinTurno'
 
 // Error real del servidor de Realtime durante la sesión (no del Chat).
@@ -132,6 +133,17 @@ const REINTENTO_FIN_TURNO_MS = 400
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type EventoServidor = Record<string, any>
+
+type SegmentoAcustico = {
+  turnoId: string | null
+  itemId: string | null
+  contexto: ContextoSegmento
+  fondo: ResumenFondo
+  audioStartMs: number | null
+  audioEndMs: number | null
+  inicio: Promise<MuestraMicrofono>
+  fin: Promise<MuestraMicrofono> | null
+}
 
 function describirError(err: unknown): string {
   if (err instanceof Error) return `${err.name}: ${err.message}`
@@ -351,6 +363,17 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // Cortada antes de conocer su response_id: si esa respuesta llega a
   // crearse, se cancela al momento.
   private lecturaPorCancelar: number | null = null
+
+  // Telemetría acústica (fase 1, SOLO con ?voiceDebug=1): describe cada
+  // segmento con las estadísticas que WebRTC ya calcula para el micrófono
+  // (ver lib/asistente/telemetriaAcustica.ts). Es observacional: ningún
+  // valor de aquí participa en una decisión de turno, lectura o estado.
+  private segmentosAcusticos = new Map<string, SegmentoAcustico>()
+  private generacionSegmentoAcustico = 0
+  private fondoAcustico: FondoRuido = fondoVacio()
+  private muestraFondoPrevia: MuestraMicrofono | null = null
+  private finLecturaMs: number | null = null
+  private ultimaParadaMs: number | null = null
 
   private registrar(etapa: string, detalle: unknown) {
     console.log(`[VOZ][${etapa}]`, detalle)
@@ -779,13 +802,125 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     let entrada: number | null = null
     let salida: number | null = null
     if (!pc || pc.connectionState !== 'connected') return { entrada, salida }
+    const silencioAlPedir = this.voiceDebugActivo && this.enSilencioParaFondo()
+    const generacion = this.generacionSegmentoAcustico
     const stats = await pc.getStats()
+    if (this.voiceDebugActivo) this.medirFondoAcustico(stats, silencioAlPedir && generacion === this.generacionSegmentoAcustico)
     stats.forEach((s: { type?: string; kind?: string; audioLevel?: unknown }) => {
       if (s.kind !== 'audio' || typeof s.audioLevel !== 'number') return
       if (s.type === 'media-source') entrada = s.audioLevel
       else if (s.type === 'inbound-rtp') salida = s.audioLevel
     })
     return { entrada, salida }
+  }
+
+  // --- Telemetría acústica (solo ?voiceDebug=1; nunca decide nada) ---
+
+  // Estado real del motor en este instante (no el último emitido).
+  private estadoSegmentoAcustico(): EstadoSegmento {
+    if (this.lectura) return 'hablando-lectura'
+    if (this.respondiendoActivo || this.esperandoFinAudible) return 'hablando'
+    if (this.finalizandoTurno) return 'pensando'
+    return 'escuchando'
+  }
+
+  private enSilencioParaFondo(): boolean {
+    return !this.docenteHablando && this.estadoSegmentoAcustico() === 'escuchando'
+  }
+
+  private contextoSegmentoAcustico(): ContextoSegmento {
+    const ahora = Date.now()
+    return {
+      estado: this.estadoSegmentoAcustico(),
+      msDesdeFinLectura: this.lectura || this.finLecturaMs === null ? null : ahora - this.finLecturaMs,
+      msDesdeAlto: this.ultimaParadaMs === null ? null : ahora - this.ultimaParadaMs,
+    }
+  }
+
+  // Una lectura del micrófono. Nunca lanza: sin conexión, sin media-source
+  // o con getStats() fallando devuelve una muestra «no disponible».
+  private async muestraMicrofono(): Promise<MuestraMicrofono> {
+    const pc = this.pc
+    if (!pc || pc.connectionState !== 'connected') return muestraNoDisponible(Date.now(), 'sin conexión WebRTC')
+    try {
+      return leerMuestraMicrofono(await pc.getStats(), Date.now())
+    } catch (err) {
+      return muestraNoDisponible(Date.now(), `getStats falló: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  // Ruido de fondo con las MISMAS lecturas de getStats() de la superficie
+  // (nivelesAudio): solo intervalos entre dos lecturas consecutivas en
+  // «Te escucho» sin voz. Cualquier otra lectura corta la continuidad.
+  private medirFondoAcustico(stats: RTCStatsReport, enSilencio: boolean) {
+    try {
+      if (!enSilencio || !this.enSilencioParaFondo()) { this.muestraFondoPrevia = null; return }
+      const actual = leerMuestraMicrofono(stats as unknown as Parameters<typeof leerMuestraMicrofono>[0], Date.now())
+      if (!actual.disponible) { this.muestraFondoPrevia = null; return }
+      this.fondoAcustico = acumularFondo(this.fondoAcustico, this.muestraFondoPrevia, actual)
+      this.muestraFondoPrevia = actual
+    } catch { this.muestraFondoPrevia = null }
+  }
+
+  private iniciarSegmentoAcustico(evento: EventoServidor, contexto: ContextoSegmento) {
+    this.generacionSegmentoAcustico++
+    this.muestraFondoPrevia = null
+    const itemId = typeof evento.item_id === 'string' ? evento.item_id : null
+    const clave = itemId ?? `segmento-${this.generacionSegmentoAcustico}`
+    this.segmentosAcusticos.set(clave, {
+      turnoId: this.turnoId,
+      itemId,
+      contexto,
+      fondo: resumirFondo(this.fondoAcustico),
+      audioStartMs: typeof evento.audio_start_ms === 'number' ? evento.audio_start_ms : null,
+      audioEndMs: null,
+      inicio: this.muestraMicrofono(),
+      fin: null,
+    })
+    // Solo para diagnóstico: nunca crece sin límite.
+    while (this.segmentosAcusticos.size > 8) {
+      const primera = this.segmentosAcusticos.keys().next().value
+      if (primera === undefined) break
+      this.segmentosAcusticos.delete(primera)
+    }
+  }
+
+  // Por item_id; sin él, el segmento abierto más reciente (speech_stopped)
+  // o el más antiguo (las transcripciones llegan en orden).
+  private buscarSegmentoAcustico(evento: EventoServidor, masReciente: boolean): [string, SegmentoAcustico] | null {
+    const itemId = typeof evento.item_id === 'string' ? evento.item_id : null
+    if (itemId && this.segmentosAcusticos.has(itemId)) return [itemId, this.segmentosAcusticos.get(itemId) as SegmentoAcustico]
+    const entradas = [...this.segmentosAcusticos.entries()]
+    if (masReciente) return [...entradas].reverse().find(([, s]) => !s.fin) ?? null
+    return entradas[0] ?? null
+  }
+
+  private marcarFinSegmentoAcustico(evento: EventoServidor) {
+    const encontrado = this.buscarSegmentoAcustico(evento, true)
+    if (!encontrado || encontrado[1].fin) return
+    const s = encontrado[1]
+    s.audioEndMs = typeof evento.audio_end_ms === 'number' ? evento.audio_end_ms : null
+    s.fin = this.muestraMicrofono()
+  }
+
+  private cerrarSegmentoAcustico(evento: EventoServidor, texto: string) {
+    const encontrado = this.buscarSegmentoAcustico(evento, false)
+    if (!encontrado) {
+      this.debug('turno-evidencia-acustica', 'info', `texto=${texto}
+segmento sin speech_started registrado — métricas no_disponible`)
+      return
+    }
+    const [clave, s] = encontrado
+    this.segmentosAcusticos.delete(clave)
+    const origenFin = s.fin ? 'speech_stopped' : 'transcripcion'
+    const fin = s.fin ?? this.muestraMicrofono()
+    void Promise.all([s.inicio, fin]).then(([inicio, final]) => {
+      const metricas = calcularMetricasSegmento(inicio, final, s.audioStartMs, s.audioEndMs, s.fondo)
+      this.debug('turno-evidencia-acustica', 'info', formatearEvidenciaAcustica({
+        turnoId: s.turnoId, itemId: s.itemId ?? (typeof evento.item_id === 'string' ? evento.item_id : null),
+        texto, contexto: s.contexto, origenFin, inicio, fin: final, metricas, fondo: s.fondo,
+      }))
+    }).catch(() => { /* telemetría: nunca afecta el turno */ })
   }
 
   // Una sola conexión WebRTC completa: PeerConnection, pista de audio
@@ -1075,6 +1210,11 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     this.lecturaPorCancelar = null
     this.respuestasLectura.clear()
     if (this.vigilanteLectura) { clearTimeout(this.vigilanteLectura); this.vigilanteLectura = null }
+    this.segmentosAcusticos.clear()
+    this.fondoAcustico = fondoVacio()
+    this.muestraFondoPrevia = null
+    this.finLecturaMs = null
+    this.ultimaParadaMs = null
     this.marcasTurno = {}
     this.debug('voice:state_idle', 'ok')
     this.emitir({ tipo: 'estado', estado: 'inactivo' })
@@ -1263,6 +1403,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
       // lectura y vuelve a escuchar, sin enviarlo al Chat ni guardarlo.
       if (esComandoDeParada(textoFinal)) {
         this.debug('turno-comando-local-parada', 'ok', textoFinal.slice(0, 20))
+        this.ultimaParadaMs = Date.now()
         if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
         this.leyendoRespuestaClaude = false
         this.olvidarReproduccion()
@@ -1434,6 +1575,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     const l = this.lectura
     if (!l) return
     this.lectura = null
+    this.finLecturaMs = Date.now()
     if (this.vigilanteLectura) { clearTimeout(this.vigilanteLectura); this.vigilanteLectura = null }
     this.posicionLecturaInterrumpida = { mensajeId: l.mensajeId, indice: l.indice }
     if (l.esperandoRespuesta) this.lecturaPorCancelar = l.generacion
@@ -1460,6 +1602,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
       return
     }
     this.lectura = null
+    this.finLecturaMs = Date.now()
     this.posicionLecturaInterrumpida = null
     this.debug('lectura-artefacto-terminada', 'ok', `${l.segmentos.length} segmento(s)`)
     this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
@@ -1613,9 +1756,11 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     switch (evento.type) {
       case 'input_audio_buffer.speech_stopped':
         this.docenteHablando = false
+        if (this.voiceDebugActivo) this.marcarFinSegmentoAcustico(evento)
         break
 
-      case 'input_audio_buffer.speech_started':
+      case 'input_audio_buffer.speech_started': {
+        const contextoAcustico = this.voiceDebugActivo ? this.contextoSegmentoAcustico() : null
         this.docenteHablando = true
         // Alto (o cualquier voz) durante «Léemelo»: corta ya y guarda la posición.
         this.cortarLecturaArtefacto('voz')
@@ -1659,7 +1804,9 @@ export class MotorOpenAIRealtime implements MotorConversacional {
         this.marcarLatencia('voice:speech_started')
         this.debug('turno-ultimo-fragmento-audio', 'info')
         this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+        if (contextoAcustico) this.iniciarSegmentoAcustico(evento, contextoAcustico)
         break
+      }
 
       case 'response.created':
         this.idRespuestaActual = evento.response?.id || null
@@ -1703,6 +1850,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
           // «Alto» después de un fragmento que todavía no salió: es una
           // parada, nunca parte de la solicitud. No se envía nada.
           this.debug('turno-comando-local-parada', 'ok', `${texto.slice(0, 20)} (descarta lo pendiente sin enviar)`)
+          this.ultimaParadaMs = Date.now()
           if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
           this.leyendoRespuestaClaude = false
           this.olvidarReproduccion()
@@ -1731,6 +1879,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
           this.resolverCommitFinal = null
           resolver()
         }
+        if (this.voiceDebugActivo) this.cerrarSegmentoAcustico(evento, `"${texto}"`)
         break
       }
 
@@ -1743,6 +1892,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
           this.resolverCommitFinal = null
           resolver()
         }
+        if (this.voiceDebugActivo) this.cerrarSegmentoAcustico(evento, '(transcripción fallida)')
         break
 
       // response.output_audio_transcript.* es la transcripción de LO QUE
