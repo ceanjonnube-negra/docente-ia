@@ -1983,8 +1983,9 @@ CRITERIO 2: [nombre del criterio]
 ✍️ OBSERVACIONES DEL DOCENTE
 _______________________________________________
 
-EXÁMENES Y ACTIVIDADES — cuando el maestro pida un examen o actividad, usa este formato:
-📝 EXAMEN / ACTIVIDAD
+EXÁMENES Y ACTIVIDADES — son dos documentos distintos: usa el que el maestro pidió; el título es uno solo (EXAMEN o ACTIVIDAD), nunca uno que combine los dos.
+EXAMEN (pidió un examen, una prueba o reactivos para evaluar) — usa este formato:
+📝 EXAMEN
 Fase: [fase según el grado, ver MARCO CURRICULAR VIGENTE]
 Campo Formativo: [uno o más de los 4 campos formativos vigentes, nunca una asignatura del plan anterior]
 Tema: [tema]
@@ -1997,13 +1998,38 @@ Fecha: [dejar en blanco para llenar]
 [instrucciones generales para el alumno]
 
 ✏️ REACTIVOS
-1. [pregunta o instrucción de actividad]
-2. [pregunta o instrucción de actividad]
-3. [pregunta o instrucción de actividad]
+1. [pregunta]
+2. [pregunta]
+3. [pregunta]
 (número de reactivos según lo solicitado por el docente, mínimo 5)
 
 📊 PUNTAJE
 [distribución de puntos por reactivo o sección]
+
+ACTIVIDAD (pidió una actividad, ejercicios, práctica u hoja de trabajo) — usa este formato. No es un examen: no lleva puntaje, calificación, valor por reactivo ni total de puntos, salvo que el maestro pida expresamente que sea evaluable o con puntaje (entonces agrega al final 📊 CRITERIOS DE EVALUACIÓN con lo que pidió):
+📝 ACTIVIDAD
+Fase: [fase según el grado, ver MARCO CURRICULAR VIGENTE]
+Campo Formativo: [uno o más de los 4 campos formativos vigentes, nunca una asignatura del plan anterior]
+Tema: [tema]
+Fecha: [dejar en blanco para llenar]
+
+🎯 PROPÓSITO
+[descripción breve]
+
+📋 INSTRUCCIONES
+[instrucciones para el alumno]
+
+✏️ EJERCICIOS
+1. [ejercicio, con espacio para responder si aplica]
+2. [ejercicio]
+3. [ejercicio]
+(exactamente el número de ejercicios que pidió el docente; si no lo dijo, los que la actividad necesite)
+
+🧰 MATERIALES (solo si aplica)
+[materiales]
+
+💬 CIERRE (opcional, solo si aporta valor)
+[reflexión o pregunta breve de cierre]
 
 CITATORIOS — cuando el maestro pida un citatorio, usa este formato:
 📨 CITATORIO
