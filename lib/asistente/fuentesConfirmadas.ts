@@ -89,9 +89,9 @@ export function leerFuentesConfirmadas(valor: unknown): FuenteConfirmada[] {
 
 // Respaldo determinista para «conversacion_general»: el mensaje se refiere
 // a lo que se acaba de decir («¿por qué?», «dímelo», «dime más», «con eso»,
-// «¿cuál me sugieres?»). Solo se consulta si el último mensaje del
+// «¿cuál me sugieres?», «para practicarlo»). Solo se consulta si el último mensaje del
 // asistente tiene procedencia confirmada.
-const REFERENCIA_ANTERIOR = /\b(esos?|esas?|eso|esto|estos|estas|lo anterior|anterior|por qu[eé]|d[ií]melo|d[ií]me m[aá]s|expl[ií]camelo|cu[aá]l(es)? me (sugieres|recomiendas)|qu[eé] hago con)\b|\b\w+(melo|mela|melos|selo|sela)\b/i
+const REFERENCIA_ANTERIOR = /\b(esos?|esas?|eso|esto|estos|estas|lo anterior|anterior|por qu[eé]|d[ií]melo|d[ií]me m[aá]s|expl[ií]camelo|cu[aá]l(es)? me (sugieres|recomiendas)|qu[eé] hago con)\b|\b\w+(melo|mela|melos|selo|sela)\b|\b(practicar|trabajar|reforzar|repasar|atender)(lo|la|los|las)\b/i
 export function seRefiereAlTurnoAnterior(mensaje: string): boolean {
   return REFERENCIA_ANTERIOR.test(mensaje)
 }

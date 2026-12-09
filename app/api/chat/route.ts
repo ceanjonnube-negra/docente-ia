@@ -1010,7 +1010,7 @@ async function atenderChat(req: NextRequest) {
   // (regla de integridad) y si su evidencia se volvió a cargar.
   const referenteAnterior: FuenteConfirmada | null = leerFuentesConfirmadas(fuentesReferidas)[0] ?? null
   let fuentesDelTurno: FuenteConfirmada[] = []
-  let procedenciaAnterior: 'cargada' | 'no_cargada' | null = null
+  let procedenciaAnterior: 'cargada' | 'no_cargada' | 'vigente' | null = null
   // Ver "Consultar información oficial vigente de la SEP" — true solo si
   // el Clasificador de Nivel 0 (regla 18) autorizó este turno específico
   // para usar la herramienta de búsqueda oficial. Declarado en este
@@ -1293,11 +1293,14 @@ async function atenderChat(req: NextRequest) {
         && (esIntencionDeModulo(clasificacion.intencion_principal) || clasificacion.intencion_principal === 'conversacion_general')
         && (clasificacion.referencia_turno_anterior === true
           || (clasificacion.intencion_principal === 'conversacion_general' && seRefiereAlTurnoAnterior(String(mensaje ?? ''))))
-      if (referenteAnterior) procedenciaAnterior = 'no_cargada'
+      // 'vigente': el mensaje anterior tenía procedencia; este turno no necesitó
+      // reconstruirla (consulta nueva o tema distinto). La advertencia de «no se
+      // pudo cargar» solo cuando se intentó reconstruir y falló.
+      if (referenteAnterior) procedenciaAnterior = 'vigente'
       if (continuaTurnoAnterior) {
         const evidencia = await reconstruirFuenteConfirmada(referenteAnterior!, { ...ctxHerramienta, canal: 'text' })
+        procedenciaAnterior = evidencia.ok ? 'cargada' : 'no_cargada'
         if (evidencia.ok) {
-          procedenciaAnterior = 'cargada'
           fuentesDelTurno = [evidencia.fuente]
           const proposito = clasificacion.proposito_respuesta ?? 'dato'
           orientacionDelTurno = proposito === 'dato' ? 'continuacion' : proposito
@@ -1838,7 +1841,7 @@ LÍMITES REALES DE ACCIÓN — nunca prometas, afirmes ni insinúes que puedes e
 VOZ Y AUDIO — cuando el maestro te habla por micrófono, la aplicación transcribe su voz a texto (así te llega el mensaje) y, en cuanto respondes, la propia aplicación lee tu respuesta en voz alta con síntesis de voz del dispositivo — eso ocurre siempre, automáticamente, fuera de esta conversación; tú nunca lo gestionas ni lo mencionas. El asistente NUNCA debe afirmar que no tiene voz o audio: tienes PROHIBIDO decir o insinuar "solo me comunico por texto", "no tengo voz", "no puedo hablar", "no tengo audio", "no puedo reproducir sonido" ni ninguna frase equivalente — todas son falsas dentro de esta aplicación. La reproducción de voz es responsabilidad de la aplicación, no del modelo; tu única tarea es responder con el texto correcto.
 
 ${fuentesDisponiblesTexto}
-${procedenciaAnterior ? `${reglaProcedenciaConfirmada(procedenciaAnterior === 'cargada')}
+${procedenciaAnterior ? `${reglaProcedenciaConfirmada(procedenciaAnterior)}
 
 ` : ''}${orientacionDelTurno ? `${instruccionesOrientacion(orientacionDelTurno)}
 
