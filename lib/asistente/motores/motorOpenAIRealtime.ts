@@ -134,6 +134,16 @@ const REINTENTO_FIN_TURNO_MS = 400
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type EventoServidor = Record<string, any>
 
+// Un segmento de voz del turno en curso (un item de Realtime). El orden
+// es su posición temporal (audio_start_ms), no el orden de llegada.
+type SegmentoVoz = {
+  clave: string
+  orden: number
+  parcial: string
+  final: string | null
+  fallido: boolean
+}
+
 type SegmentoAcustico = {
   turnoId: string | null
   itemId: string | null
@@ -257,6 +267,14 @@ export class MotorOpenAIRealtime implements MotorConversacional {
 
   private transcripcionRespuesta = ''
   private transcripcionUsuarioParcial = ''
+  // Consolidación por segmento: cada item_id acumula SUS deltas y su texto
+  // final; el turno se arma por posición temporal. transcripcionUsuario-
+  // Acumulada es el texto final ya ordenado (derivado de aquí). Los items
+  // de turnos cerrados se recuerdan para ignorar sus eventos tardíos.
+  private segmentosTurno = new Map<string, SegmentoVoz>()
+  private itemsCerrados = new Set<string>()
+  private secuenciaSegmento = 0
+  private esperaSegmentos: (() => void) | null = null
   private respondiendoActivo = false
   // Fin de generación ≠ fin audible. Con WebRTC el servidor genera más
   // rápido que el tiempo real y transmite el audio al ritmo en que suena:
@@ -1217,6 +1235,9 @@ segmento sin speech_started registrado — métricas no_disponible`)
     this.transcripcionRespuesta = ''
     this.transcripcionUsuarioParcial = ''
     this.transcripcionUsuarioAcumulada = ''
+    this.segmentosTurno.clear()
+    this.itemsCerrados.clear()
+    this.esperaSegmentos = null
     this.respondiendoActivo = false
     this.olvidarReproduccion()
     this.docenteHablando = false
@@ -1256,10 +1277,93 @@ segmento sin speech_started registrado — métricas no_disponible`)
   // dictado por voz") — nunca solo el último fragmento, que perdía de
   // vista todo lo dicho antes de la pausa más reciente.
   private textoReconocidoHastaAhora(): string {
+    // Por segmento, en orden temporal: el final si ya llegó, si no su parcial.
+    if (this.segmentosTurno.size) {
+      return this.segmentosOrdenados().map((x) => (x.final ?? x.parcial).trim()).filter(Boolean).join(' ')
+    }
     if (!this.transcripcionUsuarioParcial) return this.transcripcionUsuarioAcumulada
     return this.transcripcionUsuarioAcumulada
       ? `${this.transcripcionUsuarioAcumulada} ${this.transcripcionUsuarioParcial}`
       : this.transcripcionUsuarioParcial
+  }
+
+  // --- Consolidación por segmento -------------------------------------
+
+  private segmentosOrdenados(): SegmentoVoz[] {
+    return [...this.segmentosTurno.values()].sort((a, b) => a.orden - b.orden)
+  }
+
+  private pendiente(x: SegmentoVoz) { return x.final === null && !x.fallido }
+
+  // Sin item_id (eventos sin identidad): orden de llegada, después de los
+  // que sí tienen posición temporal.
+  private ordenPorLlegada() { return 1e12 + ++this.secuenciaSegmento }
+
+  // Segmento de un evento de transcripción. Con item_id: el suyo (o uno
+  // nuevo); sin item_id: el pendiente más antiguo (o uno nuevo). null si el
+  // item pertenece a un turno ya cerrado (evento tardío).
+  private segmentoDeEvento(evento: EventoServidor): SegmentoVoz | null {
+    const id = typeof evento.item_id === 'string' ? evento.item_id : null
+    if (id) {
+      if (this.itemsCerrados.has(id)) return null
+      let x = this.segmentosTurno.get(id)
+      if (!x) {
+        x = { clave: id, orden: this.ordenPorLlegada(), parcial: '', final: null, fallido: false }
+        this.segmentosTurno.set(id, x)
+      }
+      return x
+    }
+    const pendienteMasAntiguo = this.segmentosOrdenados().find((x) => this.pendiente(x))
+    if (pendienteMasAntiguo) return pendienteMasAntiguo
+    const clave = `sin-id-${++this.secuenciaSegmento}`
+    const x = { clave, orden: this.ordenPorLlegada(), parcial: '', final: null, fallido: false }
+    this.segmentosTurno.set(clave, x)
+    return x
+  }
+
+  private registrarInicioSegmento(evento: EventoServidor) {
+    const id = typeof evento.item_id === 'string' ? evento.item_id : null
+    if (id && this.itemsCerrados.has(id)) return
+    const orden = typeof evento.audio_start_ms === 'number' ? evento.audio_start_ms : this.ordenPorLlegada()
+    const clave = id ?? `sin-id-${++this.secuenciaSegmento}`
+    const previo = this.segmentosTurno.get(clave)
+    if (previo) { previo.orden = orden; return }
+    this.segmentosTurno.set(clave, { clave, orden, parcial: '', final: null, fallido: false })
+  }
+
+  // Texto final del turno, ordenado por posición temporal.
+  private reconstruirAcumulada(excepto?: SegmentoVoz): string {
+    return this.segmentosOrdenados().filter((x) => x !== excepto && x.final).map((x) => x.final as string).join(' ')
+  }
+
+  // El turno se cerró (salió, se descartó o fue «Alto»): sus items quedan
+  // cerrados y cualquier evento suyo que llegue después se ignora.
+  private cerrarSegmentosTurno() {
+    for (const clave of this.segmentosTurno.keys()) this.itemsCerrados.add(clave)
+    this.segmentosTurno.clear()
+    while (this.itemsCerrados.size > 64) {
+      const primero = this.itemsCerrados.values().next().value
+      if (primero === undefined) break
+      this.itemsCerrados.delete(primero)
+    }
+    this.transcripcionUsuarioParcial = ''
+  }
+
+  // Antes de cerrar el turno: si un segmento anterior todavía espera su
+  // transcripción (llegan fuera de orden), se espera hasta `limite` — el
+  // MISMO plazo que la espera del commit (nunca se suman) — y sin ninguna
+  // espera si no hay pendientes.
+  private esperarSegmentosPendientes(limite: number): Promise<void> {
+    const hayPendientes = () => [...this.segmentosTurno.values()].some((x) => this.pendiente(x))
+    const restante = limite - Date.now()
+    if (!hayPendientes() || restante <= 0) return Promise.resolve()
+    this.debug('turno-espera-segmentos', 'info', 'segmento anterior aún sin transcripción')
+    return new Promise<void>((resolve) => {
+      const terminar = () => { clearTimeout(limite); if (this.esperaSegmentos === revisar) this.esperaSegmentos = null; resolve() }
+      const revisar = () => { if (!hayPendientes()) terminar() }
+      const limite = setTimeout(terminar, restante)
+      this.esperaSegmentos = revisar
+    })
   }
 
   // Corta de inmediato lo que se esté reproduciendo — respuesta de
@@ -1384,13 +1488,15 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // audio nuevo sin confirmar. El caso normal es que el VAD ya haya
       // comiteado el fragmento momentos antes de esto — ahí no hay nada
       // que mandar ni que esperar.
+      // Un solo plazo para todas las esperas del cierre (commit y segmentos pendientes).
+      const limiteEspera = Date.now() + ESPERA_MAXIMA_COMMIT_MS
       let promesaTranscripcion: Promise<void> = Promise.resolve()
       if (this.huboAudioSinConfirmar) {
         this.enviarEventoCliente({ type: 'input_audio_buffer.commit' })
         this.debug('turno-fin-captura', 'ok', 'commit enviado, esperando transcripción')
         promesaTranscripcion = new Promise<void>((resolve) => {
           this.resolverCommitFinal = resolve
-          setTimeout(resolve, ESPERA_MAXIMA_COMMIT_MS)
+          setTimeout(resolve, limiteEspera - Date.now())
         })
       } else {
         this.debug('turno-fin-captura', 'ok', 'sin audio nuevo que comitear')
@@ -1398,6 +1504,8 @@ segmento sin speech_started registrado — métricas no_disponible`)
 
       await promesaTranscripcion
       this.resolverCommitFinal = null
+      // Un segmento anterior aún sin transcripción (fuera de orden): espera acotada.
+      await this.esperarSegmentosPendientes(limiteEspera)
 
       // El docente retomó la frase durante el cierre: no se envía ni se
       // limpia nada; lo acumulado espera al segmento nuevo.
@@ -1410,6 +1518,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
       this.cierreAbierto = null
       const textoFinal = this.transcripcionUsuarioAcumulada.trim()
       this.transcripcionUsuarioAcumulada = ''
+      this.cerrarSegmentosTurno()
       this.marcarLatencia('voice:transcript_final')
       if (!textoFinal) {
         // Caso raro: el VAD marcó actividad pero no hubo texto
@@ -1883,6 +1992,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
       case 'input_audio_buffer.speech_started': {
         const contextoAcustico = this.voiceDebugActivo ? this.contextoSegmentoAcustico() : null
         this.docenteHablando = true
+        this.registrarInicioSegmento(evento)
         // Alto (o cualquier voz) durante «Léemelo»: corta ya y guarda la posición.
         this.cortarLecturaArtefacto('voz')
         // Retomó antes de que el turno saliera: ese intento de cierre (o su
@@ -1937,11 +2047,18 @@ segmento sin speech_started registrado — métricas no_disponible`)
         this.debug('turno-primer-evento-respuesta', 'ok')
         break
 
-      case 'conversation.item.input_audio_transcription.delta':
-        this.transcripcionUsuarioParcial += evento.delta || ''
+      case 'conversation.item.input_audio_transcription.delta': {
+        // Cada delta solo dentro de SU segmento; tardíos o tras el final, nada.
+        const seg = this.segmentoDeEvento(evento)
+        if (!seg || seg.final !== null) {
+          this.debug('turno-segmento-tardio', 'info', `delta ignorado (${seg ? 'segmento ya final' : 'turno cerrado'})`)
+          break
+        }
+        seg.parcial += evento.delta || ''
         this.ultimoDeltaTranscripcionMs = Date.now()
         this.emitir({ tipo: 'transcripcion-parcial', texto: this.textoReconocidoHastaAhora() })
         break
+      }
 
       case 'conversation.item.input_audio_transcription.completed': {
         // Con create_response:false, cada pausa natural genera SU PROPIO
@@ -1950,6 +2067,13 @@ segmento sin speech_started registrado — métricas no_disponible`)
         // cuántas pausas haya. Cada segmento nuevo reevalúa si el turno
         // ya terminó (ver programarEvaluacionFinTurno) — nunca se
         // cierra directamente desde aquí.
+        // Transcript final = fuente definitiva de SU segmento. Duplicado o de
+        // un turno ya cerrado: se ignora (nunca contamina otro turno).
+        const seg = this.segmentoDeEvento(evento)
+        if (!seg || seg.final !== null || seg.fallido) {
+          this.debug('turno-segmento-tardio', 'info', `final ignorado (${seg ? 'duplicado' : 'turno cerrado'}) "${String(evento.transcript ?? '').slice(0, 40)}"`)
+          break
+        }
         this.transcripcionUsuarioParcial = ''
         // Este evento solo llega DESPUÉS de un commit ya resuelto (auto o
         // manual) — el fragmento que acaba de transcribirse ya quedó
@@ -1965,7 +2089,13 @@ segmento sin speech_started registrado — métricas no_disponible`)
           texto ? 'ok' : 'info',
           `"${texto.slice(0, 60)}"${msDesdeUltimoParcial !== null ? ` · ${msDesdeUltimoParcial}ms desde el último parcial` : ''}`
         )
-        if (texto && this.transcripcionUsuarioAcumulada.trim() && esComandoDeParada(texto)) {
+        seg.final = texto
+        seg.parcial = ''
+        const otrosSegmentos = this.reconstruirAcumulada(seg)
+        // Un segmento ANTERIOR aún sin transcripción también es «lo pendiente»
+        // que «Alto» descarta; los posteriores (siguió hablando) no cuentan.
+        const anteriorPendiente = [...this.segmentosTurno.values()].some((x) => x !== seg && x.orden < seg.orden && this.pendiente(x))
+        if (texto && (otrosSegmentos.trim() || anteriorPendiente) && esComandoDeParada(texto)) {
           // «Alto» después de un fragmento que todavía no salió: es una
           // parada, nunca parte de la solicitud. No se envía nada.
           this.debug('turno-comando-local-parada', 'ok', `${texto.slice(0, 20)} (descarta lo pendiente sin enviar)`)
@@ -1976,13 +2106,13 @@ segmento sin speech_started registrado — métricas no_disponible`)
           this.olvidarReproduccion()
           this.cancelarTemporizadorFinTurno()
           this.cierreAbierto = null
+          this.cerrarSegmentosTurno()
           this.transcripcionUsuarioAcumulada = ''
           this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
           this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
         } else if (texto) {
-          this.transcripcionUsuarioAcumulada = this.transcripcionUsuarioAcumulada
-            ? `${this.transcripcionUsuarioAcumulada} ${texto}`
-            : texto
+          // Texto acumulado = finales de todos los segmentos, en orden temporal.
+          this.transcripcionUsuarioAcumulada = this.reconstruirAcumulada()
           // Vista previa: refleja el segmento recién confirmado de
           // inmediato, sin esperar al próximo delta (que puede tardar
           // si el docente hace una pausa larga antes de seguir).
@@ -1999,13 +2129,16 @@ segmento sin speech_started registrado — métricas no_disponible`)
           this.resolverCommitFinal = null
           resolver()
         }
+        this.esperaSegmentos?.()
         // Voz sin texto y nada pendiente: no hubo intervención.
         if (!texto) this.reanudarTrasVozSinTurno()
         if (this.voiceDebugActivo) this.cerrarSegmentoAcustico(evento, `"${texto}"`)
         break
       }
 
-      case 'conversation.item.input_audio_transcription.failed':
+      case 'conversation.item.input_audio_transcription.failed': {
+        const seg = this.segmentoDeEvento(evento)
+        if (seg && seg.final === null) { seg.fallido = true; seg.parcial = '' }
         this.transcripcionUsuarioParcial = ''
         this.huboAudioSinConfirmar = false
         if (this.transcripcionUsuarioAcumulada.trim()) this.programarEvaluacionFinTurno()
@@ -2014,9 +2147,11 @@ segmento sin speech_started registrado — métricas no_disponible`)
           this.resolverCommitFinal = null
           resolver()
         }
+        this.esperaSegmentos?.()
         this.reanudarTrasVozSinTurno()
         if (this.voiceDebugActivo) this.cerrarSegmentoAcustico(evento, '(transcripción fallida)')
         break
+      }
 
       // response.output_audio_transcript.* es la transcripción de LO QUE
       // ESTÁ LEYENDO Realtime — solo se usa para el diagnóstico (¿leyó

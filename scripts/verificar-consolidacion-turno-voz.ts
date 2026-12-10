@@ -191,8 +191,8 @@ async function main() {
   //     bonitos..." en un solo texto antes de evaluar el cierre.
   // ============================================================
   verificar(
-    cuerpoMotor.includes('this.transcripcionUsuarioAcumulada = this.transcripcionUsuarioAcumulada\n            ? `${this.transcripcionUsuarioAcumulada} ${texto}`\n            : texto'),
-    '13. Los fragmentos finales siguen concatenándose en orden en un solo texto acumulado antes de evaluar el cierre'
+    cuerpoMotor.includes('this.transcripcionUsuarioAcumulada = this.reconstruirAcumulada()') && /segmentosOrdenados\(\)[\s\S]{0,120}sort\(\(a, b\) => a\.orden - b\.orden\)/.test(cuerpoMotor),
+    '13. Los fragmentos finales se consolidan en un solo texto acumulado, ordenados por posición temporal (audio_start_ms), antes de evaluar el cierre'
   )
 
   // ============================================================
