@@ -27,3 +27,10 @@ export function diferirAjusteAlTurno(conversacionId: string | null, ajuste: Ajus
   contexto.ajuste = ajuste
   return true
 }
+
+// true dentro de un turno duradero: su generación no depende del
+// dispositivo, así que una desconexión no la cancela (ver
+// lib/chat/cancelacionChat.ts).
+export function enTurnoDuradero(): boolean {
+  return almacen.getStore() !== undefined
+}

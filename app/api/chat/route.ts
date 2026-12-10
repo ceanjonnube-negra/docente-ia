@@ -12,6 +12,8 @@ import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferencia
 import { MARCADOR_DOCUMENTO_RECUPERADO, documentoDeEdicion, esConsultaDocumentoActual } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
+import { enTurnoDuradero } from '@/lib/chat/contextoTurno'
+import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
 import { archivoPedidoConAjuste, dependenciasArchivoVersion, obtenerArchivoDeVersion, respuestaArchivoVersion } from '@/lib/planeacion/archivosVersion'
 import { pedidoArchivoPlaneacion } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import { mensajeGrupoNoDisponible, obtenerSesionContexto, textoGrupoAcademico } from '@/lib/sesionContexto'
@@ -290,18 +292,23 @@ function debeReintentar(err: any, categoria: CategoriaErrorIA): boolean {
 // ni problemas de configuración, que fallan garantizado otra vez y en el
 // caso de créditos desperdician una llamada más. `etiqueta` identifica el
 // sitio de la llamada en los logs (hay 3: conversación normal, CASO 3 de
-// documento combinado, generación/subida del archivo).
-async function conReintento<T>(fn: () => Promise<T>, etiqueta: string): Promise<T> {
+// documento combinado, generación/subida del archivo). Con `señal`
+// cancelada, la falla es la cancelación de la petición: nunca se reintenta
+// ni se registra como falla del proveedor (ver lib/chat/cancelacionChat.ts).
+async function conReintento<T>(fn: () => Promise<T>, etiqueta: string, señal?: AbortSignal): Promise<T> {
   try {
     return await fn()
   } catch (primerError) {
+    if (señal?.aborted) throw new CancelacionChat(etiqueta)
     const categoria = clasificarErrorIA(primerError)
     console.error(`[IA:${etiqueta}] Falla (categoría=${categoria}):`, primerError)
     if (!debeReintentar(primerError, categoria)) throw primerError
     console.error(`[IA:${etiqueta}] Categoría transitoria (${categoria}) — reintentando una vez...`)
+    if (señal?.aborted) throw new CancelacionChat(etiqueta)
     try {
       return await fn()
     } catch (segundoError) {
+      if (señal?.aborted) throw new CancelacionChat(etiqueta)
       const categoria2 = clasificarErrorIA(segundoError)
       console.error(`[IA:${etiqueta}] Reintento también falló (categoría=${categoria2}):`, segundoError)
       throw segundoError
@@ -331,7 +338,42 @@ export async function POST(req: NextRequest) {
   return conTurnoDuradero(req, (r) => atenderChat(r as NextRequest))
 }
 
+// Controlador del stream de /api/chat que tolera la cancelación: tras ella
+// ya nadie lee, así que enqueue/close no envían ni lanzan — el
+// post-proceso de una generación ya completa (escrituras incluidas)
+// termina igual.
+function controladorTolerante(c: ReadableStreamDefaultController<Uint8Array>, cancelacion: ControlCancelacion) {
+  return {
+    enqueue(bytes: Uint8Array) {
+      if (cancelacion.cancelada) return
+      try { c.enqueue(bytes) } catch { /* el cliente dejó de leer */ }
+    },
+    error(e: unknown) { c.error(e) },
+    // Fin de una generación cancelada: su propio error, distinto de
+    // RESPUESTA_INTERRUMPIDA (falla real) y de un cierre completo.
+    terminarCancelado(e: CancelacionChat) { c.error(e) },
+    close() {
+      try { c.close() } catch { /* stream ya cancelado */ }
+    },
+  }
+}
+
+// Cancelación real (ver lib/chat/cancelacionChat.ts): fuera de un turno
+// duradero, el abort del cliente detiene el trabajo de IA restante. Una
+// CancelacionChat lanzada antes del stream termina aquí, sin mensaje de
+// error ni respaldo.
 async function atenderChat(req: NextRequest) {
+  const cancelacion = crearControlCancelacion(enTurnoDuradero() ? null : req.signal)
+  try {
+    return await atenderChatCancelable(req, cancelacion)
+  } catch (e) {
+    if (!esCancelacionChat(e)) throw e
+    cancelacion.observada(e.etapa)
+    return respuestaCancelada()
+  }
+}
+
+async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCancelacion) {
   // Telemetría segura del ciclo de vida de la petición ("Error al
   // conectar con la IA" después de mostrar parte de la planeación) —
   // solo indicadores booleanos/duraciones/nombres de error, nunca
@@ -1131,6 +1173,7 @@ async function atenderChat(req: NextRequest) {
       const identidadContinuacion = continuacionAcademica?.operacion && !ajusteDelTurno && !ordenAprobarPlaneacion && !consultaPlaneacion && !preguntaContenido
         ? identidadDeAclaracion(historialMensajes[historialMensajes.length - 1]?.content ?? '', sesion.alumnos_del_grupo_activo)
         : null
+      cancelacion.etapa('clasificacion')
       const clasificacion = ajusteDelTurno
         ? clasificacionAjustePlaneacion()
         : ordenAprobarPlaneacion
@@ -1141,7 +1184,7 @@ async function atenderChat(req: NextRequest) {
             ? clasificacionPreguntaPlaneacion()
             : identidadContinuacion
               ? clasificacionContinuacionAcademica(identidadContinuacion)
-              : await clasificarNivel0(mensaje, sesion, historialMensajes.slice(-4))
+              : await clasificarNivel0(mensaje, sesion, historialMensajes.slice(-4), undefined, cancelacion.señal)
       if (consultaPlaneacion) console.log(`[PLANEACION_CONSULTA] determinista tipo=${consultaPlaneacion.tipo} — sin clasificador`)
       if (identidadContinuacion) console.log('[NIVEL0] continuación de aclaración de cantidad — sin clasificador')
       marcarTelemetria('intent:classification_finished')
@@ -1726,6 +1769,8 @@ async function atenderChat(req: NextRequest) {
         }
       }
     } catch (e) {
+      // Cancelación: no se continúa con el flujo normal (ver atenderChat).
+      if (esCancelacionChat(e)) throw e
       console.error('Error en Clasificador de Nivel 0, continuando con flujo normal:', e)
     }
   }
@@ -2173,7 +2218,9 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
       const systemCaso3 = plantillaPresentacion
         ? `${parametrosClaude.system}\n\n${instruccionesPresentacion(instruccionDocente ?? '')}`
         : parametrosClaude.system
-      const respuestaCompleta = await conReintento(() => client.messages.create({ ...parametrosClaude, system: systemCaso3, stream: false }, { timeout: TIMEOUT_ANTHROPIC_DOCUMENTO_MS }), 'claude-documento-combinado')
+      cancelacion.verificar('antes_de_claude_documento')
+      cancelacion.etapa('claude_documento')
+      const respuestaCompleta = await conReintento(() => client.messages.create({ ...parametrosClaude, system: systemCaso3, stream: false }, { timeout: TIMEOUT_ANTHROPIC_DOCUMENTO_MS, signal: cancelacion.señal }), 'claude-documento-combinado', cancelacion.señal)
       const texto = respuestaCompleta.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
       // Documento nuevo con formato explícito, confirmado de forma
       // determinista: la entrega no depende del emoji ni del estilo del
@@ -2196,7 +2243,11 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         // PowerPoint nuevo: la cantidad pedida también la respeta el
         // generador (secciones de más se integran en la última).
         const opcionesArchivo = plantillaPresentacion ? { seccionesEsperadas: seccionesDePresentacion(instruccionDocente ?? '') } : undefined
-        const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoHerramientaSolicitado, texto, perfil, zonaHoraria, supabaseRAG, userId, opcionesArchivo), 'generar-archivo-combinado')
+        // Un archivo ya en generación termina (subida y registro); solo no
+        // se empieza ni se reintenta si la petición ya se canceló.
+        cancelacion.verificar('antes_de_archivo')
+        cancelacion.etapa('archivo')
+        const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoHerramientaSolicitado, texto, perfil, zonaHoraria, supabaseRAG, userId, opcionesArchivo), 'generar-archivo-combinado', cancelacion.señal)
         const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
         // El CASO 3 nunca manda el contenido redactado como texto plano
         // al chat (el maestro nunca lo ve en prosa) — pero sin él, el
@@ -2219,6 +2270,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
       // normal, en vez de perder la respuesta.
       return respuestaTexto(texto || 'No entendí bien qué documento necesitas. ¿Puedes darme más detalles?')
     } catch (err) {
+      if (esCancelacionChat(err)) throw err
       if (err instanceof HerramientaNoDisponibleError) {
         console.error('Herramienta no disponible:', err)
         return NextResponse.json({ error: err.message }, { status: 502 })
@@ -2229,12 +2281,15 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
     }
   }
 
+  cancelacion.verificar('antes_de_sonnet')
+  cancelacion.etapa('claude_stream')
   marcarTelemetria('claude:request_started')
   let stream
   try {
-    stream = await conReintento(() => client.messages.create({ ...parametrosClaude, stream: true }, { timeout: TIMEOUT_ANTHROPIC_MS }), 'conversacion')
+    stream = await conReintento(() => client.messages.create({ ...parametrosClaude, stream: true }, { timeout: TIMEOUT_ANTHROPIC_MS, signal: cancelacion.señal }), 'conversacion', cancelacion.señal)
     console.log('[STREAM][chat] modeloRespondio=true')
   } catch (err) {
+    if (esCancelacionChat(err)) throw err
     // Antes esto no estaba envuelto en try/catch: cualquier falla real
     // de Claude (límite de crédito, rate limit, error de red, petición
     // inválida) tronaba la ruta entera sin responder nada — el cliente
@@ -2260,10 +2315,15 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
   // (ver más abajo, después del for-await).
   let textoBorradorAcumulado = ''
   const readable = new ReadableStream({
-    async start(controller) {
+    async start(controladorStream) {
+      const controller = controladorTolerante(controladorStream, cancelacion)
+      // El SDK termina el for-await SIN error cuando su señal se aborta: solo
+      // message_stop distingue una generación completa de una cortada.
+      let generacionCompleta = false
       try {
         console.log('[STREAM][chat] streamInicio=true')
         for await (const event of stream) {
+          if (event.type === 'message_stop') generacionCompleta = true
           if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
             if (!primerDeltaTelemetria) {
               primerDeltaTelemetria = true
@@ -2297,6 +2357,8 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
                 ? await ejecutarRegistroEscolar(supabaseUser!, userId!, sesion.grupo_activo_id, input.tipo, input.registros)
                 : { exito: false, guardados: 0, error: mensajeGrupoNoDisponible(sesion) ?? 'No hay un grupo activo para registrar estos datos.' }
 
+              cancelacion.verificar('antes_de_continuacion')
+              cancelacion.etapa('continuacion')
               const streamContinuacion = await conReintento(
                 () => client.messages.create({
                   ...parametrosClaude,
@@ -2306,16 +2368,23 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
                     { role: 'user' as const, content: [{ type: 'tool_result' as const, tool_use_id: toolUseActivo!.id, content: JSON.stringify(resultadoGuardado) }] },
                   ],
                   stream: true,
-                }, { timeout: TIMEOUT_ANTHROPIC_MS }),
-                'registro_escolar_continuacion'
+                }, { timeout: TIMEOUT_ANTHROPIC_MS, signal: cancelacion.señal }),
+                'registro_escolar_continuacion',
+                cancelacion.señal
               )
+              let continuacionCompleta = false
               for await (const eventoContinuacion of streamContinuacion) {
+                if (eventoContinuacion.type === 'message_stop') continuacionCompleta = true
                 if (eventoContinuacion.type === 'content_block_delta' && eventoContinuacion.delta.type === 'text_delta') {
                   controller.enqueue(encoder.encode(eventoContinuacion.delta.text))
                 }
               }
+              if (!continuacionCompleta && cancelacion.cancelada) throw new CancelacionChat('continuacion')
+              cancelacion.etapa('claude_stream')
               toolUseActivo = null
             } catch (e) {
+              // Cancelación: el registro ya guardado se conserva; sin aviso de error.
+              if (esCancelacionChat(e)) throw e
               console.error('[REGISTRO_ESCOLAR] error ejecutando o continuando:', e)
               controller.enqueue(encoder.encode('\n\nHubo un problema guardando los datos. Intenta de nuevo en unos segundos.'))
               toolUseActivo = null
@@ -2341,6 +2410,10 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
             }
           }
         }
+        // Cortada por la cancelación: lo generado es parcial — no se
+        // procesa, guarda ni entrega como definitivo.
+        if (!generacionCompleta && cancelacion.cancelada) throw new CancelacionChat('claude_stream')
+        cancelacion.etapa('cierre')
         marcarTelemetria('claude:response_finished')
         console.log(`[STREAM][chat] streamFinalizado=true duracionStreamMs=${Date.now() - inicioRequestMs}`)
         // Telemetría segura — cuenta cuántos adjuntos quedaron
@@ -2587,12 +2660,27 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         // explícita y distinguible (ver motorTextoClaude.ts,
         // RESPUESTA_INTERRUMPIDA) en vez de dejarlo adivinar entre "se
         // cortó la red" y "ya terminó".
+        // Cancelación (señal o stream cancelado): sin registro de falla ni
+        // mensaje genérico; el stream termina con su propio error, nunca como
+        // respuesta completa.
+        const cancelada = esCancelacionChat(err) ? err : cancelacion.cancelada ? new CancelacionChat('claude_stream') : null
+        if (cancelada) {
+          cancelacion.observada(cancelada.etapa)
+          controller.terminarCancelado(cancelada)
+          return
+        }
         console.error('Error durante el streaming de Claude:', err)
         console.log(`[STREAM][chat] errorEtapa=claude_streaming nombreError=${err instanceof Error ? err.name : 'desconocido'} duracionTotalMs=${Date.now() - inicioRequestMs}`)
         controller.error(new Error('RESPUESTA_INTERRUMPIDA'))
         return
       }
       controller.close()
+    },
+    // El cliente dejó de leer (abort del fetch o desconexión): se cancela la
+    // generación en curso. Un turno duradero nunca llega aquí (su puente
+    // consume el stream completo desde el servidor).
+    cancel() {
+      cancelacion.cancelar('stream')
     },
   })
 

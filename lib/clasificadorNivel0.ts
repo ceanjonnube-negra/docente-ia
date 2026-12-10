@@ -14,6 +14,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { ConsultaPlaneacion, RangoFechas, VersionSolicitada } from './planeacion/consultaPlaneaciones';
 import type { SesionContexto } from './sesionContexto';
+import { CancelacionChat } from './chat/cancelacionChat';
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -474,7 +475,7 @@ export function respuestaAnteFalloTecnico(c: Pick<ClasificacionNivel0, 'fallo_te
   return c.fallo_tecnico ? RESPUESTA_FALLO_CLASIFICACION : null;
 }
 
-type ClienteClasificador = { messages: { create: (p: Anthropic.MessageCreateParamsNonStreaming, o?: { timeout?: number }) => Promise<Anthropic.Message> } };
+type ClienteClasificador = { messages: { create: (p: Anthropic.MessageCreateParamsNonStreaming, o?: { timeout?: number; signal?: AbortSignal }) => Promise<Anthropic.Message> } };
 
 // Respaldo por fallo técnico: diagnóstico sin datos personales ni contenido
 // (solo intento, motivo, stop_reason, longitud y tokens).
@@ -495,7 +496,10 @@ export async function clasificarNivel0(
   mensaje: string,
   sesion: SesionContexto,
   historialReciente: TurnoReciente[] = [],
-  cliente: ClienteClasificador = client
+  cliente: ClienteClasificador = client,
+  // Cancelación de la petición (ver lib/chat/cancelacionChat.ts): nunca se
+  // convierte en fallo técnico ni en reintento.
+  señal?: AbortSignal
 ): Promise<ClasificacionNivel0> {
   const parametros: Anthropic.MessageCreateParamsNonStreaming = {
     model: MODELO_NIVEL0,
@@ -505,18 +509,20 @@ export async function clasificarNivel0(
   };
   let resultado = FALLBACK;
   for (let intento = 1; intento <= INTENTOS_NIVEL0; intento++) {
-    resultado = await intentarClasificacion(parametros, cliente, intento);
+    if (señal?.aborted) throw new CancelacionChat(intento === 1 ? 'antes_de_nivel0' : 'nivel0_reintento');
+    resultado = await intentarClasificacion(parametros, cliente, intento, señal);
     if (resultado.fallo_tecnico?.motivo !== 'json_invalido') break;
   }
   return resultado;
 }
 
-async function intentarClasificacion(parametros: Anthropic.MessageCreateParamsNonStreaming, cliente: ClienteClasificador, intento: number): Promise<ClasificacionNivel0> {
+async function intentarClasificacion(parametros: Anthropic.MessageCreateParamsNonStreaming, cliente: ClienteClasificador, intento: number, señal?: AbortSignal): Promise<ClasificacionNivel0> {
   let respuesta: Anthropic.Message | null = null;
   const inicio = Date.now();
   try {
-    respuesta = await cliente.messages.create(parametros, { timeout: TIMEOUT_NIVEL0_MS });
+    respuesta = await cliente.messages.create(parametros, señal ? { timeout: TIMEOUT_NIVEL0_MS, signal: señal } : { timeout: TIMEOUT_NIVEL0_MS });
   } catch (e) {
+    if (señal?.aborted) throw new CancelacionChat('nivel0');
     console.error(`[NIVEL0] fallo técnico intento=${intento} motivo=error_llamada ${e instanceof Error ? e.name : 'error'} ms=${Date.now() - inicio}`);
     return { ...FALLBACK, fallo_tecnico: { motivo: 'error_llamada', stop_reason: null, longitud: 0, tokens_salida: null } };
   }
