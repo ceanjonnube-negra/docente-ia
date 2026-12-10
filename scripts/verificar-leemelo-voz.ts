@@ -278,15 +278,19 @@ const LISTA = Array.from({ length: 10 }, (_, i) => `${i + 1}. Problema ${i + 1}:
       '9. Fidelidad: con voiceDebug compara enviado vs. dicho por segmento (número, response_id); sin voiceDebug no se registra')
   }
 
-  // 10. Una respuesta normal del Chat durante la lectura la reemplaza.
+  // 10. Una respuesta del Chat que llega durante la lectura NO la interrumpe
+  // ni se lee al terminar («Léemelo» tiene prioridad; queda en el Chat).
   {
     const v = nuevo([msj('asistente', EXAMEN)])
     await v.decir('Léemelo.')
     v.leer(0, { parar: false })
     v.motor.reproducirRespuestaEnVoz('Tienes 28 alumnos.')
-    const normal = v.enviados.filter((e) => e.type === 'conversation.item.create').length
     v.srv('output_audio_buffer.stopped', { response_id: 'r0-1' })
-    verificar(normal === 1 && v.creates().length === 2 && v.creates()[1].response?.conversation === undefined, '10. reproducirRespuestaEnVoz (respuesta normal) corta la lectura; el stopped tardío no pide más segmentos')
+    const siguio = v.creates().length === 2 && v.creates()[1].response?.conversation === 'none'
+    const total = (v.m as unknown as { lectura: { segmentos: string[] } }).lectura.segmentos.length
+    for (let k = 1; k < total; k++) v.leer(k)
+    verificar(siguio && v.enviados.filter((e) => e.type === 'conversation.item.create').length === 0 && v.estados().at(-1) === 'escuchando',
+      '10. Una respuesta del Chat durante «Léemelo» no corta la lectura ni se lee después')
   }
 
   // 11. Alcance: VAD, tiempos y servidor intactos.

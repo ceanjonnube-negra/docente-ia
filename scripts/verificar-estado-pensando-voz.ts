@@ -48,6 +48,7 @@ type Evento = { tipo: string; estado?: string; mensaje?: string }
   {
     const { motor, m, estados, estadoAlEnviar } = nuevoMotor()
     m.manejarEventoServidor({ type: 'input_audio_buffer.speech_started' })
+    m.manejarEventoServidor({ type: 'input_audio_buffer.speech_stopped' })
     await cerrarTurno(m, '¿Qué grupo tengo activo?')
     verificar(estadoAlEnviar[0] === 'pensando', '1a. Al enviar el turno al Chat la interfaz ya está en «pensando» (antes de cualquier respuesta)')
     motor.reproducirRespuestaEnVoz(textoParaLeerEnVoz('Tienes activo el grupo 3° A.'))
@@ -80,18 +81,25 @@ type Evento = { tipo: string; estado?: string; mensaje?: string }
     verificar(enviados.filter((e) => e.type === 'response.cancel').length === antes && estados().at(-1) === 'escuchando', '3. Interrupción mientras habla: 0 response.cancel del cliente y vuelve a «escuchando»')
   }
 
-  // 4. Nueva voz mientras piensa: cancela el turno pendiente como hoy y
-  // vuelve a «escuchando» (un solo estado visible, sin duplicados).
+  // 4. Nueva voz mientras piensa: muestra «escuchando» pero NO cancela el
+  // turno pendiente; si esa voz no llega a ser intervención, vuelve a
+  // «pensando». La cancelación solo ocurre al consolidar otra intervención.
   {
     const { motor, m, estados } = nuevoMotor()
     let interrumpido = 0
+    let liberar: () => void = () => {}
+    motor.establecerCanalDeTexto(() => new Promise<void>((r) => { liberar = r }))
     motor.establecerInterruptorTexto(() => { interrumpido++ })
-    await cerrarTurno(m, '¿Qué grupo tengo activo?')
+    void cerrarTurno(m, '¿Qué grupo tengo activo?')
+    await new Promise((r) => setTimeout(r, 0))                 // el turno ya salió (en vuelo)
     m.manejarEventoServidor({ type: 'input_audio_buffer.speech_started' })
-    verificar(interrumpido === 1 && estados().at(-1) === 'escuchando' && estados().filter((e) => e === 'pensando').length === 1,
-      '4. Nueva voz mientras piensa: interrumpe el turno pendiente (comportamiento actual) y muestra «escuchando»')
+    const alHablar = estados().at(-1)
+    m.manejarEventoServidor({ type: 'input_audio_buffer.speech_stopped' })
+    m.manejarEventoServidor({ type: 'conversation.item.input_audio_transcription.completed', transcript: '' })
+    verificar(interrumpido === 0 && alHablar === 'escuchando' && estados().at(-1) === 'pensando',
+      '4. Nueva voz mientras piensa: «escuchando» sin cancelar el turno pendiente; sin intervención vuelve a «pensando»')
+    liberar()
   }
-
   // 5. Comando local: nunca pasa por «pensando».
   {
     const { m, estados, estadoAlEnviar } = nuevoMotor()
@@ -110,8 +118,8 @@ type Evento = { tipo: string; estado?: string; mensaje?: string }
   // 7. Integración estática: AsistenteService y panel.
   const servicio = readFileSync('lib/asistente/AsistenteService.ts', 'utf-8')
   const panel = readFileSync('components/Asistente/AsistentePanel.tsx', 'utf-8')
-  verificar(/await this\.enviarMensaje\(texto, undefined, undefined, 'voz', turnId, voiceDebug\)\s*\n[\s\S]{0,200}if \(this\.modoVoz && this\.estadoEscucha === 'pensando'\) \{\s*\n\s*this\.estadoEscucha = 'escuchando'/.test(servicio),
-    '7a. Si el turno termina sin pedir lectura (no enviado, respuesta local o vacía), «pensando» vuelve a «escuchando»')
+  verificar(/await this\.enviarMensaje\(texto, undefined, undefined, 'voz', turnId, voiceDebug\)[\s\S]{0,500}if \(this\.solicitudVoz === solicitud\) \{[\s\S]{0,300}if \(this\.modoVoz && this\.estadoEscucha === 'pensando'\) \{\s*\n\s*this\.estadoEscucha = 'escuchando'/.test(servicio),
+    '7a. Si el turno termina sin pedir lectura (no enviado, respuesta local, vacía o cancelada), «pensando» vuelve a «escuchando» — solo si sigue siendo la solicitud vigente')
   verificar(servicio.includes("estadoEscucha: 'escuchando' | 'pensando' | 'hablando' | null") && /this\.estadoEscucha = null/.test(servicio),
     '7b. Mismo estado de voz (estadoEscucha) con «pensando»; al cerrar la voz queda en null (idle)')
   verificar(panel.includes("asistente.estadoEscucha === 'pensando' ? 'Pensando…'") && panel.includes('readOnly={asistente.modoVoz}'),

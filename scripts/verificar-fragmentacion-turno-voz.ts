@@ -39,7 +39,8 @@ type Evento = { tipo: string; estado?: string; texto?: string }
     m.canal = { readyState: 'open', send: (s: string) => enviados.push(JSON.parse(s)), close: () => {} }
     motor.suscribir((e) => eventos.push(e as Evento))
     motor.establecerCanalDeTexto(async (t) => { alChat.push(t); if (opciones.colgar) await new Promise<void>((r) => { liberar = r }) })
-    motor.establecerInterruptorTexto(() => { interrupciones++ })
+    // Como el motor de texto real: interrumpir aborta y la petición termina.
+    motor.establecerInterruptorTexto(() => { interrupciones++; liberar?.() })
     const srv = (type: string, extra: Record<string, unknown> = {}) => m.manejarEventoServidor({ type, ...extra })
     const transcripcion = (texto: string) => srv('conversation.item.input_audio_transcription.completed', { transcript: texto })
     const estados = () => eventos.filter((e) => e.tipo === 'estado-escucha').map((e) => e.estado)
@@ -116,12 +117,12 @@ type Evento = { tipo: string; estado?: string; texto?: string }
     await esperar(COMPLETA + 40)                             // ya salió y espera la respuesta
     const yaEnviado = v.alChat.slice()
     v.srv('input_audio_buffer.speech_started')              // habla con el turno en vuelo
+    const interrumpidoAlHablar = v.interrupciones()
     v.srv('input_audio_buffer.speech_stopped')
     v.transcripcion('Mejor de fracciones.')
-    v.liberar()
     await esperar(COMPLETA + 500)
-    verificar(yaEnviado.length === 1 && yaEnviado[0] === 'Hazme una actividad.' && v.interrupciones() >= 1 && v.alChat.length === 2 && v.alChat[1] === 'Mejor de fracciones.',
-      'D. Después del envío: se interrumpe el turno en vuelo como siempre y lo nuevo es OTRO turno (no se concatena)')
+    verificar(yaEnviado.length === 1 && yaEnviado[0] === 'Hazme una actividad.' && interrumpidoAlHablar === 0 && v.interrupciones() === 1 && v.alChat.length === 2 && v.alChat[1] === 'Mejor de fracciones.',
+      'D. Después del envío: lo nuevo es OTRO turno (no se concatena) y sustituye al que estaba en vuelo al consolidarse')
   }
 
   // E. «Alto» tras un fragmento pendiente, y «Alto» durante una respuesta.

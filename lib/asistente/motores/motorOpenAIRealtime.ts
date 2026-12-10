@@ -215,12 +215,12 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // alumnos vinieron hoy?" no tenían forma de responderse correctamente
   // por voz aunque sí funcionaran por texto).
   private enviarComoMensaje: ((texto: string, turnId?: string, voiceDebug?: boolean) => Promise<void>) | null = null
-  // Segundo puente, también asignado por establecerCanalDeTexto: si el
-  // docente vuelve a hablar mientras la respuesta REAL del turno
-  // anterior sigue en camino (motorTexto todavía esperando /api/chat),
-  // esto la cancela — sin esto, ese segundo turno podía perderse en
-  // silencio (enviarMensaje() ignora cualquier mensaje nuevo mientras
-  // "generando" siga en true).
+  // Segundo puente (AsistenteService.cancelarSolicitudVoz): cancela la
+  // solicitud de voz que sigue en camino a /api/chat y cierra su estado
+  // (generando, burbuja parcial). Solo se llama al CONSOLIDAR una
+  // intervención nueva que la sustituye o un «Alto» — nunca por
+  // speech_started solo (ver entregarTurno). Abortar el cliente no
+  // detiene el procesamiento ni el costo del lado del servidor.
   private interrumpirTexto: (() => void) | null = null
   // true mientras dura una lectura en voz alta pedida por
   // reproducirRespuestaEnVoz() — distingue esa respuesta "de lectura"
@@ -363,6 +363,21 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // Cortada antes de conocer su response_id: si esa respuesta llega a
   // crearse, se cancela al momento.
   private lecturaPorCancelar: number | null = null
+
+  // Cancelación diferida: la consolidación del turno (finalizarTurno) y su
+  // entrega al Chat (entregarTurno) van por separado. Mientras una entrega
+  // está en vuelo el docente puede volver a hablar: el audio se corta al
+  // instante, pero la petición solo se cancela si se consolida una
+  // intervención nueva (sustitución) o un «Alto». Una respuesta que llega
+  // mientras el docente habla se muestra completa en el Chat y solo se
+  // pospone su lectura (lecturaPendiente); se lee si la voz nueva no se
+  // consolida y se descarta si se consolida otra intervención.
+  private generacionEntrega = 0
+  // respondida: su respuesta ya llegó (reproducirRespuestaEnVoz); deja de
+  // mostrarse «Pensando» por ella. silenciada: el docente pidió «Léemelo»
+  // mientras estaba en vuelo; su respuesta queda en el Chat, sin leerse.
+  private entregaEnVuelo: { id: number; terminada: Promise<void>; respondida: boolean; silenciada: boolean } | null = null
+  private lecturaPendiente: string | null = null
 
   // Telemetría acústica (fase 1, SOLO con ?voiceDebug=1): describe cada
   // segmento con las estadísticas que WebRTC ya calcula para el micrófono
@@ -1211,6 +1226,8 @@ segmento sin speech_started registrado — métricas no_disponible`)
     this.respuestasLectura.clear()
     if (this.vigilanteLectura) { clearTimeout(this.vigilanteLectura); this.vigilanteLectura = null }
     this.segmentosAcusticos.clear()
+    this.entregaEnVuelo = null
+    this.lecturaPendiente = null
     this.fondoAcustico = fondoVacio()
     this.muestraFondoPrevia = null
     this.finLecturaMs = null
@@ -1353,6 +1370,9 @@ segmento sin speech_started registrado — métricas no_disponible`)
     }
     this.finalizandoTurno = true
     const cierre = ++this.generacionCierre
+    // Entrega al Chat de este turno: corre aparte de la consolidación, así
+    // que finalizandoTurno se libera en cuanto el turno queda decidido.
+    let entrega: Promise<void> | null = null
     this.cierreAbierto = cierre
     this.cancelarTemporizadorFinTurno()
     if (this.temporizadorSilencio) { clearTimeout(this.temporizadorSilencio); this.temporizadorSilencio = null }
@@ -1395,15 +1415,21 @@ segmento sin speech_started registrado — métricas no_disponible`)
         // Caso raro: el VAD marcó actividad pero no hubo texto
         // transcribible (ruido, falsa alarma) — no hay nada que enviar.
         this.debug('turno-transcripcion-final', 'error', 'vacío — nada que enviar')
+        this.finalizandoTurno = false
+        this.reanudarTrasVozSinTurno()
         return
       }
       this.debug('turno-transcripcion-final', 'ok', textoFinal.slice(0, 60))
+      // Intervención consolidada: una respuesta anterior que esperaba para
+      // leerse ya es obsoleta (sigue completa en el Chat).
+      this.descartarLecturaPendiente('intervención nueva consolidada')
 
       // Comando local («alto», «detente»…) como turno completo: detiene la
       // lectura y vuelve a escuchar, sin enviarlo al Chat ni guardarlo.
       if (esComandoDeParada(textoFinal)) {
         this.debug('turno-comando-local-parada', 'ok', textoFinal.slice(0, 20))
         this.ultimaParadaMs = Date.now()
+        this.detenerTodo('alto')
         if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
         this.leyendoRespuestaClaude = false
         this.olvidarReproduccion()
@@ -1420,6 +1446,10 @@ segmento sin speech_started registrado — métricas no_disponible`)
         if (artefacto || !peticionLectura.ambigua) {
           this.debug('turno-comando-local-lectura', 'ok', artefacto ? `mensaje=${artefacto.mensajeId} tipo=${artefacto.tipo ?? 'contenido'}` : 'sin artefacto')
           this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
+          // «Léemelo» tiene prioridad sobre la lectura de una respuesta
+          // anterior todavía en vuelo: no se cancela ni se borra, solo no
+          // se lee automáticamente (ni durante ni después del artefacto).
+          if (this.entregaEnVuelo) this.entregaEnVuelo.silenciada = true
           this.leerArtefacto(artefacto, peticionLectura.tipo)
           return
         }
@@ -1439,12 +1469,79 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // Reacción inmediata y local: el turno ya va al Chat.
       this.emitir({ tipo: 'estado-escucha', estado: 'pensando' })
       this.marcarLatencia('chat:request_started')
-      await this.enviarComoMensaje(textoFinal, this.turnoId || undefined, this.voiceDebugActivo)
-      this.debug('turno-mensaje-enviado-a-texto', 'ok')
+      entrega = this.entregarTurno(textoFinal, this.turnoId || undefined)
     } finally {
       if (this.cierreAbierto === cierre) this.cierreAbierto = null
-      this.finalizandoTurno = false
+      // Solo libera la consolidación de ESTE cierre (una más nueva pudo
+      // empezar si esta ya había quedado decidida).
+      if (this.generacionCierre === cierre) this.finalizandoTurno = false
     }
+    if (entrega) await entrega
+  }
+
+  // Entrega de un turno consolidado al Chat. Si la entrega anterior sigue
+  // en vuelo, esta la SUSTITUYE: se cancela (con cierre limpio del estado
+  // en AsistenteService), se espera a que termine y solo entonces sale la
+  // nueva. Si mientras tanto se consolidó otra más nueva, esta ya no sale.
+  private async entregarTurno(texto: string, turnId: string | undefined) {
+    const id = ++this.generacionEntrega
+    const anterior = this.entregaEnVuelo
+    let terminar: () => void = () => {}
+    this.entregaEnVuelo = { id, terminada: new Promise<void>((r) => { terminar = r }), respondida: false, silenciada: false }
+    try {
+      if (anterior) {
+        this.debug('turno-sustituye-anterior', 'info', `entrega ${anterior.id} cancelada por la intervención consolidada ${id}`)
+        this.interrumpirTexto?.()
+        await anterior.terminada
+        if (this.entregaEnVuelo?.id !== id) {
+          this.debug('turno-sustituido', 'info', `entrega ${id} sustituida antes de salir`)
+          return
+        }
+        // La anterior, al terminar, pudo dejar «Te escucho»: este turno sigue.
+        this.emitir({ tipo: 'estado-escucha', estado: 'pensando' })
+      }
+      if (!this.enviarComoMensaje) return
+      await this.enviarComoMensaje(texto, turnId, this.voiceDebugActivo)
+      this.debug('turno-mensaje-enviado-a-texto', 'ok')
+    } finally {
+      if (this.entregaEnVuelo?.id === id) this.entregaEnVuelo = null
+      terminar()
+    }
+  }
+
+  // «Alto»: corta lectura y audio (como siempre), cancela la petición en
+  // vuelo y descarta cualquier lectura pendiente.
+  private detenerTodo(motivo: string) {
+    this.descartarLecturaPendiente(motivo)
+    if (this.entregaEnVuelo) {
+      this.debug('turno-cancelado', 'info', `entrega ${this.entregaEnVuelo.id} cancelada (${motivo})`)
+      this.interrumpirTexto?.()
+    }
+  }
+
+  private descartarLecturaPendiente(motivo: string) {
+    if (this.lecturaPendiente === null) return
+    this.lecturaPendiente = null
+    this.debug('lectura-pendiente-descartada', 'info', motivo)
+  }
+
+  // La voz que interrumpió no llegó a ser una intervención (sin texto,
+  // transcripción fallida) o terminó lo que ocupaba la voz (Léemelo): se
+  // retoma lo que quedó en espera. Devuelve true si cambió el estado.
+  private reanudarTrasVozSinTurno(): boolean {
+    if (this.docenteHablando || this.finalizandoTurno || this.cierreAbierto !== null || this.lectura || this.transcripcionUsuarioAcumulada.trim()) return false
+    if (this.lecturaPendiente !== null) {
+      const texto = this.lecturaPendiente
+      this.lecturaPendiente = null
+      this.debug('lectura-pendiente-reanudada', 'info', `${texto.length} caracteres`)
+      this.reproducirRespuestaEnVoz(texto)
+      return true
+    }
+    if (this.entregaEnVuelo && !this.entregaEnVuelo.respondida) {
+      this.emitir({ tipo: 'estado-escucha', estado: 'pensando' })
+      return true
+    }
+    return false
   }
 
   // Le pide a ESTA MISMA sesión de Realtime (ya conectada y autorizada
@@ -1457,6 +1554,15 @@ segmento sin speech_started registrado — métricas no_disponible`)
   // navegador, que exige un gesto nuevo por cada llamada (ver
   // "Rediseñar el modo voz como conversación continua").
   reproducirRespuestaEnVoz(texto: string) {
+    const silenciada = !!this.entregaEnVuelo?.silenciada
+    if (this.entregaEnVuelo) this.entregaEnVuelo.respondida = true
+    // Respuesta de una petición anterior a «Léemelo» (o que llega mientras
+    // se lee un artefacto): ya está completa en el Chat; no se lee.
+    if (silenciada || this.lectura) {
+      this.debug('lectura-omitida', 'info', silenciada ? '«Léemelo» pedido con esta respuesta en vuelo' : 'lectura de artefacto en curso')
+      if (!this.lectura && !this.docenteHablando && !this.finalizandoTurno && !this.transcripcionUsuarioAcumulada.trim()) this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+      return
+    }
     this.marcarLatencia('chat:response_received_by_client')
     this.debug('voice:output_requested', 'info', `${texto.length} caracteres recibidos de /api/chat`)
     const textoLimpio = limpiarTextoParaVoz(texto)
@@ -1477,6 +1583,18 @@ segmento sin speech_started registrado — métricas no_disponible`)
     if (this.canal?.readyState !== 'open') {
       this.debug('voice:output_error', 'error', `DataChannel no está abierto (readyState=${this.canal?.readyState ?? 'sin-canal'}) — no se pudo pedir la lectura`)
       this.emitir({ tipo: 'error', mensaje: 'Se perdió la conexión de voz. Toca para reintentar.' })
+      return
+    }
+    // El docente está hablando o se está decidiendo su turno: la respuesta
+    // ya quedó completa en el Chat; solo su lectura espera (ver
+    // reanudarTrasVozSinTurno).
+    const ocupado = this.docenteHablando ? 'el docente está hablando'
+      : this.finalizandoTurno || this.cierreAbierto !== null ? 'cerrando un turno nuevo'
+      : this.transcripcionUsuarioAcumulada.trim() ? 'hay una intervención sin cerrar'
+      : null
+    if (ocupado) {
+      this.lecturaPendiente = texto
+      this.debug('lectura-pospuesta', 'info', ocupado)
       return
     }
     // Nunca se solapan dos lecturas — corta cualquiera en curso primero
@@ -1592,6 +1710,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
     this.posicionLecturaInterrumpida = null
     this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
     if (avisar) this.emitir({ tipo: 'aviso-voz', texto: AVISO_LECTURA_FALLIDA })
+    this.reanudarTrasVozSinTurno()
   }
 
   private avanzarLecturaArtefacto(l: LecturaArtefacto) {
@@ -1605,7 +1724,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
     this.finLecturaMs = Date.now()
     this.posicionLecturaInterrumpida = null
     this.debug('lectura-artefacto-terminada', 'ok', `${l.segmentos.length} segmento(s)`)
-    this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+    if (!this.reanudarTrasVozSinTurno()) this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
   }
 
   // Solo con ?voiceDebug=1: texto enviado vs. lo que Realtime dijo, para
@@ -1737,7 +1856,9 @@ segmento sin speech_started registrado — métricas no_disponible`)
   private terminarReproduccion(eraLecturaCompleta: boolean) {
     this.debug('voice:playback_finished', 'ok')
     if (eraLecturaCompleta) this.marcarLatencia('playback:finished')
-    this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+    // Fin de un audio viejo con una petición al Chat todavía sin respuesta:
+    // sigue «Pensando» (no «Te escucho»).
+    if (!this.reanudarTrasVozSinTurno()) this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
     if (eraLecturaCompleta) {
       this.marcarLatencia('voice:listening_resumed')
       this.reportarTelemetriaTurno()
@@ -1782,11 +1903,9 @@ segmento sin speech_started registrado — métricas no_disponible`)
         // El audio que sonaba se corta del lado del servidor
         // (output_audio_buffer.cleared llega después): «Te escucho» ya.
         this.olvidarReproduccion()
-        // Si el turno anterior todavía sigue esperando la respuesta
-        // real (motorTexto/api/chat en vuelo), cancelarlo — así el
-        // turno nuevo nunca se pierde en silencio (ver
-        // interrumpirTexto).
-        this.interrumpirTexto?.()
+        // Una petición al Chat en vuelo NO se cancela aquí: speech_started
+        // solo es evidencia de sonido. Se decide al consolidar la
+        // intervención (finalizarTurno → entregarTurno).
         // El docente volvió a hablar antes de que se cerrara el turno
         // — cancela cualquier cierre automático que estuviera contando
         // (CASO A/B en pausa) y vuelve a "escuchando". Se reevalúa
@@ -1851,6 +1970,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
           // parada, nunca parte de la solicitud. No se envía nada.
           this.debug('turno-comando-local-parada', 'ok', `${texto.slice(0, 20)} (descarta lo pendiente sin enviar)`)
           this.ultimaParadaMs = Date.now()
+          this.detenerTodo('alto')
           if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
           this.leyendoRespuestaClaude = false
           this.olvidarReproduccion()
@@ -1879,6 +1999,8 @@ segmento sin speech_started registrado — métricas no_disponible`)
           this.resolverCommitFinal = null
           resolver()
         }
+        // Voz sin texto y nada pendiente: no hubo intervención.
+        if (!texto) this.reanudarTrasVozSinTurno()
         if (this.voiceDebugActivo) this.cerrarSegmentoAcustico(evento, `"${texto}"`)
         break
       }
@@ -1892,6 +2014,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
           this.resolverCommitFinal = null
           resolver()
         }
+        this.reanudarTrasVozSinTurno()
         if (this.voiceDebugActivo) this.cerrarSegmentoAcustico(evento, '(transcripción fallida)')
         break
 

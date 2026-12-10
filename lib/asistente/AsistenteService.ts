@@ -1321,6 +1321,92 @@ class AsistenteServiceImpl {
   // descarta de inmediato, sin excepción.
   private conectandoVoz = false
 
+  // Solicitud de voz en camino a /api/chat (una a la vez: el motor de voz
+  // serializa las entregas). Su identidad protege el cierre: una
+  // solicitud anterior nunca limpia ni modifica el estado de una nueva, y
+  // una respuesta completa nunca se borra.
+  private generacionSolicitudVoz = 0
+  // operaDocumento: esta solicitud fue por operarDocumentoActivo (edición o
+  // conversión); documento: el estado de esa operación tal como ella lo
+  // dejó, para limpiarlo solo si sigue siendo suyo al cancelarla.
+  private solicitudVoz: {
+    id: number; completa: boolean; cancelada: boolean; burbuja: string | null
+    operaDocumento?: boolean
+    documento?: { editando: string | null; finalizando: string | null; intento: unknown }
+  } | null = null
+
+  // Puentes entre el motor de voz y el pipeline de texto.
+  private conectarMotorVoz(motor: MotorOpenAIRealtime) {
+    motor.establecerCanalDeTexto(async (texto, turnId, voiceDebug) => {
+      const solicitud: NonNullable<typeof this.solicitudVoz> = { id: ++this.generacionSolicitudVoz, completa: false, cancelada: false, burbuja: null }
+      this.solicitudVoz = solicitud
+      try {
+        await this.enviarMensaje(texto, undefined, undefined, 'voz', turnId, voiceDebug)
+      } finally {
+        // Solo si sigue siendo la solicitud vigente: si ya salió otra, su
+        // estado («Pensando») le pertenece a ella.
+        if (this.solicitudVoz === solicitud) {
+          this.solicitudVoz = null
+          // Si el turno terminó sin pedir lectura (no se envió, respuesta
+          // local, vacía o cancelada), «pensando» no debe quedarse pegado.
+          if (this.modoVoz && this.estadoEscucha === 'pensando') {
+            this.estadoEscucha = 'escuchando'
+            this.notificar()
+          }
+        }
+      }
+    })
+    // Solo al consolidar una intervención que sustituye a la anterior o un
+    // «Alto» (nunca por speech_started solo — ver entregarTurno en
+    // motorOpenAIRealtime.ts).
+    motor.establecerInterruptorTexto(() => this.cancelarSolicitudVoz())
+    // «Léemelo»: el último artefacto en pantalla de esta conversación. Una
+    // respuesta todavía en curso no cuenta (no está completa).
+    motor.establecerLectorArtefactos((tipo) => {
+      const ultimo = this.mensajes[this.mensajes.length - 1]
+      const mensajes = this.generando && ultimo?.rol === 'asistente' ? this.mensajes.slice(0, -1) : this.mensajes
+      return obtenerArtefactoParaLectura(mensajes, tipo)
+    })
+  }
+
+  // Cancelación intencional de la solicitud de voz vigente: aborta la
+  // petición del cliente (el servidor puede seguir procesándola y su costo
+  // no se evita) y cierra su estado aquí, porque el motor de texto sale en
+  // silencio al abortar. Quita solo la burbuja PARCIAL de esta solicitud;
+  // una respuesta completa (o de otra solicitud) nunca se toca.
+  private cancelarSolicitudVoz() {
+    const s = this.solicitudVoz
+    if (!s || s.completa || s.cancelada) return
+    s.cancelada = true
+    this.motorTexto?.interrumpir()
+    if (s.burbuja) {
+      const id = s.burbuja
+      this.mensajes = this.mensajes.filter((m) => !(m.id === id && m.rol === 'asistente'))
+      if (this.turnoAbierto === id) this.turnoAbierto = null
+    }
+    // Edición/conversión de ESTA solicitud: su estado no debe heredarlo el
+    // turno siguiente (se vincularía como versión o se tomaría como
+    // resultado de conversión). Solo si sigue intacto tal como ella lo dejó;
+    // documentoActivo, versiones y documentos guardados no se tocan.
+    const d = s.documento
+    if (d && this.editandoDocumentoId === d.editando && this.documentoFinalizandoId === d.finalizando && this.ultimoIntentoEdicion === d.intento) {
+      this.editandoDocumentoId = null
+      this.documentoFinalizandoId = null
+      this.textoDocumentoFinalizando = null
+      this.ultimoIntentoEdicion = null
+    }
+    this.generando = false
+    this.notificar()
+  }
+
+  // Al iniciar una edición o conversión: si la inició la solicitud de voz
+  // vigente, su estado queda registrado como suyo.
+  private registrarOperacionDocumentoVoz() {
+    const s = this.solicitudVoz
+    if (!s?.operaDocumento || s.completa || s.cancelada) return
+    s.documento = { editando: this.editandoDocumentoId, finalizando: this.documentoFinalizandoId, intento: this.ultimoIntentoEdicion }
+  }
+
   async activarModoVoz() {
     if (this.modoVoz || this.conectandoVoz) return
     this.conectandoVoz = true
@@ -1353,28 +1439,7 @@ class AsistenteServiceImpl {
       // botón Enviar. motorOpenAIRealtime.ts nunca vuelve a generar su
       // propia respuesta; solo capta/transcribe audio y entrega el
       // texto reconocido aquí.
-      motor.establecerCanalDeTexto(async (texto, turnId, voiceDebug) => {
-        await this.enviarMensaje(texto, undefined, undefined, 'voz', turnId, voiceDebug)
-        // Si el turno terminó sin pedir lectura (no se envió, respuesta local
-        // o vacía), «pensando» no debe quedarse pegado.
-        if (this.modoVoz && this.estadoEscucha === 'pensando') {
-          this.estadoEscucha = 'escuchando'
-          this.notificar()
-        }
-      })
-      // Si el docente vuelve a hablar mientras la respuesta del turno
-      // anterior todavía está en camino, esto la cancela — sin esto,
-      // enviarMensaje() ignoraría en silencio el turno nuevo mientras
-      // "generando" siga en true (ver interrumpirTexto en
-      // motorOpenAIRealtime.ts).
-      motor.establecerInterruptorTexto(() => this.motorTexto?.interrumpir())
-      // «Léemelo»: el último artefacto en pantalla de esta conversación. Una
-      // respuesta todavía en curso no cuenta (no está completa).
-      motor.establecerLectorArtefactos((tipo) => {
-        const ultimo = this.mensajes[this.mensajes.length - 1]
-        const mensajes = this.generando && ultimo?.rol === 'asistente' ? this.mensajes.slice(0, -1) : this.mensajes
-        return obtenerArtefactoParaLectura(mensajes, tipo)
-      })
+      this.conectarMotorVoz(motor)
       // Expuesto para que cancelarConexionVoz() pueda cortarlo incluso
       // ANTES de que este await resuelva (motorVoz solo se asigna si la
       // conexión llega a completarse).
@@ -1622,10 +1687,15 @@ class AsistenteServiceImpl {
           this.turnoAbierto = nuevoId()
           this.mensajes = [...this.mensajes, { id: this.turnoAbierto, rol: 'asistente', texto: evento.texto, creadoEn: marcaTiempo() }]
         }
+        // Burbuja parcial de la solicitud de voz vigente (la única que se
+        // quitaría si esa solicitud se cancela).
+        if (this.solicitudVoz && !this.solicitudVoz.completa && !this.solicitudVoz.cancelada) this.solicitudVoz.burbuja = this.turnoAbierto
         this.notificar()
         break
       }
       case 'respuesta-final': {
+        // Respuesta completa: ya no es cancelable ni se borra.
+        if (this.solicitudVoz && !this.solicitudVoz.cancelada) this.solicitudVoz.completa = true
         // Documento del que esta respuesta es una versión nueva (edición
         // de contenido), para vincularla al terminar (P2b).
         let origenVersion: string | null = null
@@ -1825,6 +1895,8 @@ class AsistenteServiceImpl {
         break
       }
       case 'error': {
+        // Error del Chat (no del motor de voz): la solicitud terminó.
+        if (this.solicitudVoz && !this.solicitudVoz.cancelada && evento.mensaje !== MENSAJE_VOZ_PERDIDA && evento.mensaje !== MENSAJE_ERROR_VOZ) this.solicitudVoz.completa = true
         // CAUSA RAÍZ real de "la sesión aparentemente permanece abierta"
         // (ver "Confirmar arquitectura híbrida y corregir botón de
         // colgar y reproducción"): este 'error' genérico también recibe
@@ -2118,6 +2190,7 @@ class AsistenteServiceImpl {
         this.notificar()
         return 'no_enviado'
       }
+      if (canal === 'voz' && this.solicitudVoz) this.solicitudVoz.operaDocumento = true
       await this.operarDocumentoActivo(limpio, adjunto)
       return 'enviado'
     }
@@ -2135,8 +2208,13 @@ class AsistenteServiceImpl {
 
     try {
       if (turno) await this.persistirIdentidadDelTurno(mensajeDocente)
+      const motorContenido = await this.motorDeContenido()
+      // Voz sustituida o detenida mientras se preparaba el envío: la
+      // petición ya no sale (abortarla después no evitaría su costo). Sin
+      // otro await hasta enviarTexto, que registra su controlador al entrar.
+      if (canal === 'voz' && this.solicitudVoz?.cancelada) return 'enviado'
       this.marcarSolicitud()
-      await (await this.motorDeContenido())?.enviarTexto(limpio, adjunto, undefined, undefined, undefined, canal, turnId, voiceDebug, undefined, turno)
+      await motorContenido?.enviarTexto(limpio, adjunto, undefined, undefined, undefined, canal, turnId, voiceDebug, undefined, turno)
     } catch {
       this.manejarEventoMotor({ tipo: 'error', mensaje: 'No se pudo conectar con el asistente. Intenta de nuevo.' })
     }
@@ -2984,6 +3062,7 @@ class AsistenteServiceImpl {
     // ver reintentarGeneracion(). Se limpia solo cuando la edición
     // termina bien (ver 'respuesta-final').
     this.ultimoIntentoEdicion = { idDocumento, textoParaModelo, adjunto, formatoEntrega }
+    this.registrarOperacionDocumentoVoz()
     this.notificar()
     if (turno) await this.persistirIdentidadDelTurno(mensajeDocente)
     await this.ejecutarEdicion(textoParaModelo, adjunto, formatoEntrega, turno)
@@ -3051,6 +3130,7 @@ class AsistenteServiceImpl {
     // Se guarda para poder reintentar exactamente esto mismo si falla —
     // ver reintentarGeneracion().
     this.ultimoIntentoEdicion = { idDocumento, textoParaModelo: '', finalizarArchivo: { tipo, documentoTexto, textoOriginal: textoVisible } }
+    this.registrarOperacionDocumentoVoz()
     this.notificar()
     await this.ejecutarFinalizacion(tipo, documentoTexto, textoVisible)
   }
