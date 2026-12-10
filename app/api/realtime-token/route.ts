@@ -54,7 +54,12 @@ export async function POST(req: NextRequest) {
         audio: {
           output: { voice: typeof voz === 'string' ? voz : VOZ_DEFECTO },
           input: {
-            transcription: { model: 'whisper-1', language: 'es' },
+            // gpt-live-transcribe (whisper-1 se retira el 26-feb-2027):
+            // compatible con semantic_vad en esta sesión conversacional
+            // (prueba aislada); el servidor normaliza language → languages.
+            // No entrega logprobs; sus deltas llegan en streaming por
+            // item_id (ver la consolidación por segmento en el motor).
+            transcription: { model: 'gpt-live-transcribe', language: 'es' },
             // Filtra ruido/eco antes de que llegue al VAD y al modelo —
             // "near_field" es para micrófono cercano (celular, audífonos),
             // el caso normal en una app móvil. Ayuda a que el propio audio
