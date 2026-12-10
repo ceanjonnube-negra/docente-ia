@@ -74,6 +74,13 @@ async function conLimiteDeTiempo<T>(promesa: Promise<T>, ms: number, mensaje: st
   }
 }
 
+// Voz (nunca turno duradero): /api/chat/voz — el mismo motor, con
+// cancelación real en Vercel al abortar (ver lib/chat/transporteVoz.ts).
+// Todo lo demás, incluidos los turnos duraderos, sigue en /api/chat.
+export function rutaDelEnvio(canal: 'texto' | 'voz' | undefined, turnoDuradero: unknown): '/api/chat' | '/api/chat/voz' {
+  return canal === 'voz' && !turnoDuradero ? '/api/chat/voz' : '/api/chat'
+}
+
 export class MotorTextoClaude implements MotorConversacional {
   readonly id = 'claude-texto'
 
@@ -198,7 +205,7 @@ export class MotorTextoClaude implements MotorConversacional {
       turnoDuradero = turno && conversacionId && !adjunto && !esVariasImagenes && !finalizarArchivo && !formatoEntrega && canal !== 'voz' ? turno : null
       temporizadorFetch = setTimeout(() => controlador.abort(), finalizarArchivo || formatoEntrega || esVariasImagenes ? TIMEOUT_FETCH_DOCUMENTO_MS : TIMEOUT_FETCH_MS)
 
-      const res = await fetch('/api/chat', {
+      const res = await fetch(rutaDelEnvio(canal, turnoDuradero), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
