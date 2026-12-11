@@ -95,14 +95,14 @@ async function main() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const svc = AsistenteService as any
 
-  const llamadas: { via: string; texto: string; esEdicion?: boolean }[] = []
+  const llamadas: { via: string; texto: string; esEdicion?: boolean; referente?: { id: string } }[] = []
   svc.persistirConversacion = () => {}
   svc.asegurarMotor = async () => {}
   svc.sincronizarHistorialTexto = () => {}
   svc.ejecutarConversionFormato = async (_tipo: string, texto: string) => { llamadas.push({ via: 'conversion', texto }) }
   svc.motorDeContenido = async () => ({
-    enviarTexto: async (texto: string, _adj: unknown, _fin: unknown, esEdicion?: boolean) => {
-      llamadas.push({ via: esEdicion ? 'edicion' : 'normal', texto, esEdicion })
+    enviarTexto: async (texto: string, _adj: unknown, _fin: unknown, esEdicion?: boolean, _a?: unknown, _c?: unknown, _t?: unknown, _v?: unknown, _f?: unknown, _turno?: unknown, referente?: { id: string }) => {
+      llamadas.push({ via: esEdicion ? 'edicion' : referente ? 'referente' : 'normal', texto, esEdicion, referente })
     },
   })
 
@@ -140,7 +140,7 @@ async function main() {
   verificar(r?.via === 'conversion', '5h. La conversión a Word sigue igual')
 
   r = await enviarCon(EXAMEN, 'Apruébala')
-  verificar(r?.via === 'edicion', '5i. Con un examen activo, "Apruébala" sigue siendo edición')
+  verificar(r?.via === 'referente' && r.texto === 'Apruébala' && r.referente?.id === 'doc', '5i. Con un examen activo, "Apruébala" va con el examen como referente (Nivel0 decide; ya no se presupone edición)')
 
   if (fallos > 0) {
     console.error(`${fallos} prueba(s) fallaron.`)

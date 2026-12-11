@@ -10,7 +10,7 @@
 import { supabase } from '@/lib/supabaseClient'
 import { MENSAJE_CONVERSACION_ELIMINADA } from '@/lib/vinculoConversacion'
 import { MotorTextoClaude } from './motores/motorTextoClaude'
-import { textoParaLeerEnVoz } from './lecturaVoz'
+import { textoParaLeerEnVoz, tipoArtefactoLectura } from './lecturaVoz'
 import { obtenerArtefactoParaLectura } from './artefactoLectura'
 import { ConexionCanceladaError, MENSAJE_ERROR_VOZ, MotorOpenAIRealtime, motivoFalloArranqueVoz } from './motores/motorOpenAIRealtime'
 import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, nombraDocumentoAcademico, esConsultaDocumentoActual, esDocumentoFormal, pideOperacionDocumento, respuestaAclaracionDocumento, respuestaAclaracionVersion, tituloNombraTipo, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, identificadorDeDocumento, documentoTieneIdentificador, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
@@ -18,8 +18,8 @@ import { obtenerPerfilYSesion, type PerfilDocente } from './perfilDocente'
 import { fechaISOHoy, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
 import { esVerificacionCalendarioConImagen } from '@/lib/calendario/analisisCalendario'
 import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'
-import { esBorradorPlaneacion } from '@/lib/planeacion/extraerBorrador'
-import type { MarcaTurno } from './textoFinalChat'
+import { esBorradorDeAjuste, esBorradorPlaneacion, esConfirmacionDePlaneacionGuardada, esVersionGuardadaMostrada } from '@/lib/planeacion/extraerBorrador'
+import { extraerVersionDe, type MarcaTurno } from './textoFinalChat'
 import { consultaPlaneacionEnServidor } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import {
   esTarjetaAcademica,
@@ -89,7 +89,8 @@ export const LIMITES_RECUPERACION = { totalMs: 5 * 60_000, respaldoConAvisosMs: 
 const LIMITE_CONSULTA_TURNO_MS = 10_000
 // Texto compacto junto al botón «Reintentar» bajo el mensaje del docente.
 export const TEXTO_REINTENTO_TURNO = { fallido: 'No se completó la respuesta', no_enviado: 'No se envió', ocupada: 'Esperaba la respuesta anterior' } as const
-type TurnoConsultado = { estado: 'queued' | 'generating' | 'completed' | 'failed'; mensaje_asistente_id: string | null; codigo_error: string | null }
+// texto_crudo: la respuesta tal como terminó (con sus marcadores), solo en un turno completado.
+type TurnoConsultado = { estado: 'queued' | 'generating' | 'completed' | 'failed'; mensaje_asistente_id: string | null; codigo_error: string | null; texto_crudo?: string | null }
 
 class ErrorLimiteDeTiempoAccion extends Error {}
 
@@ -843,6 +844,10 @@ class AsistenteServiceImpl {
   // aplican en la notificación que cierra el turno. Un fallo solo se
   // registra: la copia local sigue siendo válida.
   private sincronizacionDiferida: { id: string; nuevos: MensajeConversacion[] } | null = null
+  // Ediciones recuperadas de un turno duradero (su [[VERSION_DE]] quedó en el
+  // texto_crudo del turno): id local del mensaje canónico → documento de
+  // origen, para vincularlo como versión en cuanto se incorpore.
+  private versionesRecuperadas = new Map<string, { conversacion: string; origen: string }>()
   // Una sola sincronización a la vez por conversación (la apertura y el
   // envío comparten la misma) y la hora de la última exitosa: un fallo
   // nunca cuenta como actualizada.
@@ -954,6 +959,13 @@ class AsistenteServiceImpl {
     const combinados = sinRespuestasPendientesResueltas(combinarMensajes(this.mensajes, nuevos))
     if (combinados === this.mensajes) return
     this.mensajes = combinados
+    // Edición recuperada: mismo vínculo que una recibida en vivo
+    // (vincularVersion no duplica: una versión ya vinculada no se reescribe).
+    for (const [idMensaje, { conversacion, origen }] of this.versionesRecuperadas) {
+      if (conversacion !== id || !this.mensajes.some((m) => m.id === idMensaje)) continue
+      this.vincularVersion(idMensaje, origen)
+      this.versionesRecuperadas.delete(idMensaje)
+    }
     const documentoNuevo = documentoTrasIncorporar(combinados, nuevos, this.documentoActivo)
     if (documentoNuevo?.noRecuperado) {
       // Restauración de otro dispositivo cuya versión no está aquí: se
@@ -1706,6 +1718,10 @@ class AsistenteServiceImpl {
       case 'respuesta-final': {
         // Respuesta completa: ya no es cancelable ni se borra.
         if (this.solicitudVoz && !this.solicitudVoz.cancelada) this.solicitudVoz.completa = true
+        // Edición del documento referente decidida y terminada por el
+        // servidor ([[VERSION_DE]]): mismo cierre que una edición — versión
+        // vinculada solo si la respuesta es un documento.
+        if (evento.versionDe && !this.editandoDocumentoId && this.documentoActivo?.id === evento.versionDe) this.editandoDocumentoId = evento.versionDe
         // Documento del que esta respuesta es una versión nueva (edición
         // de contenido), para vincularla al terminar (P2b).
         let origenVersion: string | null = null
@@ -2200,9 +2216,16 @@ class AsistenteServiceImpl {
         this.notificar()
         return 'no_enviado'
       }
-      await this.operarDocumentoActivo(limpio, adjunto)
-      return 'enviado'
+      // Sin interpretación o con flujo especializado: como siempre (ver esReferenteGenerico).
+      if (!this.esReferenteGenerico(limpio, adjunto)) {
+        await this.operarDocumentoActivo(limpio, adjunto)
+        return 'enviado'
+      }
     }
+    const documentoReferente = this.referenteParaMensaje(limpio, adjunto)
+    // El servidor valida el referente contra su copia canónica: se confirma
+    // antes (con límite), igual que una aprobación.
+    if (documentoReferente) await this.confirmarPersistenciaConversacion()
 
     await this.asegurarMotor()
     this.sincronizarHistorialTexto()
@@ -2223,11 +2246,31 @@ class AsistenteServiceImpl {
       // otro await hasta enviarTexto, que registra su controlador al entrar.
       if (canal === 'voz' && this.solicitudVoz?.cancelada) return 'enviado'
       this.marcarSolicitud()
-      await motorContenido?.enviarTexto(limpio, adjunto, undefined, undefined, undefined, canal, turnId, voiceDebug, undefined, turno)
+      await motorContenido?.enviarTexto(limpio, adjunto, undefined, undefined, undefined, canal, turnId, voiceDebug, undefined, turno, documentoReferente)
     } catch {
       this.manejarEventoMotor({ tipo: 'error', mensaje: 'No se pudo conectar con el asistente. Intenta de nuevo.' })
     }
     return 'enviado'
+  }
+
+  // ¿El mensaje sobre el documento activo va con el documento como REFERENTE
+  // (el servidor decide con Nivel0 si se edita) en vez de la operación local?
+  // No: lo que no necesita interpretación (entregar o convertir a un formato,
+  // una foto sobre el documento) y los documentos con flujo especializado
+  // propio, cuya autoridad ya está en el servidor (planeaciones —borradores,
+  // ajustes y versiones guardadas— y fichas o reportes académicos).
+  private esReferenteGenerico(limpio: string, adjunto?: AdjuntoImagen): boolean {
+    const documento = this.documentoActivo
+    if (!documento || documento.noRecuperado || adjunto || detectarHerramientaDocumento(limpio)) return false
+    const t = documento.texto
+    if (tipoArtefactoLectura(t) === 'planeacion' || esBorradorPlaneacion(t) || esBorradorDeAjuste(t) || esVersionGuardadaMostrada(t) || esConfirmacionDePlaneacionGuardada(t)) return false
+    const mensaje = this.mensajes.find((m) => m.id === documento.id)
+    return !mensaje || !esTarjetaAcademica(mensaje)
+  }
+
+  private referenteParaMensaje(limpio: string, adjunto?: AdjuntoImagen): { id: string; texto: string } | undefined {
+    const documento = this.documentoActivo
+    return documento && this.trabajaSobreDocumentoActivo(limpio) && this.esReferenteGenerico(limpio, adjunto) ? { id: documento.id, texto: documento.texto } : undefined
   }
 
   // Edita o convierte el documento activo según lo que pidió el docente (lo
@@ -3472,7 +3515,14 @@ class AsistenteServiceImpl {
     if (docente?.turno?.reintento) this.marcarReintento(docente.id, undefined)
     // Terminado: su mensaje canónico (sin IA); reemplaza la respuesta
     // pendiente de este turno al incorporarse.
-    if (turno.mensaje_asistente_id) await this.traerMensajeCanonico(r.conversacion, turno.mensaje_asistente_id)
+    if (turno.mensaje_asistente_id) {
+      // Edición del documento referente: el turno guardó su [[VERSION_DE]]
+      // en texto_crudo (metadata persistida); se vincula al incorporarse.
+      const versionDe = extraerVersionDe(turno.texto_crudo ?? '').versionDe
+      const idLocal = turno.mensaje_asistente_id.slice(turno.mensaje_asistente_id.indexOf(':') + 1)
+      if (versionDe && idLocal) this.versionesRecuperadas.set(idLocal, { conversacion: r.conversacion, origen: versionDe })
+      await this.traerMensajeCanonico(r.conversacion, turno.mensaje_asistente_id)
+    }
     this.terminarRecuperacion(requestId)
   }
 
@@ -3555,7 +3605,7 @@ class AsistenteServiceImpl {
         return
       }
       this.marcarSolicitud()
-      await (await this.motorDeContenido())?.enviarTexto(docente.texto, undefined, undefined, undefined, undefined, 'texto', undefined, undefined, undefined, turno)
+      await (await this.motorDeContenido())?.enviarTexto(docente.texto, undefined, undefined, undefined, undefined, 'texto', undefined, undefined, undefined, turno, this.referenteParaMensaje(docente.texto))
     } catch {
       this.manejarEventoMotor({ tipo: 'error', mensaje: 'No se pudo conectar con el asistente. Intenta de nuevo.' })
     } finally {

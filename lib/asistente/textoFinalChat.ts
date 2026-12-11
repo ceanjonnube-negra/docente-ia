@@ -31,9 +31,9 @@ export function extraerTextoFinal(respuesta: string): { texto: string; textoFina
 // Texto parcial durante el streaming: sin los marcadores de cierre
 // (completos o a medias) ni un inicio de marcador cortado al final del
 // fragmento ("[[TEXTO_FI", "[[TUR"), que nunca debe verse ni un instante.
-const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:']
+const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[VERSION_DE:']
 export function sinTextoFinalParcial(texto: string): string {
-  const sinMarcador = texto.replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '')
+  const sinMarcador = texto.replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_VERSION_DE, '')
   for (let n = Math.min(Math.max(...INICIOS_MARCADOR.map((m) => m.length)) - 1, sinMarcador.length); n > 0; n--) {
     if (INICIOS_MARCADOR.some((m) => n < m.length && sinMarcador.endsWith(m.slice(0, n)))) return sinMarcador.slice(0, -n)
   }
@@ -127,9 +127,10 @@ export function archivoSinTokenVistaPrevia(archivo: ArchivoGeneradoInfo): Archiv
 // sus tarjetas de archivo/contenido, sin tokens de vista previa. null si
 // quedan marcadores que dependen del estado del cliente (navegación,
 // propuesta de lista, perfil, proceso): esos mensajes los guarda el cliente.
-export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string }
+export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string; versionDe?: string }
 export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
-  const { texto: sinRecuperado } = extraerMarcadorRecuperado(extraerFuentesConfirmadas(crudo).texto)
+  const { texto: sinVersion, versionDe } = extraerVersionDe(extraerFuentesConfirmadas(crudo).texto)
+  const { texto: sinRecuperado } = extraerMarcadorRecuperado(sinVersion)
   const { texto: sinFinal, textoFinal } = extraerTextoFinal(sinRecuperado)
   const { texto: sinArchivo, archivo, archivos } = extraerArchivos(sinFinal)
   const { texto: restante, contenidoOriginal } = extraerContenidoDocumento(sinArchivo)
@@ -139,6 +140,7 @@ export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
     texto,
     ...(archivo ? { archivo: archivoSinTokenVistaPrevia(archivo), archivos: archivos!.map(archivoSinTokenVistaPrevia) } : {}),
     ...(contenidoOriginal ? { contenidoDocumento: contenidoOriginal } : {}),
+    ...(versionDe ? { versionDe } : {}),
   }
 }
 
@@ -171,4 +173,24 @@ export function extraerFuentesConfirmadas(respuesta: string): { texto: string; f
   } catch {
     return { texto }
   }
+}
+
+// ---------------------------------------------------------------------
+// Versión de un documento activo (referente): cuando el servidor decide
+// (Nivel0) editar el documento que el cliente envió como referente y la
+// edición TERMINA bien, cierra el stream con [[VERSION_DE:id]]. El cliente
+// vincula la respuesta como versión nueva de ese documento solo con esta
+// señal (y solo si la respuesta es un documento). Nunca se ve.
+export const PATRON_VERSION_DE = /\n*\[\[VERSION_DE:([^\]]*)(\]\])?/
+const ID_DOCUMENTO = /^[A-Za-z0-9:_-]{1,200}$/
+
+export function marcadorVersionDe(id: string): string {
+  return `\n\n[[VERSION_DE:${id}]]`
+}
+
+export function extraerVersionDe(respuesta: string): { texto: string; versionDe?: string } {
+  const match = respuesta.match(PATRON_VERSION_DE)
+  if (!match) return { texto: respuesta }
+  const texto = respuesta.replace(match[0], '').trimEnd()
+  return match[2] && ID_DOCUMENTO.test(match[1]) ? { texto, versionDe: match[1] } : { texto }
 }

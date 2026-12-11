@@ -95,7 +95,7 @@ verificar(seleccionarBorradorVigente([a('📝 EXAMEN DE CIENCIAS\n\n1. …')]).e
   // texto del documento.
   verificar(/const ordenAprobarPlaneacion = esEdicionDocumento \? ordenAprobarEnEdicion : detectarAprobarPlaneacion\(/.test(ruta) && ruta.includes('const ordenAprobarEnEdicion = !!esEdicionDocumento && ordenAprobarDesdeEdicion('),
     '8a. El servidor usa el mismo detector que el cliente (en un prompt de edición, solo sobre la instrucción del docente)')
-  verificar(ruta.includes('? clasificacionAprobarPlaneacion()') && ruta.includes(': await clasificarNivel0(mensaje, sesion, historialMensajes.slice(-4), undefined, cancelacion.señal)'), '8b. Con orden detectada no se llama al clasificador; sin ella, igual que antes')
+  verificar(ruta.includes('? clasificacionAprobarPlaneacion()') && ruta.includes(': await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), undefined, cancelacion.señal, referente ? describirDocumento(referente.texto) : undefined)'), '8b. Con orden detectada no se llama al clasificador; sin ella, igual que antes')
   verificar(ruta.includes("aprobarBorradorPlaneacion(supabaseUser, sesion, historialMensajes, esEdicionDocumento ? '' : String(mensaje ?? ''), conversacionAprobacion)"), '8c. La aprobación recibe el historial de esta conversación, el mensaje del docente y la conversación validada')
 }
 

@@ -24,7 +24,7 @@ import type {
   TurnoSolicitud,
 } from '../tipos'
 import { esPropuestaListaParaCliente, type PropuestaListaParaCliente } from '@/lib/listaOficial/vistaPropuestaLista'
-import { extraerArchivos, extraerContenidoDocumento, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerTextoFinal, sinTextoFinalParcial } from '../textoFinalChat'
+import { extraerArchivos, extraerContenidoDocumento, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerTextoFinal, extraerVersionDe, sinTextoFinalParcial } from '../textoFinalChat'
 import type { FuenteConfirmada } from '../fuentesConfirmadas'
 import { camposDeHistorial } from '../documentos'
 
@@ -154,7 +154,9 @@ export class MotorTextoClaude implements MotorConversacional {
     this.listeners.forEach(l => l(evento))
   }
 
-  async enviarTexto(texto: string, adjunto?: AdjuntoImagen, finalizarArchivo?: FinalizarArchivoInfo, esEdicionDocumento?: boolean, adjuntos?: AdjuntoImagen[], canal?: 'texto' | 'voz', turnId?: string, voiceDebug?: boolean, formatoEntrega?: FormatoEntrega, turno?: TurnoSolicitud) {
+  // documentoReferente: documento activo como referente (el servidor decide
+  // con Nivel0 si el mensaje lo edita; ver lib/chat/referenteDocumento.ts).
+  async enviarTexto(texto: string, adjunto?: AdjuntoImagen, finalizarArchivo?: FinalizarArchivoInfo, esEdicionDocumento?: boolean, adjuntos?: AdjuntoImagen[], canal?: 'texto' | 'voz', turnId?: string, voiceDebug?: boolean, formatoEntrega?: FormatoEntrega, turno?: TurnoSolicitud, documentoReferente?: { id: string; texto: string }) {
     // Controlador y número propios de ESTA solicitud: el límite de tiempo
     // de una anterior nunca aborta esta, y una anterior que siga viva ya
     // no emite nada.
@@ -238,6 +240,7 @@ export class MotorTextoClaude implements MotorConversacional {
           // en el servidor; ambos undefined en el chat escrito.
           turnId: turnId || undefined,
           voiceDebug: voiceDebug === true ? true : undefined,
+          documentoReferente: documentoReferente ?? undefined,
           // Turno duradero (ver lib/chat/turnosChat.ts): identidad del envío
           // y del mensaje del docente (ya guardado), y reintento explícito.
           ...(turnoDuradero ? {
@@ -333,7 +336,9 @@ export class MotorTextoClaude implements MotorConversacional {
       // Confirmación de guardado del turno: solo el marcador del servidor
       // (emitido DESPUÉS de guardar) la da; sin él, el turno queda por
       // confirmar y el servicio lo consulta.
-      const { texto: respuestaSinFuentes, fuentesConfirmadas } = extraerFuentesConfirmadas(respuesta)
+      const { texto: respuestaConVersion, fuentesConfirmadas } = extraerFuentesConfirmadas(respuesta)
+      // Versión del documento referente (edición decidida por el servidor).
+      const { texto: respuestaSinFuentes, versionDe } = extraerVersionDe(respuestaConVersion)
       const { texto: respuestaSinTurno, turno: marcaTurno } = extraerMarcadorTurno(respuestaSinFuentes)
       // Texto final normalizado por el servidor (ver textoFinalChat.ts).
       const { texto: respuestaSinRecuperado, recuperado } = extraerMarcadorRecuperado(respuestaSinTurno)
@@ -346,7 +351,7 @@ export class MotorTextoClaude implements MotorConversacional {
       const { texto: sinPropuesta, propuestaLista } = this.procesarMarcadorDePropuestaLista(sinPerfil)
       const respuestaLimpia = textoFinal ?? sinPropuesta
       emitir({ tipo: 'respuesta-parcial', texto: respuestaLimpia })
-      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(fuentesConfirmadas ? { fuentesConfirmadas } : {}), ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : {}) })
+      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(fuentesConfirmadas ? { fuentesConfirmadas } : {}), ...(versionDe ? { versionDe } : {}), ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : {}) })
 
       // Solo los documentos van al historial de documentos (primero por los
       // metadatos de entrega del servidor); las respuestas conversacionales

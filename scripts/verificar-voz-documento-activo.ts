@@ -4,8 +4,9 @@
 // de cada envío. Comprueba que toda solicitud originada por voz conserva su
 // canal (también ediciones y conversiones del documento activo: /api/chat/voz,
 // sin turno duradero) y que el Chat escrito y sus turnos duraderos no
-// cambian. Qué intervención edita el documento activo no cambia aquí (etapa
-// siguiente: Nivel0 como autoridad).
+// cambian. Con un documento genérico activo, el cliente ya no presupone una
+// edición: envía el mensaje tal cual con el documento como REFERENTE y el
+// servidor (Nivel0) decide; la versión se vincula solo con [[VERSION_DE]].
 //   npx tsx scripts/verificar-voz-documento-activo.ts
 
 export {}
@@ -51,7 +52,7 @@ const DOC = '📝 EXAMEN\n\nTema: Fracciones\nGrado: 4°\n\n1. ¿Cuánto es 1/2 
   }
 
   // Argumentos de MotorTextoClaude.enviarTexto, en su orden real.
-  type Envio = { texto: string; finalizarArchivo?: unknown; esEdicion?: boolean; canal?: string; turnId?: string; voiceDebug?: boolean; turno?: unknown }
+  type Envio = { texto: string; finalizarArchivo?: unknown; esEdicion?: boolean; canal?: string; turnId?: string; voiceDebug?: boolean; turno?: unknown; referente?: { id: string; texto: string } }
   class TextoFalso {
     envios: Envio[] = []
     historial: { rol: string; texto: string }[] = []
@@ -59,14 +60,14 @@ const DOC = '📝 EXAMEN\n\nTema: Fracciones\nGrado: 4°\n\n1. ¿Cuánto es 1/2 
     establecerHistorial(h: { rol: string; texto: string }[]) { this.historial = h }
     establecerFuentesReferidas() {}
     establecerConversacion() {}
-    enviarTexto(texto: string, _adjunto?: unknown, finalizarArchivo?: unknown, esEdicion?: boolean, _adjuntos?: unknown, canal?: string, turnId?: string, voiceDebug?: boolean, _formato?: unknown, turno?: unknown) {
-      this.envios.push({ texto, finalizarArchivo, esEdicion, canal, turnId, voiceDebug, turno })
+    enviarTexto(texto: string, _adjunto?: unknown, finalizarArchivo?: unknown, esEdicion?: boolean, _adjuntos?: unknown, canal?: string, turnId?: string, voiceDebug?: boolean, _formato?: unknown, turno?: unknown, referente?: { id: string; texto: string }) {
+      this.envios.push({ texto, finalizarArchivo, esEdicion, canal, turnId, voiceDebug, turno, referente })
       return new Promise<void>((fin) => { this.actual = { fin } })
     }
     interrumpir() { this.actual?.fin() }
-    terminar(t: string) {
+    terminar(t: string, versionDe?: string) {
       chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: t })
-      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: t })
+      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: t, ...(versionDe ? { versionDe } : {}) })
       this.actual?.fin()
     }
   }
@@ -125,9 +126,9 @@ const DOC = '📝 EXAMEN\n\nTema: Fracciones\nGrado: 4°\n\n1. ¿Cuánto es 1/2 
     const { texto, interno, decir } = montar(true)
     await decir('Sí.')
     const e = texto.envios[0]
-    verificar(texto.envios.length === 1 && e.esEdicion === true && e.canal === 'voz' && e.turno === undefined && interno.editandoDocumentoId === 'doc-1',
-      '2a. «Sí» por voz con un documento abierto: comportamiento previo conservado (edición del mismo documento, con el historial), ahora con canal voz')
-    verificar(rutaDelEnvio(e.canal as 'voz', e.turno) === '/api/chat/voz' && typeof e.turnId === 'string', '2b. …por /api/chat/voz: cancelable y con escrituras protegidas')
+    verificar(texto.envios.length === 1 && e.texto === 'Sí.' && !e.esEdicion && e.referente?.id === 'doc-1' && e.referente.texto === DOC && e.canal === 'voz' && e.turno === undefined && interno.editandoDocumentoId === null,
+      '2a. «Sí» por voz con un documento abierto: el mensaje tal cual, con el documento como referente (decide Nivel0); sin edición presupuesta')
+    verificar(rutaDelEnvio(e.canal as 'voz', e.turno) === '/api/chat/voz' && typeof e.turnId === 'string', '2b. …por /api/chat/voz, con su turnId')
     texto.terminar('De acuerdo.')
     await esperar(10)
   }
@@ -135,11 +136,23 @@ const DOC = '📝 EXAMEN\n\nTema: Fracciones\nGrado: 4°\n\n1. ¿Cuánto es 1/2 
     const { texto, interno, decir } = montar(true)
     await decir('Agrégale una conclusión.')
     const e = texto.envios[0]
-    verificar(texto.envios.length === 1 && e.esEdicion === true && e.texto.includes('Escribe una fracción equivalente') && e.canal === 'voz' && e.turno === undefined && typeof e.turnId === 'string' && interno.editandoDocumentoId === 'doc-1',
-      '2c. Edición pedida por voz: misma edición (prompt con el documento), canal voz, sin turno duradero')
+    verificar(texto.envios.length === 1 && e.texto === 'Agrégale una conclusión.' && !e.esEdicion && e.referente?.id === 'doc-1' && e.canal === 'voz' && e.turno === undefined && interno.editandoDocumentoId === null,
+      '2c. Instrucción de edición por voz: mensaje + referente (el prompt de edición lo arma el servidor si Nivel0 decide editar), canal voz, sin turno duradero')
     verificar(rutaDelEnvio(e.canal as 'voz', e.turno) === '/api/chat/voz' && (chat.mensajes.at(-1) as { turno?: unknown }).turno === undefined,
       '2d. …por /api/chat/voz (cancelación real y escrituras protegidas); el mensaje del docente no queda como turno duradero')
-    texto.terminar(`${DOC}\n\nConclusión: repasa las fracciones equivalentes.`)
+    texto.terminar(`${DOC}\n\nConclusión: repasa las fracciones equivalentes.`, 'doc-1')
+    await esperar(10)
+    const version = chat.mensajes.at(-1) as { versionDe?: string; id: string }
+    verificar(version.versionDe === 'doc-1' && (interno.documentoActivo as { id: string }).id === version.id,
+      '2f. Con [[VERSION_DE]] del servidor la respuesta queda como versión del mismo documento y pasa a ser el documento activo')
+  }
+  {
+    const { texto, interno, decir } = montar(true)
+    await decir('Gracias.')
+    texto.terminar('¡Con gusto!')
+    await esperar(10)
+    verificar(!(chat.mensajes.at(-1) as { versionDe?: string }).versionDe && (interno.documentoActivo as { id: string }).id === 'doc-1',
+      '2g. Sin [[VERSION_DE]] (Nivel0 decidió conversar) nada se vincula y el documento activo no cambia')
     await esperar(10)
   }
   {
@@ -158,15 +171,15 @@ const DOC = '📝 EXAMEN\n\nTema: Fracciones\nGrado: 4°\n\n1. ¿Cuánto es 1/2 
     const envio = chat.enviarMensaje('Agrégale una conclusión.', undefined, undefined, 'texto')
     await esperar(30)
     const e = texto.envios[0]
-    verificar(e?.esEdicion === true && e.canal === undefined && (e.turno as { requestId?: string } | undefined)?.requestId !== undefined && rutaDelEnvio(e.canal as undefined, e.turno) === '/api/chat',
-      '3a. Edición escrita (o dictada en modo texto): turno duradero por /api/chat, como siempre')
+    verificar(!e?.esEdicion && e?.texto === 'Agrégale una conclusión.' && e.referente?.id === 'doc-1' && e.canal === 'texto' && (e.turno as { requestId?: string } | undefined)?.requestId !== undefined && rutaDelEnvio(e.canal as 'texto', e.turno) === '/api/chat',
+      '3a. Escrito (o dictado en modo texto): mismo contrato de referente, con su turno duradero por /api/chat')
     texto.terminar(`${DOC}\n\nConclusión.`)
     await envio
   }
   // 4. Servidor: el canal no cambia la redacción de una edición.
   {
     const ruta = readFileSync('app/api/chat/route.ts', 'utf-8')
-    verificar(ruta.includes("const bloqueVoz = channel === 'voice' && !esEdicionDocumento ? `"), '4a. El estilo conversacional de voz no se aplica a ediciones (documento completo, mismo prompt que hoy); sí a las respuestas por voz')
+    verificar(ruta.includes("const bloqueVoz = channel === 'voice' && !esEdicionDocumento && !edicionDelReferente ? `"), '4a. El estilo conversacional de voz no se aplica a ediciones (documento completo, mismo prompt que hoy); sí a las respuestas por voz')
     const servicio = readFileSync('lib/asistente/AsistenteService.ts', 'utf-8')
     verificar((servicio.match(/this\.origenVozVigente\(\)/g) ?? []).length === 4 && !servicio.includes("if (canal === 'voz' && this.solicitudVoz) this.solicitudVoz.operaDocumento = true"),
       '4b. Un solo origen de voz con alcance de solicitud (edición, conversión, turno y propiedad de la operación), sin parámetros duplicados por camino')

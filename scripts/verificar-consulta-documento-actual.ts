@@ -148,16 +148,19 @@ async function main() {
   }
   const interno = chat as unknown as Record<string, unknown>
   let respuesta: { texto: string } | null = null
-  const llamadas: { texto: string; finalizar?: { tipo: string; documentoTexto: string }; edicion?: boolean }[] = []
+  const llamadas: { texto: string; finalizar?: { tipo: string; documentoTexto: string }; edicion?: boolean; referente?: { id: string; texto: string } }[] = []
   const motor = {
     establecerHistorial: () => {},
     establecerFuentesReferidas: () => {},
     establecerConversacion: () => {},
-    enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string; documentoTexto: string }, edicion?: boolean) => {
-      llamadas.push({ texto, finalizar, edicion })
+    // Con el documento activo como referente, el servidor (Nivel0) decide
+    // la edición y la marca con [[VERSION_DE]]: aquí, toda respuesta a un
+    // referente se simula como esa edición.
+    enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string; documentoTexto: string }, edicion?: boolean, _a?: unknown, _c?: unknown, _t?: unknown, _v?: unknown, _f?: unknown, _turno?: unknown, referente?: { id: string; texto: string }) => {
+      llamadas.push({ texto, finalizar, edicion, referente })
       if (finalizar || !respuesta) return
       chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: respuesta.texto })
-      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: respuesta.texto })
+      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: respuesta.texto, ...(referente ? { versionDe: referente.id } : {}) })
     },
   }
   interno.motorTexto = motor
@@ -201,7 +204,7 @@ async function main() {
   await pedir('Conviértelo a PowerPoint')
   verificar(llamadas[0]?.finalizar?.tipo === 'powerpoint', '3d. "Conviértelo a PowerPoint": conversión')
   await pedir('Agrégale una conclusión', null)
-  verificar(llamadas[0]?.edicion === true && !llamadas[0].finalizar, '3e. "Agrégale una conclusión": edición')
+  verificar(!llamadas[0]?.edicion && !llamadas[0]?.finalizar && llamadas[0]?.texto === 'Agrégale una conclusión' && llamadas[0]?.referente?.id === chat.documentoActivo?.id, '3e. "Agrégale una conclusión": mensaje con el documento activo como referente (el servidor decide la edición)')
   interno.editandoDocumentoId = null
   await pedir('Muéstrame la primera versión')
   verificar(llamadas.length === 0 && chat.archivoReutilizadoId === v1.id && chat.documentoActivo?.id === v2.id, '3f. "Muéstrame la primera versión" sigue siendo la consulta de versiones de P2')

@@ -244,7 +244,7 @@ async function main() {
   {
     const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
     const iDetecta = ruta.indexOf('detectarConsultaPlaneacion(textoConsulta')
-    const iClasifica = ruta.indexOf('await clasificarNivel0(mensaje, sesion')
+    const iClasifica = ruta.indexOf('await clasificarNivel0(mensajeParaNivel0, sesion')
     verificar(iDetecta > 0 && iDetecta < iClasifica && /consultaPlaneacion\s*\?\s*clasificacionConsultaPlaneacion\(consultaPlaneacion\)\s*:\s*preguntaContenido\s*\?\s*clasificacionPreguntaPlaneacion\(\)\s*:\s*await clasificarNivel0/.test(ruta),
       '8a. La consulta inequívoca se resuelve antes del clasificador (sin llamada de IA)')
     verificar(/ultimaRespuestaEsPregunta\(historialMensajes\)/.test(ruta) && /referencia\?\.opciones\.length/.test(ruta), '8b. "la 2" solo tras la pregunta de elegir y con opciones guardadas')
@@ -336,7 +336,7 @@ async function main() {
         '9o. "Haz más dinámica la sesión 2 e incorpora…" tras consultar → ajuste; "Haz una planeación…" sigue siendo crear')
     }
     const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
-    verificar(ruta.indexOf('resolverModificacionGuardada({') > 0 && ruta.indexOf('resolverModificacionGuardada({') < ruta.indexOf('await clasificarNivel0(mensaje, sesion') && /ajusteDelTurno\s*\n?\s*\? clasificacionAjustePlaneacion\(\)/.test(ruta),
+    verificar(ruta.indexOf('resolverModificacionGuardada({') > 0 && ruta.indexOf('resolverModificacionGuardada({') < ruta.indexOf('await clasificarNivel0(mensajeParaNivel0, sesion') && /ajusteDelTurno\s*\n?\s*\? clasificacionAjustePlaneacion\(\)/.test(ruta),
       '9j. Se resuelve antes del clasificador: el ajuste usa una sola llamada (la generación), sin clasificador')
   }
 

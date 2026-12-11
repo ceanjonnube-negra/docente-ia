@@ -372,8 +372,10 @@ b) 2/6
     v.texto.final('📝 EXAMEN\n\nTema: Decimales')
     await esperar(5)
     const nueva = v.asistente().at(-1) as Mensaje & { versionDe?: string }
-    verificar(editando === 'doc-1' && v.texto.interrupciones === 1 && limpio && nueva.texto.includes('Decimales') && !nueva.versionDe && v.asistente().filter((x) => x.id !== 'doc-1').length === 1 && activoTrasCancelar && v.asistente()[0].texto === DOC,
-      '12. Edición por voz cancelada y sustituida: la respuesta nueva NO se vincula como versión; la cancelación no toca el documento activo ni el original')
+    // El documento va como referente: el cliente no abre estado de edición
+    // (lo decide el servidor), así que la cancelación no tiene nada que limpiar.
+    verificar(editando === null && v.texto.interrupciones === 1 && limpio && nueva.texto.includes('Decimales') && !nueva.versionDe && v.asistente().filter((x) => x.id !== 'doc-1').length === 1 && activoTrasCancelar && v.asistente()[0].texto === DOC,
+      '12. Petición sobre el documento por voz cancelada y sustituida: la respuesta nueva NO se vincula como versión; la cancelación no toca el documento activo ni el original')
   }
 
   // 13. Conversión cancelada → conversación normal: aparece como burbuja del Chat.

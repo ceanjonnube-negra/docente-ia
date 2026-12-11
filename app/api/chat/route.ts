@@ -33,7 +33,8 @@ import {
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
 import { leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
-import { marcadorFuentesConfirmadas } from '@/lib/asistente/textoFinalChat'
+import { marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
+import { compactarHistorialConReferente, describirDocumento, leerReferente, referentePermiteEditar, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
@@ -147,6 +148,9 @@ const MENSAJE_ERROR_DOCUMENTO = 'No fue posible generar el documento en este mom
 // Editar y entregar cuando no se sabe con seguridad qué documento es (nombra
 // otro documento, no corresponde al último o no se refiere a ninguno).
 const MENSAJE_EDICION_AMBIGUA = 'No tengo claro a qué documento te refieres, así que no modifiqué nada ni generé un archivo. Si es el último que preparamos, dime "edita el documento anterior"; si es otro, pégame su texto y aplico el cambio.'
+// Edición pedida sobre un documento que no se pudo verificar (sin
+// conversación remota, conversación no confirmada o lectura fallida).
+const MENSAJE_REFERENTE_NO_VERIFICADO = 'No pude verificar ese documento en este momento, así que no lo modifiqué. Intenta de nuevo en unos segundos.'
 const MENSAJE_EDICION_SIN_DOCUMENTO = 'No encuentro el contenido de ese documento en esta conversación, así que no lo modifiqué ni generé un archivo con una versión anterior. Pégame el texto o pídeme generarlo de nuevo y aplico el cambio.'
 
 // Tiempo máximo que se espera la respuesta de Anthropic antes de darla
@@ -382,7 +386,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // closure del ReadableStream de más abajo.
   const inicioRequestMs = Date.now()
   console.log('[STREAM][chat] chatRequestIniciado=true')
-  const { mensaje, historial, contexto, imagenBase64, imagenTipo, nombreArchivo, imagenesBase64, userId: userIdCliente, accessToken, zonaHoraria, finalizarArchivo, esEdicionDocumento, formatoEntrega, channel, turnId, voiceDebug, conversacionId, fuentesReferidas } = await req.json()
+  const { mensaje, historial, contexto, imagenBase64, imagenTipo, nombreArchivo, imagenesBase64, userId: userIdCliente, accessToken, zonaHoraria, finalizarArchivo, esEdicionDocumento, formatoEntrega, channel, turnId, voiceDebug, conversacionId, fuentesReferidas, documentoReferente } = await req.json()
 
   // Cliente con la sesión real del docente (necesario para que
   // auth.uid() funcione dentro de las RPC del Motor de Contexto).
@@ -637,6 +641,18 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     const v = await vinculoConversacionPromise
     return v.estado === 'con_grupo' || v.estado === 'sin_grupo' || v.estado === 'antigua' ? v.id : null
   }
+
+  // Documento activo como REFERENTE (lib/chat/referenteDocumento.ts): el
+  // mensaje llega tal cual y Nivel0 decide si se edita. Solo fuera de una
+  // edición explícita o de una entrega de archivo. Su validación contra la
+  // copia canónica (mensajes_chat, con RLS) corre en paralelo.
+  const referente = !esEdicionDocumento && !finalizarArchivo && !formatoEntrega ? leerReferente(documentoReferente) : null
+  const estadoReferentePromise = referente && supabaseUser
+    ? (async () => validarReferente(supabaseUser, conversacionIdSolicitada, conversacionIdSolicitada ? await conversacionPropia() : null, referente))()
+    : Promise.resolve(null)
+  // Edición del referente decidida por Nivel0: id del documento del que la
+  // respuesta es versión ([[VERSION_DE]] al terminar bien).
+  let edicionDelReferente: string | null = null
 
   // Planeación GUARDADA mostrada en esta conversación (Hito 2): su texto
   // puede llegar como documento activo. Pedir solo su Word/PDF entrega el
@@ -1174,6 +1190,12 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         ? identidadDeAclaracion(historialMensajes[historialMensajes.length - 1]?.content ?? '', sesion.alumnos_del_grupo_activo)
         : null
       cancelacion.etapa('clasificacion')
+      // Nivel0 clasifica lo que dijo el docente, nunca el prompt de
+      // generación: en una edición, el mensaje es el prompt de edición
+      // (documento completo + «Devuelve el documento COMPLETO…»), que el
+      // clasificador obedecía en vez de responder su JSON. El documento ya
+      // está en los últimos turnos; la generación sigue usando el mensaje.
+      const mensajeParaNivel0 = esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) ?? String(mensaje ?? '') : mensaje
       const clasificacion = ajusteDelTurno
         ? clasificacionAjustePlaneacion()
         : ordenAprobarPlaneacion
@@ -1184,7 +1206,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
             ? clasificacionPreguntaPlaneacion()
             : identidadContinuacion
               ? clasificacionContinuacionAcademica(identidadContinuacion)
-              : await clasificarNivel0(mensaje, sesion, historialMensajes.slice(-4), undefined, cancelacion.señal)
+              : await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), undefined, cancelacion.señal, referente ? describirDocumento(referente.texto) : undefined)
       if (consultaPlaneacion) console.log(`[PLANEACION_CONSULTA] determinista tipo=${consultaPlaneacion.tipo} — sin clasificador`)
       if (identidadContinuacion) console.log('[NIVEL0] continuación de aclaración de cantidad — sin clasificador')
       marcarTelemetria('intent:classification_finished')
@@ -1195,6 +1217,18 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       if (recuperacionClasificador) {
         marcarTelemetria('intent:classification_failed')
         return respuestaTexto(recuperacionClasificador)
+      }
+      // Nivel0 decidió modificar el documento activo: el prompt de edición se
+      // arma AQUÍ, después de clasificar, con el referente validado. Un
+      // referente que no coincide con su copia canónica nunca se edita.
+      if (clasificacion.intencion_principal === 'editar_documento_activo' && referente) {
+        const estado = await estadoReferentePromise
+        console.log(`[REFERENTE] edición decidida por Nivel0 · referente=${estado}`)
+        // Solo un referente válido o legítimamente nuevo se edita; un fallo
+        // de verificación nunca recurre al texto del cliente.
+        if (!referentePermiteEditar(estado)) return respuestaTexto(estado === 'invalido' ? MENSAJE_EDICION_SIN_DOCUMENTO : MENSAJE_REFERENTE_NO_VERIFICADO)
+        mensajeConDocumento = construirPromptEdicion(referente.texto, String(mensaje ?? ''))
+        edicionDelReferente = referente.id
       }
       // Duración de una planeación expresada en sesiones, clases, días o
       // semanas (determinista): completa lo que el clasificador no tomó y
@@ -1842,7 +1876,7 @@ Si el mensaje del maestro es una instruccion para continuar (ej: continua, sigue
   // Una EDICIÓN pedida por voz (esEdicionDocumento) produce el documento
   // completo: su redacción no cambia con el canal — el canal solo decide el
   // transporte (/api/chat/voz) y cómo se dice la respuesta.
-  const bloqueVoz = channel === 'voice' && !esEdicionDocumento ? `
+  const bloqueVoz = channel === 'voice' && !esEdicionDocumento && !edicionDelReferente ? `
 
 MODO VOZ ACTIVO — este turno viene de una conversación hablada, no escrita (el maestro habló, la app transcribió, y tu respuesta se va a leer en voz alta automáticamente). Ajusta el estilo SOLO para este turno:
 - Responde de forma directa y conversacional, como lo dirías en voz alta, no como un documento.
@@ -2646,6 +2680,9 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         }
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcadorFuentesConfirmadas(fuentesDelTurno)))
+        // Edición del referente terminada (generación completa): la respuesta
+        // es versión de ese documento.
+        if (edicionDelReferente) controller.enqueue(encoder.encode(marcadorVersionDe(edicionDelReferente)))
         console.log(`[STREAM][chat] eventoFinalEnviado=true cantidadAdjuntos=${cantidadAdjuntos} duracionTotalMs=${Date.now() - inicioRequestMs}`)
       } catch (err) {
         // Ya se había empezado a mandar texto plano — no se puede
