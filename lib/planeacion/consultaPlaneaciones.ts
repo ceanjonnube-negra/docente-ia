@@ -21,7 +21,7 @@ import { enlacesArchivoPropio } from '../documentGen/registroArchivos'
 import { esDocumentoFormal } from '../asistente/documentos'
 import { esBorradorPlaneacion, extraerResumenBorrador } from './extraerBorrador'
 import { listarPlaneaciones } from './persistencia'
-import { GENERAR, MODIFICAR, PARTES_PLANEACION, SENALA_DOCUMENTO, SUSTANTIVO, detectarConsultaPlaneacion, nombreTrasPlaneacion, normalizar, palabras, seleccionEnTexto, versionEnTexto, type RangoFechas, type VersionSolicitada } from './detectarConsultaPlaneacion'
+import { AFIRMACION, GENERAR, MODIFICAR, NEGATIVA, PARTES_PLANEACION, SENALA_DOCUMENTO, SUSTANTIVO, detectarConsultaPlaneacion, nombreTrasPlaneacion, normalizar, palabras, seleccionEnTexto, versionEnTexto, type RangoFechas, type VersionSolicitada } from './detectarConsultaPlaneacion'
 // Detección determinista: vive en un módulo puro, compartido con el cliente.
 export { detectarConsultaPlaneacion, nombreTrasPlaneacion, normalizar, rangoDeFechasEnTexto, seleccionEnTexto, type ConsultaPlaneacion, type RangoFechas, type VersionSolicitada } from './detectarConsultaPlaneacion'
 
@@ -173,8 +173,6 @@ export type ResolucionAjuste =
   // formato: archivo pedido junto con el cambio y guardado con la aclaración.
   | { tipo: 'ajuste'; planeacion: Planeacion; instruccion: string; numeroConsultado: number | null; formato?: 'word' | 'pdf' | null }
 
-const AFIRMACION = /^(si|sí|si por favor|claro|de acuerdo|ok|okay|adelante|hazlo|aplicalo|aplicala|esa|esa misma|la vigente)\.?$/
-
 async function planeacionesDelGrupo(sb: SupabaseClient, grupoId: string): Promise<Planeacion[]> {
   const r = await listarPlaneaciones({ supabase: sb }, { grupo_id: grupoId })
   if (!r.ok) throw new Error(r.error.mensaje)
@@ -229,7 +227,6 @@ async function ajusteSobre(sb: SupabaseClient, conversacionId: string | null, p:
 // tema u otra pregunta, una negativa o un mensaje largo. Determinista.
 const RESPUESTA_CAMBIO = /^(que|con|sin|para|mas|menos|solo|solamente|unicamente|nada mas|en (el|la|los|las)|el|la|los|las|un|una|unos|unas|y|tambien|agregale|ponle|quitale|incluye|incluir|usa|usar|usando|mejor|otra|otro|otras|otros)\b/
 const NUEVO_TEMA = /\b(asistencia|pasa lista|pasar lista|incidencias?|registra|registrar|calificaciones?|calendario escolar|recordatorios?|muestrame|ensename|busca|buscar|cuantos|cuantas|olvidalo|cancela|cancelalo|cancelar)\b/
-const NEGATIVA = /^(no|nada|ninguno|ninguna|ya no|mejor no|gracias|hola|adios|asi esta bien)( (gracias|por ahora|asi esta bien))?\.?$/
 export function esRespuestaDeCambio(mensaje: string, hoy: string): boolean {
   const n = normalizar(mensaje)
   if (!n || n.split(/\s+/).length > 30 || /\?/.test(mensaje) && !pideModificar(mensaje)) return false

@@ -1839,7 +1839,10 @@ Si el mensaje del maestro es una instruccion para continuar (ej: continua, sigue
   // prompt general de arriba NO se modifica ni se reordena — esto se
   // concatena al final, así que nunca cambia el comportamiento del chat
   // escrito (channel ausente/"text").
-  const bloqueVoz = channel === 'voice' ? `
+  // Una EDICIÓN pedida por voz (esEdicionDocumento) produce el documento
+  // completo: su redacción no cambia con el canal — el canal solo decide el
+  // transporte (/api/chat/voz) y cómo se dice la respuesta.
+  const bloqueVoz = channel === 'voice' && !esEdicionDocumento ? `
 
 MODO VOZ ACTIVO — este turno viene de una conversación hablada, no escrita (el maestro habló, la app transcribió, y tu respuesta se va a leer en voz alta automáticamente). Ajusta el estilo SOLO para este turno:
 - Responde de forma directa y conversacional, como lo dirías en voz alta, no como un documento.

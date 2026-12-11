@@ -262,9 +262,9 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   // 6. Turnos duraderos y recuperación: /api/chat sin cambios.
   {
     const ruta = readFileSync('app/api/chat/route.ts', 'utf-8')
-    const turnos = execFileSync('git', ['diff', 'HEAD', '--', 'lib/chat/turnosChat.ts', 'app/api/chat/turno/route.ts', 'app/api/chat/route.ts', 'lib/chat/contextoTurno.ts', 'lib/chat/cancelacionChat.ts'], { encoding: 'utf-8' })
-    verificar(turnos === '' && ruta.includes('return conTurnoDuradero(req, (r) => atenderChat(r as NextRequest))'),
-      '6a. /api/chat, los turnos duraderos, su consulta/recuperación y la cancelación de cf8c66c no cambian')
+    const turnos = execFileSync('git', ['diff', 'd616276', '--', 'lib/chat/turnosChat.ts', 'app/api/chat/turno/route.ts', 'lib/chat/contextoTurno.ts', 'lib/chat/cancelacionChat.ts', 'lib/chat/transporteVoz.ts', 'app/api/chat/voz/route.ts'], { encoding: 'utf-8' })
+    verificar(turnos === '' && ruta.includes('return conTurnoDuradero(req, (r) => atenderChat(r as NextRequest))') && ruta.includes('crearControlCancelacion(enTurnoDuradero() ? null : req.signal)'),
+      '6a. Los turnos duraderos, su consulta/recuperación, el transporte de voz y la cancelación de cf8c66c no cambian; /api/chat sigue envolviendo el turno duradero')
   }
 
   console.info(`\n${total - fallos}/${total} verificaciones correctas`)

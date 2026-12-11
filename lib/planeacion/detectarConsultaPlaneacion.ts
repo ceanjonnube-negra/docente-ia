@@ -18,6 +18,22 @@ export function normalizar(s: string): string {
   return s.toLowerCase().normalize('NFD').replace(RANGO_DIACRITICOS, '').replace(/[^a-z0-9ñ\s]/g, ' ').replace(/\s+/g, ' ').trim()
 }
 const VACIAS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y', 'e', 'a', 'en', 'sobre', 'mi', 'mis', 'un', 'una', 'que', 'se', 'llama', 'llamada', 'con', 'por', 'para', 'nuestra', 'nuestro'])
+// Respuestas breves sin instrucción propia (una sola definición, usada por
+// el resolvedor de ajustes del servidor y por el cliente): una afirmación
+// confirma lo que se acaba de proponer; una negativa, saludo o
+// agradecimiento cierra o cambia de tema. Ninguna describe un cambio, así
+// que su sentido depende del contexto de la conversación, no del
+// documento abierto.
+export const AFIRMACION = /^(si|sí|si por favor|claro|de acuerdo|ok|okay|adelante|hazlo|aplicalo|aplicala|esa|esa misma|la vigente)\.?$/
+export const NEGATIVA = /^(no|nada|ninguno|ninguna|ya no|mejor no|gracias|hola|adios|asi esta bien)( (gracias|por ahora|asi esta bien))?\.?$/
+export function esIntervencionSinInstruccion(texto: string): boolean {
+  const n = normalizar(texto)
+  return AFIRMACION.test(n) || NEGATIVA.test(n)
+}
+export function esAfirmacionBreve(texto: string): boolean {
+  return AFIRMACION.test(normalizar(texto))
+}
+
 export function palabras(s: string): string[] {
   return normalizar(s).split(' ').filter((p) => p.length > 1 && !VACIAS.has(p))
 }

@@ -1331,6 +1331,7 @@ class AsistenteServiceImpl {
   // dejó, para limpiarlo solo si sigue siendo suyo al cancelarla.
   private solicitudVoz: {
     id: number; completa: boolean; cancelada: boolean; burbuja: string | null
+    turnId?: string; voiceDebug?: boolean
     operaDocumento?: boolean
     documento?: { editando: string | null; finalizando: string | null; intento: unknown }
   } | null = null
@@ -1338,7 +1339,7 @@ class AsistenteServiceImpl {
   // Puentes entre el motor de voz y el pipeline de texto.
   private conectarMotorVoz(motor: MotorOpenAIRealtime) {
     motor.establecerCanalDeTexto(async (texto, turnId, voiceDebug) => {
-      const solicitud: NonNullable<typeof this.solicitudVoz> = { id: ++this.generacionSolicitudVoz, completa: false, cancelada: false, burbuja: null }
+      const solicitud: NonNullable<typeof this.solicitudVoz> = { id: ++this.generacionSolicitudVoz, completa: false, cancelada: false, burbuja: null, turnId, voiceDebug }
       this.solicitudVoz = solicitud
       try {
         await this.enviarMensaje(texto, undefined, undefined, 'voz', turnId, voiceDebug)
@@ -1397,6 +1398,15 @@ class AsistenteServiceImpl {
     }
     this.generando = false
     this.notificar()
+  }
+
+  // Origen de voz de la solicitud en curso (ver conectarMotorVoz): todo lo
+  // que sale durante una intervención de voz conserva su canal —
+  // /api/chat/voz, con cancelación real y sin turno duradero —, venga del
+  // envío normal o de una edición/conversión del documento activo.
+  private origenVozVigente(): { canal: 'voz'; turnId?: string; voiceDebug?: boolean } | null {
+    const s = this.solicitudVoz
+    return s && !s.completa && !s.cancelada ? { canal: 'voz', turnId: s.turnId, voiceDebug: s.voiceDebug } : null
   }
 
   // Al iniciar una edición o conversión: si la inició la solicitud de voz
@@ -2190,7 +2200,6 @@ class AsistenteServiceImpl {
         this.notificar()
         return 'no_enviado'
       }
-      if (canal === 'voz' && this.solicitudVoz) this.solicitudVoz.operaDocumento = true
       await this.operarDocumentoActivo(limpio, adjunto)
       return 'enviado'
     }
@@ -2225,6 +2234,9 @@ class AsistenteServiceImpl {
   // que escribió o, tras una aclaración, su solicitud original).
   private async operarDocumentoActivo(limpio: string, adjunto?: AdjuntoImagen) {
     if (!this.documentoActivo) return
+    // Desde voz (también tras una aclaración): la operación es de esa
+    // solicitud, para limpiar solo su estado si se cancela.
+    if (this.origenVozVigente()) this.solicitudVoz!.operaDocumento = true
     const tipoFinalizar = detectarHerramientaDocumento(limpio)
     if (tipoFinalizar) {
       // Resolución del archivo referenciado: si el maestro nombró un
@@ -3051,7 +3063,8 @@ class AsistenteServiceImpl {
     this.sincronizarHistorialTexto()
     this.transcripcionParcial = ''
     const mensajeDocente = this.mensajeDocente(textoVisible, adjunto)
-    const turno = !adjunto && !formatoEntrega ? this.identidadDeTurno(mensajeDocente, true) : undefined
+    // Una edición pedida por voz no es turno duradero (va por /api/chat/voz).
+    const turno = !adjunto && !formatoEntrega && !this.origenVozVigente() ? this.identidadDeTurno(mensajeDocente, true) : undefined
     this.mensajes = [...this.mensajes, mensajeDocente]
     // Append-only: la respuesta de una edición de contenido es un turno
     // NUEVO, nunca continuación de un turnoAbierto residual de antes.
@@ -3081,8 +3094,9 @@ class AsistenteServiceImpl {
       // (construirPromptEdicion en documentos.ts), no algo que el maestro escribió — jamás
       // debe interpretarse en /api/chat como una solicitud de archivo
       // (ver esEdicionDocumento en app/api/chat/route.ts).
+      const voz = this.origenVozVigente()
       this.marcarSolicitud()
-      await (await this.motorDeContenido())?.enviarTexto(textoParaModelo, adjunto, undefined, true, undefined, undefined, undefined, undefined, formatoEntrega, turno)
+      await (await this.motorDeContenido())?.enviarTexto(textoParaModelo, adjunto, undefined, true, undefined, voz?.canal, voz?.turnId, voz?.voiceDebug, formatoEntrega, voz ? undefined : turno)
     } catch {
       this.manejarEventoMotor({ tipo: 'error', mensaje: 'No pude generar el archivo. Toca para reintentar.' })
     }
@@ -3142,8 +3156,9 @@ class AsistenteServiceImpl {
   private async ejecutarFinalizacion(tipo: TipoHerramienta, documentoTexto: string, textoOriginal: string) {
     try {
       const motorTexto = await this.asegurarMotorTexto()
+      const voz = this.origenVozVigente()
       this.marcarSolicitud()
-      await motorTexto.enviarTexto(textoOriginal, undefined, { tipo, documentoTexto })
+      await motorTexto.enviarTexto(textoOriginal, undefined, { tipo, documentoTexto }, undefined, undefined, voz?.canal, voz?.turnId, voz?.voiceDebug)
     } catch {
       this.manejarEventoMotor({ tipo: 'error', mensaje: 'No pude generar el archivo. Toca para reintentar.' })
     }
