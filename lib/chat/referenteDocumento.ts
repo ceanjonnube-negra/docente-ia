@@ -25,7 +25,9 @@
 // sesión, RLS, red).
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { esDocumentoFormal, LIMITE_CARACTERES_DOCUMENTO } from '../asistente/documentos'
+import { esDocumentoAcademicoReservado, esDocumentoFormal, LIMITE_CARACTERES_DOCUMENTO } from '../asistente/documentos'
+import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
+import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 
 export type ReferenteDocumento = { id: string; texto: string }
 export type EstadoReferente = 'valido' | 'no_persistido' | 'invalido' | 'sin_conversacion' | 'conversacion_no_verificada' | 'error'
@@ -85,11 +87,36 @@ export function describirDocumento(texto: string): DescriptorDocumento {
   return { titulo, cierre }
 }
 
-// En los últimos turnos que ve Nivel0, el documento activo se sustituye por
-// su descriptor (nunca se clasifica sobre el documento completo).
+// Documento con flujo especializado propio (planeaciones, fichas y reportes):
+// sus reglas de Nivel0 (3 y 4) leen su turno completo, así que nunca se
+// compacta.
+function esDocumentoEspecializado(texto: string): boolean {
+  return esBorradorPlaneacion(texto) || esBorradorDeAjuste(texto) || esVersionGuardadaMostrada(texto) || tipoArtefactoLectura(texto) === 'planeacion' || esDocumentoAcademicoReservado(texto)
+}
+
+// En los últimos turnos que ve Nivel0 (nunca en lo que se persiste ni en la
+// generación), el documento activo se sustituye por su descriptor, y las
+// versiones anteriores de documentos (cualquier otro documento formal
+// genérico) por su título, en el mismo orden: Nivel0 conserva qué documento
+// se mostró en cada turno sin cargar su contenido completo.
 export function compactarHistorialConReferente<T extends { role: string; content: string }>(historial: T[], referente: ReferenteDocumento | null): T[] {
   if (!referente) return historial
   const documento = normal(referente.texto)
   const { titulo } = describirDocumento(referente.texto)
-  return historial.map((h) => (h.role === 'assistant' && normal(h.content).includes(documento) ? { ...h, content: `[DOCUMENTO ACTIVO: «${titulo}» — ver «DOCUMENTO ACTIVO» en el contexto]` } : h))
+  return historial.map((h) => {
+    if (h.role !== 'assistant') return h
+    if (normal(h.content).includes(documento)) return { ...h, content: `[DOCUMENTO ACTIVO: «${titulo}» — ver «DOCUMENTO ACTIVO» en el contexto]` }
+    if (esDocumentoFormal(h.content) && !esDocumentoEspecializado(h.content)) return { ...h, content: `[DOCUMENTO ANTERIOR: «${describirDocumento(h.content).titulo}»]` }
+    return h
+  })
+}
+
+// Resultado de una edición del referente ya generada (completa): solo un
+// DOCUMENTO distinto del referente es una versión nueva. Un documento idéntico
+// conserva la versión vigente (sin versión redundante); una respuesta que no
+// es documento (una propuesta, una aclaración) no versiona nada.
+export type ResultadoEdicionReferente = 'version' | 'sin_cambios' | 'no_documento'
+export function resultadoEdicionReferente(generado: string, referente: ReferenteDocumento): ResultadoEdicionReferente {
+  if (!esDocumentoFormal(generado)) return 'no_documento'
+  return normal(generado) === normal(referente.texto) ? 'sin_cambios' : 'version'
 }

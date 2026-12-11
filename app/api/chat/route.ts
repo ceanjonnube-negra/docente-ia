@@ -34,7 +34,8 @@ import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDe
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
 import { leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
 import { marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
-import { compactarHistorialConReferente, describirDocumento, leerReferente, referentePermiteEditar, validarReferente } from '@/lib/chat/referenteDocumento'
+import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
+import { compactarHistorialConReferente, describirDocumento, leerReferente, referentePermiteEditar, resultadoEdicionReferente, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
@@ -150,6 +151,8 @@ const MENSAJE_ERROR_DOCUMENTO = 'No fue posible generar el documento en este mom
 const MENSAJE_EDICION_AMBIGUA = 'No tengo claro a qué documento te refieres, así que no modifiqué nada ni generé un archivo. Si es el último que preparamos, dime "edita el documento anterior"; si es otro, pégame su texto y aplico el cambio.'
 // Edición pedida sobre un documento que no se pudo verificar (sin
 // conversación remota, conversación no confirmada o lectura fallida).
+// Edición cuyo resultado es idéntico al documento vigente: no hay versión nueva.
+const MENSAJE_EDICION_SIN_CAMBIOS = 'El documento ya incluía eso, así que lo dejé igual.'
 const MENSAJE_REFERENTE_NO_VERIFICADO = 'No pude verificar ese documento en este momento, así que no lo modifiqué. Intenta de nuevo en unos segundos.'
 const MENSAJE_EDICION_SIN_DOCUMENTO = 'No encuentro el contenido de ese documento en esta conversación, así que no lo modifiqué ni generé un archivo con una versión anterior. Pégame el texto o pídeme generarlo de nuevo y aplico el cambio.'
 
@@ -209,87 +212,22 @@ async function conLimiteDeTiempo<T>(promesa: Promise<T>, ms: number, mensaje: st
   }
 }
 
-// DIAGNÓSTICO DE FALLAS DEL MODELO — clasifica cualquier error real de
-// la llamada a Anthropic en una de 5 categorías, para poder decidir
-// automáticamente si vale la pena reintentar (ver debeReintentar) y para
-// que el registro interno (console.error) diga la causa real en vez de
-// un stack trace suelto. Nunca se expone al maestro — ver MENSAJE_ERROR_*.
-type CategoriaErrorIA = 'conexion' | 'timeout' | 'creditos' | 'configuracion' | 'proveedor' | 'desconocido'
-
+// DIAGNÓSTICO DE FALLAS DEL MODELO — la clasificación de errores del
+// proveedor vive en lib/ia/erroresProveedor.ts (compartida con Nivel0);
+// aquí solo se agregan los dos errores propios del pipeline de documentos.
+// Nunca se expone al maestro — ver MENSAJE_ERROR_*.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function clasificarErrorIA(err: any): CategoriaErrorIA {
   // HerramientaNoDisponibleError (imagen/audio/video sin proveedor) es
-  // un límite real y permanente — reintentar manda exactamente la
-  // misma petición y falla igual, así que jamás debe clasificarse como
-  // transitorio.
+  // un límite real y permanente: jamás es transitorio.
   if (err instanceof HerramientaNoDisponibleError) return 'configuracion'
   // ErrorHerramientaDocumento (conversión/subida/URL del pipeline de
-  // documentos) no tiene forma de error de Anthropic — sin esta rama
-  // caía siempre en 'desconocido' (no reintentable) y una falla de
-  // Storage momentánea nunca se reintentaba, ni una sola vez. Es el
-  // mismo tipo de falla transitoria de infraestructura que 'proveedor'
-  // (un segundo o tercer intento después suele funcionar).
+  // documentos): falla transitoria de infraestructura, como 'proveedor'.
   if (err instanceof ErrorHerramientaDocumento) return 'proveedor'
-
-  const nombre = String(err?.name || '')
-  const mensaje = String(err?.error?.error?.message || err?.error?.message || err?.message || '')
-
-  // TIMEOUT — se disparó el AbortController de TIMEOUT_ANTHROPIC_MS
-  // (ver conReintento) o el propio SDK reporta timeout de conexión.
-  if (nombre === 'AbortError' || /timeout|timed out/i.test(nombre) || /timeout|timed out/i.test(mensaje)) {
-    return 'timeout'
-  }
-
-  const status: number | undefined = err?.status
-  const tipo: string | undefined = err?.error?.error?.type || err?.error?.type || err?.type
-
-  // CONEXIÓN — nunca hubo respuesta HTTP real de Anthropic (DNS, TLS,
-  // conexión rechazada/reiniciada a medio camino).
-  if (status === undefined && /fetch failed|ECONNRESET|ENOTFOUND|EAI_AGAIN|network/i.test(mensaje)) {
-    return 'conexion'
-  }
-
-  // CONFIGURACIÓN — API key ausente/inválida/sin permiso. Reintentar NO
-  // ayuda: la petición siguiente falla exactamente igual.
-  if (status === 401 || tipo === 'authentication_error' || tipo === 'permission_error') {
-    return 'configuracion'
-  }
-
-  // CRÉDITOS INSUFICIENTES — falla real y actual confirmada en
-  // producción (ver diagnóstico). Es un estado de facturación, no un
-  // problema técnico — reintentar jamás lo resuelve.
-  if (status === 400 && /credit balance|insufficient/i.test(mensaje)) {
-    return 'creditos'
-  }
-
-  // PROVEEDOR — límite de tasa (429) o falla del lado de Anthropic
-  // (5xx/sobrecarga). Genuinamente transitorio: un segundo intento
-  // segundos después suele funcionar.
-  if (status === 429 || tipo === 'rate_limit_error' || tipo === 'overloaded_error' || (status !== undefined && status >= 500)) {
-    return 'proveedor'
-  }
-
-  // Cualquier otro 400 (parámetros inválidos, payload mal formado) es un
-  // error de CONFIGURACIÓN de la petición misma — reintentar manda
-  // exactamente el mismo payload otra vez y falla igual.
-  if (status === 400) return 'configuracion'
-
-  return 'desconocido'
+  return clasificarErrorProveedor(err)
 }
 
-// Solo estas categorías son genuinamente transitorias — reintentar
-// cualquier otra es tiempo perdido (falla garantizada otra vez) y en el
-// caso de CRÉDITOS además desperdicia una llamada más contra el saldo.
-const CATEGORIAS_REINTENTABLES: ReadonlySet<CategoriaErrorIA> = new Set(['conexion', 'timeout', 'proveedor'])
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function debeReintentar(err: any, categoria: CategoriaErrorIA): boolean {
-  // Anthropic mismo manda esta cabecera indicando si reintentar tiene
-  // caso — si dice que no, se respeta sin importar la categoría.
-  const encabezadoNoReintentar = typeof err?.headers?.get === 'function' && err.headers.get('x-should-retry') === 'false'
-  if (encabezadoNoReintentar) return false
-  return CATEGORIAS_REINTENTABLES.has(categoria)
-}
+const debeReintentar = debeReintentarProveedor
 
 // Reintenta SOLO cuando la falla es de una categoría transitoria (ver
 // clasificarErrorIA/debeReintentar) — nunca contra créditos insuficientes
@@ -299,16 +237,28 @@ function debeReintentar(err: any, categoria: CategoriaErrorIA): boolean {
 // documento combinado, generación/subida del archivo). Con `señal`
 // cancelada, la falla es la cancelación de la petición: nunca se reintenta
 // ni se registra como falla del proveedor (ver lib/chat/cancelacionChat.ts).
+// Es el ÚNICO control de reintentos de las llamadas a Claude de esta ruta:
+// el SDK no reintenta por su cuenta (maxRetries: 0 en cada llamada), así
+// que hay como máximo un reintento, tras la espera que pida el proveedor
+// (Retry-After) dentro de un tope, e interrumpible por la cancelación.
+const ESPERA_REINTENTO_DEFECTO_MS = 500
+const ESPERA_REINTENTO_MAXIMA_MS = 10_000
 async function conReintento<T>(fn: () => Promise<T>, etiqueta: string, señal?: AbortSignal): Promise<T> {
   try {
     return await fn()
   } catch (primerError) {
     if (señal?.aborted) throw new CancelacionChat(etiqueta)
     const categoria = clasificarErrorIA(primerError)
-    console.error(`[IA:${etiqueta}] Falla (categoría=${categoria}):`, primerError)
+    const detalle = detalleErrorProveedor(primerError)
+    console.error(`[IA:${etiqueta}] Falla (${lineaDetalleError({ ...detalle, categoria })}):`, primerError)
     if (!debeReintentar(primerError, categoria)) throw primerError
-    console.error(`[IA:${etiqueta}] Categoría transitoria (${categoria}) — reintentando una vez...`)
-    if (señal?.aborted) throw new CancelacionChat(etiqueta)
+    const espera = detalle.esperaSugeridaMs ?? ESPERA_REINTENTO_DEFECTO_MS
+    if (espera > ESPERA_REINTENTO_MAXIMA_MS) {
+      console.error(`[IA:${etiqueta}] Sin reintento: la espera pedida (${espera}ms) excede el tope`)
+      throw primerError
+    }
+    console.error(`[IA:${etiqueta}] Categoría transitoria (${categoria}) — reintentando una vez en ${espera}ms...`)
+    if (!(await esperarCancelable(espera, señal))) throw new CancelacionChat(etiqueta)
     try {
       return await fn()
     } catch (segundoError) {
@@ -2257,7 +2207,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         : parametrosClaude.system
       cancelacion.verificar('antes_de_claude_documento')
       cancelacion.etapa('claude_documento')
-      const respuestaCompleta = await conReintento(() => client.messages.create({ ...parametrosClaude, system: systemCaso3, stream: false }, { timeout: TIMEOUT_ANTHROPIC_DOCUMENTO_MS, signal: cancelacion.señal }), 'claude-documento-combinado', cancelacion.señal)
+      const respuestaCompleta = await conReintento(() => client.messages.create({ ...parametrosClaude, system: systemCaso3, stream: false }, { timeout: TIMEOUT_ANTHROPIC_DOCUMENTO_MS, signal: cancelacion.señal, maxRetries: 0 }), 'claude-documento-combinado', cancelacion.señal)
       const texto = respuestaCompleta.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
       // Documento nuevo con formato explícito, confirmado de forma
       // determinista: la entrega no depende del emoji ni del estilo del
@@ -2323,7 +2273,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
   marcarTelemetria('claude:request_started')
   let stream
   try {
-    stream = await conReintento(() => client.messages.create({ ...parametrosClaude, stream: true }, { timeout: TIMEOUT_ANTHROPIC_MS, signal: cancelacion.señal }), 'conversacion', cancelacion.señal)
+    stream = await conReintento(() => client.messages.create({ ...parametrosClaude, stream: true }, { timeout: TIMEOUT_ANTHROPIC_MS, signal: cancelacion.señal, maxRetries: 0 }), 'conversacion', cancelacion.señal)
     console.log('[STREAM][chat] modeloRespondio=true')
   } catch (err) {
     if (esCancelacionChat(err)) throw err
@@ -2351,6 +2301,8 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
   // resumen EN CUANTO termine el streaming, dentro del mismo turno
   // (ver más abajo, después del for-await).
   let textoBorradorAcumulado = ''
+  // Texto generado de una edición del referente (para decidir su versión).
+  let textoEdicionReferente = ''
   const readable = new ReadableStream({
     async start(controladorStream) {
       const controller = controladorTolerante(controladorStream, cancelacion)
@@ -2368,6 +2320,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
             }
             controller.enqueue(encoder.encode(event.delta.text))
             if (esTurnoDeBorradorPlaneacion) textoBorradorAcumulado += event.delta.text
+            if (edicionDelReferente) textoEdicionReferente += event.delta.text
           }
 
           // Chat IA — Registro escolar: a diferencia de web_search
@@ -2405,7 +2358,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
                     { role: 'user' as const, content: [{ type: 'tool_result' as const, tool_use_id: toolUseActivo!.id, content: JSON.stringify(resultadoGuardado) }] },
                   ],
                   stream: true,
-                }, { timeout: TIMEOUT_ANTHROPIC_MS, signal: cancelacion.señal }),
+                }, { timeout: TIMEOUT_ANTHROPIC_MS, signal: cancelacion.señal, maxRetries: 0 }),
                 'registro_escolar_continuacion',
                 cancelacion.señal
               )
@@ -2680,9 +2633,16 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         }
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcadorFuentesConfirmadas(fuentesDelTurno)))
-        // Edición del referente terminada (generación completa): la respuesta
-        // es versión de ese documento.
-        if (edicionDelReferente) controller.enqueue(encoder.encode(marcadorVersionDe(edicionDelReferente)))
+        // Edición del referente terminada (generación completa): solo un
+        // documento distinto es versión nueva. Idéntico: la versión vigente se
+        // conserva y el turno queda como aviso breve (texto final). Una
+        // respuesta que no es documento no versiona nada.
+        if (edicionDelReferente && referente) {
+          const resultado = resultadoEdicionReferente(textoEdicionReferente, referente)
+          console.log(`[REFERENTE] resultado de la edición: ${resultado}`)
+          if (resultado === 'version') controller.enqueue(encoder.encode(marcadorVersionDe(edicionDelReferente)))
+          else if (resultado === 'sin_cambios') controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(MENSAJE_EDICION_SIN_CAMBIOS, 'utf-8').toString('base64')}]]`))
+        }
         console.log(`[STREAM][chat] eventoFinalEnviado=true cantidadAdjuntos=${cantidadAdjuntos} duracionTotalMs=${Date.now() - inicioRequestMs}`)
       } catch (err) {
         // Ya se había empezado a mandar texto plano — no se puede

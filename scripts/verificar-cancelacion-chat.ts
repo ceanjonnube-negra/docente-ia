@@ -239,7 +239,7 @@ type Resultado = { status: number; texto: string; errorLectura: string | null; i
     llamadas = 0
     const errorReal = { messages: { create: async () => { llamadas++; throw new Error('fetch failed') } } }
     const c4 = await clasificarNivel0('hola', sesion, [], errorReal, new AbortController().signal)
-    verificar(c4.fallo_tecnico?.motivo === 'error_llamada' && llamadas === 1, '7d. Error real sin cancelación: fallo técnico como siempre')
+    verificar(c4.fallo_tecnico?.motivo === 'error_llamada' && llamadas === 2, '7d. Error real sin cancelación (conexión, transitorio): un reintento y luego fallo técnico como siempre')
   }
 
   // 8. Turnos duraderos: la desconexión no cancela su generación.

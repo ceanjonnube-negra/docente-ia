@@ -37,6 +37,10 @@ const sse = (e: { type: string }) => `event: ${e.type}\ndata: ${JSON.stringify(e
 type Cuerpo = { stream?: boolean; max_tokens?: number; messages: { role: string; content: unknown }[]; system?: unknown }
 
 let intencion = 'editar_documento_activo'
+// Texto que «genera» Sonnet; null = el documento con su clave (edición normal).
+let textoGeneracion: string | null = null
+// Errores HTTP que devuelve Anthropic a las próximas generaciones (stream).
+let erroresStream: { status: number; cuerpo: unknown; cabeceras?: Record<string, string> }[] = []
 let filaCanonica: Record<string, unknown> | null = { rol: 'asistente', texto: DOC, contenido: {} }
 let llamadas: Cuerpo[] = []
 let lecturasCanonicas = 0
@@ -50,11 +54,15 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('api.anthropic.com')) {
     const cuerpo = JSON.parse(String(init?.body)) as Cuerpo
     llamadas.push(cuerpo)
+    if (cuerpo.stream && erroresStream.length) {
+      const e = erroresStream.shift()!
+      return new Response(JSON.stringify(e.cuerpo), { status: e.status, headers: { 'content-type': 'application/json', 'request-id': 'req_stream', ...e.cabeceras } })
+    }
     if (!cuerpo.stream) return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify({ intencion_principal: intencion, nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true }) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
     const eventos = [
       { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } },
       { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: intencion === 'editar_documento_activo' ? `${DOC}\n\nCLAVE: 1/8, 1/2, 3/4.` : 'Con gusto.' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: textoGeneracion ?? (intencion === 'editar_documento_activo' ? `${DOC}\n\nCLAVE: 1/8, 1/2, 3/4.` : 'Con gusto.') } },
       { type: 'content_block_stop', index: 0 },
       { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 3 } },
       { type: 'message_stop' },
@@ -79,7 +87,8 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
 
 ;(async () => {
   const { marcadorVersionDe, extraerVersionDe, mensajeDeRespuesta, sinTextoFinalParcial } = await import('../lib/asistente/textoFinalChat')
-  const { leerReferente, describirDocumento, compactarHistorialConReferente, validarReferente, referentePermiteEditar } = await import('../lib/chat/referenteDocumento')
+  const { leerReferente, describirDocumento, compactarHistorialConReferente, validarReferente, referentePermiteEditar, resultadoEdicionReferente } = await import('../lib/chat/referenteDocumento')
+  const { extraerTextoFinal } = await import('../lib/asistente/textoFinalChat')
   const { clasificarNivel0 } = await import('../lib/clasificadorNivel0')
   const chat = await import('../app/api/chat/route')
 
@@ -239,6 +248,127 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       '6b. Una segunda incorporación del mismo mensaje no duplica el mensaje ni el vínculo')
     const sinMarcador = await recuperar(DOC2, 'msg-10')
     verificar(!!sinMarcador && !sinMarcador.versionDe && !sinMarcador.documentoRaizId, '6c. Turno recuperado sin [[VERSION_DE]] (Nivel0 no editó): sin vínculo')
+  }
+
+  // 7. Integridad del versionado: solo un documento distinto es versión.
+  {
+    const ref = { id: 'msg-1', texto: DOC }
+    verificar(resultadoEdicionReferente(`${DOC}\n\nCLAVE: 1/8.`, ref) === 'version' && resultadoEdicionReferente(`\n${DOC.replace(/\n/g, '\r\n')}  \n`, ref) === 'sin_cambios' && resultadoEdicionReferente('Te propongo una ruleta de fracciones: ¿la agrego?', ref) === 'no_documento',
+      '7a. Documento distinto → versión; idéntico (salvo espacios/saltos) → sin cambios; propuesta o aclaración → no es documento')
+    intencion = 'editar_documento_activo'
+    filaCanonica = { rol: 'asistente', texto: DOC, contenido: {} }
+    textoGeneracion = 'Te propongo una ruleta de fracciones para reforzar. ¿Quieres que la agregue al final?'
+    const propuesta = await enviar({ ...voz, mensaje: '¿Qué le agregarías para reforzar?', documentoReferente: { id: 'msg-1', texto: DOC } })
+    verificar(!propuesta.texto.includes('VERSION_DE') && propuesta.texto.includes('ruleta') && registro.some((l) => l.includes('resultado de la edición: no_documento')),
+      '7b. Respuesta conversacional bajo una edición (una propuesta): sin [[VERSION_DE]]; el documento no se versiona')
+    textoGeneracion = DOC
+    const igual = await enviar({ ...voz, mensaje: 'Agrégale la clave', documentoReferente: { id: 'msg-1', texto: DOC } })
+    const final = extraerTextoFinal(igual.texto).textoFinal
+    const materializado = mensajeDeRespuesta(igual.texto)
+    verificar(!igual.texto.includes('VERSION_DE') && final === 'El documento ya incluía eso, así que lo dejé igual.' && materializado?.texto === final && !materializado.versionDe && registro.some((l) => l.includes('resultado de la edición: sin_cambios')),
+      '7c. Documento idéntico al referente: sin versión nueva; el turno queda como aviso breve (también al materializar o recuperar el turno duradero)')
+    textoGeneracion = null
+    const nueva = await enviar({ ...voz, mensaje: 'Agrégale la clave', documentoReferente: { id: 'msg-1', texto: DOC } })
+    verificar(extraerVersionDe(nueva.texto).versionDe === 'msg-1' && registro.some((l) => l.includes('resultado de la edición: version')), '7d. Documento modificado: [[VERSION_DE]] como siempre')
+  }
+
+  // 8. Compactación de versiones anteriores (solo en lo que ve Nivel0).
+  {
+    const V_ANTERIOR = '📝 ACTIVIDAD: FRACCIONES\n\n1. Ordena 1/2 y 1/4.\n2. Suma 1/4 + 1/4.'
+    const PLANEACION = '📋 PLANEACIÓN DIDÁCTICA\nProyecto: Leyendas\nSesión 1: leer.\n\n📎 RESUMEN PARA GUARDAR\nnombre: Leyendas'
+    const historial = [
+      { role: 'user', content: 'Hazme una actividad' },
+      { role: 'assistant', content: V_ANTERIOR },
+      { role: 'assistant', content: PLANEACION },
+      { role: 'user', content: 'Agrégale tres' },
+      { role: 'assistant', content: DOC },
+      { role: 'assistant', content: 'Tienes 28 alumnos.' },
+    ]
+    const c = compactarHistorialConReferente(historial, { id: 'msg-1', texto: DOC })
+    verificar(c.length === historial.length && c[0].content === historial[0].content && c[1].content === '[DOCUMENTO ANTERIOR: «📝 ACTIVIDAD: FRACCIONES»]' && c[2].content === PLANEACION && c[3].content === 'Agrégale tres' && c[4].content.startsWith('[DOCUMENTO ACTIVO:') && c[5].content === 'Tienes 28 alumnos.' && historial[1].content === V_ANTERIOR,
+      '8a. Versiones anteriores → su título, en el mismo orden; planeaciones y conversación intactas; el historial original no se modifica')
+    verificar(compactarHistorialConReferente(historial, null) === historial, '8b. Sin referente no se compacta nada')
+  }
+
+  // 9. Nivel0: observabilidad y un solo reintento transitorio.
+  {
+    const sesion = { grupo_activo_id: null, ciclo_escolar_id: null, alumnos_del_grupo_activo: [] } as never
+    const ok = { content: [{ type: 'text', text: '{"intencion_principal":"conversacion_general","nivel_ejecucion":3,"requiere_ia":true,"requiere_contexto_memoria":false}' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } } as unknown as Anthropic.Message
+    const errorApi = (status: number, tipo: string, mensaje: string, cabeceras: Record<string, string> = {}) => Object.assign(new Error(`${status} ${mensaje}`), { status, error: { type: 'error', error: { type: tipo, message: mensaje } }, headers: new Headers({ 'request-id': 'req_prueba', ...cabeceras }), requestID: 'req_prueba' })
+    const cliente = (errores: unknown[]) => {
+      const opciones: { maxRetries?: number }[] = []
+      return { opciones, messages: { create: async (_p: Anthropic.MessageCreateParamsNonStreaming, o?: { maxRetries?: number }) => { opciones.push(o ?? {}); const e = errores.shift(); if (e) throw e; return ok } } }
+    }
+    registro = []
+    const transitorio = cliente([errorApi(529, 'overloaded_error', 'Overloaded', { 'retry-after-ms': '20' })])
+    const r1 = await clasificarNivel0('hola', sesion, [], transitorio)
+    verificar(!r1.fallo_tecnico && transitorio.opciones.length === 2 && transitorio.opciones.every((o) => o.maxRetries === 0) && registro.some((l) => l.includes('categoria=proveedor status=529 tipo=overloaded_error request_id=req_prueba reintentable=true')),
+      '9a. Error transitorio (529): estado, tipo y request ID registrados; un solo reintento y éxito; el SDK no reintenta por su cuenta (maxRetries 0)')
+    for (const [nombre, e] of [['saldo', errorApi(400, 'invalid_request_error', 'Your credit balance is too low')], ['autenticación', errorApi(401, 'authentication_error', 'invalid x-api-key')], ['solicitud inválida', errorApi(400, 'invalid_request_error', 'messages: field required')], ['x-should-retry=false', errorApi(529, 'overloaded_error', 'Overloaded', { 'x-should-retry': 'false' })]] as const) {
+      registro = []
+      const c = cliente([e, errorApi(529, 'overloaded_error', 'no debería llamarse')])
+      const r = await clasificarNivel0('hola', sesion, [], c)
+      verificar(r.fallo_tecnico?.motivo === 'error_llamada' && c.opciones.length === 1 && registro.some((l) => l.includes('reintentable=false')), `9b. Error permanente (${nombre}): sin reintento (${registro.find((l) => l.includes('[NIVEL0] fallo'))?.replace(/.*motivo=error_llamada /, '')})`)
+    }
+    registro = []
+    const largo = cliente([errorApi(429, 'rate_limit_error', 'Rate limited', { 'retry-after': '60' })])
+    const r2 = await clasificarNivel0('hola', sesion, [], largo)
+    verificar(r2.fallo_tecnico?.motivo === 'error_llamada' && largo.opciones.length === 1 && registro.some((l) => l.includes('excede el presupuesto')), '9c. Retry-After mayor que el presupuesto: no se reintenta')
+    const ac = new AbortController()
+    const espera = cliente([errorApi(529, 'overloaded_error', 'Overloaded', { 'retry-after-ms': '300' })])
+    setTimeout(() => ac.abort(), 60)
+    const e3 = await clasificarNivel0('hola', sesion, [], espera, ac.signal).then(() => null, (e) => e)
+    verificar(e3?.name === 'CancelacionChat' && e3.etapa === 'nivel0_reintento' && espera.opciones.length === 1, '9d. Cancelación durante la espera del reintento: se detiene sin segunda llamada')
+  }
+
+  // 10. Regla 24: autorización, no tema.
+  {
+    const nivel0 = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
+    verificar(/CONSULTAR \(conversacion_general\)[\s\S]*NO autoriza ningún cambio/.test(nivel0) && /que NO cambie todavía[\s\S]*se respeta: nunca es edición/.test(nivel0) && /VARIAS alternativas y la respuesta no elige una sin ambigüedad, no asumas ninguna/.test(nivel0) && /SOLO si ese turno propuso o preguntó por UNA modificación concreta/.test(nivel0),
+      '10. Regla 24: ideas/sugerencias no autorizan edición; una negativa explícita se respeta; una confirmación solo vale para UNA modificación concreta propuesta; alternativas ambiguas → conversación')
+  }
+
+  // 11. Formato significativo: nunca se confunde con «sin cambios».
+  {
+    const ref = { id: 'msg-1', texto: '📝 EXAMEN\n\n| Fracción | Equivalente |\n|---|---|\n| 1/2 | ____ |\n\n1. Ordena:\n   a) 1/2\n   b) 1/4\n\nRespuesta: __________' }
+    const cambios = [
+      ref.texto.replace('| 1/2 | ____ |', '| 1/2 | 2/4 |'),
+      ref.texto.replace('|---|---|', '|---|:---:|'),
+      ref.texto.replace('   a) 1/2', 'a) 1/2'),
+      ref.texto.replace('1. Ordena:', '- Ordena:'),
+      ref.texto.replace('\n\n1. Ordena:', '\n1. Ordena:'),
+      ref.texto.replace('__________', '_____'),
+      ref.texto.replace('1. Ordena:', '1. Ordena:   '),
+    ]
+    verificar(cambios.every((c) => resultadoEdicionReferente(c, ref) === 'version') && resultadoEdicionReferente(`\n\n${ref.texto.replace(/\n/g, '\r\n')}\n  `, ref) === 'sin_cambios',
+      '11. Tablas, alineación de columnas, sangrías, listas, líneas en blanco y espacios de respuesta cuentan como cambio; incluidos espacios al final de una línea; solo se ignoran los espacios al inicio/fin de TODO el documento y CRLF')
+  }
+
+  // 12. Reintentos de Sonnet: un solo control (sin reintentos del SDK).
+  {
+    intencion = 'conversacion_general'
+    textoGeneracion = 'Con gusto.'
+    const generaciones = () => llamadas.filter((c) => c.stream).length
+    erroresStream = [{ status: 529, cuerpo: { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }, cabeceras: { 'retry-after-ms': '20' } }]
+    const t = await enviar({ ...voz, mensaje: 'Hola' })
+    verificar(t.status === 200 && t.texto === 'Con gusto.' && generaciones() === 2 && registro.some((l) => l.includes('categoria=proveedor status=529 tipo=overloaded_error request_id=req_stream')),
+      `12a. 529 en Sonnet: exactamente 2 peticiones (1 + 1 reintento, el SDK no reintenta por su cuenta) y detalle registrado (peticiones ${generaciones()})`)
+    erroresStream = [{ status: 400, cuerpo: { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low' } } }, { status: 529, cuerpo: {} }]
+    const p = await enviar({ ...voz, mensaje: 'Hola' })
+    verificar(p.status === 502 && generaciones() === 1 && registro.some((l) => l.includes('categoria=creditos status=400')), `12b. Saldo insuficiente: 1 sola petición, sin reintento (peticiones ${generaciones()})`)
+    erroresStream = [{ status: 529, cuerpo: { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }, cabeceras: { 'retry-after': '30' } }]
+    const l = await enviar({ ...voz, mensaje: 'Hola' })
+    verificar(l.status === 502 && generaciones() === 1 && registro.some((x) => x.includes('excede el tope')), '12c. Retry-After mayor que el tope: sin reintento')
+    erroresStream = [{ status: 529, cuerpo: { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }, cabeceras: { 'retry-after-ms': '400' } }]
+    const ac = new AbortController()
+    llamadas = []
+    registro = []
+    setTimeout(() => ac.abort(), 80)
+    const cancelada = await chat.POST(new Request('http://localhost/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ historial: [], accessToken: 'valido', userId: USUARIO, ...voz, mensaje: 'Hola' }), signal: ac.signal }) as never)
+    await new Promise((r) => setTimeout(r, 450))
+    verificar(cancelada.status === 499 && generaciones() === 1 && registro.some((x) => x.includes('observada etapa=conversacion')), '12d. Cancelación durante la espera del reintento de Sonnet: se detiene sin segunda petición')
+    erroresStream = []
+    textoGeneracion = null
   }
 
   // 5. Fuentes únicas: el cliente no presupone la edición ni duplica el prompt.
