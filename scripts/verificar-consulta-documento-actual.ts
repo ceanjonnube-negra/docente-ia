@@ -190,19 +190,19 @@ async function main() {
   verificar(c.resultado === 'enviado' && llamadas.length === 0 && c.m.texto === 'Este es el documento actual; lo resalté más arriba.' && !c.m.archivo && !c.m.restauraVersion, '2b. "Muéstrame el documento actual": responde sin IA y sin generar archivos')
   verificar(chat.archivoReutilizadoId === v2.id && JSON.stringify(chat.documentoActivo) === docAntes && p.documentoVigente(chat.mensajes as never)?.id === v2.id, '2c. Se resalta exactamente la versión vigente restaurada (V2); el documento activo y su caché no cambian')
   await pedir('Pásalo a Word')
-  verificar(llamadas.length === 1 && llamadas[0].finalizar?.tipo === 'word' && llamadas[0].finalizar.documentoTexto === DOC(2), '2d. "Pásalo a Word" después sigue convirtiendo V2')
+  verificar(llamadas.length === 1 && !llamadas[0].finalizar && llamadas[0].referente?.id === v2.id && llamadas[0].referente.texto === DOC(2), '2d. "Pásalo a Word" después: el referente es V2, la versión restaurada (Nivel0 decide la conversión)')
   interno.documentoFinalizandoId = null
   interno.editandoDocumentoId = null
 
   // ---- 3. Regresiones de conversión, entrega y edición ----
   await pedir('Muéstrame el documento en PDF')
-  verificar(llamadas[0]?.finalizar?.tipo === 'pdf', '3a. "Muéstrame el documento en PDF": conversión a PDF')
+  verificar(!llamadas[0]?.finalizar && llamadas[0]?.referente?.id === chat.documentoActivo?.id, '3a. "Muéstrame el documento en PDF": va con el documento como referente (Nivel0 decide la conversión)')
   await pedir('Mándame el documento')
-  verificar(llamadas[0]?.finalizar?.tipo === 'word', '3b. "Mándame el documento": entrega (Word), como antes')
+  verificar(!llamadas[0]?.finalizar && llamadas[0]?.referente?.id === chat.documentoActivo?.id, '3b. "Mándame el documento": va con el documento como referente (Nivel0 decide la entrega)')
   await pedir('Muéstrame el archivo')
-  verificar(llamadas[0]?.finalizar !== undefined, '3c. "Muéstrame el archivo": entrega, como antes')
+  verificar(!llamadas[0]?.finalizar && llamadas[0]?.referente?.id === chat.documentoActivo?.id, '3c. "Muéstrame el archivo": va con el documento como referente')
   await pedir('Conviértelo a PowerPoint')
-  verificar(llamadas[0]?.finalizar?.tipo === 'powerpoint', '3d. "Conviértelo a PowerPoint": conversión')
+  verificar(!llamadas[0]?.finalizar && llamadas[0]?.referente?.id === chat.documentoActivo?.id, '3d. "Conviértelo a PowerPoint": va con el documento como referente')
   await pedir('Agrégale una conclusión', null)
   verificar(!llamadas[0]?.edicion && !llamadas[0]?.finalizar && llamadas[0]?.texto === 'Agrégale una conclusión' && llamadas[0]?.referente?.id === chat.documentoActivo?.id, '3e. "Agrégale una conclusión": mensaje con el documento activo como referente (el servidor decide la edición)')
   interno.editandoDocumentoId = null

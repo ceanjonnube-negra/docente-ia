@@ -29,6 +29,11 @@ import { esDocumentoAcademicoReservado, esDocumentoFormal, LIMITE_CARACTERES_DOC
 import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 
+export const FORMATOS_ENTREGA = ['word', 'pdf', 'powerpoint', 'excel'] as const
+export type FormatoEntregaReferente = (typeof FORMATOS_ENTREGA)[number]
+// Solo identidad y contenido: qué archivos existen de esta versión y en qué
+// formato se entregó antes lo decide el servidor con evidencia canónica
+// (archivosDerivadosCanonicos), nunca con datos del cliente.
 export type ReferenteDocumento = { id: string; texto: string }
 export type EstadoReferente = 'valido' | 'no_persistido' | 'invalido' | 'sin_conversacion' | 'conversacion_no_verificada' | 'error'
 export function referentePermiteEditar(estado: EstadoReferente | null): boolean {
@@ -37,6 +42,8 @@ export function referentePermiteEditar(estado: EstadoReferente | null): boolean 
 export type DescriptorDocumento = { titulo: string; cierre: string }
 
 const ID_MENSAJE = /^[A-Za-z0-9:_-]{1,200}$/
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const esFormato = (f: unknown): f is FormatoEntregaReferente => (FORMATOS_ENTREGA as readonly unknown[]).includes(f)
 
 export function leerReferente(valor: unknown): ReferenteDocumento | null {
   if (!valor || typeof valor !== 'object') return null
@@ -44,6 +51,45 @@ export function leerReferente(valor: unknown): ReferenteDocumento | null {
   if (typeof id !== 'string' || !ID_MENSAJE.test(id)) return null
   if (typeof texto !== 'string' || !texto.trim() || texto.length > LIMITE_CARACTERES_DOCUMENTO) return null
   return { id, texto }
+}
+
+// Archivos ya generados de ESTA versión (más reciente primero), con
+// evidencia canónica de la conversación propia (sesión del docente, RLS):
+// - la tarjeta del propio mensaje de la versión (CASO 3: el archivo nació
+//   con ella);
+// - mensajes cuya tarjeta declara documentoOrigenId = esta versión;
+// - turnos duraderos completados cuyo texto_crudo cierra con
+//   [[DERIVADO_DE:esta versión]] (el vínculo que el cliente no alcanzó a
+//   completar), leyendo la tarjeta de su mensaje del asistente.
+// Solo formatos soportados e ids válidos. Quien llama verifica además la
+// propiedad del archivo (enlacesArchivoPropio) antes de reutilizarlo.
+export type ArchivoDerivado = { archivoId: string; tipo: FormatoEntregaReferente }
+type FilaTarjeta = { id?: string; creado_en?: string; contenido?: Record<string, unknown> | null }
+function tarjetasDe(fila: FilaTarjeta): ArchivoDerivado[] {
+  const c = fila.contenido ?? {}
+  const lista = [c.archivo, ...(Array.isArray(c.archivos) ? c.archivos : [])] as { tipo?: unknown; archivoId?: unknown }[]
+  return lista.filter((a) => a && esFormato(a.tipo) && typeof a.archivoId === 'string' && UUID.test(a.archivoId)).map((a) => ({ archivoId: a.archivoId as string, tipo: a.tipo as FormatoEntregaReferente }))
+}
+export async function archivosDerivadosCanonicos(sb: SupabaseClient, conversacionPropia: string | null, referenteId: string): Promise<ArchivoDerivado[]> {
+  if (!conversacionPropia) return []
+  try {
+    const [propio, derivados, turnos] = await Promise.all([
+      sb.from('mensajes_chat').select('id, creado_en, contenido').eq('id', `${conversacionPropia}:${referenteId}`).eq('rol', 'asistente').maybeSingle(),
+      sb.from('mensajes_chat').select('id, creado_en, contenido').eq('conversacion_id', conversacionPropia).eq('rol', 'asistente').eq('contenido->>documentoOrigenId', referenteId).order('creado_en', { ascending: false }).limit(20),
+      sb.from('turnos_chat').select('mensaje_asistente_id').eq('conversacion_id', conversacionPropia).eq('estado', 'completed').like('texto_crudo', `%[[DERIVADO_DE:${referenteId.replace(/[\\%_]/g, '\\$&')}]]%`).order('completado_en', { ascending: false }).limit(20),
+    ])
+    const idsTurnos = ((turnos.data ?? []) as { mensaje_asistente_id?: string | null }[]).map((t) => t.mensaje_asistente_id).filter((x): x is string => !!x && x.startsWith(`${conversacionPropia}:`))
+    const deTurnos = idsTurnos.length
+      ? (await sb.from('mensajes_chat').select('id, creado_en, contenido').in('id', idsTurnos).eq('rol', 'asistente')).data ?? []
+      : []
+    const filas = [...((derivados.data ?? []) as FilaTarjeta[]), ...(deTurnos as FilaTarjeta[])]
+      .sort((a, b) => String(b.creado_en ?? '').localeCompare(String(a.creado_en ?? '')))
+    if (propio.data) filas.push(propio.data as FilaTarjeta)
+    const vistos = new Set<string>()
+    return filas.flatMap(tarjetasDe).filter((a) => !vistos.has(a.archivoId) && !!vistos.add(a.archivoId))
+  } catch {
+    return []
+  }
 }
 
 const normal = (s: string) => s.replace(/\r\n/g, '\n').trim()

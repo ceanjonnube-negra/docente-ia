@@ -49,6 +49,8 @@ export type ClasificacionNivel0 = {
     | 'conversacion_general'
     // Modificar el documento activo (referente) — ver regla 24.
     | 'editar_documento_activo'
+    // Entregar o convertir el documento activo, sin cambiar su contenido — regla 24.
+    | 'entregar_documento_activo'
     | 'intencion_no_reconocida';
   nivel_ejecucion: 1 | 2 | 3 | 4;
   requiere_ia: boolean;
@@ -179,6 +181,10 @@ export type ClasificacionNivel0 = {
   // Solo señala continuidad: los datos los reconstruye el servidor desde la
   // procedencia del mensaje anterior (fuentesConfirmadas), nunca de aquí.
   referencia_turno_anterior?: boolean;
+  // Regla 24: formato de archivo en que el docente pidió recibir el
+  // documento activo (entregar_documento_activo) o el resultado de su
+  // edición (editar_documento_activo). null = sin formato nombrado.
+  formato_documento_activo?: FormatoDocumentoActivo | null;
   // Hito 4d-2 — solo para ficha_descriptiva y reportes de evaluación: el
   // periodo tal como lo dijo el docente ("primer trimestre"); la
   // resolución exacta contra los periodos reales la hace el código. Y si
@@ -206,6 +212,8 @@ export type ClasificacionNivel0 = {
 };
 
 export const PROPOSITOS_RESPUESTA = ['dato', 'orientacion', 'actividad', 'prioridad'] as const;
+export const FORMATOS_DOCUMENTO_ACTIVO = ['word', 'pdf', 'powerpoint', 'excel'] as const;
+export type FormatoDocumentoActivo = (typeof FORMATOS_DOCUMENTO_ACTIVO)[number];
 export type PropositoRespuesta = (typeof PROPOSITOS_RESPUESTA)[number];
 
 const FALLBACK: ClasificacionNivel0 = {
@@ -246,6 +254,7 @@ const FALLBACK: ClasificacionNivel0 = {
   requiere_consulta_oficial: false,
   proposito_respuesta: 'dato',
   referencia_turno_anterior: false,
+  formato_documento_activo: null,
   periodo_documento_academico: null,
   con_informacion_disponible: false,
   instruccion_ajuste: null,
@@ -328,7 +337,7 @@ después, sin explicaciones, sin marcadores de código.
 
 Formato exacto de salida:
 {
-  "intencion_principal": "consultar_asistencia" | "registrar_asistencia" | "marcar_asistencia_individual" | "consultar_asistencia_grupo" | "consultar_apoyo" | "consultar_documentos" | "consultar_calendario" | "ficha_descriptiva" | "reporte_evaluacion_alumno" | "reporte_evaluacion_grupo" | "ajustar_documento_academico" | "planeacion_generar" | "planeacion_consultar" | "consultar_alumno_lista" | "navegar_alumno_lista" | "consultar_incidencias_alumno" | "navegar_lista_filtrada" | "actualizar_perfil_docente" | "registrar_incidencia" | "consultar_resultados_alumno" | "consultar_resultados_grupo" | "conversacion_general" | "editar_documento_activo" | "intencion_no_reconocida",
+  "intencion_principal": "consultar_asistencia" | "registrar_asistencia" | "marcar_asistencia_individual" | "consultar_asistencia_grupo" | "consultar_apoyo" | "consultar_documentos" | "consultar_calendario" | "ficha_descriptiva" | "reporte_evaluacion_alumno" | "reporte_evaluacion_grupo" | "ajustar_documento_academico" | "planeacion_generar" | "planeacion_consultar" | "consultar_alumno_lista" | "navegar_alumno_lista" | "consultar_incidencias_alumno" | "navegar_lista_filtrada" | "actualizar_perfil_docente" | "registrar_incidencia" | "consultar_resultados_alumno" | "consultar_resultados_grupo" | "conversacion_general" | "editar_documento_activo" | "entregar_documento_activo" | "intencion_no_reconocida",
   "nivel_ejecucion": 1 | 2 | 3 | 4,
   "requiere_ia": boolean,
   "requiere_contexto_memoria": boolean,
@@ -365,6 +374,7 @@ Formato exacto de salida:
   "requiere_consulta_oficial": boolean,
   "proposito_respuesta": "dato" | "orientacion" | "actividad" | "prioridad",
   "referencia_turno_anterior": boolean,
+  "formato_documento_activo": "word" | "pdf" | "powerpoint" | "excel" | null,
   "periodo_documento_academico": string | null,
   "con_informacion_disponible": boolean,
   "instruccion_ajuste": string | null,
@@ -432,11 +442,12 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
    Si el propósito NO es "dato" y la petición trata de sus alumnos o su grupo, intencion_principal es la consulta cuyos datos necesita la respuesta (con su nivel_ejecucion, requiere_ia y requiere_contexto_memoria de siempre): resultados, indicadores, qué trabajar o reforzar con el grupo → "consultar_resultados_grupo"; lo mismo de un alumno o cómo apoyarlo → "consultar_resultados_alumno"; faltas o asistencia de un alumno → "consultar_asistencia"; asistencia del grupo → "consultar_asistencia_grupo"; incidencias de un alumno → "consultar_incidencias_alumno"; necesidades de apoyo registradas → "consultar_apoyo"; documentos o planeaciones ya guardados → "consultar_documentos" o "planeacion_consultar". Una fecha que solo dice CUÁNDO aplicar lo que pide ("para mañana", "el lunes") no lo convierte en consultar_calendario. Una pregunta pedagógica general que no depende de los datos de su grupo ("¿qué estrategias de lectura recomiendas para tercero?") → "conversacion_general" con su propósito.
 23. REFERENCIA AL TURNO ANTERIOR: si el mensaje no nombra la fuente de datos pero se refiere EXPLÍCITAMENTE a lo que se acaba de mostrar ("con esos resultados", "con eso", "según lo anterior", "a partir de lo que me dijiste", "entonces, ¿qué me recomiendas?", "¿y qué hago con eso?") Y el último turno del ASISTENTE en ÚLTIMOS TURNOS mostró datos de una consulta (resultados o evaluación, asistencia, incidencias, apoyo, documentos, planeaciones): usa la MISMA intención de consulta de ese turno y, si era de un alumno, el mismo alumno con su alumno_id tal como aparece en alumnos_del_grupo_activo. Solo eliges la fuente: los datos los vuelve a leer la aplicación. Si no hay un referente claro (el último turno no mostró datos de una consulta, o hay más de un alumno posible), NO heredes nada y aplica las demás reglas. Nunca inventes un alumno ni una fuente.
    referencia_turno_anterior=true cuando el mensaje CONTINÚA lo que el asistente acaba de decir sobre esos datos, aunque no nombre la fuente: se refiere a ellos ("con esos resultados", "con eso", "según lo anterior") o pide explicarlo, repetirlo, justificarlo, ampliarlo o elegir entre lo propuesto ("¿por qué?", "dímelo", "dime más", "¿cuál me sugieres?", "¿y qué hago con eso?"). También true si pide una ACCIÓN que continúa ese foco inmediato sin nombrar un tema nuevo ("hazme una actividad con 10 ejercicios", "prepárame unos ejercicios", "hazme algo para practicarlo", "hazme otra actividad sobre eso"), con proposito_respuesta="actividad". Un tema NUEVO explícito siempre gana: "hazme una actividad de fracciones" o "de la Revolución Mexicana" después de hablar de evaluación → false. false si pide una consulta NUEVA de datos actuales, aunque sea del mismo tema ("¿cómo va mi grupo ahora?", "vuelve a revisar los resultados", "¿cuántas faltas tiene hoy?"): una consulta explícita siempre tiene prioridad. false también si no hay un turno anterior del asistente con datos.
-24. DOCUMENTO ACTIVO (solo si el contexto incluye «DOCUMENTO ACTIVO»; si no lo incluye, nunca uses esta intención): el documento es el REFERENTE de la conversación, no un modo — la mayoría de los mensajes no lo modifican. Decide por lo que el docente AUTORIZA, no por el tema del mensaje:
-   - MODIFICAR (intencion_principal="editar_documento_activo", nivel_ejecucion=4, requiere_ia=true, requiere_contexto_memoria=true): el mensaje ordena o pide un cambio concreto del documento, explícito o implícito, sobre su contenido, extensión, nivel, redacción o destinatarios ("agrégale tres ejercicios", "que tenga cinco preguntas", "para tercer grado", "hazlo más corto", "quita la pregunta 2"). Pedir que se HAGA un cambio es autorizarlo.
-   - CONSULTAR (conversacion_general): pedir ideas, sugerencias, recomendaciones, opiniones, evaluación o propuestas sobre el documento ("¿qué le agregarías?", "¿cómo lo reforzarías?", "¿qué opinas?", "dame ideas", "¿le falta algo?") NO autoriza ningún cambio, aunque mencione qué podría agregarse: se responde con la propuesta y el documento queda igual. Si el docente dice explícitamente que NO cambie todavía, que solo quiere verlo, pensarlo o decidir después ("no lo agregues todavía", "solo dime", "primero déjame ver"), se respeta: nunca es edición.
-   - CONFIRMAR (editar_documento_activo): una respuesta afirmativa breve ("sí", "hazlo", "adelante", "agrégalo") se interpreta con el ÚLTIMO turno del ASISTENTE en ÚLTIMOS TURNOS (o el cierre del documento activo, si ese fue su último turno): es edición SOLO si ese turno propuso o preguntó por UNA modificación concreta de este documento. Si propuso VARIAS alternativas y la respuesta no elige una sin ambigüedad, no asumas ninguna: "conversacion_general". Si ese turno no propuso ninguna modificación (o la pregunta era de otro tema), tampoco es edición. Una pregunta que forma parte del CONTENIDO del documento (un ejercicio, una pregunta de comprensión, una actividad para los alumnos) NUNCA es una propuesta del asistente.
-   - Tampoco es edición: preguntar por datos escolares (usa su regla), conversar, saludar, agradecer o rechazar ("no", "gracias", "así está bien"); pedir un documento NUEVO u otro distinto; o pedir solo entregar o convertir el documento a un formato de archivo. Las reglas 3 (AJUSTE de fichas y reportes) y 4 (borrador de planeación) tienen prioridad. Ante la duda entre modificar y conversar, conversa: "conversacion_general".`;
+24. DOCUMENTO ACTIVO (solo si el contexto incluye «DOCUMENTO ACTIVO»; si no lo incluye, nunca uses "editar_documento_activo" ni "entregar_documento_activo"): el documento es el REFERENTE de la conversación, no un modo — la mayoría de los mensajes no lo modifican ni lo convierten. Decide por lo que el docente AUTORIZA, no por las palabras que menciona (nombrar "documento", "archivo", "Word" o "PDF" no autoriza nada por sí solo):
+   - MODIFICAR (intencion_principal="editar_documento_activo", nivel_ejecucion=4, requiere_ia=true, requiere_contexto_memoria=true): el mensaje ordena o pide un cambio concreto del documento, explícito o implícito, sobre su contenido, extensión, nivel, redacción o destinatarios ("agrégale tres ejercicios", "que tenga cinco preguntas", "para tercer grado", "hazlo más corto", "quita la pregunta 2"). Pedir que se HAGA un cambio es autorizarlo. Si además pide recibir el resultado en un formato de archivo ("agrégale una conclusión y guárdalo en PDF"), sigue siendo "editar_documento_activo" con "formato_documento_activo" = ese formato.
+   - ENTREGAR O CONVERTIR (intencion_principal="entregar_documento_activo", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false): el mensaje pide recibir, descargar, enviar o convertir ESTE documento tal como está ("pásalo a Word", "mándame el archivo", "lo quiero en PDF", "descárgalo"). "formato_documento_activo" = el formato que nombró ("word", "pdf", "powerpoint" o "excel"), o null si no nombró ninguno (se entrega en el formato habitual del documento).
+   - CONSULTAR (conversacion_general): pedir ideas, sugerencias, recomendaciones, opiniones, evaluación o propuestas sobre el documento ("¿qué le agregarías?", "¿cómo lo reforzarías?", "¿qué opinas?", "¿le falta algo?") NO autoriza ningún cambio, aunque mencione qué podría agregarse: se responde con la propuesta y el documento queda igual. Preguntar por las capacidades de la aplicación ("¿puedes generar documentos en PDF?", "¿en qué formatos puedes entregarlo?") tampoco autoriza una conversión. Si el docente dice explícitamente que NO cambie o NO convierta todavía, que solo quiere verlo, pensarlo o decidir después ("no lo agregues todavía", "no lo conviertas a Word aún", "solo dime", "no modifiques el documento"), se respeta: nunca es edición ni entrega.
+   - CONFIRMAR: una respuesta afirmativa breve ("sí", "hazlo", "adelante", "agrégalo") se interpreta con el ÚLTIMO turno del ASISTENTE en ÚLTIMOS TURNOS (o el cierre del documento activo, si ese fue su último turno): es "editar_documento_activo" SOLO si ese turno propuso o preguntó por UNA modificación concreta de este documento, y "entregar_documento_activo" SOLO si ofreció UNA entrega o conversión concreta. Si propuso VARIAS alternativas y la respuesta no elige una sin ambigüedad, no asumas ninguna: "conversacion_general". Si ese turno no propuso ninguna acción (o la pregunta era de otro tema), tampoco es edición ni entrega. Una pregunta que forma parte del CONTENIDO del documento (un ejercicio, una pregunta de comprensión, una actividad para los alumnos) NUNCA es una propuesta del asistente.
+   - Ninguna de las dos: preguntar por datos escolares (usa su regla), conversar, saludar, agradecer o rechazar ("no", "gracias", "así está bien"); o pedir un documento NUEVO u otro distinto. Las reglas 3 (AJUSTE de fichas y reportes) y 4 (borrador de planeación) tienen prioridad. "formato_documento_activo" solo acompaña a estas dos intenciones; en cualquier otra omítelo. Ante la duda, conversa: "conversacion_general".`;
 
 // Contexto variable del turno (grupo, ciclo, alumnos y últimos turnos):
 // va después del bloque fijo y nunca se cachea.
@@ -605,5 +616,6 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
   // Valor desconocido del modelo → 'dato' (la herramienta responde sola).
   if (!(PROPOSITOS_RESPUESTA as readonly unknown[]).includes(r.proposito_respuesta)) r.proposito_respuesta = 'dato';
   r.referencia_turno_anterior = r.referencia_turno_anterior === true;
+  if (!(FORMATOS_DOCUMENTO_ACTIVO as readonly unknown[]).includes(r.formato_documento_activo)) r.formato_documento_activo = null;
   return r as unknown as ClasificacionNivel0;
 }

@@ -41,7 +41,7 @@ verificar(MENSAJE_ARCHIVO_SIN_SESION === 'Tu sesión no está activa. Inicia ses
 // 2. Servidor: el aviso va antes de cualquier llamada al modelo.
 const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
 const posAviso = ruta.indexOf('if (archivoSinSesion(tipoHerramientaSolicitado, userId)) {')
-const posTipo = ruta.indexOf('const tipoHerramientaSolicitado = tipoArchivoSolicitado(')
+const posTipo = ruta.indexOf('const tipoHerramientaSolicitado = referente ? null : tipoArchivoSolicitado(')
 const posAuth = ruta.indexOf('const userId = autenticacion.ok')
 const posNivel0 = ruta.indexOf('await clasificarNivel0(')
 const llamadasModelo = [...ruta.matchAll(/client\.messages\.create\(/g)].map((m) => m.index ?? 0)

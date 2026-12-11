@@ -81,7 +81,7 @@ verificar(ruta.includes("const documentoNuevoConfirmado = !esEdicionDocumento &&
   && ruta.includes('if (texto && esDocumento) {'), '4a. CASO 3: documento nuevo confirmado → esDocumentoNuevoEntregable (con stop_reason de la API); en lo demás, esDocumentoFormal')
 const iGate = ruta.indexOf('if (texto && esDocumento) {')
 const entrega = ruta.slice(iGate, ruta.indexOf("return respuestaTexto(`Documento generado correctamente.", iGate) + 120)
-verificar(entrega.includes('ejecutarHerramientaDocumento(tipoHerramientaSolicitado, texto,') && entrega.includes('[[DOCUMENTO_ARCHIVO:') && entrega.includes('[[DOCUMENTO_CONTENIDO:'),
+verificar(entrega.includes('ejecutarHerramientaDocumento(tipoCaso3, texto,') && entrega.includes('[[DOCUMENTO_ARCHIVO:') && entrega.includes('[[DOCUMENTO_CONTENIDO:'),
   '4b. Al pasar, se genera el archivo y se entregan su tarjeta ([[DOCUMENTO_ARCHIVO]]) y su contenido ([[DOCUMENTO_CONTENIDO]])')
 verificar(ruta.includes("const esDocumentoConvertible = fuenteContenido === 'cliente' ? documentoTexto.trim() !== '' : esDocumentoFormal(documentoTexto)")
   && ruta.includes('if (documentoTexto && esDocumentoConvertible) {'), "4c. CASO 1/2: el documento activo del cliente ('cliente') se convierte sin depender del prefijo; lo del historial conserva esDocumentoFormal")
@@ -143,7 +143,7 @@ verificar(tipoArchivoSolicitado({ mensaje: 'Hola', esEdicionDocumento: false, fo
 verificar(!finalizarArchivoExcedeLimite(undefined) && !finalizarArchivoExcedeLimite({}) && !finalizarArchivoExcedeLimite({ documentoTexto: 5 }), '10f. Sin finalizarArchivo (otros flujos) → nada que rechazar')
 const iRechazo = ruta.indexOf('if (finalizarArchivoExcedeLimite(finalizarArchivo)) {')
 const bloqueRechazo = ruta.slice(iRechazo, ruta.indexOf('\n  }\n', iRechazo) + 4)
-verificar(iRechazo > 0 && iRechazo < ruta.indexOf('const tipoHerramientaSolicitado = tipoArchivoSolicitado(') && bloqueRechazo.includes('return respuestaTexto(MENSAJE_DOCUMENTO_DEMASIADO_LARGO)')
+verificar(iRechazo > 0 && iRechazo < ruta.indexOf('const tipoHerramientaSolicitado = referente ? null : tipoArchivoSolicitado(') && bloqueRechazo.includes('return respuestaTexto(MENSAJE_DOCUMENTO_DEMASIADO_LARGO)')
   && !/supabase|\.from\(|messages\.create|ejecutarHerramientaDocumento/.test(bloqueRechazo),
   '10g. La ruta rechaza antes de todo con un mensaje claro, sin Supabase ni IA')
 verificar(MENSAJE_DOCUMENTO_DEMASIADO_LARGO.includes('no se creó ningún archivo'), '10h. El mensaje de rechazo dice que no se creó ningún archivo')

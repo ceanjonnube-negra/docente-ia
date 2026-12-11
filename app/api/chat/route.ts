@@ -12,7 +12,7 @@ import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferencia
 import { MARCADOR_DOCUMENTO_RECUPERADO, documentoDeEdicion, esConsultaDocumentoActual } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
-import { enTurnoDuradero } from '@/lib/chat/contextoTurno'
+import { diferirVinculoAlTurno, enTurnoDuradero, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
 import { archivoPedidoConAjuste, dependenciasArchivoVersion, obtenerArchivoDeVersion, respuestaArchivoVersion } from '@/lib/planeacion/archivosVersion'
 import { pedidoArchivoPlaneacion } from '@/lib/planeacion/detectarConsultaPlaneacion'
@@ -33,9 +33,9 @@ import {
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
 import { leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
-import { marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
+import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
-import { compactarHistorialConReferente, describirDocumento, leerReferente, referentePermiteEditar, resultadoEdicionReferente, validarReferente } from '@/lib/chat/referenteDocumento'
+import { archivosDerivadosCanonicos, compactarHistorialConReferente, describirDocumento, leerReferente, referentePermiteEditar, resultadoEdicionReferente, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
@@ -55,6 +55,7 @@ import { archivoSinSesion, construirPromptEdicion, contenidoParaArchivo, esDocum
 import type { AccionNavegacion } from '@/lib/asistente/tipos'
 import { ejecutarHerramientaDocumento, ErrorHerramientaDocumento, HerramientaNoDisponibleError, ETIQUETA_MODULO } from '@/lib/documentGen/herramientas'
 import { perfilConGrupoAcademico } from '@/lib/documentGen/encabezadoDocumento'
+import { enlacesArchivoPropio } from '@/lib/documentGen/registroArchivos'
 import { clasificarTipoDocumento, extraerTextoDocumento } from '@/lib/documentGen/extraerTextoDocumento'
 import { esSolicitudListaOficial, mencionaListaOficial, responderListaOficialConPropuesta } from '@/lib/listaOficial/flujoChatListaOficial'
 import { prepararPropuestaParaCliente } from '@/lib/listaOficial/sobreCifrado'
@@ -577,7 +578,14 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     console.log(`[PIPELINE] finalizarArchivo rechazado — documentoTexto supera ${LIMITE_CARACTERES_DOCUMENTO} caracteres`)
     return respuestaTexto(MENSAJE_DOCUMENTO_DEMASIADO_LARGO)
   }
-  const tipoHerramientaSolicitado = tipoArchivoSolicitado({ mensaje: mensaje || '', esEdicionDocumento: Boolean(esEdicionDocumento), formatoEntrega, finalizarArchivo })
+  // Documento activo como REFERENTE (lib/chat/referenteDocumento.ts): el
+  // mensaje llega tal cual y Nivel0 decide si se edita, se entrega o se
+  // conversa. Solo fuera de una edición explícita o de una entrega de
+  // archivo identificada por la interfaz (finalizarArchivo/formatoEntrega).
+  const referente = !esEdicionDocumento && !finalizarArchivo && !formatoEntrega ? leerReferente(documentoReferente) : null
+  // Con referente, ningún detector de palabras decide un archivo («documento»,
+  // «Word»…): lo decide Nivel0 (regla 24) después de clasificar.
+  const tipoHerramientaSolicitado = referente ? null : tipoArchivoSolicitado({ mensaje: mensaje || '', esEdicionDocumento: Boolean(esEdicionDocumento), formatoEntrega, finalizarArchivo })
 
   // Conversación eliminada (etapa 3B-1): nunca se continúa, ni se llama
   // al modelo. El vínculo ya se pidió arriba en paralelo.
@@ -592,17 +600,21 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     return v.estado === 'con_grupo' || v.estado === 'sin_grupo' || v.estado === 'antigua' ? v.id : null
   }
 
-  // Documento activo como REFERENTE (lib/chat/referenteDocumento.ts): el
-  // mensaje llega tal cual y Nivel0 decide si se edita. Solo fuera de una
-  // edición explícita o de una entrega de archivo. Su validación contra la
-  // copia canónica (mensajes_chat, con RLS) corre en paralelo.
-  const referente = !esEdicionDocumento && !finalizarArchivo && !formatoEntrega ? leerReferente(documentoReferente) : null
+  // Validación del referente contra su copia canónica (mensajes_chat, con
+  // RLS), en paralelo.
   const estadoReferentePromise = referente && supabaseUser
     ? (async () => validarReferente(supabaseUser, conversacionIdSolicitada, conversacionIdSolicitada ? await conversacionPropia() : null, referente))()
     : Promise.resolve(null)
   // Edición del referente decidida por Nivel0: id del documento del que la
   // respuesta es versión ([[VERSION_DE]] al terminar bien).
   let edicionDelReferente: string | null = null
+  // Vínculo del resultado con el referente, para guardarlo con el mensaje en
+  // un turno duradero: solo con un referente válido (con copia canónica que
+  // completar_turno_chat pueda comprobar); el cliente sigue reconciliando.
+  let estadoReferenteDecidido: Awaited<typeof estadoReferentePromise> = null
+  const vincularResultado = (vinculo: VinculoDocumental) => {
+    if (estadoReferenteDecidido === 'valido') diferirVinculoAlTurno(typeof conversacionId === 'string' ? conversacionId : null, vinculo)
+  }
 
   // Planeación GUARDADA mostrada en esta conversación (Hito 2): su texto
   // puede llegar como documento activo. Pedir solo su Word/PDF entrega el
@@ -1025,6 +1037,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // scope (antes del try) para que parametrosClaude, más abajo, pueda
   // leerlo sin importar qué pasó dentro del bloque del clasificador.
   let requiereConsultaOficial = false
+  // Formato de archivo del turno: el pedido por la interfaz o, con referente,
+  // el que decida Nivel0 para el resultado de una edición (CASO 3).
+  let tipoHerramientaEfectivo = tipoHerramientaSolicitado
   // Corrección funcional de C-005 — vista previa descargable de la
   // hoja de evaluación mientras el borrador de planeación TODAVÍA NO
   // se aprueba. Declarado aquí (antes del try del clasificador) para
@@ -1173,12 +1188,58 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       // referente que no coincide con su copia canónica nunca se edita.
       if (clasificacion.intencion_principal === 'editar_documento_activo' && referente) {
         const estado = await estadoReferentePromise
+        estadoReferenteDecidido = estado
         console.log(`[REFERENTE] edición decidida por Nivel0 · referente=${estado}`)
         // Solo un referente válido o legítimamente nuevo se edita; un fallo
         // de verificación nunca recurre al texto del cliente.
         if (!referentePermiteEditar(estado)) return respuestaTexto(estado === 'invalido' ? MENSAJE_EDICION_SIN_DOCUMENTO : MENSAJE_REFERENTE_NO_VERIFICADO)
         mensajeConDocumento = construirPromptEdicion(referente.texto, String(mensaje ?? ''))
         edicionDelReferente = referente.id
+        // Edición y entrega en un formato: la edición se genera una sola vez
+        // y el archivo sale del resultado (CASO 3, más abajo).
+        if (clasificacion.formato_documento_activo) tipoHerramientaEfectivo = clasificacion.formato_documento_activo
+      }
+      // Nivel0 decidió ENTREGAR o CONVERTIR el documento tal como está: el
+      // archivo sale de su contenido canónico, sin el modelo grande y sin
+      // versión nueva (archivo derivado, [[DERIVADO_DE]]). Un archivo ya
+      // generado de esta versión se reutiliza (se vuelve a firmar).
+      if (clasificacion.intencion_principal === 'entregar_documento_activo' && referente) {
+        const estado = await estadoReferentePromise
+        estadoReferenteDecidido = estado
+        // Archivos ya generados de esta versión y su formato habitual: solo
+        // con evidencia canónica (referente válido, conversación propia),
+        // nunca con ids del cliente. Un referente aún no guardado no tiene.
+        const derivados = estado === 'valido' ? await archivosDerivadosCanonicos(supabaseUser, await conversacionPropia(), referente.id) : []
+        const formato = clasificacion.formato_documento_activo ?? derivados[0]?.tipo ?? 'word'
+        if (!referentePermiteEditar(estado)) {
+          console.log(`[REFERENTE] entrega decidida por Nivel0 · referente=${estado} — no se entrega`)
+          return respuestaTexto(estado === 'invalido' ? MENSAJE_EDICION_SIN_DOCUMENTO : MENSAJE_REFERENTE_NO_VERIFICADO)
+        }
+        cancelacion.verificar('antes_de_archivo')
+        cancelacion.etapa('archivo')
+        try {
+          // Mismo documento, misma versión y mismo formato (evidencia canónica)
+          // y archivo propio, activo y firmable (enlacesArchivoPropio).
+          const existente = derivados.find((d) => d.tipo === formato)?.archivoId
+          const enlaces = existente ? await enlacesArchivoPropio(userId, existente) : null
+          let archivo: { tipo: string; nombre: string; url: string; urlVer?: string; archivoId?: string }
+          if (existente && enlaces) {
+            archivo = { tipo: formato, nombre: enlaces.nombre, url: enlaces.url, urlVer: enlaces.urlVer, archivoId: existente }
+          } else {
+            const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
+            const perfil = perfilConGrupoAcademico(perfilDocente, sesion?.grupo_activo_datos ?? { grado: null, grupo: null })
+            archivo = await conReintento(() => ejecutarHerramientaDocumento(formato, referente.texto, perfil, zonaHoraria, supabaseRAG, userId), 'generar-archivo-referente', cancelacion.señal)
+          }
+          console.log(`[REFERENTE] entrega decidida por Nivel0 · formato=${formato} · referente=${estado} · reutilizado=${Boolean(existente && enlaces)}`)
+          const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
+          vincularResultado({ documentoOrigenId: referente.id })
+          return respuestaTexto(`Documento generado correctamente.\n${marcador}${marcadorDerivadoDe(referente.id)}`)
+        } catch (err) {
+          if (esCancelacionChat(err)) throw err
+          if (err instanceof HerramientaNoDisponibleError) return NextResponse.json({ error: err.message }, { status: 502 })
+          console.error(`Error entregando el documento referente [${err instanceof ErrorHerramientaDocumento ? err.codigo : formato}]:`, err)
+          return NextResponse.json({ error: MENSAJE_ERROR_DOCUMENTO }, { status: 502 })
+        }
       }
       // Duración de una planeación expresada en sesiones, clases, días o
       // semanas (determinista): completa lo que el clasificador no tomó y
@@ -2188,9 +2249,10 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
   // formal válido, se convierte directo en el archivo real. El maestro
   // nunca ve el contenido en prosa en este caso.
   // Un ajuste de planeación guardada nunca entrega archivo en su turno.
-  if (supabaseUser && userId && tipoHerramientaSolicitado && !ajusteDelTurno && !formatoDelAjuste && !continuacionAjuste) {
-    const etiquetaCaso3 = ETIQUETA_MODULO[tipoHerramientaSolicitado]
-    console.log(`[PIPELINE ${etiquetaCaso3}:deteccion] tipo=${tipoHerramientaSolicitado} fuenteContenido=claude-directo (sin documento previo que recuperar)`)
+  const tipoCaso3 = tipoHerramientaEfectivo
+  if (supabaseUser && userId && tipoCaso3 && !ajusteDelTurno && !formatoDelAjuste && !continuacionAjuste) {
+    const etiquetaCaso3 = ETIQUETA_MODULO[tipoCaso3]
+    console.log(`[PIPELINE ${etiquetaCaso3}:deteccion] tipo=${tipoCaso3} fuenteContenido=claude-directo (sin documento previo que recuperar)`)
     try {
       const inicioContenido = Date.now()
       // Solo PowerPoint: formato de presentación (portada + N secciones)
@@ -2201,7 +2263,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
       // se conserva la estructura del documento (como una conversión).
       const instruccionDocente = esEdicionDocumento ? instruccionDeEdicion(mensaje || '') : (mensaje || '')
       const esEdicion = esEdicionDocumento || esEdicionConFormato(mensaje || '')
-      const plantillaPresentacion = tipoHerramientaSolicitado === 'powerpoint' && instruccionDocente !== null && (!esEdicion || tieneCantidadExplicita(instruccionDocente))
+      const plantillaPresentacion = tipoCaso3 === 'powerpoint' && instruccionDocente !== null && (!esEdicion || tieneCantidadExplicita(instruccionDocente))
       const systemCaso3 = plantillaPresentacion
         ? `${parametrosClaude.system}\n\n${instruccionesPresentacion(instruccionDocente ?? '')}`
         : parametrosClaude.system
@@ -2234,7 +2296,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         // se empieza ni se reintenta si la petición ya se canceló.
         cancelacion.verificar('antes_de_archivo')
         cancelacion.etapa('archivo')
-        const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoHerramientaSolicitado, texto, perfil, zonaHoraria, supabaseRAG, userId, opcionesArchivo), 'generar-archivo-combinado', cancelacion.señal)
+        const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoCaso3, texto, perfil, zonaHoraria, supabaseRAG, userId, opcionesArchivo), 'generar-archivo-combinado', cancelacion.señal)
         const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
         // El CASO 3 nunca manda el contenido redactado como texto plano
         // al chat (el maestro nunca lo ve en prosa) — pero sin él, el
@@ -2249,6 +2311,19 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         // para conversiones futuras), nunca se muestra en pantalla.
         const marcadorContenido = `[[DOCUMENTO_CONTENIDO:${Buffer.from(texto, 'utf-8').toString('base64')}]]`
         console.log(`[PIPELINE ${etiquetaCaso3}:entrega] OK — formato=${archivo.nombre.split('.').pop()}`)
+        // Edición del referente con entrega: un documento distinto es versión
+        // nueva y el archivo sale de ella; idéntico, el archivo es un derivado
+        // de la versión vigente (sin versión redundante ni documento nuevo).
+        if (edicionDelReferente && referente) {
+          const resultado = resultadoEdicionReferente(texto, referente)
+          console.log(`[REFERENTE] resultado de la edición: ${resultado} · formato=${tipoCaso3}`)
+          if (resultado === 'sin_cambios') {
+            vincularResultado({ documentoOrigenId: edicionDelReferente })
+            return respuestaTexto(`Documento generado correctamente.\n${marcador}${marcadorDerivadoDe(edicionDelReferente)}`)
+          }
+          vincularResultado({ versionDe: edicionDelReferente })
+          return respuestaTexto(`Documento generado correctamente.\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}`)
+        }
         return respuestaTexto(`Documento generado correctamente.\n${marcador}\n${marcadorContenido}`)
       }
       console.log(`[PIPELINE ${etiquetaCaso3}:contenido] Claude no produjo un documento formal — se entrega como respuesta normal`)
@@ -2262,7 +2337,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         console.error('Herramienta no disponible:', err)
         return NextResponse.json({ error: err.message }, { status: 502 })
       }
-      const codigo = err instanceof ErrorHerramientaDocumento ? err.codigo : `${ETIQUETA_MODULO[tipoHerramientaSolicitado]}-GEN`
+      const codigo = err instanceof ErrorHerramientaDocumento ? err.codigo : `${ETIQUETA_MODULO[tipoCaso3]}-GEN`
       console.error(`Error generando y finalizando documento en un solo paso [${codigo}]:`, err)
       return NextResponse.json({ error: MENSAJE_ERROR_DOCUMENTO }, { status: 502 })
     }
@@ -2640,7 +2715,10 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         if (edicionDelReferente && referente) {
           const resultado = resultadoEdicionReferente(textoEdicionReferente, referente)
           console.log(`[REFERENTE] resultado de la edición: ${resultado}`)
-          if (resultado === 'version') controller.enqueue(encoder.encode(marcadorVersionDe(edicionDelReferente)))
+          if (resultado === 'version') {
+            vincularResultado({ versionDe: edicionDelReferente })
+            controller.enqueue(encoder.encode(marcadorVersionDe(edicionDelReferente)))
+          }
           else if (resultado === 'sin_cambios') controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(MENSAJE_EDICION_SIN_CAMBIOS, 'utf-8').toString('base64')}]]`))
         }
         console.log(`[STREAM][chat] eventoFinalEnviado=true cantidadAdjuntos=${cantidadAdjuntos} duracionTotalMs=${Date.now() - inicioRequestMs}`)

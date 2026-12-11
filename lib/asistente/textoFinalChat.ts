@@ -31,9 +31,9 @@ export function extraerTextoFinal(respuesta: string): { texto: string; textoFina
 // Texto parcial durante el streaming: sin los marcadores de cierre
 // (completos o a medias) ni un inicio de marcador cortado al final del
 // fragmento ("[[TEXTO_FI", "[[TUR"), que nunca debe verse ni un instante.
-const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[VERSION_DE:']
+const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[VERSION_DE:', '[[DERIVADO_DE:']
 export function sinTextoFinalParcial(texto: string): string {
-  const sinMarcador = texto.replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_VERSION_DE, '')
+  const sinMarcador = texto.replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '')
   for (let n = Math.min(Math.max(...INICIOS_MARCADOR.map((m) => m.length)) - 1, sinMarcador.length); n > 0; n--) {
     if (INICIOS_MARCADOR.some((m) => n < m.length && sinMarcador.endsWith(m.slice(0, n)))) return sinMarcador.slice(0, -n)
   }
@@ -127,9 +127,10 @@ export function archivoSinTokenVistaPrevia(archivo: ArchivoGeneradoInfo): Archiv
 // sus tarjetas de archivo/contenido, sin tokens de vista previa. null si
 // quedan marcadores que dependen del estado del cliente (navegación,
 // propuesta de lista, perfil, proceso): esos mensajes los guarda el cliente.
-export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string; versionDe?: string }
+export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string; versionDe?: string; derivadoDe?: string }
 export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
-  const { texto: sinVersion, versionDe } = extraerVersionDe(extraerFuentesConfirmadas(crudo).texto)
+  const { texto: sinDerivado, derivadoDe } = extraerDerivadoDe(extraerFuentesConfirmadas(crudo).texto)
+  const { texto: sinVersion, versionDe } = extraerVersionDe(sinDerivado)
   const { texto: sinRecuperado } = extraerMarcadorRecuperado(sinVersion)
   const { texto: sinFinal, textoFinal } = extraerTextoFinal(sinRecuperado)
   const { texto: sinArchivo, archivo, archivos } = extraerArchivos(sinFinal)
@@ -141,6 +142,7 @@ export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
     ...(archivo ? { archivo: archivoSinTokenVistaPrevia(archivo), archivos: archivos!.map(archivoSinTokenVistaPrevia) } : {}),
     ...(contenidoOriginal ? { contenidoDocumento: contenidoOriginal } : {}),
     ...(versionDe ? { versionDe } : {}),
+    ...(derivadoDe ? { derivadoDe } : {}),
   }
 }
 
@@ -193,4 +195,22 @@ export function extraerVersionDe(respuesta: string): { texto: string; versionDe?
   if (!match) return { texto: respuesta }
   const texto = respuesta.replace(match[0], '').trimEnd()
   return match[2] && ID_DOCUMENTO.test(match[1]) ? { texto, versionDe: match[1] } : { texto }
+}
+
+// Archivo derivado de un documento activo (referente): cuando el servidor
+// (Nivel0) decide ENTREGAR o CONVERTIR ese documento, el archivo se genera
+// de su contenido canónico y la respuesta cierra con [[DERIVADO_DE:id]]. El
+// cliente adjunta la tarjeta al turno con documentoOrigenId = id y el
+// documento sigue activo (nunca es una versión). Nunca se ve.
+export const PATRON_DERIVADO_DE = /\n*\[\[DERIVADO_DE:([^\]]*)(\]\])?/
+
+export function marcadorDerivadoDe(id: string): string {
+  return `\n[[DERIVADO_DE:${id}]]`
+}
+
+export function extraerDerivadoDe(respuesta: string): { texto: string; derivadoDe?: string } {
+  const match = respuesta.match(PATRON_DERIVADO_DE)
+  if (!match) return { texto: respuesta }
+  const texto = respuesta.replace(match[0], '').trimEnd()
+  return match[2] && ID_DOCUMENTO.test(match[1]) ? { texto, derivadoDe: match[1] } : { texto }
 }

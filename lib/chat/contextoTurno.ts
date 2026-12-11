@@ -11,7 +11,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 export type AjusteDelTurno = { planeacionId: string; versionBase: number; grupoId: string; huella: string; formatoSolicitado?: 'word' | 'pdf' | null }
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null }
+// Vínculo documental del mensaje del asistente con el documento activo ya
+// validado (como mucho uno): versión nueva o archivo derivado. La raíz la
+// calcula completar_turno_chat desde la identidad persistida del referente.
+export type VinculoDocumental = { versionDe: string } | { documentoOrigenId: string }
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -25,6 +29,16 @@ export function diferirAjusteAlTurno(conversacionId: string | null, ajuste: Ajus
   const contexto = almacen.getStore()
   if (!contexto || !conversacionId || contexto.conversacionId !== conversacionId) return false
   contexto.ajuste = ajuste
+  return true
+}
+
+// true: el vínculo queda para completar_turno_chat (misma conversación del
+// turno), en la misma transacción que el mensaje; false: no hay turno y el
+// cliente lo reconcilia como siempre.
+export function diferirVinculoAlTurno(conversacionId: string | null, vinculo: VinculoDocumental): boolean {
+  const contexto = almacen.getStore()
+  if (!contexto || !conversacionId || contexto.conversacionId !== conversacionId) return false
+  contexto.vinculo = vinculo
   return true
 }
 

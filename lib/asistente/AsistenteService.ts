@@ -19,7 +19,7 @@ import { fechaISOHoy, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeSer
 import { esVerificacionCalendarioConImagen } from '@/lib/calendario/analisisCalendario'
 import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esConfirmacionDePlaneacionGuardada, esVersionGuardadaMostrada } from '@/lib/planeacion/extraerBorrador'
-import { extraerVersionDe, type MarcaTurno } from './textoFinalChat'
+import { extraerDerivadoDe, extraerVersionDe, type MarcaTurno } from './textoFinalChat'
 import { consultaPlaneacionEnServidor } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import {
   esTarjetaAcademica,
@@ -844,10 +844,10 @@ class AsistenteServiceImpl {
   // aplican en la notificación que cierra el turno. Un fallo solo se
   // registra: la copia local sigue siendo válida.
   private sincronizacionDiferida: { id: string; nuevos: MensajeConversacion[] } | null = null
-  // Ediciones recuperadas de un turno duradero (su [[VERSION_DE]] quedó en el
-  // texto_crudo del turno): id local del mensaje canónico → documento de
-  // origen, para vincularlo como versión en cuanto se incorpore.
-  private versionesRecuperadas = new Map<string, { conversacion: string; origen: string }>()
+  // Ediciones o entregas recuperadas de un turno duradero (su [[VERSION_DE]] o
+  // [[DERIVADO_DE]] quedó en el texto_crudo del turno): id local del mensaje
+  // canónico → documento de origen, para vincularlo en cuanto se incorpore.
+  private versionesRecuperadas = new Map<string, { conversacion: string; origen: string; derivado?: boolean }>()
   // Una sola sincronización a la vez por conversación (la apertura y el
   // envío comparten la misma) y la hora de la última exitosa: un fallo
   // nunca cuenta como actualizada.
@@ -961,9 +961,10 @@ class AsistenteServiceImpl {
     this.mensajes = combinados
     // Edición recuperada: mismo vínculo que una recibida en vivo
     // (vincularVersion no duplica: una versión ya vinculada no se reescribe).
-    for (const [idMensaje, { conversacion, origen }] of this.versionesRecuperadas) {
+    for (const [idMensaje, { conversacion, origen, derivado }] of this.versionesRecuperadas) {
       if (conversacion !== id || !this.mensajes.some((m) => m.id === idMensaje)) continue
-      this.vincularVersion(idMensaje, origen)
+      if (derivado) this.mensajes = this.mensajes.map((m) => (m.id === idMensaje && !m.documentoOrigenId ? { ...m, documentoOrigenId: origen } : m))
+      else this.vincularVersion(idMensaje, origen)
       this.versionesRecuperadas.delete(idMensaje)
     }
     const documentoNuevo = documentoTrasIncorporar(combinados, nuevos, this.documentoActivo)
@@ -1840,7 +1841,14 @@ class AsistenteServiceImpl {
         if (this.turnoAbierto) {
           const idx = this.mensajes.findIndex(m => m.id === this.turnoAbierto)
           const msg = idx !== -1 ? this.mensajes[idx] : undefined
-          if (msg && evento.archivo) {
+          if (msg && evento.archivo && evento.derivadoDe && this.documentoActivo?.id === evento.derivadoDe) {
+            // Entrega o conversión del documento referente (decidida por el
+            // servidor): la tarjeta es un archivo DERIVADO del documento, que
+            // sigue activo con su contenido (nunca una versión ni un documento
+            // nuevo); su formato queda como el habitual para reutilizarlo.
+            this.mensajes = [...this.mensajes.slice(0, idx), { ...msg, archivo: evento.archivo, archivos: evento.archivos, documentoOrigenId: evento.derivadoDe }, ...this.mensajes.slice(idx + 1)]
+            this.actualizarDocumentoActivo(this.documentoActivo.id, this.documentoActivo.texto, evento.archivo)
+          } else if (msg && evento.archivo) {
             // CASO 3 (ver FINALIZAR ARCHIVO en app/api/chat/route.ts):
             // el maestro pidió el archivo real en el MISMO mensaje que
             // pidió el contenido ("hazme un examen y pásalo a Word"),
@@ -2261,13 +2269,17 @@ class AsistenteServiceImpl {
   // ajustes y versiones guardadas— y fichas o reportes académicos).
   private esReferenteGenerico(limpio: string, adjunto?: AdjuntoImagen): boolean {
     const documento = this.documentoActivo
-    if (!documento || documento.noRecuperado || adjunto || detectarHerramientaDocumento(limpio)) return false
+    // Nombrar un formato o un archivo tampoco decide aquí: Nivel0 distingue
+    // entregar, convertir, editar y entregar, o solo conversar.
+    if (!documento || documento.noRecuperado || adjunto) return false
     const t = documento.texto
     if (tipoArtefactoLectura(t) === 'planeacion' || esBorradorPlaneacion(t) || esBorradorDeAjuste(t) || esVersionGuardadaMostrada(t) || esConfirmacionDePlaneacionGuardada(t)) return false
     const mensaje = this.mensajes.find((m) => m.id === documento.id)
     return !mensaje || !esTarjetaAcademica(mensaje)
   }
 
+  // Solo identidad y contenido: los archivos ya generados y el formato
+  // habitual los resuelve el servidor con evidencia canónica.
   private referenteParaMensaje(limpio: string, adjunto?: AdjuntoImagen): { id: string; texto: string } | undefined {
     const documento = this.documentoActivo
     return documento && this.trabajaSobreDocumentoActivo(limpio) && this.esReferenteGenerico(limpio, adjunto) ? { id: documento.id, texto: documento.texto } : undefined
@@ -3519,8 +3531,10 @@ class AsistenteServiceImpl {
       // Edición del documento referente: el turno guardó su [[VERSION_DE]]
       // en texto_crudo (metadata persistida); se vincula al incorporarse.
       const versionDe = extraerVersionDe(turno.texto_crudo ?? '').versionDe
+      const derivadoDe = extraerDerivadoDe(turno.texto_crudo ?? '').derivadoDe
       const idLocal = turno.mensaje_asistente_id.slice(turno.mensaje_asistente_id.indexOf(':') + 1)
       if (versionDe && idLocal) this.versionesRecuperadas.set(idLocal, { conversacion: r.conversacion, origen: versionDe })
+      else if (derivadoDe && idLocal) this.versionesRecuperadas.set(idLocal, { conversacion: r.conversacion, origen: derivadoDe, derivado: true })
       await this.traerMensajeCanonico(r.conversacion, turno.mensaje_asistente_id)
     }
     this.terminarRecuperacion(requestId)

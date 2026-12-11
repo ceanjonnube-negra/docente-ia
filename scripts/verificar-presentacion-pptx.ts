@@ -219,7 +219,7 @@ async function main() {
 
   // 6. Solo PowerPoint recibe la plantilla.
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
-  verificar(/const plantillaPresentacion = tipoHerramientaSolicitado === 'powerpoint' && instruccionDocente !== null && \(!esEdicion \|\| tieneCantidadExplicita\(instruccionDocente\)\)/.test(ruta) && /const systemCaso3 = plantillaPresentacion\s*\n\s*\? `\$\{parametrosClaude\.system\}\\n\\n\$\{instruccionesPresentacion\(instruccionDocente \?\? ''\)\}`\s*\n\s*: parametrosClaude\.system/.test(ruta) && /client\.messages\.create\(\{ \.\.\.parametrosClaude, system: systemCaso3, stream: false \}/.test(ruta), '6a. CASO 3: la plantilla de presentación solo se agrega para PowerPoint (Word, PDF y Excel sin cambios); en una edición, solo con cantidad explícita')
+  verificar(/const plantillaPresentacion = tipoCaso3 === 'powerpoint' && instruccionDocente !== null && \(!esEdicion \|\| tieneCantidadExplicita\(instruccionDocente\)\)/.test(ruta) && /const systemCaso3 = plantillaPresentacion\s*\n\s*\? `\$\{parametrosClaude\.system\}\\n\\n\$\{instruccionesPresentacion\(instruccionDocente \?\? ''\)\}`\s*\n\s*: parametrosClaude\.system/.test(ruta) && /client\.messages\.create\(\{ \.\.\.parametrosClaude, system: systemCaso3, stream: false \}/.test(ruta), '6a. CASO 3: la plantilla de presentación solo se agrega para PowerPoint (Word, PDF y Excel sin cambios); en una edición, solo con cantidad explícita')
   verificar((ruta.match(/instruccionesPresentacion\(/g) ?? []).length === 1, '6b. Ningún otro camino usa la plantilla de presentación')
 
   console.log('')

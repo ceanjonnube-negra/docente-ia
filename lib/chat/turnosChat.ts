@@ -247,7 +247,7 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     const r = await servidorTurnos.rpc('fallar_turno_chat', { p_turno_id: turnoId, p_ejecucion_id: ejecucionId, p_codigo: codigo, p_texto_parcial: parcial, p_error: detalle.slice(0, 500) })
     if (r.error) console.error('[TURNO] no se pudo marcar fallido:', r.error.message)
   }
-  const contexto: ContextoTurno = { conversacionId: cuerpo.conversacionId, ajuste: null }
+  const contexto: ContextoTurno = { conversacionId: cuerpo.conversacionId, ajuste: null, vinculo: null }
   let respuesta: Response
   try {
     respuesta = await ejecutarEnTurno(contexto, () => procesar(req))
@@ -268,6 +268,9 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     const mensaje = mensajeDeRespuesta(crudo)
     const visible = mensaje?.texto ?? null
     const tarjetas = mensaje && (mensaje.archivo || mensaje.contenidoDocumento) ? { ...(mensaje.archivo ? { archivo: mensaje.archivo, archivos: mensaje.archivos } : {}), ...(mensaje.contenidoDocumento ? { contenidoDocumento: mensaje.contenidoDocumento } : {}) } : null
+    // Vínculo documental que la ruta validó y difirió al turno (nunca los
+    // marcadores del texto): se guarda atómicamente con el mensaje.
+    const contenido = tarjetas || contexto.vinculo ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}) } : null
     // Un borrador de ajuste sin mensaje no se podría aprobar: no es un resultado utilizable.
     if (protocolo === 1 && contexto.ajuste && visible === null) {
       await fallar('error_persistencia', crudo, 'borrador de ajuste sin texto final')
@@ -280,7 +283,7 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
       p_texto_final: visible,
       p_materializar: protocolo === 1 && visible !== null,
       p_ajuste: contexto.ajuste,
-      p_contenido: protocolo === 1 && visible !== null ? tarjetas : null,
+      p_contenido: protocolo === 1 && visible !== null ? contenido : null,
     })
     const completado = r.data as ResultadoAdquisicion | null
     if (r.error || completado?.resultado !== 'completado') {

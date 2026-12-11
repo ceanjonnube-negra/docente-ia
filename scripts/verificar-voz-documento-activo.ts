@@ -52,9 +52,11 @@ const DOC = '📝 EXAMEN\n\nTema: Fracciones\nGrado: 4°\n\n1. ¿Cuánto es 1/2 
   }
 
   // Argumentos de MotorTextoClaude.enviarTexto, en su orden real.
-  type Envio = { texto: string; finalizarArchivo?: unknown; esEdicion?: boolean; canal?: string; turnId?: string; voiceDebug?: boolean; turno?: unknown; referente?: { id: string; texto: string } }
+  type Envio = { texto: string; finalizarArchivo?: unknown; esEdicion?: boolean; canal?: string; turnId?: string; voiceDebug?: boolean; turno?: unknown; referente?: { id: string; texto: string; formatoPrevio?: string; archivos?: Record<string, string> } }
   class TextoFalso {
     envios: Envio[] = []
+    // Último mensaje del docente visible en el momento en que sale cada petición.
+    docenteAlEnviar: string[] = []
     historial: { rol: string; texto: string }[] = []
     actual: { fin: () => void } | null = null
     establecerHistorial(h: { rol: string; texto: string }[]) { this.historial = h }
@@ -62,12 +64,13 @@ const DOC = '📝 EXAMEN\n\nTema: Fracciones\nGrado: 4°\n\n1. ¿Cuánto es 1/2 
     establecerConversacion() {}
     enviarTexto(texto: string, _adjunto?: unknown, finalizarArchivo?: unknown, esEdicion?: boolean, _adjuntos?: unknown, canal?: string, turnId?: string, voiceDebug?: boolean, _formato?: unknown, turno?: unknown, referente?: { id: string; texto: string }) {
       this.envios.push({ texto, finalizarArchivo, esEdicion, canal, turnId, voiceDebug, turno, referente })
+      this.docenteAlEnviar.push([...chat.mensajes].reverse().find((m) => m.rol === 'usuario')?.texto ?? '')
       return new Promise<void>((fin) => { this.actual = { fin } })
     }
     interrumpir() { this.actual?.fin() }
-    terminar(t: string, versionDe?: string) {
+    terminar(t: string, versionDe?: string, extra: Record<string, unknown> = {}) {
       chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: t })
-      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: t, ...(versionDe ? { versionDe } : {}) })
+      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: t, ...(versionDe ? { versionDe } : {}), ...extra })
       this.actual?.fin()
     }
   }
@@ -159,8 +162,20 @@ const DOC = '📝 EXAMEN\n\nTema: Fracciones\nGrado: 4°\n\n1. ¿Cuánto es 1/2 
     const { texto, interno, decir } = montar(true)
     await decir('Pásalo a Word.')
     const e = texto.envios[0]
-    verificar(texto.envios.length === 1 && e.finalizarArchivo !== undefined && e.canal === 'voz' && rutaDelEnvio(e.canal as 'voz', e.turno) === '/api/chat/voz' && interno.documentoFinalizandoId === 'doc-1',
-      '2e. Conversión pedida por voz: genera el archivo por /api/chat/voz (unidad protegida)')
+    verificar(texto.envios.length === 1 && !e.finalizarArchivo && e.texto === 'Pásalo a Word.' && e.referente?.id === 'doc-1' && e.canal === 'voz' && rutaDelEnvio(e.canal as 'voz', e.turno) === '/api/chat/voz' && interno.documentoFinalizandoId === null,
+      '2e. «Pásalo a Word» por voz: el mensaje con su referente por /api/chat/voz (Nivel0 decide la conversión; el cliente ya no la presupone)')
+    const ARCHIVO = { tipo: 'word', nombre: 'ACTIVIDAD.docx', url: 'https://x/a', archivoId: '00000000-0000-4000-8000-0000000000f1' }
+    texto.terminar('Documento generado correctamente.', undefined, { archivo: ARCHIVO, archivos: [ARCHIVO], derivadoDe: 'doc-1' })
+    await esperar(10)
+    const tarjeta = chat.mensajes.at(-1) as { archivo?: { archivoId?: string }; documentoOrigenId?: string; versionDe?: string }
+    const activo = interno.documentoActivo as { id: string; texto: string; archivosGenerados?: Record<string, { archivoId?: string }>; ultimoFormatoGenerado?: string }
+    verificar(tarjeta.archivo?.archivoId === ARCHIVO.archivoId && tarjeta.documentoOrigenId === 'doc-1' && !tarjeta.versionDe && activo.id === 'doc-1' && activo.texto === DOC && activo.archivosGenerados?.word?.archivoId === ARCHIVO.archivoId && activo.ultimoFormatoGenerado === 'word',
+      '2h. [[DERIVADO_DE]]: la tarjeta queda en el turno como archivo derivado de doc-1; el documento sigue activo con su contenido y su Word en caché (sin versión ni documento nuevo)')
+    texto.envios.length = 0
+    await decir('Mándamelo otra vez.')
+    const siguiente = texto.envios[0]
+    verificar(JSON.stringify(Object.keys(siguiente?.referente ?? {}).sort()) === JSON.stringify(['id', 'texto']) && siguiente?.referente?.id === 'doc-1',
+      '2i. La siguiente petición lleva solo identidad y contenido del documento: qué archivos existen lo resuelve el servidor con evidencia canónica')
     texto.interrumpir()
     await esperar(10)
   }
@@ -176,6 +191,41 @@ const DOC = '📝 EXAMEN\n\nTema: Fracciones\nGrado: 4°\n\n1. ¿Cuánto es 1/2 
     texto.terminar(`${DOC}\n\nConclusión.`)
     await envio
   }
+  // 3c. Reproducción exacta de la solicitud de las 22:13 (texto, sin modo voz).
+  {
+    const { texto, interno } = montar(false)
+    const frase = '¿Qué otra estrategia me recomiendas para reforzar las fracciones? Solo quiero conocer tu propuesta, no modifiques el documento todavía.'
+    const envio = chat.enviarMensaje(frase, undefined, undefined, 'texto')
+    await esperar(30)
+    const e = texto.envios[0]
+    verificar(texto.envios.length === 1 && e?.texto === frase && !e.finalizarArchivo && !e.esEdicion && e.referente?.id === 'doc-1' && interno.documentoFinalizandoId === null && interno.editandoDocumentoId === null,
+      '3c. La solicitud exacta de las 22:13 ya no se intercepta como Word: sale tal cual con su referente para que Nivel0 decida')
+    texto.terminar('Te propongo una ruleta de fracciones.')
+    await envio
+  }
+
+  // 3d. Entrega por voz y orden de llegada: la burbuja del docente siempre existe
+  // antes de que salga la petición, y una entrega sustituida no deja tarjeta.
+  {
+    const { texto, interno, decir } = montar(true)
+    await decir('Pásalo a Word.')
+    await decir('Mejor pásalo a PDF.')
+    const ARCHIVO = { tipo: 'pdf', nombre: 'ACTIVIDAD.pdf', url: 'https://x/p', archivoId: '00000000-0000-4000-8000-0000000000f4' }
+    texto.terminar('Documento generado correctamente.', undefined, { archivo: ARCHIVO, archivos: [ARCHIVO], derivadoDe: 'doc-1' })
+    await esperar(10)
+    const docente = chat.mensajes.filter((m) => m.rol === 'usuario').map((m) => m.texto)
+    const tarjetas = chat.mensajes.filter((m) => (m as { archivo?: unknown }).archivo)
+    const iPdf = chat.mensajes.findIndex((m) => m.texto === 'Mejor pásalo a PDF.')
+    const conTarjeta = chat.mensajes.findIndex((m) => (m as { archivo?: unknown }).archivo)
+    verificar(texto.docenteAlEnviar.join('|') === 'Pásalo a Word.|Mejor pásalo a PDF.' && texto.envios.every((e) => e.canal === 'voz' && e.referente?.id === 'doc-1'),
+      '3d. En voz, la burbuja del docente ya está en el Chat cuando sale cada petición (la respuesta nunca puede llegar antes que ella)')
+    verificar(docente.length === 2 && tarjetas.length === 1 && conTarjeta === iPdf + 1 && (tarjetas[0] as { documentoOrigenId?: string }).documentoOrigenId === 'doc-1' && (interno.documentoActivo as { id: string }).id === 'doc-1',
+      '3e. Entrega sustituida por voz: una sola tarjeta, adjunta a la respuesta del turno que la pidió; sin duplicados ni documento nuevo')
+    const fuentes = ['lib/asistente/motores/motorOpenAIRealtime.ts', 'lib/asistente/motores/motorTextoClaude.ts', 'lib/asistente/AsistenteService.ts'].map((f) => readFileSync(f, 'utf-8')).join('\n')
+    verificar(!/tipo: 'mensaje-usuario'/.test(fuentes) && !/tipo: 'inicio-turno-usuario'/.test(fuentes),
+      '3f. Ningún motor emite «inicio-turno-usuario» ni «mensaje-usuario»: el camino diferido (respuesta antes que la transcripción) es inalcanzable en la arquitectura actual')
+  }
+
   // 4. Servidor: el canal no cambia la redacción de una edición.
   {
     const ruta = readFileSync('app/api/chat/route.ts', 'utf-8')

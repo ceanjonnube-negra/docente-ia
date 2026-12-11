@@ -24,7 +24,7 @@ import type {
   TurnoSolicitud,
 } from '../tipos'
 import { esPropuestaListaParaCliente, type PropuestaListaParaCliente } from '@/lib/listaOficial/vistaPropuestaLista'
-import { extraerArchivos, extraerContenidoDocumento, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerTextoFinal, extraerVersionDe, sinTextoFinalParcial } from '../textoFinalChat'
+import { extraerArchivos, extraerContenidoDocumento, extraerDerivadoDe, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerTextoFinal, extraerVersionDe, sinTextoFinalParcial } from '../textoFinalChat'
 import type { FuenteConfirmada } from '../fuentesConfirmadas'
 import { camposDeHistorial } from '../documentos'
 
@@ -337,8 +337,9 @@ export class MotorTextoClaude implements MotorConversacional {
       // (emitido DESPUÉS de guardar) la da; sin él, el turno queda por
       // confirmar y el servicio lo consulta.
       const { texto: respuestaConVersion, fuentesConfirmadas } = extraerFuentesConfirmadas(respuesta)
-      // Versión del documento referente (edición decidida por el servidor).
-      const { texto: respuestaSinFuentes, versionDe } = extraerVersionDe(respuestaConVersion)
+      // Versión o archivo derivado del documento referente (decididos por el servidor).
+      const { texto: respuestaConDerivado, versionDe } = extraerVersionDe(respuestaConVersion)
+      const { texto: respuestaSinFuentes, derivadoDe } = extraerDerivadoDe(respuestaConDerivado)
       const { texto: respuestaSinTurno, turno: marcaTurno } = extraerMarcadorTurno(respuestaSinFuentes)
       // Texto final normalizado por el servidor (ver textoFinalChat.ts).
       const { texto: respuestaSinRecuperado, recuperado } = extraerMarcadorRecuperado(respuestaSinTurno)
@@ -351,7 +352,7 @@ export class MotorTextoClaude implements MotorConversacional {
       const { texto: sinPropuesta, propuestaLista } = this.procesarMarcadorDePropuestaLista(sinPerfil)
       const respuestaLimpia = textoFinal ?? sinPropuesta
       emitir({ tipo: 'respuesta-parcial', texto: respuestaLimpia })
-      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(fuentesConfirmadas ? { fuentesConfirmadas } : {}), ...(versionDe ? { versionDe } : {}), ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : {}) })
+      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(fuentesConfirmadas ? { fuentesConfirmadas } : {}), ...(versionDe ? { versionDe } : {}), ...(derivadoDe ? { derivadoDe } : {}), ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : {}) })
 
       // Solo los documentos van al historial de documentos (primero por los
       // metadatos de entrega del servidor); las respuestas conversacionales

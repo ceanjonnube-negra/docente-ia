@@ -86,7 +86,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof fetch
 
 ;(async () => {
-  const { marcadorVersionDe, extraerVersionDe, mensajeDeRespuesta, sinTextoFinalParcial } = await import('../lib/asistente/textoFinalChat')
+  const { marcadorVersionDe, extraerVersionDe, mensajeDeRespuesta, sinTextoFinalParcial, marcadorDerivadoDe, extraerDerivadoDe } = await import('../lib/asistente/textoFinalChat')
   const { leerReferente, describirDocumento, compactarHistorialConReferente, validarReferente, referentePermiteEditar, resultadoEdicionReferente } = await import('../lib/chat/referenteDocumento')
   const { extraerTextoFinal } = await import('../lib/asistente/textoFinalChat')
   const { clasificarNivel0 } = await import('../lib/clasificadorNivel0')
@@ -246,6 +246,15 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     svc.incorporarSincronizacion()
     verificar(svc.mensajes.filter((m) => m.id === 'msg-9').length === 1 && svc.mensajes.find((m) => m.id === 'msg-9')?.versionDe === 'doc-1' && svc.mensajes.length === 4,
       '6b. Una segunda incorporación del mismo mensaje no duplica el mensaje ni el vínculo')
+    const ARCH = '[[DOCUMENTO_ARCHIVO:e30=]]'
+    svc.traerMensajeCanonico = async () => { svc.sincronizacionDiferida = { id: svc.conversacionActivaId, nuevos: [{ id: 'msg-11', rol: 'asistente', texto: 'Documento generado correctamente.', creadoEn: 5 }] } }
+    svc.consultarTurno = async () => ({ estado: 'completed', mensaje_asistente_id: `${svc.conversacionActivaId}:msg-11`, codigo_error: null, texto_crudo: `Documento generado correctamente.\n${ARCH}${marcadorDerivadoDe('msg-9')}` })
+    svc.recuperaciones.set('req-2', { conversacion: svc.conversacionActivaId, intento: 1, desde: 0, timer: null, consultando: false })
+    await svc.consultarTurnoPendiente('req-2')
+    if (svc.sincronizacionDiferida) svc.incorporarSincronizacion()
+    const entregado = svc.mensajes.find((m) => m.id === 'msg-11') as (M & { documentoOrigenId?: string }) | undefined
+    verificar(entregado?.documentoOrigenId === 'msg-9' && !entregado.versionDe && svc.documentoActivo?.id === 'msg-9',
+      '6d. Entrega recuperada tras desconexión: el archivo queda derivado de su documento (documentoOrigenId), sin versión, y el documento sigue activo')
     const sinMarcador = await recuperar(DOC2, 'msg-10')
     verificar(!!sinMarcador && !sinMarcador.versionDe && !sinMarcador.documentoRaizId, '6c. Turno recuperado sin [[VERSION_DE]] (Nivel0 no editó): sin vínculo')
   }
@@ -324,7 +333,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   // 10. Regla 24: autorización, no tema.
   {
     const nivel0 = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
-    verificar(/CONSULTAR \(conversacion_general\)[\s\S]*NO autoriza ningún cambio/.test(nivel0) && /que NO cambie todavía[\s\S]*se respeta: nunca es edición/.test(nivel0) && /VARIAS alternativas y la respuesta no elige una sin ambigüedad, no asumas ninguna/.test(nivel0) && /SOLO si ese turno propuso o preguntó por UNA modificación concreta/.test(nivel0),
+    verificar(/CONSULTAR \(conversacion_general\)[\s\S]*NO autoriza ningún cambio/.test(nivel0) && /que NO cambie o NO convierta todavía[\s\S]*se respeta: nunca es edición ni entrega/.test(nivel0) && /VARIAS alternativas y la respuesta no elige una sin ambigüedad, no asumas ninguna/.test(nivel0) && /SOLO si ese turno propuso o preguntó por UNA modificación concreta/.test(nivel0),
       '10. Regla 24: ideas/sugerencias no autorizan edición; una negativa explícita se respeta; una confirmación solo vale para UNA modificación concreta propuesta; alternativas ambiguas → conversación')
   }
 
@@ -369,6 +378,23 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     verificar(cancelada.status === 499 && generaciones() === 1 && registro.some((x) => x.includes('observada etapa=conversacion')), '12d. Cancelación durante la espera del reintento de Sonnet: se detiene sin segunda petición')
     erroresStream = []
     textoGeneracion = null
+  }
+
+  // 13. Entrega del referente: protocolo, referente extendido y contrato de Nivel0.
+  {
+    const crudo = `Documento generado correctamente.\n[[DOCUMENTO_ARCHIVO:e30=]]${marcadorDerivadoDe('msg-7')}`
+    const m = mensajeDeRespuesta(crudo)
+    verificar(extraerDerivadoDe(crudo).derivadoDe === 'msg-7' && !sinTextoFinalParcial(`${crudo}`).includes('DERIVADO_DE') && sinTextoFinalParcial('Listo.\n[[DERIVADO_D') === 'Listo.\n' && m?.derivadoDe === 'msg-7' && !m.texto.includes('DERIVADO_DE'),
+      '13a. [[DERIVADO_DE]] se extrae, nunca se ve (ni a medias) y el mensaje materializado del turno duradero lo conserva aparte')
+    const r = leerReferente({ id: 'msg-7', texto: DOC, formatoPrevio: 'pdf', archivos: { word: '00000000-0000-4000-8000-0000000000f2' } })
+    verificar(JSON.stringify(r) === JSON.stringify({ id: 'msg-7', texto: DOC }),
+      '13b. El referente es solo identidad y contenido: formato previo e ids de archivo enviados por el cliente se descartan (no son evidencia)')
+    const nivel0 = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
+    const { normalizarClasificacion } = await import('../lib/clasificadorNivel0')
+    verificar(nivel0.includes('"entregar_documento_activo"') && nivel0.includes('"formato_documento_activo": "word" | "pdf" | "powerpoint" | "excel" | null') && /ENTREGAR O CONVERTIR \(intencion_principal="entregar_documento_activo"/.test(nivel0) && /nombrar "documento", "archivo", "Word" o "PDF" no autoriza nada por sí solo/.test(nivel0) && /capacidades de la aplicación[\s\S]*tampoco autoriza una conversión/.test(nivel0) && /NO convierta todavía/.test(nivel0) && /sigue siendo "editar_documento_activo" con "formato_documento_activo"/.test(nivel0),
+      '13c. Regla 24: entregar/convertir solo si se autoriza; mencionar un formato, preguntar capacidades o negarse no convierte; editar y entregar = edición con formato')
+    verificar(normalizarClasificacion({ intencion_principal: 'entregar_documento_activo', formato_documento_activo: 'imagen' } as never).formato_documento_activo === null && normalizarClasificacion({ intencion_principal: 'entregar_documento_activo', formato_documento_activo: 'pdf' } as never).formato_documento_activo === 'pdf' && normalizarClasificacion({ intencion_principal: 'conversacion_general' } as never).formato_documento_activo === null,
+      '13d. Un formato fuera de los soportados nunca pasa del clasificador')
   }
 
   // 5. Fuentes únicas: el cliente no presupone la edición ni duplica el prompt.

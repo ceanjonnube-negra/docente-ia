@@ -392,8 +392,8 @@ b) 2/6
     const activoTrasCancelar = activo() === antes
     v.texto.final('📝 EXAMEN\n\nTema: Decimales')
     await esperar(5)
-    verificar(finalizando === 'doc-1' && v.texto.envios.at(-1) === 'Hazme un examen de decimales.' && parcialVisible && v.asistente().at(-1)?.texto === '📝 EXAMEN\n\nTema: Decimales' && interno.documentoFinalizandoId === null && activoTrasCancelar && v.asistente()[0].texto === DOC && v.lecturas().length === 1,
-      '13. Conversión por voz cancelada y sustituida: la respuesta nueva aparece (y se lee) como burbuja normal del Chat; la cancelación no toca el documento')
+    verificar(finalizando === null && v.texto.envios.at(-1) === 'Hazme un examen de decimales.' && parcialVisible && v.asistente().at(-1)?.texto === '📝 EXAMEN\n\nTema: Decimales' && interno.documentoFinalizandoId === null && activoTrasCancelar && v.asistente()[0].texto === DOC && v.lecturas().length === 1,
+      '13. Petición de conversión por voz (con referente, sin estado local) cancelada y sustituida: la respuesta nueva aparece (y se lee) como burbuja normal del Chat; la cancelación no toca el documento')
   }
 
   // 14. Una cancelación tardía no modifica el estado de una operación posterior.
@@ -413,8 +413,8 @@ b) 2/6
     w.v.texto.parcial('parcial')
     await w.v.decir('Pásalo a Word.')                   // sustituye; el aborto del anterior llega tarde
     await esperar(100)
-    verificar(w.v.texto.envios.at(-1) === 'Pásalo a Word.' && w.interno.documentoFinalizandoId === 'doc-1' && w.interno.editandoDocumentoId === 'doc-1' && (w.interno.ultimoIntentoEdicion as { finalizarArchivo?: unknown } | null)?.finalizarArchivo !== undefined && chat.estadoEscucha === 'pensando',
-      '14b. La terminación tardía de la edición cancelada no toca la conversión que la sustituyó')
+    verificar(w.v.texto.envios.at(-1) === 'Pásalo a Word.' && w.interno.documentoFinalizandoId === null && w.interno.editandoDocumentoId === null && w.interno.ultimoIntentoEdicion === null && chat.estadoEscucha === 'pensando',
+      '14b. La terminación tardía de la petición cancelada no crea ni altera estado de documento para la que la sustituyó (ambas van con referente)')
     w.v.texto.final('Documento generado correctamente.')
   }
 

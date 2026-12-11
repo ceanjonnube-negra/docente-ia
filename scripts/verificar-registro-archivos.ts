@@ -182,7 +182,8 @@ async function main() {
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   const herramientas = readFileSync('lib/documentGen/herramientas.ts', 'utf8')
   const llamadas = [...ruta.matchAll(/ejecutarHerramientaDocumento\(/g)].length
-  verificar(llamadas === 3 && !/registro:/.test(ruta) && !/registroArchivos/.test(ruta), '6a. Ningún flujo envía señal de efímero: conversión, documento nuevo y lista se registran como conservar')
+  const importaRegistro = [...ruta.matchAll(/^import \{([^}]*)\} from '@\/lib\/documentGen\/registroArchivos'/gm)].map((m) => m[1].trim())
+  verificar(llamadas === 4 && !/registro:/.test(ruta) && JSON.stringify(importaRegistro) === JSON.stringify(['enlacesArchivoPropio']), '6a. Ningún flujo envía señal de efímero: conversión, documento nuevo, entrega del referente y lista se registran como conservar (del registro solo se reutiliza enlacesArchivoPropio)')
   verificar([...ruta.matchAll(/ejecutarHerramientaDocumento\([^\n]*/g)].every((m) => !/registro|efimero/.test(m[0])), '6b. Ninguna llamada de /api/chat a ejecutarHerramientaDocumento declara clase: generación y conversión intactas (conservar)')
   verificar(execSync('git diff --name-only -- lib/planeacion lib/seguimiento lib/calendario app/api/proyectos-seguimiento app/api/upload-documento', { encoding: 'utf8' }).trim() === '', '6c. Generadores académicos y otros puntos de subida sin cambios (planeación, hojas, calendario, documentos institucionales)')
   verificar(!/messages\.create|anthropic|openai/i.test(herramientas) && !/\.remove\(|eliminarArchivo/.test(herramientas), '6d. La herramienta no llama a la IA ni borra archivos')
