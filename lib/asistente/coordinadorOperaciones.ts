@@ -23,6 +23,7 @@
 // Sin red, sin IA y sin persistencia propia: quien lo usa decide qué hacer
 // en cada transición (lib/asistente/AsistenteService.ts).
 
+import type { TipoDocumentoOperacion } from './confirmacionOperacion'
 import type { EventoOperacion, EtapaOperacion, FormatoOperacion, IntencionOperacion } from './progresoOperacion'
 
 export type EstadoOperacion = 'en_curso' | 'completada' | 'fallida' | 'cancelada' | 'sustituida'
@@ -39,6 +40,9 @@ export type Operacion = {
   intencion: IntencionOperacion | null
   formato: FormatoOperacion | null
   referenteId: string | null
+  documento: TipoDocumentoOperacion | null
+  // Ya se dio el aviso inicial (máximo uno por operación).
+  avisada: boolean
   estado: EstadoOperacion
 }
 export type IntervencionEnCola = { texto: string; turnId?: string }
@@ -76,6 +80,8 @@ export class CoordinadorOperaciones {
       intencion: null,
       formato: null,
       referenteId: null,
+      documento: null,
+      avisada: false,
       estado: 'en_curso',
     }
     this.avisar()
@@ -106,6 +112,7 @@ export class CoordinadorOperaciones {
     if (evento.intencion) a.intencion = evento.intencion
     if (evento.formato) a.formato = evento.formato
     if (evento.referenteId) a.referenteId = evento.referenteId
+    if (evento.documento) a.documento = evento.documento
     this.avisar()
     return true
   }
@@ -118,6 +125,15 @@ export class CoordinadorOperaciones {
     if (!a || a.id !== id || a.naturaleza !== 'pendiente') return false
     a.naturaleza = 'respuesta'
     this.avisar()
+    return true
+  }
+
+  // Aviso inicial de la operación en curso: true solo la primera vez (nunca
+  // se repite por reintentos ni cambios de etapa).
+  marcarAviso(id: string): boolean {
+    const a = this.activa()
+    if (!a || a.id !== id || a.avisada) return false
+    a.avisada = true
     return true
   }
 

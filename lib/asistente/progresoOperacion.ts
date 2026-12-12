@@ -16,6 +16,8 @@
 //   un mensaje del asistente).
 // Sin porcentajes: solo etapas reales.
 
+import type { TipoDocumentoOperacion } from './confirmacionOperacion'
+
 export type EtapaOperacion = 'redaccion' | 'archivo'
 export type IntencionOperacion = 'editar' | 'entregar' | 'crear'
 export type FormatoOperacion = 'word' | 'pdf' | 'powerpoint' | 'excel'
@@ -28,7 +30,10 @@ export type EventoOperacion = {
   intencion?: IntencionOperacion
   formato?: FormatoOperacion
   referenteId?: string
+  // Tipo del documento referente según su título (ver confirmacionOperacion.ts).
+  documento?: TipoDocumentoOperacion
 }
+const DOCUMENTOS: readonly string[] = ['actividad', 'examen', 'planeacion', 'rubrica', 'citatorio', 'documento']
 const INTENCIONES: readonly string[] = ['editar', 'entregar', 'crear']
 const FORMATOS: readonly string[] = ['word', 'pdf', 'powerpoint', 'excel']
 const ID_REFERENTE = /^[A-Za-z0-9:_-]{1,200}$/
@@ -75,6 +80,7 @@ function leerEvento(b64: string): EventoOperacion | null {
       ...(typeof e.intencion === 'string' && INTENCIONES.includes(e.intencion) ? { intencion: e.intencion } : {}),
       ...(typeof e.formato === 'string' && FORMATOS.includes(e.formato) ? { formato: e.formato } : {}),
       ...(typeof e.referenteId === 'string' && ID_REFERENTE.test(e.referenteId) ? { referenteId: e.referenteId } : {}),
+      ...(typeof e.documento === 'string' && DOCUMENTOS.includes(e.documento) ? { documento: e.documento } : {}),
     }
   } catch {
     return null

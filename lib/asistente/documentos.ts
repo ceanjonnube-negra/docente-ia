@@ -8,6 +8,8 @@
 
 // Los mismos prefijos sirven para reconocer documentos en Supabase (índice
 // documental de P3b, persistencia.ts): una sola definición.
+import { esConfirmacionDeArchivo } from './confirmacionOperacion'
+
 export const PREFIJOS_TITULO_DOCUMENTO = ['📋', '📊', '📝', '📨', '📄', '📖']
 const PATRON_TITULO_DOCUMENTO = new RegExp(`^(${PREFIJOS_TITULO_DOCUMENTO.join('|')})\\s*[A-ZÀ-Ý]`)
 const PATRON_TITULO_DOCUMENTO_PREFIJO = new RegExp(`^(${PREFIJOS_TITULO_DOCUMENTO.join('|')})\\s*`)
@@ -755,7 +757,7 @@ export function contenidoParaArchivo(e: { mensaje: string; finalizarArchivo: unk
       // El documento más reciente pudo generarse directo como archivo: en
       // el historial solo dejó "Documento generado correctamente." (sin su
       // texto). Entonces el último documento CON texto no es el reciente.
-      const ultimoTurnoDeDocumento = [...e.historial].reverse().find((h) => h.role === 'assistant' && (esDocumentoFormal(h.content) || h.content.trim().startsWith(AVISO_ARCHIVO_GENERADO)))
+      const ultimoTurnoDeDocumento = [...e.historial].reverse().find((h) => h.role === 'assistant' && (esDocumentoFormal(h.content) || esConfirmacionDeArchivo(h.content)))
       if (!ultimoDocumento || ultimoTurnoDeDocumento !== ultimoDocumento) return { fuente: 'sin-documento' }
       return referenciaCompatibleConDocumento(e.mensaje, ultimoDocumento.content) ? { fuente: 'edicion-historial', texto: ultimoDocumento.content } : { fuente: 'aclarar' }
     }

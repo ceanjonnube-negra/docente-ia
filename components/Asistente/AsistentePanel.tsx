@@ -967,7 +967,7 @@ export default function AsistentePanel() {
       {vozActiva && !vozMinimizada && (
         <SuperficieVoz
           estado={estadoVoz}
-          documento={asistente.procesamientoVoz === 'documento'}
+          documento={asistente.procesamientoVoz === 'documento' ? (asistente.documentoVoz ?? 'documento') : null}
           transcripcion={asistente.transcripcionParcial}
           minimizada={false}
           onMinimizar={() => setVozMinimizada(true)}
@@ -1432,7 +1432,7 @@ export default function AsistentePanel() {
         {vozActiva && vozMinimizada && (
           <SuperficieVoz
             estado={estadoVoz}
-            documento={asistente.procesamientoVoz === 'documento'}
+            documento={asistente.procesamientoVoz === 'documento' ? (asistente.documentoVoz ?? 'documento') : null}
             transcripcion={asistente.transcripcionParcial}
             minimizada
             onMinimizar={() => setVozMinimizada(true)}

@@ -202,11 +202,12 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const word = { mensaje: 'Hazme un aviso para los padres en Word' }
   {
     const r = await ejecutar({ cuerpo: word })
-    verificar(r.status === 200 && r.texto.includes('Documento generado correctamente.') && escrituras(r).length >= 3 && r.protegido,
+    // Confirmación contextual del archivo ya disponible (confirmacionOperacion.ts).
+    verificar(r.status === 200 && r.texto.includes('Listo, preparé tu documento en Word.') && escrituras(r).length >= 3 && r.protegido,
       `5a. Referencia: el archivo por voz se genera, registra, sube y confirma (escrituras ${escrituras(r).length})`)
     const antes = await ejecutar({ cuerpo: word, abortarEn: { linea: '[PIPELINE DOCX:contenido] OK' } })
     // La operación documental ya abrió su respuesta (lib/chat/operacionChat.ts): termina sin resultado ni aviso.
-    verificar(antes.status === 200 && !antes.texto.includes('Documento generado') && !antes.texto.includes('[[ERROR_OPERACION') && escrituras(antes).length === 0 && tiene(antes, 'observada etapa=antes_de_archivo') && antes.protegido,
+    verificar(antes.status === 200 && !/Documento generado|Listo, preparé/.test(antes.texto) && !antes.texto.includes('[[ERROR_OPERACION') && escrituras(antes).length === 0 && tiene(antes, 'observada etapa=antes_de_archivo') && antes.protegido,
       `5b. Cancelada antes de iniciar la escritura: ni registro ni subida (escrituras ${escrituras(antes).length}); la respuesta abierta termina sin resultado`)
 
     let soltar!: () => void

@@ -13,6 +13,7 @@ import { MARCADOR_DOCUMENTO_RECUPERADO, documentoDeEdicion, esConsultaDocumentoA
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
+import { cantidadConfirmada, confirmacionFinalOperacion, tipoDelDocumento } from '@/lib/asistente/confirmacionOperacion'
 import { diferirVinculoAlTurno, enTurnoDuradero, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
 import { archivoPedidoConAjuste, dependenciasArchivoVersion, obtenerArchivoDeVersion, respuestaArchivoVersion } from '@/lib/planeacion/archivosVersion'
@@ -1238,14 +1239,14 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
             console.log(`[REFERENTE] entrega decidida por Nivel0 · formato=${formato} · referente=${estado} · reutilizado=${Boolean(existente && enlaces)}`)
             const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
             vincularResultado({ documentoOrigenId: referente.id })
-            return `Documento generado correctamente.\n${marcador}${marcadorDerivadoDe(referente.id)}`
+            return `${confirmacionFinalOperacion({ resultado: 'entrega', formato, documento: tipoDelDocumento(referente.texto) })}\n${marcador}${marcadorDerivadoDe(referente.id)}`
           } catch (err) {
             if (esCancelacionChat(err)) throw err
             if (err instanceof HerramientaNoDisponibleError) throw new ErrorOperacion(err.message)
             console.error(`Error entregando el documento referente [${err instanceof ErrorHerramientaDocumento ? err.codigo : formato}]:`, err)
             throw new ErrorOperacion(MENSAJE_ERROR_DOCUMENTO)
           }
-        }, { intencion: 'entregar', formato, referenteId: referente.id })
+        }, { intencion: 'entregar', formato, referenteId: referente.id, documento: tipoDelDocumento(referente.texto) })
       }
       // Duración de una planeación expresada en sesiones, clases, días o
       // semanas (determinista): completa lo que el clasificador no tomó y
@@ -2327,6 +2328,9 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
           // para conversiones futuras), nunca se muestra en pantalla.
           const marcadorContenido = `[[DOCUMENTO_CONTENIDO:${Buffer.from(texto, 'utf-8').toString('base64')}]]`
           console.log(`[PIPELINE ${etiquetaCaso3}:entrega] OK — formato=${archivo.nombre.split('.').pop()}`)
+          // Confirmación contextual (lib/asistente/confirmacionOperacion.ts):
+          // el archivo ya existe; tipo y cantidad salen del documento redactado.
+          const formatoFinal = tipoCaso3
           // Edición del referente con entrega: un documento distinto es versión
           // nueva y el archivo sale de ella; idéntico, el archivo es un derivado
           // de la versión vigente (sin versión redundante ni documento nuevo).
@@ -2335,12 +2339,12 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
             console.log(`[REFERENTE] resultado de la edición: ${resultado} · formato=${tipoCaso3}`)
             if (resultado === 'sin_cambios') {
               vincularResultado({ documentoOrigenId: edicionDelReferente })
-              return `Documento generado correctamente.\n${marcador}${marcadorDerivadoDe(edicionDelReferente)}`
+              return `${confirmacionFinalOperacion({ resultado: 'sin_cambios', formato: formatoFinal, documento: tipoDelDocumento(texto) })}\n${marcador}${marcadorDerivadoDe(edicionDelReferente)}`
             }
             vincularResultado({ versionDe: edicionDelReferente })
-            return `Documento generado correctamente.\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}`
+            return `${confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}`
           }
-          return `Documento generado correctamente.\n${marcador}\n${marcadorContenido}`
+          return `${confirmacionFinalOperacion({ resultado: 'nuevo', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}`
         }
         console.log(`[PIPELINE ${etiquetaCaso3}:contenido] Claude no produjo un documento formal — se entrega como respuesta normal`)
         // Claude no produjo un documento formal (era más bien una consulta
@@ -2357,7 +2361,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         console.error(`Error generando y finalizando documento en un solo paso [${codigo}]:`, err)
         throw new ErrorOperacion(MENSAJE_ERROR_DOCUMENTO)
       }
-    }, { intencion: edicionDelReferente ? 'editar' : 'crear', ...(tipoCaso3 === 'word' || tipoCaso3 === 'pdf' || tipoCaso3 === 'powerpoint' || tipoCaso3 === 'excel' ? { formato: tipoCaso3 } : {}), ...(edicionDelReferente ? { referenteId: edicionDelReferente } : {}) })
+}, { intencion: edicionDelReferente ? 'editar' : 'crear', ...(edicionDelReferente && referente ? { documento: tipoDelDocumento(referente.texto) } : {}), ...(tipoCaso3 === 'word' || tipoCaso3 === 'pdf' || tipoCaso3 === 'powerpoint' || tipoCaso3 === 'excel' ? { formato: tipoCaso3 } : {}), ...(edicionDelReferente ? { referenteId: edicionDelReferente } : {}) })
   }
 
   cancelacion.verificar('antes_de_sonnet')

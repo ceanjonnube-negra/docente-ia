@@ -259,7 +259,8 @@ const decodificador = new TextDecoder()
     const { partes, texto } = await leer(r)
     await Promise.all(tareas)
     const leido = prog.leerProgresoOperacion(texto)
-    const antesDelResultado = partes.filter((p) => !p.texto.includes('Documento generado'))
+    // El resultado empieza con su confirmación contextual (confirmacionOperacion.ts).
+    const antesDelResultado = partes.filter((p) => !p.texto.includes('Listo, actualicé'))
     const archivo = /\[\[DOCUMENTO_ARCHIVO:([^\]]+)\]\]/.exec(leido.texto)
     const tarjeta = archivo ? JSON.parse(Buffer.from(archivo[1], 'base64').toString('utf-8')) as { tipo?: string } : null
     verificar(r.status === 200 && sonnetEnCurso, 'B1. Respuesta abierta (200) mientras Sonnet sigue redactando: el límite previo a la respuesta del cliente ya no depende de la duración de la operación')
@@ -277,7 +278,7 @@ const decodificador = new TextDecoder()
     await e.terminar()
     const completar = e.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args
     const contenido = completar?.p_contenido as { archivo?: { tipo?: string }; versionDe?: string } | null
-    verificar(!!completar && !String(completar.p_texto_crudo).includes('[[OPERACION') && !String(completar.p_texto_crudo).includes('[[LATIDO') && completar.p_texto_final === 'Documento generado correctamente.' && contenido?.archivo?.tipo === 'pdf' && contenido.versionDe === 'msg-7',
+    verificar(!!completar && !String(completar.p_texto_crudo).includes('[[OPERACION') && !String(completar.p_texto_crudo).includes('[[LATIDO') && completar.p_texto_final === 'Listo, actualicé tu actividad y te dejé el PDF.' && contenido?.archivo?.tipo === 'pdf' && contenido.versionDe === 'msg-7',
       'B5. Turno duradero: se guarda el mensaje con su PDF y su vínculo, sin marcadores de progreso en texto_crudo ni en el texto')
     verificar(latidos(texto) >= 3 && texto.includes('[[TURNO:'), 'B6. …el cliente recibió el progreso por el stream y la confirmación de guardado al final')
   }

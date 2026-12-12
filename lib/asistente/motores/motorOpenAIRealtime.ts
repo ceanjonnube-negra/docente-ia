@@ -246,6 +246,9 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // hacia AsistenteService como 'respuesta-parcial'/'respuesta-final'
   // — solo producen audio, nunca un mensaje nuevo en el chat.
   private leyendoRespuestaClaude = false
+  // La lectura en curso es un AVISO de operación (reproducirAviso), no la
+  // respuesta de la entrega: no la marca como respondida ni cierra el turno.
+  private leyendoAviso = false
 
   private pc: RTCPeerConnection | null = null
   private canal: RTCDataChannel | null = null
@@ -1690,7 +1693,39 @@ segmento sin speech_started registrado — métricas no_disponible`)
   // autoplay de Safari/iOS — a diferencia de speechSynthesis del
   // navegador, que exige un gesto nuevo por cada llamada (ver
   // "Rediseñar el modo voz como conversación continua").
+  // Aviso breve de una operación en curso («Claro, voy a…»), por el mismo
+  // canal de lectura y con la menor prioridad: no se reproduce si el docente
+  // habla o se cierra su turno, si hay otra lectura o respuesta en curso, ni
+  // sin canal; nunca marca la entrega como respondida ni se pospone (si no
+  // cabe ahora, se omite). La intervención del docente lo corta (Realtime
+  // interrumpe la respuesta al detectar voz) y la respuesta final lo sustituye.
+  reproducirAviso(texto: string) {
+    const ocupado = this.docenteHablando ? 'el docente está hablando'
+      : this.finalizandoTurno || this.cierreAbierto !== null ? 'cerrando un turno'
+      : this.transcripcionUsuarioAcumulada.trim() ? 'hay una intervención sin cerrar'
+      : this.lectura || this.leyendoRespuestaClaude || this.respondiendoActivo || this.idRespuestaAudible !== null ? 'otra lectura en curso'
+      : this.canal?.readyState !== 'open' ? 'sin canal de voz'
+      : null
+    const textoLimpio = limpiarTextoParaVoz(texto)
+    if (ocupado || !textoLimpio) {
+      this.debug('aviso-omitido', 'info', ocupado ?? 'texto vacío')
+      return
+    }
+    this.leyendoRespuestaClaude = true
+    this.leyendoAviso = true
+    this.esperandoFinAudible = false
+    this.emitir({ tipo: 'estado-escucha', estado: 'hablando' })
+    this.debug('aviso-solicitado', 'info', textoLimpio.slice(0, 80))
+    this.enviarEventoCliente({
+      type: 'conversation.item.create',
+      item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: `${MARCADOR_LECTURA_EXACTA}\n${textoLimpio}` }] },
+    })
+    this.enviarEventoCliente({ type: 'response.create', response: { output_modalities: ['audio'] } })
+  }
+
   reproducirRespuestaEnVoz(texto: string) {
+    // La respuesta real sustituye a un aviso que todavía suene.
+    if (this.leyendoAviso || this.avisoAudible) this.cortarAviso()
     const silenciada = !!this.entregaEnVuelo?.silenciada
     if (this.entregaEnVuelo) this.entregaEnVuelo.respondida = true
     // Respuesta de una petición anterior a «Léemelo» (o que llega mientras
@@ -1990,6 +2025,17 @@ segmento sin speech_started registrado — métricas no_disponible`)
   }
 
   // Fin audible real (o respuesta sin audio): vuelve a «Te escucho».
+  // Audio de un aviso ya generado que todavía suena.
+  private avisoAudible = false
+  private cortarAviso() {
+    this.debug('aviso-sustituido', 'info', 'llegó la respuesta de la operación')
+    if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
+    if (this.idRespuestaAudible !== null) this.enviarEventoCliente({ type: 'output_audio_buffer.clear' })
+    this.leyendoAviso = false
+    this.avisoAudible = false
+    this.olvidarReproduccion()
+  }
+
   private terminarReproduccion(eraLecturaCompleta: boolean) {
     this.debug('voice:playback_finished', 'ok')
     if (eraLecturaCompleta) this.marcarLatencia('playback:finished')
@@ -2049,6 +2095,9 @@ segmento sin speech_started registrado — métricas no_disponible`)
         // voiceDebug): no se envía. respondiendoActivo se actualiza con el
         // response.done (cancelled) que llega a continuación.
         this.leyendoRespuestaClaude = false
+        // Un aviso de operación que sonaba también cede ante el docente.
+        this.leyendoAviso = false
+        this.avisoAudible = false
         // El audio que sonaba se corta del lado del servidor
         // (output_audio_buffer.cleared llega después): «Te escucho» ya.
         this.olvidarReproduccion()
@@ -2259,7 +2308,10 @@ segmento sin speech_started registrado — métricas no_disponible`)
           this.registrar('respuesta-no-completada', `status=${status}`)
         }
         this.debug('voice:generation_finished', status === 'completed' || !status ? 'ok' : 'info', status)
-        const eraLecturaDeUnaRespuestaReal = this.leyendoRespuestaClaude && (status === 'completed' || !status)
+        const eraLecturaDeUnaRespuestaReal = this.leyendoRespuestaClaude && !this.leyendoAviso && (status === 'completed' || !status)
+        // El audio del aviso puede seguir sonando tras la generación.
+        this.avisoAudible = this.leyendoAviso && this.idRespuestaAudible !== null
+        this.leyendoAviso = false
         // Diagnóstico temporal: compara lo que se le pidió leer contra
         // lo que Realtime realmente dijo (ver reproducirRespuestaEnVoz)
         // — si algún día difieren, esto lo hace visible de inmediato en
@@ -2302,6 +2354,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
         const id = typeof evento.response_id === 'string' ? evento.response_id : null
         if (this.idRespuestaAudible === null || (id && this.idRespuestaAudible !== 'sin-id' && id !== this.idRespuestaAudible)) break
         this.idRespuestaAudible = null
+        this.avisoAudible = false
         this.debug('voice:audible_finished', 'ok', evento.type)
         if (this.esperandoFinAudible) {
           this.esperandoFinAudible = false

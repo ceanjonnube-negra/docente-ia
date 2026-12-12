@@ -42,7 +42,7 @@ export type Progreso = (etapa: EtapaOperacion, limiteMs: number | null) => void
 // Identidad documental de la operación (intención, formato y referente ya
 // decididos por el servidor): viaja en cada evento de progreso para que el
 // cliente la conserve hasta un estado terminal.
-export type DescriptorOperacion = Pick<EventoOperacion, 'intencion' | 'formato' | 'referenteId'>
+export type DescriptorOperacion = Pick<EventoOperacion, 'intencion' | 'formato' | 'referenteId' | 'documento'>
 
 export function respuestaDeOperacion(cancelacion: ControlCancelacion, avisoError: string, trabajo: (progreso: Progreso) => Promise<string>, descriptor: DescriptorOperacion = {}): Response {
   const codificador = new TextEncoder()

@@ -8,6 +8,8 @@
 // — nunca lo posee.
 
 import { supabase } from '@/lib/supabaseClient'
+import { avisoInicioOperacion, type TipoDocumentoOperacion } from './confirmacionOperacion'
+import { estadoSuperficieVoz } from './estadoVoz'
 import { CoordinadorOperaciones, type ProcesamientoOperacion } from './coordinadorOperaciones'
 import { MENSAJE_CONVERSACION_ELIMINADA } from '@/lib/vinculoConversacion'
 import { MotorTextoClaude } from './motores/motorTextoClaude'
@@ -164,6 +166,8 @@ export type EstadoAsistente = {
   // independiente de la captura (estadoEscucha) y de la reproducción: el
   // micrófono puede escuchar mientras una operación sigue en curso.
   procesamientoVoz: ProcesamientoOperacion
+  // Tipo del documento de la operación en curso («Preparando el examen…»).
+  documentoVoz: TipoDocumentoOperacion | null
   // Aviso breve y temporal para fallas GENERANDO O EDITANDO UN DOCUMENTO
   // (nunca se guarda como mensaje del asistente — no es una respuesta,
   // es un estado transitorio de la interfaz, igual que avisoVoz). Se
@@ -539,6 +543,7 @@ class AsistenteServiceImpl {
       debugVoz: this.debugVoz,
       estadoEscucha: this.estadoEscucha,
       procesamientoVoz: this.coordinador.procesamiento(),
+      documentoVoz: this.coordinador.activa()?.documento ?? null,
       avisoGeneracion: this.avisoGeneracion,
       documentoFinalizandoId: this.documentoFinalizandoId,
       conversacionActivaId: this.conversacionActivaId,
@@ -599,6 +604,18 @@ class AsistenteServiceImpl {
 
   // Agrega un paso al panel ?voiceDebug=1 — capado a los últimos 40 para
   // no crecer sin límite en una sesión con muchos intentos.
+  // Instrumentación (voiceDebug): cada cambio del estado VISIBLE de la
+  // superficie de voz, con los estados separados que lo producen.
+  private ultimoEstadoSuperficie: string | null = null
+  private registrarEstadoSuperficieVoz() {
+    if (!this.modoVoz) { this.ultimoEstadoSuperficie = null; return }
+    const visible = estadoSuperficieVoz(this.snapshot)
+    const clave = `${visible}|${this.snapshot.procesamientoVoz}|${this.snapshot.estadoEscucha}|${this.snapshot.documentoVoz ?? '-'}`
+    if (clave === this.ultimoEstadoSuperficie) return
+    this.ultimoEstadoSuperficie = clave
+    this.registrarPasoDebugVoz('superficie-voz', 'info', `visible=${visible} procesamiento=${this.snapshot.procesamientoVoz} captura=${this.snapshot.estadoEscucha ?? '-'} documento=${this.snapshot.documentoVoz ?? '-'}`)
+  }
+
   private registrarPasoDebugVoz(paso: string, resultado: 'ok' | 'error' | 'info', detalle?: string, ms?: number) {
     const marca = ms ?? Date.now()
     const hora = new Date(marca).toLocaleTimeString('es-MX', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 })
@@ -664,6 +681,7 @@ class AsistenteServiceImpl {
   private notificar() {
     if (this.sincronizacionDiferida && !this.generando) this.incorporarSincronizacion()
     this.snapshot = this.construirSnapshot()
+    this.registrarEstadoSuperficieVoz()
     this.listeners.forEach(listener => listener())
     this.persistirConversacion()
   }
@@ -2107,7 +2125,16 @@ class AsistenteServiceImpl {
       case 'operacion': {
         // Progreso real de la operación de la solicitud de voz vigente.
         const s = this.solicitudVoz
-        if (s && !s.cancelada && !s.completa && s.operacionId && this.coordinador.progreso(s.operacionId, evento.evento)) this.notificar()
+        if (s && !s.cancelada && !s.completa && s.operacionId && this.coordinador.progreso(s.operacionId, evento.evento)) {
+          // Aviso inicial de una operación larga (empieza por la redacción):
+          // uno por operación, con el descriptor real, por el canal de voz; no
+          // detiene la generación y cede ante el docente.
+          if (evento.evento.etapa === 'redaccion' && this.modoVoz && this.motorVoz) {
+            const aviso = avisoInicioOperacion(evento.evento)
+            if (aviso && this.coordinador.marcarAviso(s.operacionId)) this.motorVoz.reproducirAviso(aviso)
+          }
+          this.notificar()
+        }
         break
       }
       case 'turno':

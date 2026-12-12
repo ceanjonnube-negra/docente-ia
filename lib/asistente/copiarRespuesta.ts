@@ -8,6 +8,7 @@
 // nuevo por seguridad).
 
 import { esAvisoTecnicoDeArchivo, esDocumentoFormal } from './documentos'
+import { esConfirmacionDeArchivo } from './confirmacionOperacion'
 import { ocultarResumenParaGuardar } from '../planeacion/extraerBorrador'
 import type { MensajeConversacion } from './tipos'
 
@@ -76,7 +77,7 @@ export function textoParaCopiar(mensaje: Pick<MensajeConversacion, 'rol' | 'text
   if (contenidoDocumento) return ordenarEspacios(sinElementosInternos(contenidoDocumento)) || null
   // El resumen interno de una planeación no se copia (ocultarResumenParaGuardar).
   const texto = sinElementosInternos(ocultarResumenParaGuardar(mensaje.texto ?? ''))
-  if (!texto.trim() || esAvisoTecnicoDeArchivo(texto)) return null
+  if (!texto.trim() || esAvisoTecnicoDeArchivo(texto) || esConfirmacionDeArchivo(texto)) return null
   // Un documento formal ya es texto plano estructurado (MODO DOCUMENTO):
   // se copia tal cual. El resto de respuestas viene en Markdown.
   const plano = esDocumentoFormal(texto) ? texto : markdownATexto(texto)

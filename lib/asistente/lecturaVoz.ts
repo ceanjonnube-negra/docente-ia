@@ -7,6 +7,7 @@
 // gestiona el ciclo de vida de la sesión — solo transforma texto.
 
 import { esBorradorPlaneacion, ocultarResumenParaGuardar } from '../planeacion/extraerBorrador'
+import { esConfirmacionDeArchivo } from './confirmacionOperacion'
 import { esDocumentoFormal } from './documentos'
 import type { TipoArtefactoLectura } from './deteccionFinTurno'
 
@@ -120,6 +121,9 @@ function lecturaConTope(texto: string): string {
 
 // Solo decide QUÉ se reproduce; el texto visible y guardado no cambia.
 export function textoParaLeerEnVoz(texto: string, archivos: { tipoDocumento?: string }[] = []): string {
+  // Confirmación contextual de un archivo generado (confirmacionOperacion.ts):
+  // breve y basada en el resultado real; se lee tal cual. El documento no.
+  if (archivos.length > 0 && esConfirmacionDeArchivo(texto) && texto.trim() !== 'Documento generado correctamente.') return texto.trim()
   if (modoLecturaVoz(texto, archivos) === 'completa') return lecturaConTope(texto)
   if (esDocumentoFormal(texto)) return FRASES_LECTURA_BREVE[tipoDeTitulo(texto) ?? 'contenido']
   if (esBorradorPlaneacion(texto)) return FRASES_LECTURA_BREVE.planeacion

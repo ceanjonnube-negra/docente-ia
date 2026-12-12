@@ -16,7 +16,9 @@
 
 import { memo, useEffect, useRef, useState } from 'react'
 
-export type EstadoSuperficieVoz = 'conectando' | 'escuchando' | 'pensando' | 'hablando' | 'error'
+import { estadoSuperficieVoz, type EstadoSuperficieVoz } from '@/lib/asistente/estadoVoz'
+import { etiquetaPreparando, type TipoDocumentoOperacion } from '@/lib/asistente/confirmacionOperacion'
+export { estadoSuperficieVoz, type EstadoSuperficieVoz }
 export type NivelesAudioVoz = { entrada: number | null; salida: number | null } | null
 
 const ETIQUETAS: Record<EstadoSuperficieVoz, string> = {
@@ -28,17 +30,8 @@ const ETIQUETAS: Record<EstadoSuperficieVoz, string> = {
 }
 const AYUDA_ERROR = 'Puedes seguir hablando.'
 
-// Precedencia: Hablando (reproducción) > Pensando (procesamiento en curso,
-// aunque el micrófono siga escuchando) > Te escucho (captura).
-export function estadoSuperficieVoz(a: { estadoMotor: string; modoVoz: boolean; estadoEscucha: 'escuchando' | 'pensando' | 'hablando' | null; procesamientoVoz?: 'ninguno' | 'respondiendo' | 'documento' }): EstadoSuperficieVoz {
-  if (!a.modoVoz) return 'conectando'
-  if (a.estadoMotor === 'error') return 'error'
-  if (a.estadoEscucha === 'hablando') return 'hablando'
-  if (a.procesamientoVoz && a.procesamientoVoz !== 'ninguno') return 'pensando'
-  return a.estadoEscucha ?? 'escuchando'
-}
-// Pensando de una operación documental: el mismo orbe, con su etiqueta.
-const ETIQUETA_DOCUMENTO = 'Preparando el documento'
+// Precedencia y estados: lib/asistente/estadoVoz.ts. Pensando de una
+// operación documental: el mismo orbe, con «Preparando…» según su tipo.
 
 // Si el navegador reporta el nivel de audio de WebRTC (getStats), el orbe
 // reacciona a la voz del docente al escuchar y a la reproducción al hablar.
@@ -124,8 +117,9 @@ function IconoDetener() {
 
 export default function SuperficieVoz({ estado, documento, transcripcion, minimizada, onMinimizar, onExpandir, onTerminar, leerNivel }: {
   estado: EstadoSuperficieVoz
-  // Hay una operación documental en curso (coordinador de operaciones).
-  documento?: boolean
+  // Operación documental en curso (coordinador de operaciones) y su tipo,
+  // si se conoce ('documento' cuando no).
+  documento?: TipoDocumentoOperacion | null
   transcripcion: string
   minimizada: boolean
   onMinimizar: () => void
@@ -133,7 +127,7 @@ export default function SuperficieVoz({ estado, documento, transcripcion, minimi
   onTerminar: () => void
   leerNivel?: () => Promise<NivelesAudioVoz>
 }) {
-  const etiqueta = estado === 'pensando' && documento ? ETIQUETA_DOCUMENTO : ETIQUETAS[estado]
+  const etiqueta = estado === 'pensando' && documento ? etiquetaPreparando(documento) : ETIQUETAS[estado]
   const terminar = estado === 'conectando' ? 'Cancelar conexión de voz' : 'Terminar conversación por voz'
 
   if (minimizada) {

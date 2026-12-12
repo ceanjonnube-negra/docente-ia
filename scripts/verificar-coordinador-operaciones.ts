@@ -324,6 +324,80 @@ type Mensaje = { id: string; rol: 'usuario' | 'asistente'; texto: string; creado
       'E5. Fallo o finalización antes de clasificarse: la intervención en espera sale después, sin cancelaciones')
   }
 
+  // ======================= F. Confirmaciones (sin IA) =======================
+  {
+    const c = await import('../lib/asistente/confirmacionOperacion')
+    const { textoParaLeerEnVoz } = await import('../lib/asistente/lecturaVoz')
+    const { textoParaCopiar } = await import('../lib/asistente/copiarRespuesta')
+    const EXAMEN = '📝 EXAMEN\nTema: Fracciones\n\n1. ¿Cuánto es 1/2 + 1/4?\na) 3/4\n2. Escribe 2/3 equivalente.\n3. Ordena 1/8, 1/2.\n\nCLAVE DE RESPUESTAS\n1. a\n2. 4/6'
+    const REINICIA = '📝 EXAMEN\nI. Opción múltiple\n1. A\n2. B\nII. Abiertas\n1. C'
+    const ACTIVIDAD = '📝 ACTIVIDAD\nFase: 4\n\n📋 INSTRUCCIONES\n1. Lee con atención.\n\n✏️ EJERCICIOS\n1. Uno\n2. Dos\n3. Tres\n\n💬 CIERRE\nComparte.'
+    verificar(c.tipoDelDocumento(EXAMEN) === 'examen' && c.tipoDelDocumento(ACTIVIDAD) === 'actividad' && c.tipoDelDocumento('📝 PLANEACIÓN DIDÁCTICA') === 'planeacion' && c.tipoDelDocumento('Hola') === 'documento',
+      'F1. El tipo sale del título canónico del propio documento')
+    verificar(c.cantidadConfirmada(EXAMEN, 'examen') === 3 && c.cantidadConfirmada(ACTIVIDAD, 'actividad') === 3 && c.cantidadConfirmada(REINICIA, 'examen') === null && c.cantidadConfirmada('📝 CITATORIO\n1. x', 'citatorio') === null,
+      'F2. Cantidades solo si la numeración es inequívoca (la clave y las instrucciones no cuentan; reinicios → sin cantidad)')
+    const version = c.confirmacionFinalOperacion({ resultado: 'version', formato: 'pdf', documento: 'examen', cantidad: 20 })
+    const nuevo = c.confirmacionFinalOperacion({ resultado: 'nuevo', formato: 'word', documento: 'actividad', cantidad: null })
+    const entrega = c.confirmacionFinalOperacion({ resultado: 'entrega', formato: 'word', documento: 'examen' })
+    const igual = c.confirmacionFinalOperacion({ resultado: 'sin_cambios', formato: 'pdf', documento: 'actividad' })
+    verificar(version === 'Listo, actualicé tu examen: ahora tiene 20 reactivos. Te dejé el PDF.' && nuevo === 'Listo, preparé tu actividad en Word.' && entrega === 'Ya tienes tu examen en Word.' && igual === 'Tu actividad ya incluía eso; te dejé el PDF.'
+      && c.confirmacionFinalOperacion({ resultado: 'nuevo', formato: 'imagen', documento: 'documento' }) === 'Documento generado correctamente.',
+      `F3. Confirmación final natural y solo con lo confirmado («${version}»)`)
+    verificar([version, nuevo, entrega, igual, 'Documento generado correctamente.'].every(c.esConfirmacionDeArchivo) && !c.esConfirmacionDeArchivo('Listo, aquí tienes la planeación') && !c.esConfirmacionDeArchivo(EXAMEN),
+      'F4. Una confirmación de archivo se reconoce como tal (no es contenido del documento)')
+    verificar(textoParaLeerEnVoz(version, [{}]) === version && textoParaCopiar({ rol: 'asistente', texto: version }) === null,
+      'F5. La voz lee la confirmación contextual (nunca el documento) y «Copiar» no la toma como contenido')
+    verificar(c.avisoInicioOperacion({ intencion: 'editar', formato: 'pdf', documento: 'examen' }) === 'Claro, voy a hacer los cambios a tu examen y a preparar el PDF.' && c.avisoInicioOperacion({ intencion: 'crear', formato: 'word' }) === 'Claro, voy a prepararte el Word.' && c.avisoInicioOperacion({ intencion: 'entregar', formato: 'pdf' }) === null
+      && c.etiquetaPreparando('examen') === 'Preparando el examen' && c.etiquetaPreparando(null) === 'Preparando el documento',
+      'F6. Aviso inicial y etiqueta «Preparando…» con el descriptor real (una entrega rápida no lleva aviso)')
+  }
+
+  // ======================= G. Aviso inicial con el servicio y el motor reales =======================
+  {
+    const v = montar()
+    const enviados: { type: string; item?: { content?: { text?: string }[] } }[] = []
+    ;(v.motor as unknown as Record<string, unknown>).canal = { readyState: 'open', send: (x: string) => enviados.push(JSON.parse(x)), close: () => {} }
+    const avisos = () => enviados.filter((e) => e.type === 'conversation.item.create').map((e) => e.item?.content?.[0]?.text ?? '').filter((t) => t.includes('Claro, voy a'))
+    await v.decir('Agrégale diez reactivos al examen y pásalo a Word')
+    v.texto.operacion(evento({ intencion: 'editar', formato: 'word', referenteId: 'msg-9', documento: 'examen' }))
+    v.texto.operacion(evento({ intencion: 'editar', formato: 'word', referenteId: 'msg-9', documento: 'examen' })) // reintento de la redacción
+    v.texto.operacion(evento({ etapa: 'archivo', intencion: 'editar', formato: 'word', documento: 'examen' }))
+    const snap = snapshot() as Snapshot & { documentoVoz?: string }
+    const entrega = (v.motor as unknown as { entregaEnVuelo: { respondida: boolean } | null }).entregaEnVuelo
+    verificar(avisos().length === 1 && avisos()[0].endsWith('Claro, voy a hacer los cambios a tu examen y a preparar el Word.') && entrega?.respondida === false,
+      'G1. Un solo aviso inicial por operación, con su descriptor real; no marca la entrega como respondida (sigue en curso)')
+    const debug = (chat as unknown as { debugVoz: { paso: string; detalle?: string }[] }).debugVoz
+    verificar(snap.documentoVoz === 'examen' && snap.procesamientoVoz === 'documento' && debug.some((d) => d.paso === 'superficie-voz' && /visible=(pensando|hablando) procesamiento=documento/.test(d.detalle ?? '')),
+      'G2. El estado visible queda instrumentado (voiceDebug) con procesamiento, captura y tipo de documento')
+    // La respuesta final llega mientras el aviso todavía suena: lo sustituye.
+    const m = v.motor as unknown as { manejarEventoServidor: (e: unknown) => void }
+    m.manejarEventoServidor({ type: 'response.created', response: { id: 'r-aviso' } })
+    m.manejarEventoServidor({ type: 'output_audio_buffer.started', response_id: 'r-aviso' })
+    m.manejarEventoServidor({ type: 'response.done', response: { id: 'r-aviso', status: 'completed' } })
+    const antes = enviados.length
+    chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: 'Listo, actualicé tu examen y te dejé el Word.' })
+    chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: 'Listo, actualicé tu examen y te dejé el Word.', archivo: { tipo: 'word', nombre: 'EXAMEN.docx', url: 'https://x' }, archivos: [{ tipo: 'word', nombre: 'EXAMEN.docx', url: 'https://x' }] })
+    const despues = enviados.slice(antes).map((e) => e.type)
+    const leida = enviados.slice(antes).filter((e) => e.type === 'conversation.item.create').map((e) => e.item?.content?.[0]?.text ?? '')
+    verificar(despues.includes('output_audio_buffer.clear') && leida.length === 1 && leida[0].endsWith('Listo, actualicé tu examen y te dejé el Word.'),
+      'G3. La confirmación final sustituye al aviso que aún sonaba y se lee tal cual (sin leer el documento)')
+  }
+  {
+    const v = montar()
+    const enviados: { type: string; item?: { content?: { text?: string }[] } }[] = []
+    ;(v.motor as unknown as Record<string, unknown>).canal = { readyState: 'open', send: (x: string) => enviados.push(JSON.parse(x)), close: () => {} }
+    await v.decir('Hazme un examen de fracciones en PDF')
+    v.srv('input_audio_buffer.speech_started') // el docente habla justo cuando empieza la operación
+    v.texto.operacion(evento({ intencion: 'crear', formato: 'pdf' }))
+    const conVoz = enviados.filter((e) => e.type === 'conversation.item.create').length
+    v.srv('input_audio_buffer.speech_stopped')
+    v.texto.operacion(evento({ etapa: 'archivo', intencion: 'crear', formato: 'pdf' }))
+    verificar(conVoz === 0 && enviados.filter((e) => e.type === 'conversation.item.create').length === 0,
+      'G4. El docente tiene prioridad: si habla al empezar la operación, el aviso se omite (y no se repite después)')
+    v.texto.final('Listo, preparé tu examen en PDF.')
+    await esperar(30)
+  }
+
   // D4. Un resultado tardío nunca se emite tras interrumpir el motor de texto real.
   {
     const real = new MotorTextoClaude() as unknown as { interrumpir(): void; solicitudVigente: number }
