@@ -1245,7 +1245,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
             console.error(`Error entregando el documento referente [${err instanceof ErrorHerramientaDocumento ? err.codigo : formato}]:`, err)
             throw new ErrorOperacion(MENSAJE_ERROR_DOCUMENTO)
           }
-        })
+        }, { intencion: 'entregar', formato, referenteId: referente.id })
       }
       // Duración de una planeación expresada en sesiones, clases, días o
       // semanas (determinista): completa lo que el clasificador no tomó y
@@ -2357,7 +2357,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         console.error(`Error generando y finalizando documento en un solo paso [${codigo}]:`, err)
         throw new ErrorOperacion(MENSAJE_ERROR_DOCUMENTO)
       }
-    })
+    }, { intencion: edicionDelReferente ? 'editar' : 'crear', ...(tipoCaso3 === 'word' || tipoCaso3 === 'pdf' || tipoCaso3 === 'powerpoint' || tipoCaso3 === 'excel' ? { formato: tipoCaso3 } : {}), ...(edicionDelReferente ? { referenteId: edicionDelReferente } : {}) })
   }
 
   cancelacion.verificar('antes_de_sonnet')

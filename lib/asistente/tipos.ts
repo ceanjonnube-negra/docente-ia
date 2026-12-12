@@ -12,6 +12,7 @@ import type { PropuestaListaParaCliente, VistaOperacionPropuestaLista } from '..
 import type { FormatoEntrega } from './documentos'
 import type { MarcaTurno } from './textoFinalChat'
 import type { FuenteConfirmada } from './fuentesConfirmadas'
+import type { EventoOperacion } from './progresoOperacion'
 
 export type RolMensaje = 'usuario' | 'asistente' | 'herramienta'
 
@@ -170,6 +171,12 @@ export type MensajeConversacion = {
   // abierta, pero nunca se guarda (local ni mensajes_chat), nunca va al
   // historial del modelo y desaparece al recargar.
   errorTecnico?: true
+  // Solicitud del DOCENTE que no llegó a responderse porque se canceló
+  // («Alto») o la sustituyó una intervención posterior. Se muestra como
+  // siempre, pero queda fuera del contexto ejecutable (historial que reciben
+  // Nivel0 y el modelo): nunca vuelve a ejecutarse como instrucción
+  // pendiente. Viaja con el mensaje (mensajes_chat.contenido).
+  solicitudCancelada?: 'cancelada' | 'sustituida'
   // Versiones de un documento (P2b), solo en mensajes nuevos: una versión
   // creada por una edición guarda la versión inmediata anterior
   // (versionDe) y la identidad estable del documento (documentoRaizId: el
@@ -374,6 +381,9 @@ export type EventoMotor =
   // recupera consultando el servidor (nunca generando otra vez).
   // 'pendiente': se cortó la conexión o se agotó la inactividad del stream.
   // El resto son estados que informó el servidor al adquirir el turno.
+  // Progreso real de una operación documental anunciado por el servidor
+  // (lib/asistente/progresoOperacion.ts): solo coordina el estado, nunca es texto.
+  | { tipo: 'operacion'; evento: EventoOperacion }
   | { tipo: 'turno'; estado: 'pendiente' | 'en_proceso' | 'mensaje_en_curso' | 'ocupada' | 'fallido' | 'reintento_requerido' | 'conflicto' | 'invalido'; requestId: string; mensaje?: string }
   | { tipo: 'llamada-herramienta'; nombre: string; argumentos: Record<string, unknown> }
   | { tipo: 'error'; mensaje: string }

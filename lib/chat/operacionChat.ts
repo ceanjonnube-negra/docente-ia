@@ -20,7 +20,7 @@
 // error sale como [[ERROR_OPERACION]] (estado de la interfaz, nunca un
 // mensaje del asistente).
 
-import { marcadorErrorOperacion, marcadorLatido, marcadorOperacion, type EtapaOperacion } from '../asistente/progresoOperacion'
+import { marcadorErrorOperacion, marcadorLatido, marcadorOperacion, type EtapaOperacion, type EventoOperacion } from '../asistente/progresoOperacion'
 import { esCancelacionChat, type ControlCancelacion } from './cancelacionChat'
 
 // Objeto para que las pruebas puedan acortarlos.
@@ -39,7 +39,12 @@ export class ErrorOperacion extends Error {}
 
 export type Progreso = (etapa: EtapaOperacion, limiteMs: number | null) => void
 
-export function respuestaDeOperacion(cancelacion: ControlCancelacion, avisoError: string, trabajo: (progreso: Progreso) => Promise<string>): Response {
+// Identidad documental de la operación (intención, formato y referente ya
+// decididos por el servidor): viaja en cada evento de progreso para que el
+// cliente la conserve hasta un estado terminal.
+export type DescriptorOperacion = Pick<EventoOperacion, 'intencion' | 'formato' | 'referenteId'>
+
+export function respuestaDeOperacion(cancelacion: ControlCancelacion, avisoError: string, trabajo: (progreso: Progreso) => Promise<string>, descriptor: DescriptorOperacion = {}): Response {
   const codificador = new TextEncoder()
   let abierta = true
   let latido: ReturnType<typeof setInterval> | null = null
@@ -64,7 +69,7 @@ export function respuestaDeOperacion(cancelacion: ControlCancelacion, avisoError
       let porLimite = false
       latido = setInterval(() => enviar(marcadorLatido()), LIMITES_OPERACION.latidoMs)
       limite = setTimeout(() => { porLimite = true; cancelacion.cancelar('limite_operacion') }, Math.max(0, LIMITES_OPERACION.presupuestoMs - cancelacion.transcurridoMs()))
-      const progreso: Progreso = (etapa, limiteMs) => enviar(marcadorOperacion({ operacion: 'documento', etapa, limiteMs }))
+      const progreso: Progreso = (etapa, limiteMs) => enviar(marcadorOperacion({ operacion: 'documento', etapa, limiteMs, ...descriptor }))
       trabajo(progreso).then(
         (texto) => { enviar(texto); cerrar() },
         (e) => {

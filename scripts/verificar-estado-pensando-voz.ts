@@ -118,7 +118,7 @@ type Evento = { tipo: string; estado?: string; mensaje?: string }
   // 7. Integración estática: AsistenteService y panel.
   const servicio = readFileSync('lib/asistente/AsistenteService.ts', 'utf-8')
   const panel = readFileSync('components/Asistente/AsistentePanel.tsx', 'utf-8')
-  verificar(/await this\.enviarMensaje\(texto, undefined, undefined, 'voz', turnId, voiceDebug\)[\s\S]{0,500}if \(this\.solicitudVoz === solicitud\) \{[\s\S]{0,300}if \(this\.modoVoz && this\.estadoEscucha === 'pensando'\) \{\s*\n\s*this\.estadoEscucha = 'escuchando'/.test(servicio),
+  verificar(/await this\.enviarMensaje\(texto, undefined, undefined, 'voz', turnId, voiceDebug\)[\s\S]{0,1200}if \(this\.solicitudVoz === solicitud\) \{[\s\S]{0,300}if \(this\.modoVoz && this\.estadoEscucha === 'pensando'\) \{\s*\n\s*this\.estadoEscucha = 'escuchando'/.test(servicio),
     '7a. Si el turno termina sin pedir lectura (no enviado, respuesta local, vacía o cancelada), «pensando» vuelve a «escuchando» — solo si sigue siendo la solicitud vigente')
   verificar(servicio.includes("estadoEscucha: 'escuchando' | 'pensando' | 'hablando' | null") && /this\.estadoEscucha = null/.test(servicio),
     '7b. Mismo estado de voz (estadoEscucha) con «pensando»; al cerrar la voz queda en null (idle)')

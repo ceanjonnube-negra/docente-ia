@@ -55,6 +55,7 @@
 // de OpenAI — nunca un texto genérico que oculte la causa.
 
 import { PERSONA_VOZ, MARCADOR_LECTURA_EXACTA, INSTRUCCIONES_LECTURA_LITERAL } from '../personaVoz'
+import type { PoliticaIntervencion } from '../coordinadorOperaciones'
 import { AVISO_SOLO_ARCHIVO, avisoSinArtefacto, limpiarTextoParaVoz, segmentarParaLectura, textoParaLecturaCompleta } from '../lecturaVoz'
 import type { ArtefactoParaLectura } from '../artefactoLectura'
 import { acumularFondo, calcularMetricasSegmento, fondoVacio, formatearEvidenciaAcustica, leerMuestraMicrofono, muestraNoDisponible, resumirFondo, type ContextoSegmento, type EstadoSegmento, type FondoRuido, type MuestraMicrofono, type ResumenFondo } from '../telemetriaAcustica'
@@ -231,7 +232,13 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // intervención nueva que la sustituye o un «Alto» — nunca por
   // speech_started solo (ver entregarTurno). Abortar el cliente no
   // detiene el procesamiento ni el costo del lado del servidor.
-  private interrumpirTexto: (() => void) | null = null
+  // motivo: 'cancelada' («Alto», cancelación explícita) o 'sustituida' (una
+  // intervención posterior la reemplaza).
+  private interrumpirTexto: ((motivo: 'cancelada' | 'sustituida') => void) | null = null
+  // Coordinador de operaciones (lib/asistente/coordinadorOperaciones.ts,
+  // vía AsistenteService): decide si una intervención nueva sustituye a la
+  // entrega en vuelo o espera su turno (operación documental en curso).
+  private coordinacion: { politica: () => PoliticaIntervencion; encolar: (texto: string, turnId?: string) => void } | null = null
   // true mientras dura una lectura en voz alta pedida por
   // reproducirRespuestaEnVoz() — distingue esa respuesta "de lectura"
   // de una respuesta conversacional real (que ya no existen en este
@@ -580,8 +587,20 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   }
 
   // Ver comentario junto a interrumpirTexto (campo privado).
-  establecerInterruptorTexto(fn: () => void) {
+  establecerInterruptorTexto(fn: (motivo: 'cancelada' | 'sustituida') => void) {
     this.interrumpirTexto = fn
+  }
+
+  // Ver comentario junto a coordinacion (campo privado).
+  establecerCoordinacion(c: { politica: () => PoliticaIntervencion; encolar: (texto: string, turnId?: string) => void }) {
+    this.coordinacion = c
+  }
+
+  // Entrega de una intervención que esperaba en la cola del coordinador
+  // (sale cuando la operación anterior llegó a su estado terminal).
+  entregarEnEspera(texto: string, turnId?: string): Promise<void> {
+    this.emitir({ tipo: 'estado-escucha', estado: 'pensando' })
+    return this.entregarTurno(texto, turnId)
   }
 
   // «Léemelo»: AsistenteService entrega el último artefacto en pantalla.
@@ -1593,6 +1612,13 @@ segmento sin speech_started registrado — métricas no_disponible`)
   // en AsistenteService), se espera a que termine y solo entonces sale la
   // nueva. Si mientras tanto se consolidó otra más nueva, esta ya no sale.
   private async entregarTurno(texto: string, turnId: string | undefined) {
+    // Operación documental en curso: la intervención nueva no la cancela;
+    // espera su turno (detener la reproducción nunca cancela una operación).
+    if (this.entregaEnVuelo && this.coordinacion?.politica() === 'encolar') {
+      this.debug('turno-en-espera', 'info', 'operación documental en curso — la intervención sale al terminar')
+      this.coordinacion.encolar(texto, turnId)
+      return
+    }
     const id = ++this.generacionEntrega
     const anterior = this.entregaEnVuelo
     let terminar: () => void = () => {}
@@ -1600,7 +1626,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
     try {
       if (anterior) {
         this.debug('turno-sustituye-anterior', 'info', `entrega ${anterior.id} cancelada por la intervención consolidada ${id}`)
-        this.interrumpirTexto?.()
+        this.interrumpirTexto?.('sustituida')
         await anterior.terminada
         if (this.entregaEnVuelo?.id !== id) {
           this.debug('turno-sustituido', 'info', `entrega ${id} sustituida antes de salir`)
@@ -1618,13 +1644,15 @@ segmento sin speech_started registrado — métricas no_disponible`)
     }
   }
 
-  // «Alto»: corta lectura y audio (como siempre), cancela la petición en
-  // vuelo y descarta cualquier lectura pendiente.
+  // «Alto»: corta lectura y audio (como siempre), cancela EXPLÍCITAMENTE la
+  // petición en vuelo (también una operación documental; el coordinador
+  // descarta lo que esperaba turno) y descarta cualquier lectura pendiente.
+  // Detener solo la reproducción (barge-in, interrumpir()) nunca cancela.
   private detenerTodo(motivo: string) {
     this.descartarLecturaPendiente(motivo)
     if (this.entregaEnVuelo) {
       this.debug('turno-cancelado', 'info', `entrega ${this.entregaEnVuelo.id} cancelada (${motivo})`)
-      this.interrumpirTexto?.()
+      this.interrumpirTexto?.('cancelada')
     }
   }
 

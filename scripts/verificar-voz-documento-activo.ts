@@ -205,22 +205,30 @@ const DOC = '📝 EXAMEN\n\nTema: Fracciones\nGrado: 4°\n\n1. ¿Cuánto es 1/2 
   }
 
   // 3d. Entrega por voz y orden de llegada: la burbuja del docente siempre existe
-  // antes de que salga la petición, y una entrega sustituida no deja tarjeta.
+  // antes de que salga la petición. Una intervención durante la entrega (una
+  // operación documental, coordinador de operaciones) espera su turno: cada
+  // tarjeta queda adjunta a la respuesta del turno que la pidió.
   {
     const { texto, interno, decir } = montar(true)
     await decir('Pásalo a Word.')
     await decir('Mejor pásalo a PDF.')
-    const ARCHIVO = { tipo: 'pdf', nombre: 'ACTIVIDAD.pdf', url: 'https://x/p', archivoId: '00000000-0000-4000-8000-0000000000f4' }
-    texto.terminar('Documento generado correctamente.', undefined, { archivo: ARCHIVO, archivos: [ARCHIVO], derivadoDe: 'doc-1' })
+    chat.manejarEventoMotor({ tipo: 'operacion', evento: { operacion: 'documento', etapa: 'archivo', limiteMs: null, intencion: 'entregar', formato: 'word', referenteId: 'doc-1' } })
+    const WORD = { tipo: 'word', nombre: 'ACTIVIDAD.docx', url: 'https://x/w', archivoId: '00000000-0000-4000-8000-0000000000f3' }
+    const PDF = { tipo: 'pdf', nombre: 'ACTIVIDAD.pdf', url: 'https://x/p', archivoId: '00000000-0000-4000-8000-0000000000f4' }
+    const enviosDurante = texto.envios.length
+    texto.terminar('Documento generado correctamente.', undefined, { archivo: WORD, archivos: [WORD], derivadoDe: 'doc-1' })
+    await esperar(30)
+    texto.terminar('Documento generado correctamente.', undefined, { archivo: PDF, archivos: [PDF], derivadoDe: 'doc-1' })
     await esperar(10)
     const docente = chat.mensajes.filter((m) => m.rol === 'usuario').map((m) => m.texto)
-    const tarjetas = chat.mensajes.filter((m) => (m as { archivo?: unknown }).archivo)
+    const tarjetas = chat.mensajes.filter((m) => (m as { archivo?: unknown }).archivo) as unknown as { archivo: { tipo: string }; documentoOrigenId?: string }[]
+    const iWord = chat.mensajes.findIndex((m) => m.texto === 'Pásalo a Word.')
     const iPdf = chat.mensajes.findIndex((m) => m.texto === 'Mejor pásalo a PDF.')
-    const conTarjeta = chat.mensajes.findIndex((m) => (m as { archivo?: unknown }).archivo)
-    verificar(texto.docenteAlEnviar.join('|') === 'Pásalo a Word.|Mejor pásalo a PDF.' && texto.envios.every((e) => e.canal === 'voz' && e.referente?.id === 'doc-1'),
-      '3d. En voz, la burbuja del docente ya está en el Chat cuando sale cada petición (la respuesta nunca puede llegar antes que ella)')
-    verificar(docente.length === 2 && tarjetas.length === 1 && conTarjeta === iPdf + 1 && (tarjetas[0] as { documentoOrigenId?: string }).documentoOrigenId === 'doc-1' && (interno.documentoActivo as { id: string }).id === 'doc-1',
-      '3e. Entrega sustituida por voz: una sola tarjeta, adjunta a la respuesta del turno que la pidió; sin duplicados ni documento nuevo')
+    const tarjetaDe = (i: number) => (chat.mensajes[i + 1] as { archivo?: { tipo: string } }).archivo?.tipo
+    verificar(enviosDurante === 1 && texto.docenteAlEnviar.join('|') === 'Pásalo a Word.|Mejor pásalo a PDF.' && texto.envios.every((e) => e.canal === 'voz' && e.referente?.id === 'doc-1'),
+      '3d. En voz, la burbuja del docente ya está en el Chat cuando sale cada petición; la segunda espera a que termine la entrega en curso')
+    verificar(docente.length === 2 && tarjetas.length === 2 && tarjetaDe(iWord) === 'word' && tarjetaDe(iPdf) === 'pdf' && tarjetas.every((t) => t.documentoOrigenId === 'doc-1') && (interno.documentoActivo as { id: string }).id === 'doc-1',
+      '3e. Entrega con una intervención en espera: cada tarjeta adjunta a la respuesta del turno que la pidió; sin cancelar, duplicar ni crear documento nuevo')
     const fuentes = ['lib/asistente/motores/motorOpenAIRealtime.ts', 'lib/asistente/motores/motorTextoClaude.ts', 'lib/asistente/AsistenteService.ts'].map((f) => readFileSync(f, 'utf-8')).join('\n')
     verificar(!/tipo: 'mensaje-usuario'/.test(fuentes) && !/tipo: 'inicio-turno-usuario'/.test(fuentes),
       '3f. Ningún motor emite «inicio-turno-usuario» ni «mensaje-usuario»: el camino diferido (respuesta antes que la transcripción) es inalcanzable en la arquitectura actual')

@@ -237,6 +237,9 @@ b) 2/6
     await v.decir('Hazme un examen de fracciones.')
     await v.decir('Mejor de decimales.')
     await v.decir('No, mejor de porcentajes.')
+    // Mientras la primera no se clasifica, las correcciones esperan (coordinador
+    // de operaciones); al revelarse conversacional, sale solo la más nueva.
+    v.texto.parcial('Examen de fracciones parcial')
     await esperar(220)
     verificar(v.texto.envios.join('|') === 'Hazme un examen de fracciones.|No, mejor de porcentajes.' && v.texto.interrupciones === 1,
       '6a. La intervención intermedia queda sustituida por la más nueva antes de salir: sin envíos duplicados ni dobles cancelaciones')
@@ -338,8 +341,14 @@ b) 2/6
     await v.decir('Mejor de decimales.')
     liberar()
     await esperar(30)
-    verificar(v.texto.envios.join('|') === 'Mejor de decimales.' && v.texto.interrupciones === 1 && chat.estadoEscucha === 'pensando',
-      '10. Sustituida mientras se preparaba: la petición anterior nunca sale; solo la nueva')
+    // Coordinador de operaciones: mientras la primera no se clasifica, la
+    // corrección espera (nunca la cancela antes de tiempo); al revelarse
+    // conversacional, la sustituye y sale la nueva.
+    const sinCancelar = v.texto.interrupciones === 0 && v.texto.envios.join('|') === 'Hazme un examen de fracciones.'
+    v.texto.parcial('Examen de fracciones parcial')
+    await esperar(30)
+    verificar(sinCancelar && v.texto.envios.join('|') === 'Hazme un examen de fracciones.|Mejor de decimales.' && v.texto.interrupciones === 1 && chat.estadoEscucha === 'pensando',
+      '10. Corrección mientras la anterior se preparaba: espera su clasificación y luego la sustituye; solo una cancelación')
     v.texto.final('Ok')
   }
 
@@ -426,7 +435,8 @@ b) 2/6
     const caso = motorVoz.slice(motorVoz.indexOf("case 'input_audio_buffer.speech_started'"), motorVoz.indexOf("case 'response.created'"))
     verificar(/if \(solicitud === this\.solicitudVigente\) this\.emitir\(evento\)/.test(src) && /if \(this\.interrumpidoManualmente\) return/.test(src),
       '11a. Motor de texto real: emite solo la solicitud vigente y una interrupción intencional termina sin eventos')
-    verificar(!/interrumpirTexto\?\.\(\)/.test(caso) && (motorVoz.match(/this\.interrumpirTexto\?\.\(\)/g) ?? []).length === 2,
+    // Con motivo explícito: 'sustituida' (intervención consolidada) o 'cancelada' («Alto»).
+    verificar(!/interrumpirTexto\?\.\(/.test(caso) && (motorVoz.match(/this\.interrumpirTexto\?\.\('(sustituida|cancelada)'\)/g) ?? []).length === 2,
       '11b. speech_started ya no cancela /api/chat; solo la sustitución consolidada y «Alto» lo hacen')
     verificar(original.silencioFraseCompletaMs === 1200 && original.silencioFraseIncompletaMs === 3500, '11c. Esperas de fin de turno intactas (1200/3500 ms)')
   }

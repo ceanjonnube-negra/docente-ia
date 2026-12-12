@@ -17,7 +17,21 @@
 // Sin porcentajes: solo etapas reales.
 
 export type EtapaOperacion = 'redaccion' | 'archivo'
-export type EventoOperacion = { operacion: 'documento'; etapa: EtapaOperacion; limiteMs: number | null }
+export type IntencionOperacion = 'editar' | 'entregar' | 'crear'
+export type FormatoOperacion = 'word' | 'pdf' | 'powerpoint' | 'excel'
+// intencion/formato/referenteId: lo que el servidor ya decidió (Nivel0 y el
+// referente validado). Opcionales: un evento sin ellos sigue siendo válido.
+export type EventoOperacion = {
+  operacion: 'documento'
+  etapa: EtapaOperacion
+  limiteMs: number | null
+  intencion?: IntencionOperacion
+  formato?: FormatoOperacion
+  referenteId?: string
+}
+const INTENCIONES: readonly string[] = ['editar', 'entregar', 'crear']
+const FORMATOS: readonly string[] = ['word', 'pdf', 'powerpoint', 'excel']
+const ID_REFERENTE = /^[A-Za-z0-9:_-]{1,200}$/
 
 const PATRON_OPERACION = /\[\[OPERACION:([A-Za-z0-9+/=]*)\]\]/g
 const PATRON_LATIDO = /\[\[LATIDO\]\]/g
@@ -54,7 +68,14 @@ function leerEvento(b64: string): EventoOperacion | null {
     const e = JSON.parse(json) as Partial<EventoOperacion>
     if (e.operacion !== 'documento' || (e.etapa !== 'redaccion' && e.etapa !== 'archivo')) return null
     const limiteMs = typeof e.limiteMs === 'number' && Number.isFinite(e.limiteMs) && e.limiteMs > 0 ? e.limiteMs : null
-    return { operacion: 'documento', etapa: e.etapa, limiteMs }
+    return {
+      operacion: 'documento',
+      etapa: e.etapa,
+      limiteMs,
+      ...(typeof e.intencion === 'string' && INTENCIONES.includes(e.intencion) ? { intencion: e.intencion } : {}),
+      ...(typeof e.formato === 'string' && FORMATOS.includes(e.formato) ? { formato: e.formato } : {}),
+      ...(typeof e.referenteId === 'string' && ID_REFERENTE.test(e.referenteId) ? { referenteId: e.referenteId } : {}),
+    }
   } catch {
     return null
   }

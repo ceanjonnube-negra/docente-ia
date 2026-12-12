@@ -120,10 +120,11 @@ export class MotorTextoClaude implements MotorConversacional {
   // enviarTexto — así Claude ve la conversación completa como turnos
   // reales (messages[]), no solo el mensaje suelto de este momento. Esto
   // es lo que evita que "hazlo en Word" olvide de qué se estaba hablando.
-  // Los avisos técnicos (errorTecnico) nunca son conversación.
-  establecerHistorial(mensajes: { rol: 'usuario' | 'asistente' | 'herramienta'; texto: string; errorTecnico?: true }[]) {
+  // Los avisos técnicos (errorTecnico) nunca son conversación; una solicitud
+  // cancelada o sustituida nunca es una instrucción pendiente.
+  establecerHistorial(mensajes: { rol: 'usuario' | 'asistente' | 'herramienta'; texto: string; errorTecnico?: true; solicitudCancelada?: 'cancelada' | 'sustituida' }[]) {
     this.historial = mensajes
-      .filter(m => (m.rol === 'usuario' || m.rol === 'asistente') && !m.errorTecnico)
+      .filter(m => (m.rol === 'usuario' || m.rol === 'asistente') && !m.errorTecnico && !m.solicitudCancelada)
       .map(m => ({ role: m.rol === 'usuario' ? 'user' as const : 'assistant' as const, content: m.texto }))
   }
 
@@ -153,6 +154,10 @@ export class MotorTextoClaude implements MotorConversacional {
 
   interrumpir() {
     this.interrumpidoManualmente = true
+    // La solicitud interrumpida deja de ser la vigente: un resultado que ya
+    // estuviera en camino (stream completo, procesando sus marcadores) no se
+    // emite nunca después de la cancelación.
+    this.solicitudVigente++
     this.controlador?.abort()
   }
 
@@ -352,6 +357,8 @@ export class MotorTextoClaude implements MotorConversacional {
         if (!relojesOperacion.global) relojesOperacion.global = setTimeout(() => controlador.abort(), Math.max(0, LIMITES_OPERACION_CLIENTE.globalMs - (Date.now() - inicioEnvio)))
         if (progreso.eventos === eventosOperacion) return
         eventosOperacion = progreso.eventos
+        // Etapa (o reintento) nueva: el coordinador de operaciones la registra.
+        if (progreso.ultimo) emitir({ tipo: 'operacion', evento: progreso.ultimo })
         if (relojesOperacion.etapa) clearTimeout(relojesOperacion.etapa)
         const limiteEtapa = progreso.ultimo?.limiteMs
         relojesOperacion.etapa = limiteEtapa ? setTimeout(() => controlador.abort(), limiteEtapa + LIMITES_OPERACION_CLIENTE.margenEtapaMs) : null

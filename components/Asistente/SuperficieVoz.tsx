@@ -28,11 +28,17 @@ const ETIQUETAS: Record<EstadoSuperficieVoz, string> = {
 }
 const AYUDA_ERROR = 'Puedes seguir hablando.'
 
-export function estadoSuperficieVoz(a: { estadoMotor: string; modoVoz: boolean; estadoEscucha: 'escuchando' | 'pensando' | 'hablando' | null }): EstadoSuperficieVoz {
+// Precedencia: Hablando (reproducción) > Pensando (procesamiento en curso,
+// aunque el micrófono siga escuchando) > Te escucho (captura).
+export function estadoSuperficieVoz(a: { estadoMotor: string; modoVoz: boolean; estadoEscucha: 'escuchando' | 'pensando' | 'hablando' | null; procesamientoVoz?: 'ninguno' | 'respondiendo' | 'documento' }): EstadoSuperficieVoz {
   if (!a.modoVoz) return 'conectando'
   if (a.estadoMotor === 'error') return 'error'
+  if (a.estadoEscucha === 'hablando') return 'hablando'
+  if (a.procesamientoVoz && a.procesamientoVoz !== 'ninguno') return 'pensando'
   return a.estadoEscucha ?? 'escuchando'
 }
+// Pensando de una operación documental: el mismo orbe, con su etiqueta.
+const ETIQUETA_DOCUMENTO = 'Preparando el documento'
 
 // Si el navegador reporta el nivel de audio de WebRTC (getStats), el orbe
 // reacciona a la voz del docente al escuchar y a la reproducción al hablar.
@@ -116,8 +122,10 @@ function IconoDetener() {
   return <span className="block w-3.5 h-3.5 rounded-[4px] bg-current" aria-hidden="true" />
 }
 
-export default function SuperficieVoz({ estado, transcripcion, minimizada, onMinimizar, onExpandir, onTerminar, leerNivel }: {
+export default function SuperficieVoz({ estado, documento, transcripcion, minimizada, onMinimizar, onExpandir, onTerminar, leerNivel }: {
   estado: EstadoSuperficieVoz
+  // Hay una operación documental en curso (coordinador de operaciones).
+  documento?: boolean
   transcripcion: string
   minimizada: boolean
   onMinimizar: () => void
@@ -125,7 +133,7 @@ export default function SuperficieVoz({ estado, transcripcion, minimizada, onMin
   onTerminar: () => void
   leerNivel?: () => Promise<NivelesAudioVoz>
 }) {
-  const etiqueta = ETIQUETAS[estado]
+  const etiqueta = estado === 'pensando' && documento ? ETIQUETA_DOCUMENTO : ETIQUETAS[estado]
   const terminar = estado === 'conectando' ? 'Cancelar conexión de voz' : 'Terminar conversación por voz'
 
   if (minimizada) {
@@ -160,7 +168,7 @@ export default function SuperficieVoz({ estado, transcripcion, minimizada, onMin
           </button>
         </div>
         <div className="mt-2 w-full flex justify-center">
-          <Transcripcion texto={estado === 'error' ? (transcripcion || AYUDA_ERROR) : transcripcion} visible={estado === 'escuchando' || estado === 'error'} />
+          <Transcripcion texto={estado === 'error' ? (transcripcion || AYUDA_ERROR) : transcripcion} visible={estado === 'escuchando' || estado === 'error' || (estado === 'pensando' && !!transcripcion)} />
         </div>
       </section>
     </div>
