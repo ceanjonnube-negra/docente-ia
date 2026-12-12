@@ -9,6 +9,10 @@ const nextConfig: NextConfig = {
   // se queda a medio inicializar (pantalla en blanco). Solo afecta al
   // servidor de desarrollo local, no a producción.
   allowedDevOrigins: ["192.168.1.10"],
+  // pdf-parse usa pdf.js y el módulo nativo @napi-rs/canvas: se cargan desde
+  // node_modules en el servidor (no se empaquetan) para que el binario
+  // nativo esté disponible en Vercel.
+  serverExternalPackages: ["pdf-parse", "@napi-rs/canvas"],
   // /dashboard/chat es un alias heredado (varios enlaces existentes,
   // ej. el ícono central de Inicio, todavía apuntan aquí) — la decisión
   // de a dónde va vive en la configuración de rutas, no en un

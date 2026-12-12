@@ -44,6 +44,9 @@ export const CONFIG_IA = {
   // límite de duración); lo pendiente sigue en la cola.
   tiempoMaxMs: 240_000,
   leaseSegundos: 300,
+  // Identificador de la corrida (pruebas controladas): queda en los
+  // contadores del proceso para rechazar una petición repetida.
+  corrida: '',
 }
 export type ConfigIA = typeof CONFIG_IA
 
@@ -66,6 +69,7 @@ export type ResultadoIA = {
   presupuesto_agotado: boolean; tiempo_agotado: boolean
   costo_usd: number
   errores: string[]
+  corrida?: string
 }
 
 type Pendiente = {
@@ -83,7 +87,7 @@ export async function procesarInteligencia(deps: DependenciasIA): Promise<Result
   const cfg = { ...CONFIG_IA, ...deps.config }
   const ahora = deps.ahora ?? Date.now
   const inicio = ahora()
-  const r: ResultadoIA = { resultado: 'completada', triadas: 0, a_analisis: 0, descartadas: 0, analizadas: 0, publicables: 0, en_revision: 0, fallidas: 0, presupuesto_agotado: false, tiempo_agotado: false, costo_usd: 0, errores: [] }
+  const r: ResultadoIA = { ...(cfg.corrida ? { corrida: cfg.corrida } : {}), resultado: 'completada', triadas: 0, a_analisis: 0, descartadas: 0, analizadas: 0, publicables: 0, en_revision: 0, fallidas: 0, presupuesto_agotado: false, tiempo_agotado: false, costo_usd: 0, errores: [] }
 
   const llamarRpc = async (nombre: string, args: Record<string, unknown>) => {
     const x = await deps.rpc(nombre, args)

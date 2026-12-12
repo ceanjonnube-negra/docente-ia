@@ -42,8 +42,11 @@ export function extraerNotaDof(html: string): string {
 
 export async function extraerPaginas(cuerpo: Buffer, tipoContenido: string, url: string): Promise<{ formato: 'html' | 'pdf'; paginas: PaginaTexto[] }> {
   if (/pdf/i.test(tipoContenido) || cuerpo.subarray(0, 5).toString('latin1') === '%PDF-') {
+    // pdf-parse/worker instala DOMMatrix, ImageData y Path2D (de
+    // @napi-rs/canvas), que pdf.js exige en Node sin navegador (Vercel).
+    const { CanvasFactory } = await import('pdf-parse/worker')
     const { PDFParse } = await import('pdf-parse')
-    const parser = new PDFParse({ data: new Uint8Array(cuerpo) })
+    const parser = new PDFParse({ data: new Uint8Array(cuerpo), CanvasFactory })
     try {
       const r = await parser.getText()
       return { formato: 'pdf', paginas: r.pages.map((p) => ({ num: p.num, texto: p.text.replace(/-\n(?=\p{Ll})/gu, '').trim() })) }
