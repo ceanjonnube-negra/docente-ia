@@ -106,7 +106,7 @@ const fuente = (clave: string) => FUENTES_OFICIALES.find((f) => f.clave === clav
   }
 
   // ======================= D. Ejecutor (RPC y Storage en memoria) =======================
-  type Doc = { id: string; huellas: Set<string> }
+  type Doc = { id: string; fuente: string; huellas: Set<string>; representaciones: Map<string, string> }
   const crearServidor = () => {
     const estado = { generacion: 0, propietario: '', hasta: 0, marca: null as string | null, enCurso: false, estadoFinal: '' }
     const docs = new Map<string, Doc>()
@@ -126,12 +126,17 @@ const fuente = (clave: string) => FUENTES_OFICIALES.find((f) => f.clave === clav
       if (nombre === 'vigilancia_renovar_lease') { estado.hasta = ahora + Number(args.p_segundos) * 1000; return { data: null, error: null } }
       if (nombre === 'vigilancia_registrar_publicacion') {
         if (fallarRegistro?.(args)) return { data: null, error: { message: 'fallo simulado de base de datos' } }
+        // Semántica de 20261213010000: identidad global, línea base por fuente.
         const p = args.p_publicacion as Record<string, string>
+        const fuenteRpc = String(args.p_fuente)
+        const existente = docs.get(p.identidad); const nuevo = !existente
+        const previa = existente?.representaciones.get(fuenteRpc)
+        if (existente && (previa === p.huella || existente.huellas.has(p.huella))) { existente.representaciones.set(fuenteRpc, p.huella); return { data: { resultado: 'sin_cambios', documento_id: existente.id }, error: null } }
+        if (existente && previa === undefined && existente.fuente !== fuenteRpc) { existente.representaciones.set(fuenteRpc, p.huella); return { data: { resultado: 'otra_fuente', documento_id: existente.id }, error: null } }
         if (!objetos.has(p.storage_ruta)) return { data: null, error: { message: 'evidencia_inexistente' } }
-        let d = docs.get(p.identidad); const nuevo = !d
-        if (!d) { d = { id: `doc-${docs.size + 1}`, huellas: new Set() }; docs.set(p.identidad, d) }
-        if (d.huellas.has(p.huella)) return { data: { resultado: 'sin_cambios', documento_id: d.id }, error: null }
-        d.huellas.add(p.huella)
+        const d = existente ?? { id: `doc-${docs.size + 1}`, fuente: fuenteRpc, huellas: new Set<string>(), representaciones: new Map<string, string>() }
+        docs.set(p.identidad, d)
+        d.huellas.add(p.huella); d.representaciones.set(fuenteRpc, p.huella)
         return { data: { resultado: nuevo ? 'nuevo' : 'nueva_version', documento_id: d.id, novedad_id: p.prefiltro === 'fuera_de_tema' ? null : `nov-${d.id}-${d.huellas.size}` }, error: null }
       }
       if (nombre === 'vigilancia_completar') {
@@ -189,7 +194,7 @@ const fuente = (clave: string) => FUENTES_OFICIALES.find((f) => f.clave === clav
   {
     const srv = crearServidor()
     let fallo = true
-    srv.fallarRegistroCuando(() => { if (fallo) { fallo = false; return true } return false })
+    srv.fallarRegistroCuando((a) => { if (fallo && srv.objetos.has((a.p_publicacion as Record<string, string>).storage_ruta)) { fallo = false; return true } return false })
     const r1 = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv))
     const objetosTrasFallo = srv.objetos.size
     const r2 = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv))
@@ -253,6 +258,35 @@ const fuente = (clave: string) => FUENTES_OFICIALES.find((f) => f.clave === clav
     }))
     verificar(pedidas.join(',') === 'MAT,EXT' && r.resultado === 'completada' && r.contadores.nuevos === 32 && srv.estado.marca === '2026-12-10',
       'E3. DOF: se recorren las ediciones que anuncia la fecha (incluida una con código propio, p. ej. extraordinaria), sin fijarlas en el código')
+  }
+
+  // F. Identidad canónica global: la misma nota del DOF por sumario e índice.
+  {
+    const srv = crearServidor()
+    let subidas = 0
+    const sumario = fixture('dof-sumario.xml')
+    const codigos = analizarDofSumario(sumario).map((p) => p.identidad.slice(4))
+    // Índice del mismo día con las mismas notas (otra representación: título y dependencia distintos).
+    const indice = Buffer.from(`<td class="subtitle_azul">SECRETARIA DE EDUCACION PUBLICA</td>${codigos.map((c) => `<a href="/nota_detalle.php?codigo=${c}&amp;fecha=11/12/2026" class="enlaces">ACUERDO ${c}</a>`).join('')}`)
+    const deps = (hoy: string) => depsCon(srv, {
+      hoy: () => hoy,
+      subirEvidencia: async (ruta) => { subidas++; srv.objetos.add(ruta) },
+      descargar: async (url) => ({ url, estado: 200, tipoContenido: 'text/html', consultadoEn: '', cuerpo: url.includes('sumario.xml') ? sumario : url.endsWith('edicion=MAT') ? indice : Buffer.from('') }),
+    })
+    srv.estado.marca = null
+    const rs = await ejecutarFuente(fuente('dof-sumario'), deps('2026-12-11'))
+    const subidasSumario = subidas
+    // El índice tiene su propia fila de ejecución en el servidor real; aquí se
+    // simula con una marca previa al día de la nota.
+    srv.estado.marca = '2026-12-10'
+    const ri = await ejecutarFuente(fuente('dof-indice'), deps('2026-12-11'))
+    verificar(rs.contadores.nuevos === 26 && subidasSumario === 26 && ri.contadores.otra_fuente === 26 && ri.contadores.nuevos === 0 && ri.contadores.novedades === 0 && subidas === 26 && srv.docs.size === 26,
+      `F1. La misma nota por sumario e índice: ${srv.docs.size} documentos, ${ri.contadores.otra_fuente} detecciones de otra fuente sin versión, novedad ni archivo adicional`)
+    srv.estado.marca = '2026-12-10'
+    const ri2 = await ejecutarFuente(fuente('dof-indice'), deps('2026-12-11'))
+    const rs2 = await ejecutarFuente(fuente('dof-sumario'), deps('2026-12-11'))
+    verificar(ri2.contadores.sin_cambios === 26 && rs2.contadores.sin_cambios === 26 && subidas === 26 && [...srv.docs.values()].every((d) => d.huellas.size === 1 && d.fuente === 'dof-sumario' && d.representaciones.size === 2),
+      'F2. Reejecuciones de ambas fuentes: sin cambios, sin subir archivos; cada documento conserva su fuente original y las dos representaciones')
   }
 
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)

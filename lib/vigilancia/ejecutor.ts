@@ -40,7 +40,7 @@ export type ResultadoEjecucion = {
   resultado: 'completada' | 'ocupada' | 'fallida' | 'lease_perdido'
   recuperacion?: EstadoRecuperacion
   marcaAgua?: string | null
-  contadores: { publicaciones: number; nuevos: number; versiones: number; sin_cambios: number; novedades: number; pendientes: number; descargas: number }
+  contadores: { publicaciones: number; nuevos: number; versiones: number; sin_cambios: number; otra_fuente: number; novedades: number; pendientes: number; descargas: number }
   error?: string
 }
 
@@ -123,7 +123,7 @@ async function recuperar(f: FuenteOficial, deps: DependenciasVigilancia, marca: 
 
 export async function ejecutarFuente(f: FuenteOficial, deps: DependenciasVigilancia): Promise<ResultadoEjecucion> {
   const cfg = { ...CONFIG_VIGILANCIA, ...deps.config }
-  const contadores = { publicaciones: 0, nuevos: 0, versiones: 0, sin_cambios: 0, novedades: 0, pendientes: 0, descargas: 0 }
+  const contadores = { publicaciones: 0, nuevos: 0, versiones: 0, sin_cambios: 0, otra_fuente: 0, novedades: 0, pendientes: 0, descargas: 0 }
   const llamar = async (nombre: string, args: Record<string, unknown>) => {
     const r = await deps.rpc(nombre, args)
     if (r.error) {
@@ -174,8 +174,10 @@ export async function ejecutarFuente(f: FuenteOficial, deps: DependenciasVigilan
         const contenido = Buffer.from(p.evidencia, 'utf-8')
         const huella = createHash('sha256').update(contenido).digest('hex')
         const ruta = `sha256/${huella.slice(0, 2)}/${huella}`
-        await deps.subirEvidencia(ruta, contenido, `${p.tipoContenido}; charset=utf-8`)
-        const r = await llamar('vigilancia_registrar_publicacion', {
+        // Primero se registra sin subir: sin cambios u otra fuente del mismo
+        // documento no necesitan archivo. Solo si la función pide la evidencia
+        // (documento nuevo o cambio real) se sube y se reintenta.
+        const registrar = () => llamar('vigilancia_registrar_publicacion', {
           p_fuente: f.clave,
           p_generacion: generacion,
           p_ventana_dias: cfg.ventanaNovedadDias,
@@ -187,10 +189,19 @@ export async function ejecutarFuente(f: FuenteOficial, deps: DependenciasVigilan
             procedencia: { url_fuente: f.url, url: p.url, mecanismo: f.mecanismo, consultado_en: new Date().toISOString() },
           },
         })
+        let r: Record<string, unknown>
+        try {
+          r = await registrar()
+        } catch (e) {
+          if (!(e instanceof Error) || !/evidencia_inexistente/.test(e.message)) throw e
+          await deps.subirEvidencia(ruta, contenido, `${p.tipoContenido}; charset=utf-8`)
+          r = await registrar()
+        }
         contadores.publicaciones++
         restantes--
         if (r.resultado === 'nuevo') contadores.nuevos++
         else if (r.resultado === 'nueva_version') contadores.versiones++
+        else if (r.resultado === 'otra_fuente') contadores.otra_fuente++
         else contadores.sin_cambios++
         if (r.novedad_id) contadores.novedades++
       }

@@ -106,6 +106,50 @@ begin
     'W2. La marca de agua solo avanza: una fecha anterior o nula no la retrocede');
 end $$;
 
+-- Identidad canónica global (migración 20261213010000): la misma nota del DOF
+-- detectada por el sumario y por el índice es UN documento.
+create function pg_temp.reg(fuente text, g bigint, pub jsonb) returns jsonb language sql as $$
+  select pg_temp.rpc(format('select public.vigilancia_registrar_publicacion(%L, %s, %L::jsonb, 30)', fuente, g, pub))
+$$;
+create function pg_temp.objeto(t text) returns boolean language sql as $$ select exists (select 1 from storage.objects where bucket_id = 'vigilancia-evidencias' and name = pg_temp.ruta(t)) $$;
+do $$
+declare gs bigint; gi bigint; r jsonb; d uuid;
+begin
+  gs := (pg_temp.rpc($q$select public.vigilancia_adquirir_lease('dof-sumario', gen_random_uuid(), 300)$q$)->>'generacion')::bigint;
+  gi := (pg_temp.rpc($q$select public.vigilancia_adquirir_lease('dof-indice', gen_random_uuid(), 300)$q$)->>'generacion')::bigint;
+  perform pg_temp.subir('G-sumario-v1');
+  r := pg_temp.reg('dof-sumario', gs, pg_temp.pub('dof:5900001', 'G-sumario-v1', current_date - 1));
+  d := (r->>'documento_id')::uuid;
+  -- El índice describe la misma nota con otros campos (otra huella), sin subir archivo.
+  r := pg_temp.reg('dof-indice', gi, pg_temp.pub('dof:5900001', 'G-indice-v1', current_date - 1));
+  perform pg_temp.ok(r->>'resultado' = 'otra_fuente' and (r->>'documento_id')::uuid = d
+    and (select count(*) from public.documentos_oficiales where identidad = 'dof:5900001') = 1
+    and (select count(*) from public.versiones_documento where documento_id = d) = 1
+    and (select count(*) from public.novedades_oficiales where documento_id = d) = 1
+    and not pg_temp.objeto('G-indice-v1')
+    and (select fuente = 'dof-sumario' and representaciones ? 'dof-sumario' and representaciones ? 'dof-indice' from public.documentos_oficiales where id = d),
+    'G1. Otra fuente con otra representación de la misma identidad: mismo documento, sin versión, novedad ni archivo; conserva la fuente original y registra la nueva');
+  r := pg_temp.reg('dof-indice', gi, pg_temp.pub('dof:5900001', 'G-indice-v1', current_date - 1));
+  perform pg_temp.ok(r->>'resultado' = 'sin_cambios' and pg_temp.reg('dof-sumario', gs, pg_temp.pub('dof:5900001', 'G-sumario-v1', current_date - 1))->>'resultado' = 'sin_cambios'
+    and (select count(*) from public.versiones_documento where documento_id = d) = 1,
+    'G2. Misma identidad y misma huella, desde cualquiera de las fuentes: sin cambios');
+  r := pg_temp.reg('dof-indice', gi, pg_temp.pub('dof:5900001', 'G-indice-v2', current_date - 1));
+  perform pg_temp.ok(r->>'error' = 'evidencia_inexistente' and (select count(*) from public.versiones_documento where documento_id = d) = 1, 'G3a. Un cambio real exige la evidencia antes de registrar nada');
+  perform pg_temp.subir('G-indice-v2');
+  r := pg_temp.reg('dof-indice', gi, pg_temp.pub('dof:5900001', 'G-indice-v2', current_date - 1));
+  perform pg_temp.ok(r->>'resultado' = 'nueva_version' and (r->>'documento_id')::uuid = d
+    and (select procedencia->>'fuente' = 'dof-indice' from public.versiones_documento where id = (r->>'version_id')::uuid)
+    and (select tipo_evento = 'actualizacion_contenido' from public.novedades_oficiales where id = (r->>'novedad_id')::uuid)
+    and (select count(*) from public.documentos_oficiales where identidad = 'dof:5900001') = 1,
+    'G3b. Misma identidad y cambio real dentro de la misma representación: nueva versión del documento existente');
+  r := pg_temp.reg('dof-sumario', gs, pg_temp.pub('dof:5900001', 'G-indice-v2', current_date - 1));
+  perform pg_temp.ok(r->>'resultado' = 'sin_cambios' and (select count(*) from public.novedades_oficiales where documento_id = d) = 2,
+    'G4. Una huella ya registrada por otra fuente no crea otra versión ni otra novedad');
+  perform pg_temp.subir('G-po-na');
+  r := pg_temp.reg('dof-indice', gi, pg_temp.pub('po-na:5900001', 'G-po-na', current_date - 1));
+  perform pg_temp.ok(r->>'resultado' = 'nuevo' and (r->>'documento_id')::uuid <> d, 'G5. El mismo número en otra autoridad (po-na: frente a dof:) es otro documento');
+end $$;
+
 -- RLS y permisos (docente A con su JWT)
 insert into public.novedades_docente (docente_id, novedad_id, estado) select :'A', id, 'entregada' from public.novedades_oficiales limit 1;
 insert into public.novedades_docente (docente_id, novedad_id, estado) select :'B', id, 'entregada' from public.novedades_oficiales limit 1;

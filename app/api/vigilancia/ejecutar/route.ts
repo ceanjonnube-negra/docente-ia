@@ -49,7 +49,7 @@ export async function GET(request: Request): Promise<Response> {
   for (let i = 0; i < activas.length; i += CONFIG_VIGILANCIA.fuentesEnParalelo) {
     const lote = await Promise.all(activas.slice(i, i + CONFIG_VIGILANCIA.fuentesEnParalelo).map(async (f) => {
       try { return await ejecutarFuente(f, deps) } catch (e) {
-        return { fuente: f.clave, resultado: 'fallida' as const, contadores: { publicaciones: 0, nuevos: 0, versiones: 0, sin_cambios: 0, novedades: 0, pendientes: 0, descargas: 0 }, error: e instanceof Error ? e.message : String(e) }
+        return { fuente: f.clave, resultado: 'fallida' as const, contadores: { publicaciones: 0, nuevos: 0, versiones: 0, sin_cambios: 0, otra_fuente: 0, novedades: 0, pendientes: 0, descargas: 0 }, error: e instanceof Error ? e.message : String(e) }
       }
     }))
     resultados.push(...lote)
