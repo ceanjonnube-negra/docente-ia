@@ -1,0 +1,224 @@
+// Vigilancia oficial (etapa 2, sin IA ni red): analizadores con capturas
+// reales de cada fuente (scripts/fixtures/vigilancia), prefiltro, seguridad
+// de la descarga (transporte y DNS simulados) y el ejecutor ante
+// idempotencia, lease perdido, presupuestos, marcas de agua y fallos
+// parciales (RPC y Storage en memoria con la semántica de la migración).
+//   npx tsx scripts/verificar-vigilancia.ts
+
+export {}
+
+import { readFileSync } from 'node:fs'
+import { analizarDofIndice, analizarDofSumario, analizarListadoGobMx, analizarPaginaHuella, analizarPeriodicoNayarit, analizarRss } from '../lib/vigilancia/analizadores'
+import { descargarSeguro, ErrorDescarga, esIpNoPublica, lookupSeguro, type Transporte } from '../lib/vigilancia/descargaSegura'
+import { ejecutarFuente, type DependenciasVigilancia } from '../lib/vigilancia/ejecutor'
+import { FUENTES_OFICIALES, HOSTS_PERMITIDOS, type FuenteOficial } from '../lib/vigilancia/fuentes'
+import { prefiltrar } from '../lib/vigilancia/prefiltro'
+
+let fallos = 0
+let total = 0
+function verificar(ok: boolean, nombre: string) {
+  total++
+  if (!ok) fallos++
+  console.log(`${ok ? '✓' : '✗'} ${nombre}`)
+}
+const fixture = (n: string) => readFileSync(`scripts/fixtures/vigilancia/${n}`)
+const fuente = (clave: string) => FUENTES_OFICIALES.find((f) => f.clave === clave)!
+
+;(async () => {
+  // ======================= A. Analizadores (capturas reales) =======================
+  {
+    const dof = analizarDofSumario(fixture('dof-sumario.xml'))
+    verificar(dof.length === 26 && dof.every((p) => /^dof:\d+$/.test(p.identidad) && p.fechaPublicacion === '2026-12-11' && p.url.startsWith('https://dof.gob.mx/nota_detalle.php?codigo=')) && dof.some((p) => /SECRETARIA DE HACIENDA/.test(p.dependencia ?? '')) && dof.every((p) => !/�/.test(p.titulo)),
+      `A1. DOF sumario: ${dof.length} notas con identidad, fecha, URL oficial, dependencia y acentos correctos (ISO-8859-1)`)
+    const mat = analizarDofIndice(fixture('dof-indice-mat.html'), 'MAT')
+    const ves = analizarDofIndice(fixture('dof-indice-ves.html'), 'VES')
+    verificar(mat.length >= 25 && mat[0].dependencia === 'SECRETARIA DE GOBERNACION' && mat.every((p) => p.fechaPublicacion === '2026-12-10') && ves.length >= 1 && !mat.some((p) => ves.some((q) => q.identidad === p.identidad)),
+      `A2. DOF índice por fecha: matutina ${mat.length} y vespertina ${ves.length} notas, con su dependencia y sin cruzarse`)
+    const sep = analizarListadoGobMx(fixture('gobmx-sep-prensa.js'), 'SEP')
+    verificar(sep.length === 9 && sep.every((p) => p.identidad.startsWith('gobmx:/sep/prensa/') && /^\d{4}-\d{2}-\d{2}$/.test(p.fechaPublicacion ?? '')) && sep[0].fechaPublicacion === '2026-12-11',
+      `A3. gob.mx (SEP): ${sep.length} comunicados con ruta estable y fecha`)
+    const edu = analizarRss(fixture('wp-educacion-nayarit.xml'), 'rss-nay-educacion', 'SE Nayarit')
+    const congreso = analizarRss(fixture('wp-congreso-nayarit.xml'), 'rss-nay-congreso', 'Congreso Nayarit')
+    verificar(edu.length === 20 && congreso.length === 10 && [...edu, ...congreso].every((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.fechaPublicacion ?? '') && p.url.startsWith('https://')),
+      `A4. RSS estatales: Secretaría de Educación ${edu.length} y Congreso ${congreso.length}, con fecha`)
+    const po = analizarPeriodicoNayarit(fixture('po-nayarit.json'))
+    verificar(po.total === 4 && po.publicaciones.length === 4 && po.publicaciones.every((p) => /^po-na:\d+$/.test(p.identidad) && p.url.startsWith('https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archivo=') && p.url.endsWith('.pdf')),
+      'A5. Periódico Oficial de Nayarit: identidad oficial, fecha y enlace verificable al PDF')
+    let rechazo = ''
+    try { analizarPeriodicoNayarit(Buffer.from('{"error":"x"}')) } catch (e) { rechazo = (e as Error).message }
+    verificar(/forma inesperada/.test(rechazo), 'A6. Una respuesta con forma inesperada se rechaza (no se interpreta como «sin publicaciones»)')
+    const html = fixture('sep-calendario.html').toString('utf-8')
+    const p1 = analizarPaginaHuella(Buffer.from(html), 'https://calendarioescolar.sep.gob.mx/')
+    const p2 = analizarPaginaHuella(Buffer.from(html.replace('</body>', '<script>var t=Date.now()</script><!-- 123 --></body>')), 'https://calendarioescolar.sep.gob.mx/')
+    verificar(p1[0].evidencia === p2[0].evidencia && /Calendario Escolar 2026-2027/.test(p1[0].titulo), 'A7. Página por huella: un cambio de scripts o comentarios no cambia la evidencia')
+  }
+
+  // ======================= B. Prefiltro =======================
+  {
+    verificar(prefiltrar('Acuerdo por el que se modifica el calendario escolar 2026-2027', false) === 'candidata'
+      && prefiltrar('Decreto que reforma la Ley del ISSSTE en materia de pensiones', false) === 'candidata'
+      && prefiltrar('Lineamientos de las condiciones generales de trabajo de los servidores públicos', false) === 'candidata'
+      && prefiltrar('Decreto por el que se reforma la Ley Federal de Derechos', false) === 'revisar'
+      && prefiltrar('Aviso de deslinde de terrenos nacionales', false) === 'fuera_de_tema'
+      && prefiltrar('Convocatoria Ligas Deportivas', true) === 'candidata',
+      'B1. Prefiltro temático: educación y condiciones laborales → candidata; actos normativos amplios → revisar; lo demás se conserva como fuera de tema; fuentes educativas → candidata')
+  }
+
+  // ======================= C. Seguridad de la descarga =======================
+  const hosts = new Set(['dof.gob.mx', 'periodicooficial.nayarit.gob.mx'])
+  const opciones = { hosts, tiposPermitidos: /^text\/html/i, maxBytes: 1000, tiempoMs: 300 }
+  const respuesta = (estado: number, encabezados: Record<string, string>, cuerpo = 'contenido html suficiente') => ({ estado, encabezados, cuerpo: [Buffer.from(cuerpo)], cancelar: () => {} })
+  const codigo = async (f: () => Promise<unknown>) => { try { await f(); return 'ok' } catch (e) { return e instanceof ErrorDescarga ? e.codigo : `otro:${(e as Error).message}` } }
+  {
+    const nunca: Transporte = async () => { throw new Error('no debía conectar') }
+    verificar(await codigo(() => descargarSeguro('https://evil.example.com/', opciones, nunca)) === 'host_no_permitido'
+      && await codigo(() => descargarSeguro('http://dof.gob.mx/', opciones, nunca)) === 'protocolo'
+      && await codigo(() => descargarSeguro('https://user:pw@dof.gob.mx/', opciones, nunca)) === 'url_invalida'
+      && await codigo(() => descargarSeguro('https://dof.gob.mx:8443/', opciones, nunca)) === 'url_invalida'
+      && await codigo(() => descargarSeguro('https://www.dof.gob.mx/', opciones, nunca)) === 'host_no_permitido',
+      'C1. Lista blanca exacta: otro host, http, credenciales, otro puerto o un subdominio no listado se rechazan sin conectar')
+    const aOtroHost: Transporte = async () => respuesta(302, { location: 'https://169.254.169.254/latest/meta-data' })
+    const aOtroHostRelativo: Transporte = async (u) => u.hostname === 'dof.gob.mx' ? respuesta(301, { location: '//internal.local/x' }) : respuesta(200, { 'content-type': 'text/html' })
+    let saltos = 0
+    const bucle: Transporte = async () => { saltos++; return respuesta(302, { location: '/otra' }) }
+    const valida: Transporte = async (u) => u.pathname === '/a' ? respuesta(302, { location: 'https://periodicooficial.nayarit.gob.mx/b' }) : respuesta(200, { 'content-type': 'text/html' })
+    verificar(await codigo(() => descargarSeguro('https://dof.gob.mx/', opciones, aOtroHost)) === 'host_no_permitido'
+      && await codigo(() => descargarSeguro('https://dof.gob.mx/', opciones, aOtroHostRelativo)) === 'host_no_permitido'
+      && await codigo(() => descargarSeguro('https://dof.gob.mx/', opciones, bucle)) === 'redireccion' && saltos === 4
+      && await codigo(() => descargarSeguro('https://dof.gob.mx/a', opciones, valida)) === 'ok',
+      'C2. Cada redirección se valida (metadatos de nube, host relativo de protocolo, bucles); una redirección dentro de la lista se sigue')
+    verificar(await codigo(() => descargarSeguro('https://dof.gob.mx/', opciones, async () => respuesta(200, { 'content-type': 'text/html', 'content-length': '5000' }))) === 'tamano'
+      && await codigo(() => descargarSeguro('https://dof.gob.mx/', opciones, async () => respuesta(200, { 'content-type': 'text/html' }, 'x'.repeat(1500)))) === 'tamano'
+      && await codigo(() => descargarSeguro('https://dof.gob.mx/', opciones, async () => respuesta(200, { 'content-type': 'application/octet-stream' }))) === 'tipo_contenido'
+      && await codigo(() => descargarSeguro('https://dof.gob.mx/', opciones, async () => respuesta(500, { 'content-type': 'text/html' }))) === 'http'
+      && await codigo(() => descargarSeguro('https://dof.gob.mx/', opciones, (_u, init) => new Promise((_r, rechazar) => init.senal.addEventListener('abort', () => rechazar(Object.assign(new Error('abort'), { name: 'AbortError' })))))) === 'tiempo',
+      'C3. Límites: tamaño declarado y real, tipo de contenido, estado HTTP y tiempo total')
+    const conTls: Transporte = async () => { throw Object.assign(new Error('unable to verify'), { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' }) }
+    verificar(await codigo(() => descargarSeguro('https://dof.gob.mx/', opciones, conTls)) === 'tls', 'C4. Un error de certificado se reporta como TLS (nunca se reintenta sin validar)')
+    verificar(['10.0.0.1', '127.0.0.1', '169.254.169.254', '172.16.5.4', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '224.0.0.1'].every(esIpNoPublica)
+      && !['200.38.71.10', '8.8.8.8', '2606:4700::1111'].some(esIpNoPublica),
+      'C5. Direcciones privadas, locales, de enlace, reservadas y mapeadas se bloquean; las públicas no')
+    const resultado = (direcciones: string[]) => new Promise<string>((ok) => lookupSeguro((_h, cb) => cb(null, direcciones.map((a) => ({ address: a, family: a.includes(':') ? 6 : 4 }))))('dof.gob.mx', { all: true }, (err) => ok(err ? (err as NodeJS.ErrnoException).code ?? 'error' : 'ok')))
+    verificar(await resultado(['200.38.71.10']) === 'ok' && await resultado(['200.38.71.10', '10.0.0.5']) === 'ESSRF' && await resultado(['127.0.0.1']) === 'ESSRF',
+      'C6. SSRF en el momento de conectar: si cualquier dirección resuelta no es pública, el host completo se rechaza (sin ventana de DNS rebinding)')
+    verificar([...HOSTS_PERMITIDOS].every((h) => FUENTES_OFICIALES.some((f) => f.activa && f.host === h)) && !HOSTS_PERMITIDOS.has('sepen.gob.mx') && !HOSTS_PERMITIDOS.has('pensiones.nayarit.gob.mx'),
+      'C7. La lista blanca solo contiene hosts de fuentes activas (SEPEN y Pensiones, inactivas, quedan fuera)')
+  }
+
+  // ======================= D. Ejecutor (RPC y Storage en memoria) =======================
+  type Doc = { id: string; huellas: Set<string> }
+  const crearServidor = () => {
+    const estado = { generacion: 0, propietario: '', hasta: 0, marca: null as string | null, enCurso: false, estadoFinal: '' }
+    const docs = new Map<string, Doc>()
+    const objetos = new Set<string>()
+    const llamadas: string[] = []
+    let fallarRegistro: ((args: Record<string, unknown>) => boolean) | null = null
+    let ahora = 1_000_000
+    const exigir = (g: unknown) => estado.enCurso && estado.generacion === g && estado.hasta > ahora
+    const rpc: DependenciasVigilancia['rpc'] = async (nombre, args) => {
+      llamadas.push(nombre)
+      if (nombre === 'vigilancia_adquirir_lease') {
+        if (estado.enCurso && estado.hasta > ahora) return { data: { resultado: 'ocupada' }, error: null }
+        estado.generacion++; estado.propietario = String(args.p_propietario); estado.hasta = ahora + Number(args.p_segundos) * 1000; estado.enCurso = true
+        return { data: { resultado: 'adquirida', generacion: estado.generacion, marca_agua: estado.marca }, error: null }
+      }
+      if (!exigir(args.p_generacion)) return { data: null, error: { message: 'lease_perdido' } }
+      if (nombre === 'vigilancia_renovar_lease') { estado.hasta = ahora + Number(args.p_segundos) * 1000; return { data: null, error: null } }
+      if (nombre === 'vigilancia_registrar_publicacion') {
+        if (fallarRegistro?.(args)) return { data: null, error: { message: 'fallo simulado de base de datos' } }
+        const p = args.p_publicacion as Record<string, string>
+        if (!objetos.has(p.storage_ruta)) return { data: null, error: { message: 'evidencia_inexistente' } }
+        let d = docs.get(p.identidad); const nuevo = !d
+        if (!d) { d = { id: `doc-${docs.size + 1}`, huellas: new Set() }; docs.set(p.identidad, d) }
+        if (d.huellas.has(p.huella)) return { data: { resultado: 'sin_cambios', documento_id: d.id }, error: null }
+        d.huellas.add(p.huella)
+        return { data: { resultado: nuevo ? 'nuevo' : 'nueva_version', documento_id: d.id, novedad_id: p.prefiltro === 'fuera_de_tema' ? null : `nov-${d.id}-${d.huellas.size}` }, error: null }
+      }
+      if (nombre === 'vigilancia_completar') {
+        const m = args.p_marca_agua as string | null
+        if (m && (!estado.marca || m > estado.marca)) estado.marca = m
+        estado.enCurso = false; estado.estadoFinal = 'completada'
+        return { data: null, error: null }
+      }
+      if (nombre === 'vigilancia_fallar') { estado.enCurso = false; estado.estadoFinal = 'fallida'; return { data: null, error: null } }
+      return { data: null, error: { message: `rpc desconocida ${nombre}` } }
+    }
+    return { estado, docs, objetos, llamadas, rpc, avanzar: (ms: number) => { ahora += ms }, fallarRegistroCuando: (f: typeof fallarRegistro) => { fallarRegistro = f } }
+  }
+  const depsCon = (srv: ReturnType<typeof crearServidor>, extra: Partial<DependenciasVigilancia> = {}): DependenciasVigilancia => ({
+    rpc: srv.rpc,
+    subirEvidencia: async (ruta) => { srv.objetos.add(ruta) },
+    descargar: async (url) => {
+      if (url.includes('sumario.xml')) return { url, estado: 200, tipoContenido: 'text/xml', cuerpo: fixture('dof-sumario.xml'), consultadoEn: '' }
+      if (url.includes('PublicacionesController')) return { url, estado: 200, tipoContenido: 'application/json', cuerpo: fixture('po-nayarit.json'), consultadoEn: '' }
+      throw new Error(`url inesperada ${url}`)
+    },
+    hoy: () => '2026-12-12',
+    ...extra,
+  })
+  {
+    const srv = crearServidor()
+    const r1 = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv))
+    const r2 = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv))
+    verificar(r1.resultado === 'completada' && r1.contadores.nuevos === 26 && r1.marcaAgua === '2026-12-12' && r2.resultado === 'completada' && r2.contadores.sin_cambios === 26 && r2.contadores.nuevos === 0 && srv.docs.size === 26,
+      `D1. Idempotencia: la segunda ejecución no crea documentos ni versiones (${r2.contadores.sin_cambios} sin cambios)`)
+    const prefiltros = r1.contadores.novedades
+    verificar(prefiltros < 26, `D2. Lo que el prefiltro deja fuera de tema se conserva sin evento (${prefiltros} eventos de 26 documentos)`)
+  }
+  {
+    const srv = crearServidor()
+    let n = 0
+    srv.fallarRegistroCuando(() => { n++; if (n === 5) srv.avanzar(10 * 60 * 1000); return false })
+    const r = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv))
+    verificar(r.resultado === 'lease_perdido' && srv.estado.marca === null && !srv.llamadas.includes('vigilancia_completar'),
+      'D3. Lease vencido a mitad de la ejecución: se detiene sin confirmar ni avanzar la marca de agua')
+  }
+  {
+    const srv = crearServidor()
+    const r = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv, { descargar: async () => { throw new ErrorDescarga('red', 'ECONNRESET') } }))
+    verificar(r.resultado === 'fallida' && srv.estado.estadoFinal === 'fallida' && srv.estado.marca === null && srv.docs.size === 0,
+      'D4. Descarga fallida: la fuente queda fallida, sin marca de agua (fallar ≠ «sin novedades»)')
+  }
+  {
+    const srv = crearServidor()
+    let subidas = 0
+    const r = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv, { subirEvidencia: async (ruta) => { subidas++; if (subidas === 3) throw new Error('storage caído'); srv.objetos.add(ruta) } }))
+    verificar(r.resultado === 'fallida' && srv.docs.size === 2 && srv.estado.marca === null,
+      'D5. Storage falla: no se registra la versión sin evidencia y la fuente queda fallida para reintentarse')
+  }
+  {
+    const srv = crearServidor()
+    let fallo = true
+    srv.fallarRegistroCuando(() => { if (fallo) { fallo = false; return true } return false })
+    const r1 = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv))
+    const objetosTrasFallo = srv.objetos.size
+    const r2 = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv))
+    verificar(r1.resultado === 'fallida' && objetosTrasFallo === 1 && r2.resultado === 'completada' && srv.docs.size === 26 && srv.objetos.size === 26,
+      'D6. Fallo parcial (evidencia subida, registro fallido): el reintento reutiliza la misma evidencia sin duplicarla')
+  }
+  {
+    const srv = crearServidor()
+    srv.estado.marca = '2026-12-01'
+    const dias: string[] = []
+    const r = await ejecutarFuente(fuente('nay-periodico-oficial'), depsCon(srv, {
+      config: { maxPublicacionesPorFuente: 10 },
+      descargar: async (url, _f, extra) => { dias.push(String(extra?.cuerpoFormulario?.datos)); return { url, estado: 200, tipoContenido: 'application/json', consultadoEn: '', cuerpo: Buffer.from(JSON.stringify({ total: 3, pagina: 1, resultadosPorPagina: 10, resultados: [1, 2, 3].map((k) => ({ id: Number(String(extra?.cuerpoFormulario?.datos).replace(/\D/g, '')) * 10 + k, fecha_publicacion: String(extra?.cuerpoFormulario?.datos).slice(6), sumario: `Publicación ${k}`, nombre_pdf: `x${k}` })) })) } },
+    }))
+    verificar(dias[0] === 'fecha=2026-12-02' && dias.length === 11 && r.resultado === 'completada' && r.contadores.publicaciones === 9 && r.contadores.pendientes === 24 && srv.estado.marca === '2026-12-04',
+      `D7. Presupuesto: procesa días completos (${r.contadores.publicaciones}), conserva ${r.contadores.pendientes} pendientes y la marca queda en el último día completo (${srv.estado.marca}); recupera desde la marca`)
+    const r2 = await ejecutarFuente(fuente('nay-periodico-oficial'), depsCon(srv, { config: { maxPublicacionesPorFuente: 100 }, descargar: async (url, _f, extra) => ({ url, estado: 200, tipoContenido: 'application/json', consultadoEn: '', cuerpo: Buffer.from(JSON.stringify({ total: 3, pagina: 1, resultadosPorPagina: 10, resultados: [1, 2, 3].map((k) => ({ id: Number(String(extra?.cuerpoFormulario?.datos).replace(/\D/g, '')) * 10 + k, fecha_publicacion: String(extra?.cuerpoFormulario?.datos).slice(6), sumario: `Publicación ${k}`, nombre_pdf: `x${k}` })) })) }) }))
+    verificar(r2.resultado === 'completada' && srv.estado.marca === '2026-12-12' && r2.contadores.nuevos === 24,
+      'D8. La siguiente ejecución recupera lo pendiente (días perdidos) y alcanza hoy')
+  }
+  {
+    const srv = crearServidor()
+    srv.estado.enCurso = true; srv.estado.generacion = 7; srv.estado.hasta = Number.MAX_SAFE_INTEGER
+    const r = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv))
+    verificar(r.resultado === 'ocupada' && srv.docs.size === 0, 'D9. Con otro proceso vigente en la fuente, la ejecución no hace nada')
+  }
+
+  console.log(`\n${total - fallos}/${total} verificaciones correctas`)
+  process.exit(fallos ? 1 : 0)
+})()
+
+export type { FuenteOficial }

@@ -1,0 +1,42 @@
+// app/api/vigilancia/diagnostico/route.ts
+//
+// Diagnóstico TEMPORAL de recuperación desde el runtime real de Vercel
+// (etapa 2): descarga y analiza cada fuente con la capa segura, sin base de
+// datos ni Storage, y reporta estado, tiempo, tamaño y número de
+// publicaciones (nunca contenido ni secretos). Solo en Preview: en
+// Production y en local responde 404. El acceso al Preview ya exige la
+// sesión de Vercel del equipo (protección de despliegues).
+
+import { analizarDofIndice, analizarDofSumario, analizarListadoGobMx, analizarPaginaHuella, analizarPeriodicoNayarit, analizarRss } from '@/lib/vigilancia/analizadores'
+import { descargarSeguro, ErrorDescarga } from '@/lib/vigilancia/descargaSegura'
+import { FUENTES_OFICIALES } from '@/lib/vigilancia/fuentes'
+
+export const runtime = 'nodejs'
+export const maxDuration = 120
+
+export async function GET(): Promise<Response> {
+  if (process.env.VERCEL_ENV !== 'preview') return new Response('No disponible.', { status: 404 })
+  const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date())
+  const [a, m, d] = hoy.split('-')
+  const resultados = await Promise.all(FUENTES_OFICIALES.map(async (f) => {
+    const t0 = Date.now()
+    // Las fuentes inactivas también se prueban (p. ej. TLS de SEPEN), sin activarlas.
+    const hosts = new Set([f.host])
+    try {
+      const url = f.analizador === 'dof_indice' ? `${f.url}?year=${a}&month=${m}&day=${d}&edicion=MAT` : f.url
+      const extra = f.analizador === 'periodico_na' ? { metodo: 'POST' as const, cuerpoFormulario: { tipo: 'fecha', datos: `fecha=${hoy}`, pagina: '1' } } : {}
+      const r = await descargarSeguro(url, { hosts, tiposPermitidos: f.tiposPermitidos, maxBytes: 5 * 1024 * 1024, tiempoMs: 20_000, ...extra })
+      const n = f.analizador === 'dof_sumario' ? analizarDofSumario(r.cuerpo).length
+        : f.analizador === 'dof_indice' ? analizarDofIndice(r.cuerpo, 'MAT').length
+        : f.analizador === 'gobmx_listado' ? analizarListadoGobMx(r.cuerpo, f.nombre).length
+        : f.analizador === 'rss' ? analizarRss(r.cuerpo, f.clave, f.nombre).length
+        : f.analizador === 'periodico_na' ? analizarPeriodicoNayarit(r.cuerpo).total
+        : analizarPaginaHuella(r.cuerpo, f.url).length
+      return { fuente: f.clave, activa: f.activa, ok: true, estado: r.estado, ms: Date.now() - t0, bytes: r.cuerpo.length, publicaciones: n }
+    } catch (e) {
+      return { fuente: f.clave, activa: f.activa, ok: false, ms: Date.now() - t0, error: e instanceof ErrorDescarga ? e.codigo : 'analisis', detalle: (e instanceof Error ? e.message : String(e)).slice(0, 160) }
+    }
+  }))
+  console.log(`[VIGILANCIA_DIAGNOSTICO] node=${process.version} region=${process.env.VERCEL_REGION ?? '-'} ${JSON.stringify(resultados)}`)
+  return Response.json({ node: process.version, region: process.env.VERCEL_REGION ?? null, fecha: hoy, resultados }, { headers: { 'Cache-Control': 'no-store' } })
+}

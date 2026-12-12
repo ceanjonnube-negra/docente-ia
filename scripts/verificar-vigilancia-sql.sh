@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Pruebas de la migración 20261213000000 (vigilancia oficial) en un
+# PostgreSQL LOCAL: base temporal, base mínima, migración, pruebas por rol y
+# concurrencia real del lease con dos sesiones. Nunca toca E2E ni Production.
+#   TURNOS_PG="postgresql://postgres@127.0.0.1:54329" scripts/verificar-vigilancia-sql.sh
+set -euo pipefail
+SERVIDOR="${TURNOS_PG:-postgresql://postgres@127.0.0.1:54329}"
+case "$SERVIDOR" in
+  postgresql://*@127.0.0.1:*|postgresql://*@localhost:*) ;;
+  *) echo "DETENIDO: solo se permite un PostgreSQL local (127.0.0.1/localhost)"; exit 1 ;;
+esac
+RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
+BASE="vigilancia_prueba_$$"
+URL="$SERVIDOR/$BASE"
+psql -X -q "$SERVIDOR/postgres" -c "create database $BASE" >/dev/null
+trap 'psql -X -q "$SERVIDOR/postgres" -c "drop database if exists $BASE with (force)" >/dev/null' EXIT
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/base-supabase-turnos.sql" >/dev/null 2>&1
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/base-vigilancia.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261213000000_vigilancia_oficial.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-vigilancia.sql" >/dev/null
+
+# Concurrencia real: dos procesos piden el lease de la misma fuente a la vez.
+sesion() { psql -X -q -At "$URL" <<SQL
+set role service_role;
+begin;
+select public.vigilancia_adquirir_lease('nay-periodico-oficial', gen_random_uuid(), 120)->>'resultado';
+select pg_sleep($1);
+commit;
+SQL
+}
+uno=$(mktemp); dos=$(mktemp)
+sesion 2 >"$uno" & sleep 0.5; sesion 0 >"$dos"; wait
+r1=$(grep -E '^[a-z_]+$' "$uno" | head -1); r2=$(grep -E '^[a-z_]+$' "$dos" | head -1)
+psql -X -q "$URL" -c "insert into public.resultados (nombre, ok) values ('C1. Concurrencia real: un proceso obtiene el lease ($r1) y el otro espera y la encuentra ocupada ($r2)', '$r1' = 'adquirida' and '$r2' = 'ocupada')" >/dev/null
+: > "$uno"; : > "$dos"
+psql -X -q -At "$URL" -c "select case when ok then '✓ ' else '✗ ' end || nombre from public.resultados order by n"
+fallos=$(psql -X -q -At "$URL" -c "select count(*) from public.resultados where not ok")
+total=$(psql -X -q -At "$URL" -c "select count(*) from public.resultados")
+echo
+if [ "$fallos" = "0" ]; then echo "Todas las pruebas pasaron ($total)."; else echo "$fallos prueba(s) fallaron."; exit 1; fi
