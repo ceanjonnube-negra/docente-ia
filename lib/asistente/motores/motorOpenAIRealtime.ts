@@ -1986,7 +1986,18 @@ segmento sin speech_started registrado — métricas no_disponible`)
     switch (evento.type) {
       case 'input_audio_buffer.speech_stopped':
         this.docenteHablando = false
+        // Con VAD del servidor, el fin de la voz va seguido del commit
+        // automático de ese audio (input_audio_buffer.committed): ya no hay
+        // nada que comitear a mano. Un commit manual aquí llegaría sobre el
+        // búfer vacío (input_audio_buffer_commit_empty).
+        this.huboAudioSinConfirmar = false
         if (this.voiceDebugActivo) this.marcarFinSegmentoAcustico(evento)
+        break
+
+      case 'input_audio_buffer.committed':
+        // Confirmación del servidor (automática o manual): el audio hasta
+        // aquí ya quedó comiteado, salvo que el docente ya esté hablando otra vez.
+        if (!this.docenteHablando) this.huboAudioSinConfirmar = false
         break
 
       case 'input_audio_buffer.speech_started': {
@@ -2117,9 +2128,13 @@ segmento sin speech_started registrado — métricas no_disponible`)
           // inmediato, sin esperar al próximo delta (que puede tardar
           // si el docente hace una pausa larga antes de seguir).
           this.emitir({ tipo: 'transcripcion-parcial', texto: this.textoReconocidoHastaAhora() })
-          this.reiniciarTemporizadorSilencio()
-          this.programarEvaluacionFinTurno()
-        } else if (!texto && this.transcripcionUsuarioAcumulada.trim()) {
+          // Con un cierre abierto (esperando este segmento), ESE cierre lo
+          // incluye y envía: no se programa otro cierre del mismo turno.
+          if (this.cierreAbierto === null) {
+            this.reiniciarTemporizadorSilencio()
+            this.programarEvaluacionFinTurno()
+          }
+        } else if (!texto && this.transcripcionUsuarioAcumulada.trim() && this.cierreAbierto === null) {
           // Voz que no produjo texto (ruido, falsa alarma del VAD) con un
           // fragmento pendiente: el cierre normal vuelve a programarse.
           this.programarEvaluacionFinTurno()
@@ -2141,7 +2156,8 @@ segmento sin speech_started registrado — métricas no_disponible`)
         if (seg && seg.final === null) { seg.fallido = true; seg.parcial = '' }
         this.transcripcionUsuarioParcial = ''
         this.huboAudioSinConfirmar = false
-        if (this.transcripcionUsuarioAcumulada.trim()) this.programarEvaluacionFinTurno()
+        // Igual que con un final: un cierre abierto ya decide este turno.
+        if (this.transcripcionUsuarioAcumulada.trim() && this.cierreAbierto === null) this.programarEvaluacionFinTurno()
         if (this.resolverCommitFinal) {
           const resolver = this.resolverCommitFinal
           this.resolverCommitFinal = null
