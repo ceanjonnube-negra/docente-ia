@@ -10,12 +10,33 @@
 import { analizarDofIndice, analizarDofSumario, analizarListadoGobMx, analizarPaginaHuella, analizarPeriodicoNayarit, analizarRss } from '@/lib/vigilancia/analizadores'
 import { descargarSeguro, ErrorDescarga } from '@/lib/vigilancia/descargaSegura'
 import { FUENTES_OFICIALES } from '@/lib/vigilancia/fuentes'
+import Anthropic from '@anthropic-ai/sdk'
+import { MODELOS_VIGILANCIA } from '@/lib/vigilancia/modelos'
+import { CONFIG_IA } from '@/lib/vigilancia/procesadorIA'
+
+// ?modelos=1 (etapa 3A): disponibilidad real de los modelos con la API de
+// modelos (no genera tokens) usando SOLO la clave propia de la vigilancia,
+// y los límites efectivos. Nunca muestra la clave.
+async function diagnosticoModelos(): Promise<Response> {
+  const clave = process.env.VIGILANCIA_ANTHROPIC_API_KEY
+  const entorno = { vercel_env: process.env.VERCEL_ENV, rama: process.env.VERCEL_GIT_COMMIT_REF, commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7), ia_activa: process.env.VIGILANCIA_IA_ACTIVA === '1', clave_vigilancia_presente: !!clave, supabase_proyecto: (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').match(/^https:\/\/([a-z0-9]+)\.supabase\.co/)?.[1] ?? null }
+  const modelos = clave
+    ? await Promise.all([...new Set(Object.values(MODELOS_VIGILANCIA))].map(async (id) => {
+        try { const m = await new Anthropic({ apiKey: clave, maxRetries: 1, timeout: 20_000 }).models.retrieve(id); return { id, disponible: m.id === id, nombre: m.display_name } }
+        catch (e) { return { id, disponible: false, error: `${(e as { status?: number }).status ?? ''} ${(e as Error).message.slice(0, 120)}` } }
+      }))
+    : []
+  const cuerpo = { entorno, modelos, limites: CONFIG_IA }
+  console.log(`[VIGILANCIA_MODELOS] ${JSON.stringify(cuerpo)}`)
+  return Response.json(cuerpo, { headers: { 'Cache-Control': 'no-store' } })
+}
 
 export const runtime = 'nodejs'
 export const maxDuration = 120
 
-export async function GET(): Promise<Response> {
+export async function GET(request: Request): Promise<Response> {
   if (process.env.VERCEL_ENV !== 'preview') return new Response('No disponible.', { status: 404 })
+  if (new URL(request.url).searchParams.get('modelos') === '1') return diagnosticoModelos()
   const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date())
   const [a, m, d] = hoy.split('-')
   const resultados = await Promise.all(FUENTES_OFICIALES.map(async (f) => {

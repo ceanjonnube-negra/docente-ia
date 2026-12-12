@@ -9,17 +9,17 @@
 export const PREFILTRO_VERSION = 1
 export type ResultadoPrefiltro = 'candidata' | 'revisar' | 'fuera_de_tema'
 
-const sinAcentos = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+export const sinAcentos = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
 // Temas directos del magisterio y de la educación básica.
-const TEMAS_DIRECTOS = [
+export const TEMAS_DIRECTOS = [
   'educacion', 'educativ', 'escolar', 'escuela', 'docente', 'maestr', 'magisterio', 'profesor', 'preescolar', 'primaria', 'secundaria',
   'plan de estudio', 'programas de estudio', 'nueva escuela mexicana', 'consejo tecnico', 'calendario escolar', 'ciclo escolar',
   'carrera de las maestras', 'usicamm', 'admision', 'promocion horizontal', 'promocion vertical', 'reconocimiento', 'evaluacion diagnostica',
   'libros de texto', 'alumn', 'estudiant',
 ]
 // Condiciones laborales y seguridad social que alcanzan al magisterio.
-const TEMAS_LABORALES = [
+export const TEMAS_LABORALES = [
   'issste', 'fovissste', 'pension', 'jubilac', 'retiro', 'seguridad social', 'trabajadores al servicio del estado', 'trabajadores de la educacion',
   'condiciones generales de trabajo', 'prestaciones', 'salario', 'sueldo', 'aguinaldo', 'vacaciones', 'licencia', 'burocrat', 'servidores publicos',
   'fondo de ahorro', 'cuotas y aportaciones', 'vivienda',

@@ -8,12 +8,28 @@
 // en cualquier otro entorno exige Authorization: Bearer <CRON_SECRET>.
 // Todavía no hay cron que la invoque (vercel.json). ?fuente=<clave> limita la
 // ejecución a una fuente activa (corridas controladas).
+//
+// ?etapa=inteligencia (etapa 3A) ejecuta el proceso central de IA. Exige
+// además VIGILANCIA_IA_ACTIVA=1 y su propia clave VIGILANCIA_ANTHROPIC_API_KEY
+// (de Development, solo para la rama de pruebas). Nunca usa ANTHROPIC_API_KEY,
+// que comparte Production.
 
 import { timingSafeEqual } from 'node:crypto'
 import { extraerBearerToken } from '@/lib/server/authApi'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { CONFIG_VIGILANCIA, FUENTES_OFICIALES } from '@/lib/vigilancia/fuentes'
 import { descargaReal, ejecutarFuente, hoyEnMexico, type ResultadoEjecucion } from '@/lib/vigilancia/ejecutor'
+import { crearLlamadaClaude } from '@/lib/vigilancia/claude'
+import { CONFIG_IA, procesarInteligencia, type ConfigIA } from '@/lib/vigilancia/procesadorIA'
+
+// Pruebas controladas en Preview: los parámetros solo REDUCEN los límites.
+function limitesDePrueba(p: URLSearchParams): Partial<ConfigIA> {
+  const entero = (v: string | null, max: number) => { const n = Number(v); return v !== null && Number.isInteger(n) && n >= 0 ? Math.min(n, max) : undefined }
+  const lotes = entero(p.get('lotes_triaje'), CONFIG_IA.maxLotesTriaje)
+  const analisis = entero(p.get('max_analisis'), CONFIG_IA.analisisDiarios)
+  const fuentes = (p.get('fuentes_analisis') ?? '').split(',').filter((c) => FUENTES_OFICIALES.some((f) => f.clave === c))
+  return { ...(lotes !== undefined ? { maxLotesTriaje: lotes } : {}), ...(analisis !== undefined ? { maxAnalisisPorEjecucion: analisis } : {}), ...(fuentes.length ? { fuentesAnalisis: fuentes } : {}) }
+}
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -31,7 +47,8 @@ function secretoValido(recibido: string | null): boolean {
 export async function GET(request: Request): Promise<Response> {
   if (process.env.VIGILANCIA_ACTIVA !== '1') return json({ error: 'No disponible.' }, 404)
   if (process.env.VERCEL_ENV !== 'preview' && !secretoValido(extraerBearerToken(request))) return json({ error: 'No autorizado.' }, 401)
-  const soloFuente = new URL(request.url).searchParams.get('fuente')
+  const parametros = new URL(request.url).searchParams
+  const soloFuente = parametros.get('fuente')
   const sb = clienteServidorArchivos()
   const deps = {
     rpc: async (nombre: string, args: Record<string, unknown>) => { const r = await sb.rpc(nombre, args); return { data: r.data, error: r.error ? { message: r.error.message } : null } },
@@ -42,6 +59,14 @@ export async function GET(request: Request): Promise<Response> {
     },
     descargar: (url: string, f: Parameters<typeof descargaReal>[1], extra?: Parameters<typeof descargaReal>[2]) => descargaReal(url, f, extra),
     hoy: () => hoyEnMexico(),
+  }
+  if (parametros.get('etapa') === 'inteligencia') {
+    const clave = process.env.VIGILANCIA_ANTHROPIC_API_KEY
+    if (process.env.VIGILANCIA_IA_ACTIVA !== '1' || !clave) return json({ error: 'Inteligencia no disponible en este entorno.' }, 404)
+    const limites = process.env.VERCEL_ENV === 'preview' ? limitesDePrueba(parametros) : {}
+    const r = await procesarInteligencia({ ...deps, llamar: crearLlamadaClaude(clave), descargar: (url, f) => descargaReal(url, f), config: limites })
+    console.log(`[VIGILANCIA_IA] ${r.resultado} limites=${JSON.stringify(limites)} ${JSON.stringify({ ...r, errores: r.errores.slice(0, 5) })}`)
+    return json({ limites, ...r })
   }
   const activas = FUENTES_OFICIALES.filter((f) => f.activa && (!soloFuente || f.clave === soloFuente))
   if (!activas.length) return json({ error: 'Fuente no activa o inexistente.' }, 400)

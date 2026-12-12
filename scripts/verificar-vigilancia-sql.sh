@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pruebas de la migración 20261213000000 (vigilancia oficial) en un
+# Pruebas de las migraciones de la vigilancia oficial (20261213000000,
+# 20261213010000 y 20261214000000) en un
 # PostgreSQL LOCAL: base temporal, base mínima, migración, pruebas por rol y
 # concurrencia real del lease con dos sesiones. Nunca toca E2E ni Production.
 #   TURNOS_PG="postgresql://postgres@127.0.0.1:54329" scripts/verificar-vigilancia-sql.sh
@@ -56,6 +57,9 @@ r1=$(grep -E '^[a-z_]+$' "$uno" | head -1); r2=$(grep -E '^[a-z_]+$' "$dos" | he
 docs=$(psql -X -q -At "$URL" -c "select count(*) || '/' || (select count(*) from public.versiones_documento v join public.documentos_oficiales d on d.id = v.documento_id where d.identidad = 'dof:5900099') || '/' || (select count(*) from public.novedades_oficiales n join public.documentos_oficiales d on d.id = n.documento_id where d.identidad = 'dof:5900099') from public.documentos_oficiales where identidad = 'dof:5900099'")
 psql -X -q "$URL" -c "insert into public.resultados (nombre, ok) values ('C2. Detección concurrente de la misma identidad desde dos fuentes: $r1 y $r2; documentos/versiones/novedades = $docs', '$r1' = 'nuevo' and '$r2' = 'otra_fuente' and '$docs' = '1/1/1')" >/dev/null
 : > "$uno"; : > "$dos"
+# Etapa 3A: migración aplicada sobre los datos anteriores y sus pruebas.
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261214000000_vigilancia_inteligencia.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-vigilancia-ia.sql" >/dev/null
 psql -X -q -At "$URL" -c "select case when ok then '✓ ' else '✗ ' end || nombre from public.resultados order by n"
 fallos=$(psql -X -q -At "$URL" -c "select count(*) from public.resultados where not ok")
 total=$(psql -X -q -At "$URL" -c "select count(*) from public.resultados")
