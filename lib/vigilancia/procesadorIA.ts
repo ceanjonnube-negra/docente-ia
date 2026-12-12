@@ -63,7 +63,7 @@ export type DependenciasIA = {
 }
 
 export type ResultadoIA = {
-  resultado: 'completada' | 'ocupada' | 'lease_perdido' | 'fallida'
+  resultado: 'completada' | 'ocupada' | 'ya_ejecutada' | 'lease_perdido' | 'fallida'
   triadas: number; a_analisis: number; descartadas: number
   analizadas: number; publicables: number; en_revision: number; fallidas: number
   presupuesto_agotado: boolean; tiempo_agotado: boolean
@@ -97,7 +97,12 @@ export async function procesarInteligencia(deps: DependenciasIA): Promise<Result
     }
     return x.data
   }
-  const lease = (await llamarRpc('vigilancia_adquirir_lease', { p_fuente: PROCESO_IA, p_propietario: deps.propietario ?? randomUUID(), p_segundos: cfg.leaseSegundos })) as { resultado: string; generacion?: number }
+  const propietario = deps.propietario ?? randomUUID()
+  // Con corrida: registro y lease en una sola transacción (una vez por corrida).
+  const lease = (cfg.corrida
+    ? await llamarRpc('vigilancia_iniciar_corrida', { p_fuente: PROCESO_IA, p_corrida: cfg.corrida, p_propietario: propietario, p_segundos: cfg.leaseSegundos })
+    : await llamarRpc('vigilancia_adquirir_lease', { p_fuente: PROCESO_IA, p_propietario: propietario, p_segundos: cfg.leaseSegundos })) as { resultado: string; generacion?: number }
+  if (lease.resultado === 'ya_ejecutada') return { ...r, resultado: 'ya_ejecutada' }
   if (lease.resultado !== 'adquirida') return { ...r, resultado: 'ocupada' }
   const g = lease.generacion
   const conLease = (args: Record<string, unknown>) => ({ p_fuente: PROCESO_IA, p_generacion: g, ...args })

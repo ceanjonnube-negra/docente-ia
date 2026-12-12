@@ -59,7 +59,23 @@ psql -X -q "$URL" -c "insert into public.resultados (nombre, ok) values ('C2. De
 : > "$uno"; : > "$dos"
 # Etapa 3A: migración aplicada sobre los datos anteriores y sus pruebas.
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261214000000_vigilancia_inteligencia.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261214010000_vigilancia_corridas.sql" >/dev/null
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-vigilancia-ia.sql" >/dev/null
+
+# Concurrencia real: la misma corrida pedida dos veces a la vez.
+corrida() { psql -X -q -At "$URL" <<SQL
+set role service_role;
+begin;
+select public.vigilancia_iniciar_corrida('ia-concurrente', 'c-1', gen_random_uuid(), 60)->>'resultado';
+select pg_sleep($1);
+commit;
+SQL
+}
+corrida 2 >"$uno" & sleep 0.5; corrida 0 >"$dos"; wait
+r1=$(grep -E '^[a-z_]+$' "$uno" | head -1); r2=$(grep -E '^[a-z_]+$' "$dos" | head -1)
+n=$(psql -X -q -At "$URL" -c "select lease_generacion || '/' || cardinality(corridas) from public.vigilancia_ejecuciones where fuente = 'ia-concurrente'")
+psql -X -q "$URL" -c "insert into public.resultados (nombre, ok) values ('C3. Misma corrida pedida a la vez: $r1 y $r2; una sola adquisición registrada ($n)', '$r1' = 'adquirida' and '$r2' = 'ya_ejecutada' and '$n' = '1/1')" >/dev/null
+: > "$uno"; : > "$dos"
 psql -X -q -At "$URL" -c "select case when ok then '✓ ' else '✗ ' end || nombre from public.resultados order by n"
 fallos=$(psql -X -q -At "$URL" -c "select count(*) from public.resultados where not ok")
 total=$(psql -X -q -At "$URL" -c "select count(*) from public.resultados")

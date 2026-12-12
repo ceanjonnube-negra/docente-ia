@@ -113,6 +113,22 @@ begin
     'H11. Con el lease vencido no se reserva presupuesto ni se guarda nada');
 end $$;
 
+-- Corridas controladas: una sola ejecución por identificador, persistente.
+do $$
+declare a jsonb; b jsonb; x jsonb; c jsonb;
+begin
+  a := pg_temp.rpc($q$select public.vigilancia_iniciar_corrida('ia-prueba', 'nay-3a', gen_random_uuid(), 60)$q$);
+  b := pg_temp.rpc($q$select public.vigilancia_iniciar_corrida('ia-prueba', 'nay-3a', gen_random_uuid(), 60)$q$);
+  x := pg_temp.rpc($q$select public.vigilancia_iniciar_corrida('ia-prueba', 'nay-3b', gen_random_uuid(), 60)$q$);
+  perform pg_temp.rpc(format('select to_jsonb(true) from public.vigilancia_completar(%L, %s, null, %L::jsonb)', 'ia-prueba', a->>'generacion', '{}'));
+  c := pg_temp.rpc($q$select public.vigilancia_iniciar_corrida('ia-prueba', 'nay-3a', gen_random_uuid(), 60)$q$);
+  perform pg_temp.ok(a->>'resultado' = 'adquirida' and b->>'resultado' = 'ya_ejecutada' and x->>'resultado' = 'ocupada' and c->>'resultado' = 'ya_ejecutada'
+    and (select lease_hasta is null and lease_generacion = 1 and corridas = array['nay-3a'] from public.vigilancia_ejecuciones where fuente = 'ia-prueba')
+    and pg_temp.rpc($q$select public.vigilancia_iniciar_corrida('ia-prueba', 'nay-3b', gen_random_uuid(), 60)$q$)->>'resultado' = 'adquirida'
+    and pg_temp.rpc($q$select public.vigilancia_iniciar_corrida('ia-prueba', 'X; drop', gen_random_uuid(), 60)$q$)->>'error' = 'parametros_invalidos',
+    'H13. Corrida: una sola ejecución; repetida durante o después de la ejecución → ya ejecutada (persistente tras liberar el lease); otra corrida con el lease ocupado no se consume y corre después');
+end $$;
+
 set role authenticated;
 select pg_temp.ok(public.intentar('select count(*) from public.vigilancia_consumo_ia') like '42501%'
   and public.intentar($$select public.vigilancia_ia_reservar_analisis('ia-central', 1, gen_random_uuid(), 99)$$) like '42501%'

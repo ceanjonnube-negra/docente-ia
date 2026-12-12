@@ -28,7 +28,7 @@ function limitesDePrueba(p: URLSearchParams): Partial<ConfigIA> {
   const lotes = entero(p.get('lotes_triaje'), CONFIG_IA.maxLotesTriaje)
   const analisis = entero(p.get('max_analisis'), CONFIG_IA.analisisDiarios)
   const fuentes = (p.get('fuentes_analisis') ?? '').split(',').filter((c) => FUENTES_OFICIALES.some((f) => f.clave === c))
-  const corrida = (p.get('corrida') ?? '').slice(0, 40)
+  const corrida = /^[a-z0-9-]{3,40}$/.test(p.get('corrida') ?? '') ? p.get('corrida')! : ''
   return {
     ...(corrida ? { corrida } : {}), ...(lotes !== undefined ? { maxLotesTriaje: lotes } : {}), ...(analisis !== undefined ? { maxAnalisisPorEjecucion: analisis } : {}), ...(fuentes.length ? { fuentesAnalisis: fuentes } : {}) }
 }
@@ -66,14 +66,10 @@ export async function GET(request: Request): Promise<Response> {
     const clave = process.env.VIGILANCIA_ANTHROPIC_API_KEY
     if (process.env.VIGILANCIA_IA_ACTIVA !== '1' || !clave) return json({ error: 'Inteligencia no disponible en este entorno.' }, 404)
     const limites = process.env.VERCEL_ENV === 'preview' ? limitesDePrueba(parametros) : {}
-    // Una corrida controlada exige su identificador y se ejecuta una sola vez:
-    // el navegador puede repetir la petición cuando la respuesta tarda.
-    if (process.env.VERCEL_ENV === 'preview') {
-      if (!limites.corrida) return json({ error: 'Falta el parámetro corrida.' }, 400)
-      const previa = await sb.from('vigilancia_ejecuciones').select('contadores').eq('fuente', 'ia-central').maybeSingle()
-      if (previa.error) return json({ error: 'No se pudo comprobar la corrida.' }, 500)
-      if ((previa.data?.contadores as { corrida?: string } | null)?.corrida === limites.corrida) return json({ resultado: 'ya_ejecutada', corrida: limites.corrida, contadores: previa.data?.contadores })
-    }
+    // Una corrida controlada exige su identificador: la base la registra al
+    // tomar el lease y nunca la ejecuta dos veces (el navegador puede repetir
+    // la petición cuando la respuesta tarda).
+    if (process.env.VERCEL_ENV === 'preview' && !limites.corrida) return json({ error: 'Falta el parámetro corrida.' }, 400)
     const r = await procesarInteligencia({ ...deps, llamar: crearLlamadaClaude(clave), descargar: (url, f) => descargaReal(url, f), config: limites })
     console.log(`[VIGILANCIA_IA] ${r.resultado} limites=${JSON.stringify(limites)} ${JSON.stringify({ ...r, errores: r.errores.slice(0, 5) })}`)
     return json({ limites, ...r })
