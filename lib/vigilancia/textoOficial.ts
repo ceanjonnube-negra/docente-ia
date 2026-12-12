@@ -11,7 +11,11 @@ import { decodificarEntidades } from './analizadores'
 import { sinAcentos, TEMAS_DIRECTOS, TEMAS_LABORALES } from './prefiltro'
 
 export type PaginaTexto = { num: number | null; texto: string }
-export type Unidad = { id: string; indice: number; pagina: number | null; encabezado: string | null; texto: string }
+// documento: null = documento principal; si no, el adjunto de origen.
+// inicio: primera unidad de un documento (siempre se selecciona).
+export type Unidad = { id: string; indice: number; pagina: number | null; encabezado: string | null; texto: string; documento?: string | null; inicio?: boolean }
+export type Adjunto = { url: string; nombre: string; formato: 'pdf' | 'otro'; omitir?: string }
+export type AdjuntoCobertura = { url: string; nombre: string; estado: 'analizado' | 'no_analizado'; motivo?: string; ruta?: string; paginas?: number }
 export type Cobertura = {
   completa: boolean
   unidades_totales: number
@@ -22,6 +26,8 @@ export type Cobertura = {
   caracteres_incluidos: number
   obligatorias_omitidas: string[]
   criterio: string
+  adjuntos?: AdjuntoCobertura[]
+  tokens_contados?: number
 }
 
 const BLOQUES = /<\/?(p|div|br|tr|li|h[1-6]|table|section|article|blockquote)\b[^>]*>/gi
@@ -32,6 +38,40 @@ export function htmlATexto(html: string): string {
   ).split('\n').map((l) => l.replace(/[ \t ]+/g, ' ').trim()).filter(Boolean).join('\n')
 }
 
+// Cuerpo principal de una página oficial: <main>, si no <article> (sin
+// navegación, barras laterales ni formularios; conserva el encabezado del
+// propio artículo, que trae su título); si no, el <body> sin además el
+// encabezado ni el pie del sitio.
+export function cuerpoPrincipal(html: string): string {
+  const limpio = html.replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ')
+  const contenido = limpio.match(/<main\b[\s\S]*?<\/main>/i)?.[0] ?? limpio.match(/<article\b[\s\S]*?<\/article>/i)?.[0]
+  if (contenido) return contenido.replace(/<(nav|aside|form)\b[\s\S]*?<\/\1>/gi, ' ')
+  return (limpio.match(/<body\b[\s\S]*<\/body>/i)?.[0] ?? limpio).replace(/<(nav|header|footer|aside|form)\b[\s\S]*?<\/\1>/gi, ' ')
+}
+
+// Adjuntos enlazados DESDE el cuerpo principal (no desde menús). Los
+// listados nominales (personas, resultados) contienen datos personales y no
+// aportan contenido normativo: se registran como no analizados.
+const NOMINAL = /(^|[^a-z])(lista|listado|listados|resultados|relacion-de|padron|seleccionad|aceptad|ganador)/i
+const NORMATIVO = /(convocatoria|lineamiento|acuerdo|reglamento|decreto|bases|criterios|calendario|reglas|manual|gu[ií]a|circular|oficio)/i
+export function adjuntosDelCuerpo(cuerpoHtml: string, urlPagina: string): Adjunto[] {
+  const vistos = new Map<string, Adjunto>()
+  for (const m of cuerpoHtml.matchAll(/<a\b[^>]*href=["']([^"'#]+)["']/gi)) {
+    let u: URL
+    try { u = new URL(decodificarEntidades(m[1]), urlPagina) } catch { continue }
+    if (!/\.(pdf|docx?|xlsx?|pptx?)$/i.test(u.pathname)) continue
+    if (u.protocol === 'http:') u.protocol = 'https:'
+    const url = u.toString()
+    if (vistos.has(url)) continue
+    const nombre = decodeURIComponent(u.pathname.split('/').pop() ?? url)
+    const formato = /\.pdf$/i.test(u.pathname) ? 'pdf' : 'otro'
+    const omitir = formato === 'otro' ? 'formato no soportado (solo PDF)' : NOMINAL.test(nombre) && !NORMATIVO.test(nombre) ? 'listado nominal con datos personales; no aporta contenido normativo' : undefined
+    vistos.set(url, { url, nombre, formato, ...(omitir ? { omitir } : {}) })
+  }
+  // Primero los de nombre normativo.
+  return [...vistos.values()].sort((a, b) => Number(NORMATIVO.test(b.nombre)) - Number(NORMATIVO.test(a.nombre)))
+}
+
 // Nota del DOF: el cuerpo va de la marca «DOF: dd/mm/aaaa» al pie de página.
 export function extraerNotaDof(html: string): string {
   const inicio = html.search(/>\s*DOF:\s*\d{2}\/\d{2}\/\d{4}/)
@@ -40,7 +80,7 @@ export function extraerNotaDof(html: string): string {
   return htmlATexto(html.slice(inicio + 1, fin > inicio ? fin : undefined))
 }
 
-export async function extraerPaginas(cuerpo: Buffer, tipoContenido: string, url: string): Promise<{ formato: 'html' | 'pdf'; paginas: PaginaTexto[] }> {
+export async function extraerPaginas(cuerpo: Buffer, tipoContenido: string, url: string): Promise<{ formato: 'html' | 'pdf'; paginas: PaginaTexto[]; adjuntos: Adjunto[] }> {
   if (/pdf/i.test(tipoContenido) || cuerpo.subarray(0, 5).toString('latin1') === '%PDF-') {
     // pdf-parse/worker instala DOMMatrix, ImageData y Path2D (de
     // @napi-rs/canvas), que pdf.js exige en Node sin navegador (Vercel).
@@ -49,14 +89,15 @@ export async function extraerPaginas(cuerpo: Buffer, tipoContenido: string, url:
     const parser = new PDFParse({ data: new Uint8Array(cuerpo), CanvasFactory })
     try {
       const r = await parser.getText()
-      return { formato: 'pdf', paginas: r.pages.map((p) => ({ num: p.num, texto: p.text.replace(/-\n(?=\p{Ll})/gu, '').trim() })) }
+      return { formato: 'pdf', paginas: r.pages.map((p) => ({ num: p.num, texto: p.text.replace(/-\n(?=\p{Ll})/gu, '').trim() })), adjuntos: [] }
     } finally {
       await parser.destroy()
     }
   }
   const html = cuerpo.toString('utf-8')
-  const texto = /dof\.gob\.mx\/nota_detalle\.php/.test(url) ? extraerNotaDof(html) : htmlATexto(html)
-  return { formato: 'html', paginas: [{ num: null, texto }] }
+  if (/dof\.gob\.mx\/nota_detalle\.php/.test(url)) return { formato: 'html', paginas: [{ num: null, texto: extraerNotaDof(html) }], adjuntos: [] }
+  const principal = cuerpoPrincipal(html)
+  return { formato: 'html', paginas: [{ num: null, texto: htmlATexto(principal) }], adjuntos: adjuntosDelCuerpo(principal, url) }
 }
 
 const ORDINALES = 'PRIMERO|SEGUNDO|TERCERO|CUARTO|QUINTO|SEXTO|S[ÉE]PTIMO|OCTAVO|NOVENO|D[ÉE]CIMO|[ÚU]NICO'
@@ -100,12 +141,14 @@ export function segmentar(paginas: PaginaTexto[]): Unidad[] {
   return unidades
 }
 
-const VIGENCIA = /vigor|vigencia|surtir[áa] efectos|transitori|derog|abrog|publ[íi]quese/i
+const VIGENCIA = /vigor|vigencia|surtir[áa] efectos|transitori|derog|abrog|sin efectos|publ[íi]quese/i
+// Contenido jurídicamente operativo: requisitos, obligaciones, plazos, fechas.
+const OPERATIVO = /requisit|deber[áa]n?\b|obligaci|plazo|a m[áa]s tardar|d[íi]as (h[áa]biles|naturales)|fecha l[íi]mite|\d{1,2}(°|º)? de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)/i
 
 export function seleccionar(unidades: Unidad[], maxCaracteres: number, titulo: string, totalPaginas: number | null): { incluidas: Unidad[]; cobertura: Cobertura } {
   const terminos = [...TEMAS_DIRECTOS, ...TEMAS_LABORALES, ...sinAcentos(titulo).split(/\W+/).filter((w) => w.length > 5)]
-  const obligatoria = (u: Unidad) => u.indice === 0 || /^Transitorio/i.test(u.encabezado ?? '') || VIGENCIA.test(u.texto)
-  const puntaje = (u: Unidad) => { const t = sinAcentos(u.texto); return terminos.reduce((n, x) => n + (t.includes(x) ? 1 : 0), 0) }
+  const obligatoria = (u: Unidad) => u.indice === 0 || !!u.inicio || /^Transitorio/i.test(u.encabezado ?? '') || VIGENCIA.test(u.texto)
+  const puntaje = (u: Unidad) => { const t = sinAcentos(u.texto); return (OPERATIVO.test(u.texto) ? 5 : 0) + (/^Art[íi]culo/i.test(u.encabezado ?? '') ? 2 : 0) + terminos.reduce((n, x) => n + (t.includes(x) ? 1 : 0), 0) }
   const orden = [
     ...unidades.filter(obligatoria),
     ...unidades.filter((u) => !obligatoria(u)).map((u) => ({ u, p: puntaje(u) })).sort((a, b) => b.p - a.p || a.u.indice - b.u.indice).map((x) => x.u),
@@ -130,12 +173,20 @@ export function seleccionar(unidades: Unidad[], maxCaracteres: number, titulo: s
       caracteres_totales: total,
       caracteres_incluidos: usados,
       obligatorias_omitidas: omitidas,
-      criterio: 'encabezado, disposiciones de vigencia y transitorios, y unidades con más términos educativos o laborales',
+      criterio: 'inicio de cada documento, vigencia y transitorios; después requisitos, obligaciones, plazos y fechas, artículos y términos educativos o laborales; unidades completas',
     },
   }
 }
 
-export const referenciaUnidad = (u: Unidad) => [u.pagina !== null ? `pág. ${u.pagina}` : null, u.encabezado].filter(Boolean).join(' · ') || 'texto'
+export const referenciaUnidad = (u: Unidad) => [u.documento ? `adjunto ${u.documento}` : null, u.pagina !== null ? `pág. ${u.pagina}` : null, u.encabezado].filter(Boolean).join(' · ') || 'texto'
+
+// Une las unidades del documento principal y de sus adjuntos con
+// identificadores únicos (U1…Un) y la referencia a su documento de origen.
+export function unirDocumentos(documentos: { documento: string | null; unidades: Unidad[] }[]): Unidad[] {
+  const r: Unidad[] = []
+  for (const d of documentos) d.unidades.forEach((u, i) => r.push({ ...u, id: `U${r.length + 1}`, indice: r.length, documento: d.documento, inicio: i === 0 }))
+  return r
+}
 
 // Comparación de citas tolerante a la presentación (espacios, comillas,
 // guiones, cortes de línea), no al contenido.

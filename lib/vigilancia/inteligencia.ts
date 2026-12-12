@@ -15,7 +15,7 @@
 import { normalizarCita, referenciaUnidad, type Cobertura, type Unidad } from './textoOficial'
 import type { TipoFuente } from './fuentes'
 
-export const PROMPT_VERSION = 2
+export const PROMPT_VERSION = 3
 
 export const NATURALEZAS = [
   'iniciativa', 'dictamen', 'aprobacion_legislativa', 'norma_nueva', 'reforma', 'derogacion_abrogacion',
@@ -43,8 +43,9 @@ export type Triaje = { relevancia: 'alta' | 'media' | 'baja' | 'ninguna'; motivo
 export const SISTEMA_TRIAJE = `Clasificas publicaciones oficiales de México por su RELEVANCIA TEMÁTICA para docentes de educación básica (preescolar, primaria y secundaria) y para los trabajadores de la educación: planes y programas, calendario escolar, evaluación y carrera docente (USICAMM), condiciones laborales, salario y prestaciones, seguridad social, pensiones, ISSSTE, FOVISSSTE, vivienda y obligaciones administrativas.
 
 Solo decides relevancia temática a partir del título y los metadatos. No decides vigencia jurídica ni a quién aplica individualmente.
+La prioridad es la educación básica (preescolar, primaria y secundaria). Lo exclusivo de media superior, superior o de otros niveles es «baja», SALVO que tenga implicaciones transversales para trabajadores de la educación: pensiones, prestaciones, seguridad social, derechos laborales, vivienda o disposiciones generales del sector.
 - alta: trata directamente de educación básica o de derechos, prestaciones u obligaciones de trabajadores de la educación.
-- media: podría afectar al magisterio (p. ej. servidores públicos en general, seguridad social, salud escolar) y conviene analizar el texto.
+- media: podría afectar al magisterio de forma transversal (p. ej. servidores públicos en general, seguridad social, salud escolar) y conviene analizar el texto.
 - baja: relación remota.
 - ninguna: sin relación.
 Ante la duda entre dos niveles, elige el más alto: un descarte equivocado es peor que un análisis de más.
@@ -91,6 +92,40 @@ export function interpretarTriaje(items: ItemTriaje[], salida: unknown): Map<str
 
 // ============================ Análisis (Sonnet) ============================
 export type Afirmacion = { id: string; texto: string; cita: string; unidad: string; respaldo: 'directo' | 'inferencia' }
+export type Rechazada = { id: string; motivo: string; texto?: string; cita?: string; critica?: boolean }
+
+// Prioridad del análisis, decidida en el servidor con el resultado del
+// triaje: relevancia alta siempre; media solo si es justificada (dentro de la
+// ventana y con nivel básico o materia transversal para el magisterio).
+const NIVELES_BASICOS = ['preescolar', 'primaria', 'secundaria', 'educacion_basica_general']
+const MATERIAS_TRANSVERSALES = ['condiciones_laborales', 'seguridad_social_pensiones', 'vivienda', 'calendario_escolar', 'evaluacion_usicamm', 'planes_programas']
+export function debeAnalizarse(t: Pick<Triaje, 'relevancia' | 'niveles' | 'materias'>, dentroVentana: boolean): boolean {
+  if (t.relevancia === 'alta') return true
+  if (t.relevancia !== 'media' || !dentroVentana) return false
+  return (t.niveles ?? []).some((n) => NIVELES_BASICOS.includes(n)) || (t.materias ?? []).some((m) => MATERIAS_TRANSVERSALES.includes(m))
+}
+
+// Criticidad evaluada por el SERVIDOR (no por el modelo): una afirmación es
+// crítica si sustenta naturaleza, vigencia, aplicabilidad, derechos,
+// obligaciones, plazos o acciones, por referencia o por su contenido.
+const CRITICO = /vigor|vigencia|surtir[áa]|derog|abrog|sin efectos|reforma|adiciona|expide|decreto|acuerdo por el que|deber[áa]n?\b|obligaci|derecho|requisit|plazo|a m[áa]s tardar|d[íi]as (h[áa]biles|naturales)|fecha l[íi]mite|aplica|dirigid|pensi[óo]n|jubilaci|prestaci|salario|sueldo|sanci[óo]n|cuota|aportaci/i
+export function esCritica(id: string, contenido: string, s: Pick<SalidaAnalisis, 'fechas' | 'acciones' | 'aplicabilidad'>): boolean {
+  const referida = (s.fechas ?? []).some((f) => f.afirmacion_id === id && f.tipo !== 'otra') || (s.acciones ?? []).some((a) => a.afirmacion_id === id) || (s.aplicabilidad?.afirmacion_ids ?? []).includes(id)
+  return referida || CRITICO.test(contenido)
+}
+
+// Datos sensibles (fechas, montos, porcentajes) del texto libre que no
+// aparecen en las citas verificadas ni en los metadatos.
+export function datosSinRespaldo(textoLibre: string, citas: string[], fechaPublicacion: string | null): string[] {
+  const digitos = (x: string) => x.replace(/\D/g, '')
+  const fuente = citas.join(' ')
+  const fechasFuente = new Set([...citas.flatMap((c) => fechasDeCita(c, null)), ...(fechaPublicacion ? [fechaPublicacion] : [])])
+  const faltan: string[] = []
+  for (const f of fechasDeCita(textoLibre, null)) if (!fechasFuente.has(f)) faltan.push(f)
+  const digitosFuente = digitos(fuente)
+  for (const m of textoLibre.matchAll(/\$\s?[\d.,]+|\d+(?:[.,]\d+)?\s?%/g)) if (!digitosFuente.includes(digitos(m[0]))) faltan.push(m[0].trim())
+  return faltan
+}
 export type FechaJuridica = { tipo: 'entrada_en_vigor' | 'inicio_aplicacion' | 'plazo' | 'derogacion_efectiva' | 'otra'; fecha: string; descripcion: string; afirmacion_id: string; figura?: FiguraExtincion }
 // Figura jurídica de una extinción, determinada por el texto citado:
 // derogación (parcial, de disposiciones), abrogación (de un ordenamiento
@@ -244,7 +279,7 @@ export function fechaSustentada(fecha: string, cita: string, publicacion: string
 
 export type ResultadoValidacion = {
   estado: 'publicable' | 'pendiente_revision'
-  analisis: SalidaAnalisis & { cobertura: Cobertura; observaciones: string[]; afirmaciones_rechazadas: { id: string; motivo: string }[]; prompt_version: number }
+  analisis: SalidaAnalisis & { cobertura: Cobertura; observaciones: string[]; afirmaciones_rechazadas: Rechazada[]; prompt_version: number; alcance?: 'completo' | 'parcial'; resumen_origen?: 'modelo' | 'afirmaciones_verificadas'; auditoria?: { resumen_modelo: string; que_cambia_modelo: string; motivo: string } }
   documento: { categorias: string[]; niveles: string[]; entidades_aplicacion: string[] | null; funciones: string[] | null; tipo_acto: string; vigencia_juridica: 'por_entrar_en_vigor' | 'desconocida'; fecha_entrada_vigor: string; evidencia_vigencia: string }
 }
 
@@ -281,14 +316,15 @@ export function validarAnalisis(p: {
 }): ResultadoValidacion {
   const s = p.salida
   const obs: string[] = []
-  const rechazadas = [...p.rechazadasPrevias]
+  const porId = new Map((s.afirmaciones ?? []).map((a) => [a.id, a]))
+  const rechazadas: Rechazada[] = p.rechazadasPrevias.map((r) => ({ ...r, texto: porId.get(r.id)?.texto, cita: porId.get(r.id)?.cita }))
   const veredicto = new Map(p.veredictos.map((v) => [v.id, v]))
   const respaldadas = new Map<string, Afirmacion>()
   for (const a of s.afirmaciones ?? []) {
     if (rechazadas.some((r) => r.id === a.id)) continue
     const v = veredicto.get(a.id)
     if (v?.veredicto === 'respalda') respaldadas.set(a.id, a)
-    else rechazadas.push({ id: a.id, motivo: v ? `verificación semántica: ${v.veredicto} (${v.motivo.slice(0, 200)})` : 'sin verificación semántica' })
+    else rechazadas.push({ id: a.id, texto: a.texto, cita: a.cita, motivo: v ? `verificación semántica: ${v.veredicto} (${v.motivo.slice(0, 200)})` : 'sin verificación semántica' })
   }
   const directa = (id: string) => { const a = respaldadas.get(id); return a && a.respaldo === 'directo' ? a : undefined }
 
@@ -328,22 +364,29 @@ export function validarAnalisis(p: {
   if (acciones.length < (s.acciones ?? []).length) obs.push('se omitieron acciones sin respaldo directo')
   if (!p.cobertura.completa) obs.push(`cobertura parcial: ${p.cobertura.unidades_incluidas} de ${p.cobertura.unidades_totales} unidades`)
 
-  const total = (s.afirmaciones ?? []).length
-  const proporcionRechazo = total ? rechazadas.length / total : 1
+  // Criticidad en el servidor: una afirmación crítica sin respaldo bloquea
+  // (fail-closed); una secundaria solo se retira.
+  for (const r of rechazadas) r.critica = esCritica(r.id, `${r.texto ?? ''} ${r.cita ?? ''}`, s)
+  const criticas = rechazadas.filter((r) => r.critica)
+  if (rechazadas.length > criticas.length) obs.push(`${rechazadas.length - criticas.length} afirmación(es) secundaria(s) sin respaldo retiradas`)
   const motivosRevision = [
     !respaldadas.size && 'ninguna afirmación quedó respaldada',
-    proporcionRechazo > 0.2 && `${rechazadas.length} de ${total} afirmaciones sin respaldo`,
+    criticas.length && `evidencia esencial sin respaldo: ${criticas.map((r) => r.id).join(', ')}`,
     naturaleza === 'indeterminado' && 'naturaleza indeterminada',
     !s.resumen?.trim() && 'sin resumen',
+    p.cobertura.obligatorias_omitidas.length && `unidades esenciales no analizadas: ${p.cobertura.obligatorias_omitidas.join(', ')}`,
   ].filter(Boolean) as string[]
   obs.push(...motivosRevision.map((m) => `revisión: ${m}`))
+  const presentado = presentarResumen(s.resumen ?? '', s.que_cambia ?? '', [...respaldadas.values()], rechazadas.length > 0, p.fechaPublicacion)
+  if (presentado.auditoria) obs.push(`resumen reconstruido desde afirmaciones verificadas: ${presentado.auditoria.motivo}`)
 
   return {
     estado: motivosRevision.length ? 'pendiente_revision' : 'publicable',
     analisis: {
-      ...s, naturaleza, fechas, aplicabilidad, acciones,
+      ...s, naturaleza, fechas, aplicabilidad, acciones, ...presentado,
       afirmaciones: [...respaldadas.values()],
       cobertura: p.cobertura, observaciones: obs, afirmaciones_rechazadas: rechazadas, prompt_version: PROMPT_VERSION,
+      alcance: p.cobertura.completa ? 'completo' : 'parcial',
     },
     documento: {
       categorias: s.materias ?? [],
@@ -393,5 +436,47 @@ export function recuperarFechas(analisis: ResultadoValidacion['analisis'], fecha
       fecha_entrada_vigor: vigor?.fecha ?? '',
       evidencia_vigencia: evidencia ? `${evidencia.cita} [${evidencia.unidad}]` : '',
     },
+  }
+}
+
+// El texto libre del modelo (resumen, qué cambia) solo se presenta si no hubo
+// afirmaciones rechazadas y no contiene fechas, montos o porcentajes sin
+// respaldo en las citas verificadas. Si no, se reconstruye con los textos de
+// las afirmaciones verificadas y el original queda solo como auditoría.
+export function presentarResumen(resumen: string, queCambia: string, verificadas: Afirmacion[], huboRechazos: boolean, fechaPublicacion: string | null): Pick<ResultadoValidacion['analisis'], 'resumen' | 'que_cambia' | 'resumen_origen' | 'auditoria'> {
+  const faltan = datosSinRespaldo(`${resumen} ${queCambia}`, verificadas.map((a) => a.cita), fechaPublicacion)
+  if (!huboRechazos && !faltan.length) return { resumen, que_cambia: queCambia, resumen_origen: 'modelo' }
+  return {
+    resumen: verificadas.slice(0, 5).map((a) => a.texto.trim().replace(/([^.])$/, '$1.')).join(' '),
+    que_cambia: '',
+    resumen_origen: 'afirmaciones_verificadas',
+    auditoria: { resumen_modelo: resumen, que_cambia_modelo: queCambia, motivo: [huboRechazos && 'hubo afirmaciones sin respaldo', faltan.length && `datos sin respaldo en citas: ${faltan.join(', ')}`].filter(Boolean).join('; ') },
+  }
+}
+
+// Revalidación determinista (sin IA) de un análisis ya guardado con las
+// reglas de criticidad vigentes. Las rechazadas antiguas no guardaban su
+// contenido: cuentan como críticas si están referidas, si alguna observación
+// indica que su retiro eliminó una fecha o acción, si su motivo describe
+// contenido crítico, o si su contenido es desconocido (fail-closed).
+export function revalidarGuardado(a: ResultadoValidacion['analisis'], fechaPublicacion: string | null): { estado: 'publicable' | 'pendiente_revision'; analisis: ResultadoValidacion['analisis'] } {
+  const dependientes = (a.observaciones ?? []).some((o) => /su afirmación no quedó respaldada|se omitieron acciones/.test(o))
+  const rechazadas: Rechazada[] = (a.afirmaciones_rechazadas ?? []).map((r) => {
+    const conocido = r.texto || r.cita ? `${r.texto ?? ''} ${r.cita ?? ''}` : /verificación semántica/.test(r.motivo) ? r.motivo : null
+    return { ...r, critica: dependientes || conocido === null || esCritica(r.id, conocido, a) }
+  })
+  const criticas = rechazadas.filter((r) => r.critica)
+  const motivos = [
+    !a.afirmaciones?.length && 'ninguna afirmación quedó respaldada',
+    criticas.length && `evidencia esencial sin respaldo: ${criticas.map((r) => r.id).join(', ')}`,
+    a.naturaleza === 'indeterminado' && 'naturaleza indeterminada',
+    (a.cobertura?.obligatorias_omitidas ?? []).length && 'unidades esenciales no analizadas',
+  ].filter(Boolean) as string[]
+  const base = a.auditoria ? { resumen: a.auditoria.resumen_modelo, que_cambia: a.auditoria.que_cambia_modelo } : { resumen: a.resumen, que_cambia: a.que_cambia }
+  const presentado = presentarResumen(base.resumen ?? '', base.que_cambia ?? '', a.afirmaciones ?? [], rechazadas.length > 0, fechaPublicacion)
+  const observaciones = [...(a.observaciones ?? []).filter((o) => !/^revisión:/.test(o)), ...motivos.map((m) => `revisión: ${m}`), `revalidado sin IA con reglas de criticidad (validador v${PROMPT_VERSION})`]
+  return {
+    estado: motivos.length ? 'pendiente_revision' : 'publicable',
+    analisis: { ...a, ...presentado, afirmaciones_rechazadas: rechazadas, observaciones, alcance: a.cobertura?.completa === false ? 'parcial' : 'completo' },
   }
 }

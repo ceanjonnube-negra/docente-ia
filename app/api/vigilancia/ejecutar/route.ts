@@ -19,7 +19,7 @@ import { extraerBearerToken } from '@/lib/server/authApi'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { CONFIG_VIGILANCIA, FUENTES_OFICIALES } from '@/lib/vigilancia/fuentes'
 import { descargaReal, ejecutarFuente, hoyEnMexico, type ResultadoEjecucion } from '@/lib/vigilancia/ejecutor'
-import { crearLlamadaClaude } from '@/lib/vigilancia/claude'
+import { crearContadorTokens, crearLlamadaClaude } from '@/lib/vigilancia/claude'
 import { CONFIG_IA, procesarInteligencia, type ConfigIA } from '@/lib/vigilancia/procesadorIA'
 
 // Pruebas controladas en Preview: los parámetros solo REDUCEN los límites.
@@ -70,7 +70,7 @@ export async function GET(request: Request): Promise<Response> {
     // tomar el lease y nunca la ejecuta dos veces (el navegador puede repetir
     // la petición cuando la respuesta tarda).
     if (process.env.VERCEL_ENV === 'preview' && !limites.corrida) return json({ error: 'Falta el parámetro corrida.' }, 400)
-    const r = await procesarInteligencia({ ...deps, llamar: crearLlamadaClaude(clave), descargar: (url, f) => descargaReal(url, f), config: limites })
+    const r = await procesarInteligencia({ ...deps, llamar: crearLlamadaClaude(clave), contarTokens: crearContadorTokens(clave), descargar: (url, f) => descargaReal(url, f), config: limites })
     console.log(`[VIGILANCIA_IA] ${r.resultado} limites=${JSON.stringify(limites)} ${JSON.stringify({ ...r, errores: r.errores.slice(0, 5) })}`)
     return json({ limites, ...r })
   }

@@ -9,10 +9,10 @@ export {}
 import { readFileSync } from 'node:fs'
 import type { PeticionClaude, RespuestaClaude } from '../lib/vigilancia/claude'
 import { ErrorClaude } from '../lib/vigilancia/claude'
-import { citasValidas, escaparDatos, fechaSustentada, fechasDeCita, figuraExtincion, recuperarFechas, SISTEMA_ANALISIS, solicitudAnalisis, validarAnalisis, type SalidaAnalisis, type Veredicto } from '../lib/vigilancia/inteligencia'
+import { citasValidas, datosSinRespaldo, debeAnalizarse, escaparDatos, fechaSustentada, fechasDeCita, figuraExtincion, recuperarFechas, revalidarGuardado, SISTEMA_ANALISIS, solicitudAnalisis, validarAnalisis, type SalidaAnalisis, type Veredicto } from '../lib/vigilancia/inteligencia'
 import { costoUsd } from '../lib/vigilancia/modelos'
 import { procesarInteligencia, type DependenciasIA } from '../lib/vigilancia/procesadorIA'
-import { extraerPaginas, segmentar, seleccionar, type Unidad } from '../lib/vigilancia/textoOficial'
+import { adjuntosDelCuerpo, cuerpoPrincipal, extraerPaginas, htmlATexto, segmentar, seleccionar, type Unidad } from '../lib/vigilancia/textoOficial'
 
 let fallos = 0
 let total = 0
@@ -107,9 +107,25 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
     const inferida = validarAnalisis({ salida: { ...base, afirmaciones: base.afirmaciones.map((a) => a.id === 'a1' ? { ...a, respaldo: 'inferencia' as const } : a) }, unidades: mapaDof, cobertura: cob, tipoFuente: 'gaceta_oficial', fechaPublicacion: '2026-12-11', hoy: '2026-12-12', veredictos: todosRespaldan(base), rechazadasPrevias: [] })
     verificar(sinAp.documento.funciones === null && sinAp.documento.niveles.join() === 'indeterminado' && inferida.documento.funciones === null,
       'B7. Aplicabilidad sin afirmación directa respaldada: indeterminada (no se supone que aplica a todos)')
-    const muchas = validarAnalisis({ salida: base, unidades: mapaDof, cobertura: cob, tipoFuente: 'gaceta_oficial', fechaPublicacion: '2026-12-11', hoy: '2026-12-12', veredictos: [{ id: 'a1', veredicto: 'respalda', motivo: '' }, { id: 'a2', veredicto: 'no_respalda', motivo: 'no' }], rechazadasPrevias: [] })
-    verificar(muchas.estado === 'pendiente_revision' && muchas.analisis.afirmaciones.length === 1 && muchas.analisis.afirmaciones_rechazadas.length === 1,
-      'B8. Coincidencia literal no basta: lo que la verificación semántica no respalda se retira y, si es más del 20 %, el análisis va a revisión')
+    // Criticidad en el servidor: a2 sustenta la entrada en vigor (referida por
+    // una fecha y con vocabulario de vigencia) → crítica → revisión.
+    const critica = validarAnalisis({ salida: base, unidades: mapaDof, cobertura: cob, tipoFuente: 'gaceta_oficial', fechaPublicacion: '2026-12-11', hoy: '2026-12-12', veredictos: [{ id: 'a1', veredicto: 'respalda', motivo: '' }, { id: 'a2', veredicto: 'no_respalda', motivo: 'no' }], rechazadasPrevias: [] })
+    verificar(critica.estado === 'pendiente_revision' && critica.analisis.afirmaciones.length === 1 && critica.analisis.afirmaciones_rechazadas[0].critica === true && critica.analisis.fechas.length === 0,
+      'B8. Coincidencia literal no basta: una afirmación CRÍTICA sin respaldo semántico se retira y el análisis va a revisión (fail-closed)')
+    // Secundaria: una afirmación sin referencias ni contenido crítico (aunque
+    // el modelo la llame «directo») solo se retira; el resumen se reconstruye.
+    const conSecundaria: SalidaAnalisis = { ...base, resumen: 'El Instituto declara días inhábiles. Firmado por su titular el 3 de marzo de 2025 por $5,000.', afirmaciones: [...base.afirmaciones, { id: 's1', texto: 'Lo firma el titular del Instituto.', cita: art1.texto.slice(0, 160), unidad: art1.id, respaldo: 'directo' }] }
+    const sec = validarAnalisis({ salida: conSecundaria, unidades: mapaDof, cobertura: cob, tipoFuente: 'gaceta_oficial', fechaPublicacion: '2026-12-11', hoy: '2026-12-12', veredictos: [...todosRespaldan(base), { id: 's1', veredicto: 'no_respalda', motivo: 'no' }], rechazadasPrevias: [] })
+    verificar(sec.estado === 'publicable' && sec.analisis.afirmaciones_rechazadas[0].critica === false && sec.analisis.resumen_origen === 'afirmaciones_verificadas' && !/Firmado|5,000/.test(sec.analisis.resumen) && sec.analisis.auditoria?.resumen_modelo === conSecundaria.resumen,
+      'B8b. Una afirmación secundaria sin respaldo se retira sin bloquear; el resumen se reconstruye con lo verificado (el original solo queda en auditoría)')
+    const unica: SalidaAnalisis = { ...base, fechas: [], aplicabilidad: { ...base.aplicabilidad, afirmacion_ids: ['a1'] }, afirmaciones: [base.afirmaciones[0]] }
+    verificar(validarAnalisis({ salida: unica, unidades: mapaDof, cobertura: cob, tipoFuente: 'gaceta_oficial', fechaPublicacion: '2026-12-11', hoy: '2026-12-12', veredictos: todosRespaldan(unica), rechazadasPrevias: [] }).estado === 'publicable',
+      'B8c. Una publicación breve con un solo hecho relevante, respaldado y suficiente es publicable (no se exigen dos)')
+    verificar(datosSinRespaldo('Entra en vigor el 1 de enero de 2027 con $39,816,601,430.32 y 8.25%', ['entrará en vigor a partir del 1° de enero de 2027', 'presupuesto de hasta $39,816,601,430.32 y tasa de 8.25 %'], null).length === 0
+      && datosSinRespaldo('Entra en vigor el 2 de enero de 2027 y aporta $10,000', ['entrará en vigor el 1° de enero de 2027'], null).join() === '2027-01-02,$10,000',
+      'B8d. Fechas, montos y porcentajes del resumen deben aparecer en las citas verificadas')
+    const omitida = validarAnalisis({ salida: base, unidades: mapaDof, cobertura: { ...cob, completa: false, obligatorias_omitidas: ['U6'] }, tipoFuente: 'gaceta_oficial', fechaPublicacion: '2026-12-11', hoy: '2026-12-12', veredictos: todosRespaldan(base), rechazadasPrevias: [] })
+    verificar(omitida.estado === 'pendiente_revision' && omitida.analisis.alcance === 'parcial', 'B8e. Si quedaron fuera unidades esenciales (p. ej. transitorios), no hay conclusión de alcance completo: revisión')
     const parcialCob = validarAnalisis({ salida: base, unidades: mapaDof, cobertura: { ...cob, completa: false, unidades_incluidas: 3 }, tipoFuente: 'gaceta_oficial', fechaPublicacion: '2026-12-11', hoy: '2026-12-12', veredictos: todosRespaldan(base), rechazadasPrevias: [] })
     verificar(parcialCob.analisis.observaciones.some((o) => /cobertura parcial/.test(o)) && parcialCob.analisis.cobertura.completa === false, 'B9. La cobertura parcial queda registrada en el análisis')
   }
@@ -155,9 +171,9 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
     'C1. Costo por llamada con tarifas verificadas: Haiku (normal y >100K), Sonnet con lectura y escritura de caché')
 
   // ============================ D. Procesador central ============================
-  type Nov = { id: string; estado: string; titulo: string; fuente: string; url: string; fecha: string | null; prefiltro: string; relevancia?: string; intentos: number; analisis?: Record<string, unknown>; texto?: string | null; triaje?: unknown }
-  const crear = (novs: Nov[], opciones: { limiteDia?: number } = {}) => {
-    const s = { gen: 0, hasta: 0, enCurso: false, ahora: 0, objetos: new Set<string>(), consumo: [] as Record<string, unknown>[], reservas: 0, llamadas: [] as string[], perderLeaseEn: -1 }
+  type Nov = { id: string; estado: string; titulo: string; fuente: string; url: string; fecha: string | null; prefiltro: string; relevancia?: string; intentos: number; analisis?: Record<string, unknown>; texto?: string | null; triaje?: unknown; ventana?: boolean }
+  const crear = (novs: Nov[], opciones: { limiteDia?: number; gastoPrevio?: number } = {}) => {
+    const s = { gen: 0, hasta: 0, enCurso: false, ahora: 0, objetos: new Set<string>(), consumo: [] as Record<string, unknown>[], reservas: 0, llamadas: [] as string[], perderLeaseEn: -1, gasto: opciones.gastoPrevio ?? 0, reservado: new Map<number, number>(), ultimoId: 0 }
     const exigir = (g: unknown) => s.enCurso && g === s.gen && s.hasta > s.ahora
     const rpc: DependenciasIA['rpc'] = async (nombre, a) => {
       s.llamadas.push(nombre)
@@ -171,20 +187,34 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
           const est = a.p_etapa === 'triaje' ? 'pendiente_triaje' : 'pendiente_analisis'
           const rango = (x: Nov) => a.p_etapa === 'triaje' ? ['candidata', 'revisar', 'fuera_de_tema'].indexOf(x.prefiltro) : x.relevancia === 'alta' ? 0 : 1
           const lista = novs.filter((x) => x.estado === est).sort((x, y) => rango(x) - rango(y) || String(y.fecha).localeCompare(String(x.fecha))).slice(0, Number(a.p_limite))
-          return { data: lista.map((x) => ({ novedad_id: x.id, documento_id: `d-${x.id}`, identidad: x.id, fuente: x.fuente, url: x.url, titulo: x.titulo, dependencia: null, entidad_fuente: null, fecha_publicacion: x.fecha, prefiltro: x.prefiltro, intentos_proceso: x.intentos, triaje: x.triaje ?? null })), error: null }
+          return { data: lista.map((x) => ({ novedad_id: x.id, documento_id: `d-${x.id}`, identidad: x.id, fuente: x.fuente, url: x.url, titulo: x.titulo, dependencia: null, entidad_fuente: null, fecha_publicacion: x.fecha, prefiltro: x.prefiltro, intentos_proceso: x.intentos, triaje: x.triaje ?? null, dentro_ventana: x.ventana ?? true })), error: null }
         }
         case 'vigilancia_ia_guardar_triaje': {
           if (n!.estado !== 'pendiente_triaje') return { data: 'sin_cambios', error: null }
-          const t = a.p_triaje as { relevancia: string }
-          n!.triaje = t; n!.relevancia = t.relevancia; n!.estado = ['alta', 'media'].includes(t.relevancia) ? 'pendiente_analisis' : 'descartada'
+          const t = a.p_triaje as { relevancia: string; analizar?: boolean }
+          n!.triaje = t; n!.relevancia = t.relevancia
+          n!.estado = t.relevancia === 'alta' || (t.relevancia === 'media' && t.analizar) ? 'pendiente_analisis' : t.relevancia === 'media' ? 'sin_analisis' : 'descartada'
           return { data: n!.estado, error: null }
         }
+        // Semántica de 20261215000000: límite diario y gasto mensual (real +
+        // reservado), cada reserva con su costo estimado.
         case 'vigilancia_ia_reservar_analisis': {
           if (n!.estado !== 'pendiente_analisis') return { data: { resultado: 'no_pendiente' }, error: null }
-          if (s.reservas >= (opciones.limiteDia ?? 15)) return { data: { resultado: 'presupuesto_agotado' }, error: null }
-          s.reservas++; return { data: { resultado: 'reservada', consumo_id: s.reservas }, error: null }
+          if (s.reservas >= (opciones.limiteDia ?? 15)) return { data: { resultado: 'presupuesto_agotado', motivo: 'limite_diario' }, error: null }
+          if (s.gasto + Number(a.p_estimado_usd) > Number(a.p_limite_mensual_usd)) return { data: { resultado: 'presupuesto_agotado', motivo: 'limite_mensual' }, error: null }
+          s.reservas++; s.ultimoId++; s.gasto += Number(a.p_estimado_usd); s.reservado.set(s.ultimoId, Number(a.p_estimado_usd))
+          return { data: { resultado: 'reservada', consumo_id: s.ultimoId }, error: null }
         }
-        case 'vigilancia_ia_registrar_consumo': s.consumo.push(a.p_consumo as Record<string, unknown>); return { data: s.consumo.length, error: null }
+        case 'vigilancia_ia_reservar_gasto': {
+          if (s.gasto + Number(a.p_estimado_usd) > Number(a.p_limite_mensual_usd)) return { data: { resultado: 'presupuesto_agotado' }, error: null }
+          s.ultimoId++; s.gasto += Number(a.p_estimado_usd); s.reservado.set(s.ultimoId, Number(a.p_estimado_usd))
+          return { data: { resultado: 'reservada', consumo_id: s.ultimoId }, error: null }
+        }
+        case 'vigilancia_ia_registrar_consumo': {
+          const c = a.p_consumo as Record<string, unknown>
+          s.gasto += Number(c.costo_usd) - (s.reservado.get(Number(c.id)) ?? 0); s.reservado.delete(Number(c.id))
+          s.consumo.push(c); return { data: c.id, error: null }
+        }
         case 'vigilancia_ia_guardar_analisis': {
           if (a.p_texto_ruta && !s.objetos.has(String(a.p_texto_ruta))) return { data: null, error: { message: 'evidencia_inexistente' } }
           if (n!.estado !== 'pendiente_analisis') return { data: 'sin_cambios', error: null }
@@ -206,7 +236,7 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
       peticiones.push(p)
       if (p.esquema.properties && 'resultados' in (p.esquema.properties as object) && p.sistema.startsWith('Clasificas')) {
         const items = JSON.parse(p.contenido.replace(/^<publicaciones>\n|\n<\/publicaciones>$/g, '')) as { idx: number; titulo: string }[]
-        return { datos: { resultados: items.map((x) => ({ idx: x.idx, relevancia: /Deslinde/i.test(x.titulo) ? 'ninguna' : /maestr|escolar|educaci/i.test(x.titulo) ? 'alta' : 'media', motivo: 'm', naturaleza_probable: 'indeterminado', materias: [], niveles: [], ambito: 'federal' })) }, uso: uso(2000, 400), solicitudId: 'req_t' }
+        return { datos: { resultados: items.map((x) => ({ idx: x.idx, relevancia: /Deslinde/i.test(x.titulo) ? 'ninguna' : /maestr|escolar|educaci/i.test(x.titulo) ? 'alta' : 'media', motivo: 'm', naturaleza_probable: 'indeterminado', materias: /pensi/i.test(x.titulo) ? ['seguridad_social_pensiones'] : [], niveles: /bachillerato/i.test(x.titulo) ? ['otros_niveles'] : [], ambito: 'federal' })) }, uso: uso(2000, 400), solicitudId: 'req_t' }
       }
       if (p.sistema.startsWith('Eres analista')) {
         if (opc.fallarAnalisis) throw new ErrorClaude('salida incompleta (max_tokens)', uso(9000, 16000), 'req_a')
@@ -232,6 +262,8 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
   }
   const depsDe = (srv: ReturnType<typeof crear>, llamar: DependenciasIA['llamar'], extra: Partial<DependenciasIA> = {}): DependenciasIA => ({
     rpc: srv.rpc, llamar,
+    // Conteo simulado (determinista) del contexto completo.
+    contarTokens: async (p) => Math.ceil((p.sistema.length + p.contenido.length + JSON.stringify(p.esquema).length) / 2.5),
     descargar: async (url) => ({ url, estado: 200, consultadoEn: '', ...(url.includes('.pdf') ? { tipoContenido: 'application/pdf', cuerpo: fixture('po-nayarit-decreto.pdf') } : { tipoContenido: 'text/html; charset=UTF-8', cuerpo: fixture('dof-nota.html') }) }),
     subirEvidencia: async (ruta) => { srv.s.objetos.add(ruta) },
     hoy: () => '2026-12-12',
@@ -333,6 +365,103 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
     const rr = await procesarInteligencia(depsDe(srv, c.llamar, { config: { maxLotesTriaje: 0, maxAnalisisPorEjecucion: 2, fuentesAnalisis: ['dof-indice', 'dof-sumario'] } }))
     verificar(rr.analizadas === 2 && srv.novs.filter((x) => x.estado === 'publicable').every((x) => x.fuente.startsWith('dof-')) && srv.s.reservas === 2 && c.peticiones.filter((p) => p.modelo === 'claude-sonnet-5-5').length === 2,
       'D16. Prueba controlada: solo las fuentes indicadas y como máximo N análisis por ejecución')
+  }
+
+  // ============== F. Mejoras previas al cierre de 3A ==============
+  {
+    // Página real de la Secretaría de Educación de Nayarit.
+    const html = fixture('wp-pagina-educacion-nayarit.html').toString('utf-8')
+    const principal = cuerpoPrincipal(html)
+    const texto = htmlATexto(principal)
+    const adj = adjuntosDelCuerpo(principal, 'https://educacion.nayarit.gob.mx/?p=8142')
+    const todos = [...html.matchAll(/href="([^"]+\.pdf)"/gi)].length
+    verificar(/LISTA DE ORDENAMIENTO PARA LA AUTORIZACIÓN DE CAMBIO DE CENTRO DE TRABAJO/.test(texto) && !/FOVIMNAY|CUENTA PUBLICA|Ley de Disciplina/i.test(texto) && texto.length < 2000,
+      `F1. Cuerpo principal de una página oficial real: sin menús ni navegación (${texto.length} caracteres)`)
+    verificar(adj.length === 8 && adj.every((x) => x.url.startsWith('https://educacion.nayarit.gob.mx/wp-content/uploads/') && /listado nominal/.test(x.omitir ?? '')) && todos > 20,
+      `F2. Adjuntos solo del cuerpo (8 de ${todos} PDF de la página); los listados nominales se registran como no analizados por datos personales`)
+    const otros = adjuntosDelCuerpo('<main><a href="/docs/Lineamientos%20USICAMM.pdf">L</a><a href="http://educacion.nayarit.gob.mx/x/anexo.xlsx">X</a><a href="/docs/Lineamientos%20USICAMM.pdf">otra vez</a></main>', 'https://educacion.nayarit.gob.mx/?p=1')
+    verificar(otros.length === 2 && otros[0].url === 'https://educacion.nayarit.gob.mx/docs/Lineamientos%20USICAMM.pdf' && !otros[0].omitir && otros[1].url.startsWith('https://') && /formato no soportado/.test(otros[1].omitir ?? ''),
+      'F3. Adjuntos: URL absoluta, https, sin duplicados; formatos distintos de PDF quedan registrados como no analizables')
+  }
+  verificar(debeAnalizarse({ relevancia: 'alta', niveles: [], materias: [] }, false)
+    && debeAnalizarse({ relevancia: 'media', niveles: ['primaria'], materias: [] }, true)
+    && debeAnalizarse({ relevancia: 'media', niveles: ['otros_niveles'], materias: ['seguridad_social_pensiones'] }, true)
+    && !debeAnalizarse({ relevancia: 'media', niveles: ['otros_niveles'], materias: ['educacion_basica'] }, true)
+    && !debeAnalizarse({ relevancia: 'media', niveles: ['primaria'], materias: [] }, false)
+    && !debeAnalizarse({ relevancia: 'baja', niveles: ['primaria'], materias: [] }, true),
+    'F4. Prioridad en el servidor: alta siempre; media solo con nivel básico o materia transversal (pensiones, prestaciones…) y dentro de la ventana')
+  {
+    const srv = crear([nov('g1', 'Convocatoria Telebachillerato Comunitario'), nov('g2', 'Acuerdo de pensiones del ISSSTE'), nov('g3', 'Programa escolar de primaria')])
+    const c = claudeSimulado()
+    const r = await procesarInteligencia(depsDe(srv, c.llamar, { config: { maxAnalisisPorEjecucion: 0 } }))
+    verificar(srv.novs[0].estado === 'sin_analisis' && srv.novs[1].estado === 'pendiente_analisis' && srv.novs[2].estado === 'pendiente_analisis' && r.sin_analisis === 1 && !!srv.novs[0].triaje,
+      'F5. Media sin justificación (media superior) queda clasificada sin análisis, conservando su triaje; pensiones (transversal) sí se analiza')
+  }
+  {
+    // Conteo real: la primera selección excede; se ajusta con unidades completas.
+    const srv = crear([{ ...nov('k1', 'Programa escolar', 'candidata', '2026-12-10', 'https://educacion.nayarit.gob.mx/?p=10', 'nay-educacion'), estado: 'pendiente_analisis', relevancia: 'alta' }])
+    const conteos: number[] = []
+    const paginas = Array.from({ length: 60 }, (_, i) => `<p>Artículo ${i + 1}.- ${i === 30 ? 'Las maestras deberán presentar su solicitud a más tardar el 15 de enero de 2027.' : 'Disposición general.'} ${'y'.repeat(900)}</p>`).join('') + '<p>TRANSITORIOS</p><p>PRIMERO.- El presente entrará en vigor el 1 de enero de 2027.</p>'
+    const c6 = claudeSimulado()
+    const r = await procesarInteligencia(depsDe(srv, c6.llamar, {
+      descargar: async (url) => ({ url, estado: 200, consultadoEn: '', tipoContenido: 'text/html', cuerpo: Buffer.from(`<html><body><main>${paginas}</main></body></html>`) }),
+      contarTokens: async (p) => { const n = Math.ceil((p.sistema.length + p.contenido.length) / 1.3); conteos.push(n); return n },
+    }))
+    const cobk = srv.novs[0].analisis?.cobertura as { completa: boolean; tokens_contados: number; obligatorias_omitidas: string[] } | undefined
+    verificar(r.analizadas === 1 && conteos.length >= 2 && conteos[0] > 30_000 && (cobk?.tokens_contados ?? 99_999) <= 30_000 && cobk?.completa === false && cobk.obligatorias_omitidas.length === 0
+      && c6.peticiones.some((p) => p.sistema.startsWith('Eres analista') && /a más tardar el 15 de enero de 2027/.test(p.contenido) && /entrará en vigor el 1 de enero de 2027/.test(p.contenido)),
+      `F6. Conteo real del contexto completo: ${conteos.map((x) => x.toLocaleString('en')).join(' → ')} tokens; la selección se ajusta por unidades completas y la cobertura parcial queda registrada`)
+    const srv2 = crear([{ ...nov('k2', 'Programa escolar'), estado: 'pendiente_analisis', relevancia: 'alta' }])
+    const c2 = claudeSimulado()
+    await procesarInteligencia(depsDe(srv2, c2.llamar, { contarTokens: async () => 99_999 }))
+    verificar(srv2.s.reservas === 0 && c2.peticiones.length === 0 && srv2.novs[0].intentos === 1, 'F7. Si ni el mínimo cabe en el límite, no se reserva presupuesto ni se llama a la IA')
+  }
+  {
+    // Presupuesto mensual: con US$9.999 gastados no cabe ninguna llamada.
+    const srv = crear([{ ...nov('m1', 'Programa escolar'), estado: 'pendiente_analisis', relevancia: 'alta' }, nov('m2', 'Programa escolar de primaria')], { gastoPrevio: 9.999 })
+    const c = claudeSimulado()
+    const r = await procesarInteligencia(depsDe(srv, c.llamar))
+    verificar(r.presupuesto_agotado && c.peticiones.length === 0 && srv.novs[0].estado === 'pendiente_analisis' && srv.novs[1].estado === 'pendiente_triaje',
+      'F8. Presupuesto mensual (no solo el diario): sin margen no se hace ninguna llamada, ni triaje ni análisis; todo queda pendiente')
+    const srv2 = crear([{ ...nov('m3', 'Programa escolar'), estado: 'pendiente_analisis', relevancia: 'alta' }])
+    await procesarInteligencia(depsDe(srv2, claudeSimulado().llamar))
+    const estimadoAnalisis = srv2.s.consumo.find((x) => x.proceso === 'analisis')
+    verificar(!!estimadoAnalisis && srv2.s.reservado.size === 0 && Math.abs(srv2.s.gasto - srv2.s.consumo.reduce((n, x) => n + Number(x.costo_usd), 0)) < 1e-9,
+      'F9. Cada llamada reserva antes su costo máximo y, al cerrar, el gasto queda en el costo real')
+  }
+  {
+    // Adjuntos analizados en el procesador, con su evidencia.
+    const pagina = '<html><body><nav><a href="/menu/cuenta.pdf">menú</a></nav><main><h1>Lineamientos del programa</h1><p>Se publican los lineamientos del programa escolar para docentes de primaria con sus anexos.</p><a href="/up/lineamientos-programa.pdf">Lineamientos</a><a href="/up/criterios-roto.pdf">Criterios</a><a href="/up/listado-seleccionados.pdf">Listado</a><a href="/up/formato.docx">Formato</a></main></body></html>'
+    const srv = crear([{ ...nov('a1', 'Lineamientos del programa escolar', 'candidata', '2026-12-10', 'https://educacion.nayarit.gob.mx/?p=9', 'nay-educacion'), estado: 'pendiente_analisis', relevancia: 'alta' }])
+    const subidas: string[] = []
+    await procesarInteligencia(depsDe(srv, claudeSimulado().llamar, {
+      descargar: async (url) => {
+        if (url.endsWith('criterios-roto.pdf')) throw new Error('http: estado 404')
+        if (url.endsWith('.pdf')) return { url, estado: 200, consultadoEn: '', tipoContenido: 'application/pdf', cuerpo: fixture('po-nayarit-decreto.pdf') }
+        return { url, estado: 200, consultadoEn: '', tipoContenido: 'text/html', cuerpo: Buffer.from(pagina) }
+      },
+      subirEvidencia: async (ruta) => { subidas.push(ruta); srv.s.objetos.add(ruta) },
+    }))
+    const adjuntos = (srv.novs[0].analisis?.cobertura as { adjuntos: { nombre: string; estado: string; motivo?: string; ruta?: string }[] }).adjuntos
+    const porNombre = new Map(adjuntos.map((x) => [x.nombre, x]))
+    verificar(adjuntos.length === 4 && porNombre.get('lineamientos-programa.pdf')?.estado === 'analizado' && subidas.includes(porNombre.get('lineamientos-programa.pdf')!.ruta!)
+      && /404/.test(porNombre.get('criterios-roto.pdf')?.motivo ?? '') && /listado nominal/.test(porNombre.get('listado-seleccionados.pdf')?.motivo ?? '') && /formato no soportado/.test(porNombre.get('formato.docx')?.motivo ?? '')
+      && !adjuntos.some((x) => x.nombre === 'cuenta.pdf'),
+      'F10. Adjuntos: se analiza el PDF normativo (evidencia subida), y quedan registrados el que falló, el listado nominal y el formato no soportado; los del menú se ignoran')
+  }
+  {
+    // Revalidación sin IA de análisis guardados (formato anterior).
+    const guardado = (rechazadas: { id: string; motivo: string }[], aplicIds: string[], obs: string[] = []) => ({
+      ...base, naturaleza: 'acto_administrativo' as const, resumen: 'Listado de 341 vacantes. Está firmado por la Directora General.', que_cambia: 'x',
+      aplicabilidad: { ...base.aplicabilidad, afirmacion_ids: aplicIds }, fechas: [], acciones: [],
+      cobertura: cob, observaciones: ['revisión: 1 de 3 afirmaciones sin respaldo', ...obs], afirmaciones_rechazadas: rechazadas, prompt_version: 2,
+    })
+    const listado = revalidarGuardado(guardado([{ id: 'A3', motivo: 'verificación semántica: parcial (La firma es de la Lic. Daniela Rivera Arjona como Directora General, pero la cita aparece en otra sección)' }], ['a1', 'a2']), '2026-12-03')
+    const referida = revalidarGuardado(guardado([{ id: 'A1', motivo: 'verificación semántica: parcial (x)' }], ['A1', 'a2']), null)
+    const desconocida = revalidarGuardado(guardado([{ id: 'A7', motivo: 'la cita no aparece literalmente en la unidad indicada' }], ['a1']), null)
+    verificar(listado.estado === 'publicable' && !/firmado/i.test(listado.analisis.resumen) && listado.analisis.resumen_origen === 'afirmaciones_verificadas' && !listado.analisis.observaciones.some((o) => /20 %|1 de 3/.test(o))
+      && referida.estado === 'pendiente_revision' && desconocida.estado === 'pendiente_revision',
+      'F11. Revalidación sin IA: rechazo secundario → publicable con resumen verificado; rechazo referido o de contenido desconocido → revisión (fail-closed)')
   }
 
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)

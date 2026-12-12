@@ -61,6 +61,8 @@ psql -X -q "$URL" -c "insert into public.resultados (nombre, ok) values ('C2. De
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261214000000_vigilancia_inteligencia.sql" >/dev/null
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261214010000_vigilancia_corridas.sql" >/dev/null
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-vigilancia-ia.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261215000000_vigilancia_presupuesto.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-vigilancia-presupuesto.sql" >/dev/null
 
 # Concurrencia real: la misma corrida pedida dos veces a la vez.
 corrida() { psql -X -q -At "$URL" <<SQL
