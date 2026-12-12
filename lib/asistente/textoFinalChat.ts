@@ -10,6 +10,7 @@
 
 import { extraerMarcadorRecuperado } from './documentos'
 import { leerFuentesConfirmadas, type FuenteConfirmada } from './fuentesConfirmadas'
+import { INICIOS_MARCADOR_OPERACION, leerProgresoOperacion, sinProgresoParcial } from './progresoOperacion'
 import type { ArchivoGeneradoInfo } from './tipos'
 
 export const PATRON_TEXTO_FINAL = /\[\[TEXTO_FINAL:([^\]]*)(\]\])?/
@@ -31,9 +32,10 @@ export function extraerTextoFinal(respuesta: string): { texto: string; textoFina
 // Texto parcial durante el streaming: sin los marcadores de cierre
 // (completos o a medias) ni un inicio de marcador cortado al final del
 // fragmento ("[[TEXTO_FI", "[[TUR"), que nunca debe verse ni un instante.
-const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[VERSION_DE:', '[[DERIVADO_DE:']
+// Los marcadores de progreso de una operación (progresoOperacion.ts) tampoco.
+const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[VERSION_DE:', '[[DERIVADO_DE:', ...INICIOS_MARCADOR_OPERACION]
 export function sinTextoFinalParcial(texto: string): string {
-  const sinMarcador = texto.replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '')
+  const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '')
   for (let n = Math.min(Math.max(...INICIOS_MARCADOR.map((m) => m.length)) - 1, sinMarcador.length); n > 0; n--) {
     if (INICIOS_MARCADOR.some((m) => n < m.length && sinMarcador.endsWith(m.slice(0, n)))) return sinMarcador.slice(0, -n)
   }
@@ -129,7 +131,11 @@ export function archivoSinTokenVistaPrevia(archivo: ArchivoGeneradoInfo): Archiv
 // propuesta de lista, perfil, proceso): esos mensajes los guarda el cliente.
 export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string; versionDe?: string; derivadoDe?: string }
 export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
-  const { texto: sinDerivado, derivadoDe } = extraerDerivadoDe(extraerFuentesConfirmadas(crudo).texto)
+  // Progreso de la operación: nunca es parte del mensaje; una operación
+  // fallida no tiene mensaje.
+  const progreso = leerProgresoOperacion(crudo)
+  if (progreso.error !== null) return null
+  const { texto: sinDerivado, derivadoDe } = extraerDerivadoDe(extraerFuentesConfirmadas(progreso.texto).texto)
   const { texto: sinVersion, versionDe } = extraerVersionDe(sinDerivado)
   const { texto: sinRecuperado } = extraerMarcadorRecuperado(sinVersion)
   const { texto: sinFinal, textoFinal } = extraerTextoFinal(sinRecuperado)

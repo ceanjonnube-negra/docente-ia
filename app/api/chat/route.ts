@@ -12,6 +12,7 @@ import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferencia
 import { MARCADOR_DOCUMENTO_RECUPERADO, documentoDeEdicion, esConsultaDocumentoActual } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
+import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
 import { diferirVinculoAlTurno, enTurnoDuradero, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
 import { archivoPedidoConAjuste, dependenciasArchivoVersion, obtenerArchivoDeVersion, respuestaArchivoVersion } from '@/lib/planeacion/archivosVersion'
@@ -1215,31 +1216,36 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           console.log(`[REFERENTE] entrega decidida por Nivel0 · referente=${estado} — no se entrega`)
           return respuestaTexto(estado === 'invalido' ? MENSAJE_EDICION_SIN_DOCUMENTO : MENSAJE_REFERENTE_NO_VERIFICADO)
         }
+        // Operación documental: respuesta abierta y etapa anunciada (lib/chat/operacionChat.ts).
+        // Ya cancelada, ni se abre.
         cancelacion.verificar('antes_de_archivo')
-        cancelacion.etapa('archivo')
-        try {
-          // Mismo documento, misma versión y mismo formato (evidencia canónica)
-          // y archivo propio, activo y firmable (enlacesArchivoPropio).
-          const existente = derivados.find((d) => d.tipo === formato)?.archivoId
-          const enlaces = existente ? await enlacesArchivoPropio(userId, existente) : null
-          let archivo: { tipo: string; nombre: string; url: string; urlVer?: string; archivoId?: string }
-          if (existente && enlaces) {
-            archivo = { tipo: formato, nombre: enlaces.nombre, url: enlaces.url, urlVer: enlaces.urlVer, archivoId: existente }
-          } else {
-            const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
-            const perfil = perfilConGrupoAcademico(perfilDocente, sesion?.grupo_activo_datos ?? { grado: null, grupo: null })
-            archivo = await conReintento(() => ejecutarHerramientaDocumento(formato, referente.texto, perfil, zonaHoraria, supabaseRAG, userId), 'generar-archivo-referente', cancelacion.señal)
+        return respuestaDeOperacion(cancelacion, MENSAJE_ERROR_DOCUMENTO, async (progreso) => {
+          cancelacion.etapa('archivo')
+          progreso('archivo', null)
+          try {
+            // Mismo documento, misma versión y mismo formato (evidencia canónica)
+            // y archivo propio, activo y firmable (enlacesArchivoPropio).
+            const existente = derivados.find((d) => d.tipo === formato)?.archivoId
+            const enlaces = existente ? await enlacesArchivoPropio(userId, existente) : null
+            let archivo: { tipo: string; nombre: string; url: string; urlVer?: string; archivoId?: string }
+            if (existente && enlaces) {
+              archivo = { tipo: formato, nombre: enlaces.nombre, url: enlaces.url, urlVer: enlaces.urlVer, archivoId: existente }
+            } else {
+              const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
+              const perfil = perfilConGrupoAcademico(perfilDocente, sesion?.grupo_activo_datos ?? { grado: null, grupo: null })
+              archivo = await conReintento(() => ejecutarHerramientaDocumento(formato, referente.texto, perfil, zonaHoraria, supabaseRAG, userId), 'generar-archivo-referente', cancelacion.señal)
+            }
+            console.log(`[REFERENTE] entrega decidida por Nivel0 · formato=${formato} · referente=${estado} · reutilizado=${Boolean(existente && enlaces)}`)
+            const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
+            vincularResultado({ documentoOrigenId: referente.id })
+            return `Documento generado correctamente.\n${marcador}${marcadorDerivadoDe(referente.id)}`
+          } catch (err) {
+            if (esCancelacionChat(err)) throw err
+            if (err instanceof HerramientaNoDisponibleError) throw new ErrorOperacion(err.message)
+            console.error(`Error entregando el documento referente [${err instanceof ErrorHerramientaDocumento ? err.codigo : formato}]:`, err)
+            throw new ErrorOperacion(MENSAJE_ERROR_DOCUMENTO)
           }
-          console.log(`[REFERENTE] entrega decidida por Nivel0 · formato=${formato} · referente=${estado} · reutilizado=${Boolean(existente && enlaces)}`)
-          const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
-          vincularResultado({ documentoOrigenId: referente.id })
-          return respuestaTexto(`Documento generado correctamente.\n${marcador}${marcadorDerivadoDe(referente.id)}`)
-        } catch (err) {
-          if (esCancelacionChat(err)) throw err
-          if (err instanceof HerramientaNoDisponibleError) return NextResponse.json({ error: err.message }, { status: 502 })
-          console.error(`Error entregando el documento referente [${err instanceof ErrorHerramientaDocumento ? err.codigo : formato}]:`, err)
-          return NextResponse.json({ error: MENSAJE_ERROR_DOCUMENTO }, { status: 502 })
-        }
+        })
       }
       // Duración de una planeación expresada en sesiones, clases, días o
       // semanas (determinista): completa lo que el clasificador no tomó y
@@ -2253,94 +2259,105 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
   if (supabaseUser && userId && tipoCaso3 && !ajusteDelTurno && !formatoDelAjuste && !continuacionAjuste) {
     const etiquetaCaso3 = ETIQUETA_MODULO[tipoCaso3]
     console.log(`[PIPELINE ${etiquetaCaso3}:deteccion] tipo=${tipoCaso3} fuenteContenido=claude-directo (sin documento previo que recuperar)`)
-    try {
-      const inicioContenido = Date.now()
-      // Solo PowerPoint: formato de presentación (portada + N secciones)
-      // en la misma llamada; Word, PDF y Excel no cambian.
-      // En una edición la plantilla solo aplica si el docente dijo
-      // cuántas diapositivas quiere; la cantidad se calcula sobre SU
-      // instrucción, nunca sobre el texto del documento. Sin cantidad,
-      // se conserva la estructura del documento (como una conversión).
-      const instruccionDocente = esEdicionDocumento ? instruccionDeEdicion(mensaje || '') : (mensaje || '')
-      const esEdicion = esEdicionDocumento || esEdicionConFormato(mensaje || '')
-      const plantillaPresentacion = tipoCaso3 === 'powerpoint' && instruccionDocente !== null && (!esEdicion || tieneCantidadExplicita(instruccionDocente))
-      const systemCaso3 = plantillaPresentacion
-        ? `${parametrosClaude.system}\n\n${instruccionesPresentacion(instruccionDocente ?? '')}`
-        : parametrosClaude.system
-      cancelacion.verificar('antes_de_claude_documento')
-      cancelacion.etapa('claude_documento')
-      const respuestaCompleta = await conReintento(() => client.messages.create({ ...parametrosClaude, system: systemCaso3, stream: false }, { timeout: TIMEOUT_ANTHROPIC_DOCUMENTO_MS, signal: cancelacion.señal, maxRetries: 0 }), 'claude-documento-combinado', cancelacion.señal)
-      const texto = respuestaCompleta.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
-      // Documento nuevo con formato explícito, confirmado de forma
-      // determinista: la entrega no depende del emoji ni del estilo del
-      // título que eligió el modelo (p. ej. "📢 AVISO…"), solo de que haya
-      // redactado un documento completo: el modelo terminó su respuesta
-      // (stop_reason 'end_turn', no cortada por max_tokens ni rechazada) y
-      // tiene estructura de documento. En los demás casos, la regla de siempre.
-      const documentoNuevoConfirmado = !esEdicionDocumento && esDocumentoNuevoConFormatoExplicito(mensaje || '')
-      const esDocumento = documentoNuevoConfirmado
-        ? esDocumentoNuevoEntregable(texto, respuestaCompleta.stop_reason)
-        : esDocumentoFormal(texto)
+    // Operación documental decidida: la respuesta se abre ya y el trabajo
+    // anuncia sus etapas reales (lib/chat/operacionChat.ts). Ya cancelada, ni se abre.
+    cancelacion.verificar('antes_de_claude_documento')
+    return respuestaDeOperacion(cancelacion, MENSAJE_ERROR_DOCUMENTO, async (progreso) => {
+      try {
+        const inicioContenido = Date.now()
+        // Solo PowerPoint: formato de presentación (portada + N secciones)
+        // en la misma llamada; Word, PDF y Excel no cambian.
+        // En una edición la plantilla solo aplica si el docente dijo
+        // cuántas diapositivas quiere; la cantidad se calcula sobre SU
+        // instrucción, nunca sobre el texto del documento. Sin cantidad,
+        // se conserva la estructura del documento (como una conversión).
+        const instruccionDocente = esEdicionDocumento ? instruccionDeEdicion(mensaje || '') : (mensaje || '')
+        const esEdicion = esEdicionDocumento || esEdicionConFormato(mensaje || '')
+        const plantillaPresentacion = tipoCaso3 === 'powerpoint' && instruccionDocente !== null && (!esEdicion || tieneCantidadExplicita(instruccionDocente))
+        const systemCaso3 = plantillaPresentacion
+          ? `${parametrosClaude.system}\n\n${instruccionesPresentacion(instruccionDocente ?? '')}`
+          : parametrosClaude.system
+        cancelacion.etapa('claude_documento')
+        const respuestaCompleta = await conReintento(() => {
+          // Cada intento es una etapa con su propio límite (un reintento es progreso real).
+          progreso('redaccion', TIMEOUT_ANTHROPIC_DOCUMENTO_MS)
+          return client.messages.create({ ...parametrosClaude, system: systemCaso3, stream: false }, { timeout: TIMEOUT_ANTHROPIC_DOCUMENTO_MS, signal: cancelacion.señal, maxRetries: 0 })
+        }, 'claude-documento-combinado', cancelacion.señal)
+        const texto = respuestaCompleta.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+        // Documento nuevo con formato explícito, confirmado de forma
+        // determinista: la entrega no depende del emoji ni del estilo del
+        // título que eligió el modelo (p. ej. "📢 AVISO…"), solo de que haya
+        // redactado un documento completo: el modelo terminó su respuesta
+        // (stop_reason 'end_turn', no cortada por max_tokens ni rechazada) y
+        // tiene estructura de documento. En los demás casos, la regla de siempre.
+        const documentoNuevoConfirmado = !esEdicionDocumento && esDocumentoNuevoConFormatoExplicito(mensaje || '')
+        const esDocumento = documentoNuevoConfirmado
+          ? esDocumentoNuevoEntregable(texto, respuestaCompleta.stop_reason)
+          : esDocumentoFormal(texto)
 
-      if (texto && esDocumento) {
-        console.log(`[PIPELINE ${etiquetaCaso3}:contenido] OK — ${texto.length} caracteres redactados por Claude — ${Date.now() - inicioContenido}ms`)
-        const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
-        // Grado y grupo: el grupo efectivo de la sesión (vacíos sin grupo
-        // confirmado, nunca los del perfil) — mismo criterio que Lista.
-        const perfil = perfilConGrupoAcademico(perfilDocente, sesion?.grupo_activo_datos ?? { grado: null, grupo: null })
-        // Ver nota en el CASO 1/2 arriba: Storage necesita service role.
-        // PowerPoint nuevo: la cantidad pedida también la respeta el
-        // generador (secciones de más se integran en la última).
-        const opcionesArchivo = plantillaPresentacion ? { seccionesEsperadas: seccionesDePresentacion(instruccionDocente ?? '') } : undefined
-        // Un archivo ya en generación termina (subida y registro); solo no
-        // se empieza ni se reintenta si la petición ya se canceló.
-        cancelacion.verificar('antes_de_archivo')
-        cancelacion.etapa('archivo')
-        const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoCaso3, texto, perfil, zonaHoraria, supabaseRAG, userId, opcionesArchivo), 'generar-archivo-combinado', cancelacion.señal)
-        const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
-        // El CASO 3 nunca manda el contenido redactado como texto plano
-        // al chat (el maestro nunca lo ve en prosa) — pero sin él, el
-        // cliente no tiene NINGÚN contenido real que reutilizar si
-        // después pide "ahora en PDF"/"conviértelo a PowerPoint": no
-        // hay documentoActivo con texto real que mandar, y la única red
-        // de seguridad del servidor (buscar el último documento formal
-        // en el historial) tampoco lo encuentra, porque en el chat solo
-        // quedó "Documento generado correctamente." — nunca el
-        // documento. Este marcador es SOLO para eso: se decodifica en
-        // el cliente para poblar documentoActivo.texto (fuente real
-        // para conversiones futuras), nunca se muestra en pantalla.
-        const marcadorContenido = `[[DOCUMENTO_CONTENIDO:${Buffer.from(texto, 'utf-8').toString('base64')}]]`
-        console.log(`[PIPELINE ${etiquetaCaso3}:entrega] OK — formato=${archivo.nombre.split('.').pop()}`)
-        // Edición del referente con entrega: un documento distinto es versión
-        // nueva y el archivo sale de ella; idéntico, el archivo es un derivado
-        // de la versión vigente (sin versión redundante ni documento nuevo).
-        if (edicionDelReferente && referente) {
-          const resultado = resultadoEdicionReferente(texto, referente)
-          console.log(`[REFERENTE] resultado de la edición: ${resultado} · formato=${tipoCaso3}`)
-          if (resultado === 'sin_cambios') {
-            vincularResultado({ documentoOrigenId: edicionDelReferente })
-            return respuestaTexto(`Documento generado correctamente.\n${marcador}${marcadorDerivadoDe(edicionDelReferente)}`)
+        if (texto && esDocumento) {
+          console.log(`[PIPELINE ${etiquetaCaso3}:contenido] OK — ${texto.length} caracteres redactados por Claude — ${Date.now() - inicioContenido}ms`)
+          const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
+          // Grado y grupo: el grupo efectivo de la sesión (vacíos sin grupo
+          // confirmado, nunca los del perfil) — mismo criterio que Lista.
+          const perfil = perfilConGrupoAcademico(perfilDocente, sesion?.grupo_activo_datos ?? { grado: null, grupo: null })
+          // Ver nota en el CASO 1/2 arriba: Storage necesita service role.
+          // PowerPoint nuevo: la cantidad pedida también la respeta el
+          // generador (secciones de más se integran en la última).
+          const opcionesArchivo = plantillaPresentacion ? { seccionesEsperadas: seccionesDePresentacion(instruccionDocente ?? '') } : undefined
+          // Un archivo ya en generación termina (subida y registro); solo no
+          // se empieza ni se reintenta si la petición ya se canceló.
+          cancelacion.verificar('antes_de_archivo')
+          cancelacion.etapa('archivo')
+          // Sin límite propio: la generación y la subida no se interrumpen a
+          // medias; las acota el límite global de la operación.
+          progreso('archivo', null)
+          const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoCaso3, texto, perfil, zonaHoraria, supabaseRAG, userId, opcionesArchivo), 'generar-archivo-combinado', cancelacion.señal)
+          const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
+          // El CASO 3 nunca manda el contenido redactado como texto plano
+          // al chat (el maestro nunca lo ve en prosa) — pero sin él, el
+          // cliente no tiene NINGÚN contenido real que reutilizar si
+          // después pide "ahora en PDF"/"conviértelo a PowerPoint": no
+          // hay documentoActivo con texto real que mandar, y la única red
+          // de seguridad del servidor (buscar el último documento formal
+          // en el historial) tampoco lo encuentra, porque en el chat solo
+          // quedó "Documento generado correctamente." — nunca el
+          // documento. Este marcador es SOLO para eso: se decodifica en
+          // el cliente para poblar documentoActivo.texto (fuente real
+          // para conversiones futuras), nunca se muestra en pantalla.
+          const marcadorContenido = `[[DOCUMENTO_CONTENIDO:${Buffer.from(texto, 'utf-8').toString('base64')}]]`
+          console.log(`[PIPELINE ${etiquetaCaso3}:entrega] OK — formato=${archivo.nombre.split('.').pop()}`)
+          // Edición del referente con entrega: un documento distinto es versión
+          // nueva y el archivo sale de ella; idéntico, el archivo es un derivado
+          // de la versión vigente (sin versión redundante ni documento nuevo).
+          if (edicionDelReferente && referente) {
+            const resultado = resultadoEdicionReferente(texto, referente)
+            console.log(`[REFERENTE] resultado de la edición: ${resultado} · formato=${tipoCaso3}`)
+            if (resultado === 'sin_cambios') {
+              vincularResultado({ documentoOrigenId: edicionDelReferente })
+              return `Documento generado correctamente.\n${marcador}${marcadorDerivadoDe(edicionDelReferente)}`
+            }
+            vincularResultado({ versionDe: edicionDelReferente })
+            return `Documento generado correctamente.\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}`
           }
-          vincularResultado({ versionDe: edicionDelReferente })
-          return respuestaTexto(`Documento generado correctamente.\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}`)
+          return `Documento generado correctamente.\n${marcador}\n${marcadorContenido}`
         }
-        return respuestaTexto(`Documento generado correctamente.\n${marcador}\n${marcadorContenido}`)
+        console.log(`[PIPELINE ${etiquetaCaso3}:contenido] Claude no produjo un documento formal — se entrega como respuesta normal`)
+        // Claude no produjo un documento formal (era más bien una consulta
+        // o le faltó información) — se entrega tal cual, como respuesta
+        // normal, en vez de perder la respuesta.
+        return texto || 'No entendí bien qué documento necesitas. ¿Puedes darme más detalles?'
+      } catch (err) {
+        if (esCancelacionChat(err)) throw err
+        if (err instanceof HerramientaNoDisponibleError) {
+          console.error('Herramienta no disponible:', err)
+          throw new ErrorOperacion(err.message)
+        }
+        const codigo = err instanceof ErrorHerramientaDocumento ? err.codigo : `${ETIQUETA_MODULO[tipoCaso3]}-GEN`
+        console.error(`Error generando y finalizando documento en un solo paso [${codigo}]:`, err)
+        throw new ErrorOperacion(MENSAJE_ERROR_DOCUMENTO)
       }
-      console.log(`[PIPELINE ${etiquetaCaso3}:contenido] Claude no produjo un documento formal — se entrega como respuesta normal`)
-      // Claude no produjo un documento formal (era más bien una consulta
-      // o le faltó información) — se entrega tal cual, como respuesta
-      // normal, en vez de perder la respuesta.
-      return respuestaTexto(texto || 'No entendí bien qué documento necesitas. ¿Puedes darme más detalles?')
-    } catch (err) {
-      if (esCancelacionChat(err)) throw err
-      if (err instanceof HerramientaNoDisponibleError) {
-        console.error('Herramienta no disponible:', err)
-        return NextResponse.json({ error: err.message }, { status: 502 })
-      }
-      const codigo = err instanceof ErrorHerramientaDocumento ? err.codigo : `${ETIQUETA_MODULO[tipoCaso3]}-GEN`
-      console.error(`Error generando y finalizando documento en un solo paso [${codigo}]:`, err)
-      return NextResponse.json({ error: MENSAJE_ERROR_DOCUMENTO }, { status: 502 })
-    }
+    })
   }
 
   cancelacion.verificar('antes_de_sonnet')

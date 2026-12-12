@@ -80,7 +80,8 @@ verificar(ruta.includes("const documentoNuevoConfirmado = !esEdicionDocumento &&
   && /const esDocumento = documentoNuevoConfirmado\s*\?\s*esDocumentoNuevoEntregable\(texto, respuestaCompleta\.stop_reason\)\s*:\s*esDocumentoFormal\(texto\)/.test(ruta)
   && ruta.includes('if (texto && esDocumento) {'), '4a. CASO 3: documento nuevo confirmado → esDocumentoNuevoEntregable (con stop_reason de la API); en lo demás, esDocumentoFormal')
 const iGate = ruta.indexOf('if (texto && esDocumento) {')
-const entrega = ruta.slice(iGate, ruta.indexOf("return respuestaTexto(`Documento generado correctamente.", iGate) + 120)
+// La operación documental devuelve su resultado como texto (lib/chat/operacionChat.ts).
+const entrega = ruta.slice(iGate, ruta.indexOf('return `Documento generado correctamente.', iGate) + 120)
 verificar(entrega.includes('ejecutarHerramientaDocumento(tipoCaso3, texto,') && entrega.includes('[[DOCUMENTO_ARCHIVO:') && entrega.includes('[[DOCUMENTO_CONTENIDO:'),
   '4b. Al pasar, se genera el archivo y se entregan su tarjeta ([[DOCUMENTO_ARCHIVO]]) y su contenido ([[DOCUMENTO_CONTENIDO]])')
 verificar(ruta.includes("const esDocumentoConvertible = fuenteContenido === 'cliente' ? documentoTexto.trim() !== '' : esDocumentoFormal(documentoTexto)")

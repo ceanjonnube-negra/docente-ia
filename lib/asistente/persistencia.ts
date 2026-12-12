@@ -291,7 +291,9 @@ export function guardarConversacion(id: string, mensajes: MensajeConversacion[],
   escribirCopia(id, mensajes, documentoActivo, tituloForzado, propietarioActual)
 }
 
-function escribirCopia(id: string, mensajes: MensajeConversacion[], documentoActivo: DocumentoActivoGuardado | null, tituloForzado: string | undefined, docenteId: string | undefined) {
+function escribirCopia(id: string, todos: MensajeConversacion[], documentoActivo: DocumentoActivoGuardado | null, tituloForzado: string | undefined, docenteId: string | undefined) {
+  // Los avisos técnicos son estado de la interfaz: nunca se guardan.
+  const mensajes = todos.filter((m) => !m.errorTecnico)
   if (mensajes.length === 0) return // conversación vacía: nada que guardar todavía
   const mensajesRecortados = conVersionRestauradaFijada(mensajes, mensajes.slice(-TOPE_MENSAJES))
   const titulo = tituloForzado ?? derivarTitulo(mensajesRecortados)
@@ -532,6 +534,8 @@ export async function guardarMensajesRemotos(localId: string, docenteId: string,
     // Respuesta de un turno duradero que el servidor todavía no confirmó:
     // su único escritor es el servidor (nunca una segunda fila).
     if (mensaje.turnoServidor?.estado === 'pendiente') continue
+    // Aviso técnico: estado de la interfaz, nunca contenido de la conversación.
+    if (mensaje.errorTecnico) continue
     const fila = mensajeAFilaRemota(conversacionRemotaId, docenteId, mensaje)
     const huella = huellaDe(fila)
     if (estado.huellas[fila.id] === huella) continue

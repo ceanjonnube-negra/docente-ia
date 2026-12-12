@@ -165,6 +165,11 @@ export type MensajeConversacion = {
   // mensaje (lib/asistente/persistencia.ts). Mensajes anteriores no lo
   // tienen y no se reconstruye.
   contenidoDocumento?: string
+  // Aviso técnico del transporte (tiempo agotado, conexión, servidor):
+  // estado de la interfaz, no contenido. Se muestra en la conversación
+  // abierta, pero nunca se guarda (local ni mensajes_chat), nunca va al
+  // historial del modelo y desaparece al recargar.
+  errorTecnico?: true
   // Versiones de un documento (P2b), solo en mensajes nuevos: una versión
   // creada por una edición guarda la versión inmediata anterior
   // (versionDe) y la identidad estable del documento (documentoRaizId: el

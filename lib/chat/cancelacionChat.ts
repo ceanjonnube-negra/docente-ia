@@ -36,6 +36,8 @@ export type ControlCancelacion = {
   cancelar(origen: string): void
   // Dónde se detuvo el trabajo (una sola vez).
   observada(etapa: string): void
+  // Tiempo desde el inicio de la petición (presupuesto de una operación).
+  transcurridoMs(): number
 }
 
 export function crearControlCancelacion(origen: AbortSignal | null, registrar: (linea: string) => void = console.log): ControlCancelacion {
@@ -60,6 +62,7 @@ export function crearControlCancelacion(origen: AbortSignal | null, registrar: (
       observadaYa = true
       registrar(`[CANCELACION][chat] observada etapa=${etapa} ms=${Date.now() - inicio}`)
     },
+    transcurridoMs() { return Date.now() - inicio },
   }
   if (origen) {
     if (origen.aborted) control.cancelar('cliente')

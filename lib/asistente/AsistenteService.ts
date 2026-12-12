@@ -264,6 +264,12 @@ const ESPERA_SINCRONIZACION_ENVIO_MS = 2_500
 // Único error que emite MotorOpenAIRealtime (conexión de voz): no es la
 // respuesta de una solicitud.
 const MENSAJE_VOZ_PERDIDA = 'Se perdió la conexión de voz. Toca para reintentar.'
+// Fallo del Chat al atender una solicitud de voz (sin acción de reintento).
+export const MENSAJE_ERROR_SOLICITUD_VOZ = 'No pude completar la solicitud. Puedes pedírmelo nuevamente.'
+// Aviso del servidor sin la indicación de tocar (la acción está en otro lugar).
+function avisoSinAccion(texto: string): string {
+  return texto.replace(/\s*Toca para [^.]*\.?\s*$/i, '').trim() || texto
+}
 // Resultado de elegir una versión (P2c): el id elegido, o un aviso (con los
 // candidatos de una aclaración, si la respuesta puede completarla).
 type SeleccionVersion = { id: string; distinto: boolean } | { aviso: string; aclaracion?: NonNullable<MensajeConversacion['aclaracionVersion']> }
@@ -1929,6 +1935,8 @@ class AsistenteServiceImpl {
         break
       }
       case 'error': {
+        // Error del Chat (no del motor de voz) de la solicitud de voz vigente.
+        const errorDeSolicitudVoz = this.modoVoz && !!this.solicitudVoz && !this.solicitudVoz.cancelada && !this.solicitudVoz.completa && evento.mensaje !== MENSAJE_VOZ_PERDIDA && evento.mensaje !== MENSAJE_ERROR_VOZ
         // Error del Chat (no del motor de voz): la solicitud terminó.
         if (this.solicitudVoz && !this.solicitudVoz.cancelada && evento.mensaje !== MENSAJE_VOZ_PERDIDA && evento.mensaje !== MENSAJE_ERROR_VOZ) this.solicitudVoz.completa = true
         // CAUSA RAÍZ real de "la sesión aparentemente permanece abierta"
@@ -1967,7 +1975,9 @@ class AsistenteServiceImpl {
           break
         }
         this.generando = false
-        this.estadoMotor = 'error'
+        // Un fallo del Chat durante la voz no es un problema de la voz: el
+        // orbe vuelve a escuchar (sin «Hubo un problema con la voz»).
+        if (!errorDeSolicitudVoz) this.estadoMotor = 'error'
         const estabaEditandoUnDocumento = this.editandoDocumentoId !== null
         const estabaFinalizandoArchivo = this.documentoFinalizandoId !== null
         const turnoParcial = this.turnoAbierto
@@ -1995,7 +2005,9 @@ class AsistenteServiceImpl {
           // motorTextoClaude.enviarTexto.
           if (this.intentarReintentoAutomatico(estabaFinalizandoArchivo, evento.mensaje)) break
         } else {
-          this.mensajes = [...this.mensajes, { id: nuevoId(), rol: 'asistente', texto: evento.mensaje, creadoEn: marcaTiempo() }]
+          // Aviso técnico: estado de la interfaz, nunca memoria conversacional.
+          // En voz no hay botón de reintento: se dice con naturalidad.
+          this.mensajes = [...this.mensajes, { id: nuevoId(), rol: 'asistente', texto: errorDeSolicitudVoz ? MENSAJE_ERROR_SOLICITUD_VOZ : evento.mensaje, creadoEn: marcaTiempo(), errorTecnico: true }]
         }
         // Un turno de voz que termina en error (red, timeout, HTTP de
         // /api/chat) nunca llega a 'respuesta-final' — sin esto, el
@@ -2007,6 +2019,12 @@ class AsistenteServiceImpl {
       }
       case 'turno':
         this.atenderEstadoDeTurno(evento.estado, evento.requestId)
+        // Aviso seguro del servidor sobre un turno fallido: informativo (la
+        // acción es el «Reintentar» del mensaje); nunca se guarda.
+        if (evento.estado === 'fallido' && evento.mensaje) {
+          this.mostrarAvisoGeneracion(avisoSinAccion(evento.mensaje), true)
+          this.notificar()
+        }
         break
       case 'aviso-voz':
         this.mostrarAvisoVoz(evento.texto)

@@ -25,6 +25,7 @@ import type {
 } from '../tipos'
 import { esPropuestaListaParaCliente, type PropuestaListaParaCliente } from '@/lib/listaOficial/vistaPropuestaLista'
 import { extraerArchivos, extraerContenidoDocumento, extraerDerivadoDe, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerTextoFinal, extraerVersionDe, sinTextoFinalParcial } from '../textoFinalChat'
+import { leerProgresoOperacion } from '../progresoOperacion'
 import type { FuenteConfirmada } from '../fuentesConfirmadas'
 import { camposDeHistorial } from '../documentos'
 
@@ -40,18 +41,16 @@ const TIMEOUT_SESION_MS = 12_000
 // Crear/fijar la conversación remota solo ocurre la primera vez por
 // conversación; si tarda más, el mensaje se envía sin conversacionId.
 const TIMEOUT_CONVERSACION_REMOTA_MS = 5_000
-// Fetch normal (conversación, sin generar archivo): el servidor nunca
-// deja pasar más de TIMEOUT_ANTHROPIC_MS (25s, ver app/api/chat/
-// route.ts) antes de responder algo — 35s deja margen de sobra.
+// Límite hasta que el servidor RESPONDE (encabezados), no hasta que
+// termina: el texto llega por streaming y una operación documental abre su
+// respuesta en cuanto se decide y avisa su progreso (ver
+// LIMITES_OPERACION_CLIENTE). Antes de responder solo hay sesión, contexto
+// y Nivel0 (con su reintento, ~25 s como máximo).
 const TIMEOUT_FETCH_MS = 35_000
-// Fetch de FINALIZAR ARCHIVO (finalizarArchivo presente): puede incluir
-// una redacción completa de Claude sin streaming de hasta 8000 tokens
-// (CASO 3, hasta TIMEOUT_ANTHROPIC_DOCUMENTO_MS=55s en el servidor) más
-// la conversión/subida/verificación real del archivo — un documento
-// grande tardando 40-90s es NORMAL, no un cuelgue, y no debe mostrar
-// "Tardó demasiado en responder" (ver RFC "generación de documentos
-// tolerante a tiempos largos"). 130s deja margen real de sobra incluso
-// con un reintento interno del servidor de por medio.
+// Flujos que todavía responden solo al terminar (sin progreso): FINALIZAR
+// ARCHIVO (conversión del documento con su generación, subida y
+// verificación) y el análisis de varias imágenes. Un documento grande
+// tardando 40-90 s es normal ahí, no un cuelgue.
 const TIMEOUT_FETCH_DOCUMENTO_MS = 130_000
 // Turnos duraderos: si el stream de un turno deja de traer datos este
 // tiempo, se deja de esperarlo y se CONSULTA el turno en el servidor (que
@@ -59,6 +58,17 @@ const TIMEOUT_FETCH_DOCUMENTO_MS = 130_000
 // desconecte). Nunca dispara una generación nueva.
 // (Objeto para que las pruebas puedan acortarlo.)
 export const LIMITES_TURNO = { inactividadStreamMs: 45_000 }
+// Operación anunciada por el servidor (lib/asistente/progresoOperacion.ts):
+// el servidor decide qué es la solicitud; el cliente solo vigila con los
+// límites que él anuncia. Tres relojes distintos:
+// - etapa: el límite que el servidor aplica a la etapa en curso, más un
+//   margen; solo un evento de PROGRESO (etapa o reintento nuevo) lo renueva;
+// - actividad: sin ningún dato (ni el latido) durante sinActividadMs, la
+//   conexión se dio por perdida;
+// - global: desde el envío, maxDuration (180 s) más un margen; el servidor
+//   deja de empezar trabajo antes (lib/chat/operacionChat.ts).
+// Un latido acredita la conexión, nunca una operación detenida.
+export const LIMITES_OPERACION_CLIENTE = { margenEtapaMs: 15_000, sinActividadMs: 30_000, globalMs: 185_000 }
 
 class ErrorLimiteDeTiempo extends Error {}
 
@@ -110,9 +120,10 @@ export class MotorTextoClaude implements MotorConversacional {
   // enviarTexto — así Claude ve la conversación completa como turnos
   // reales (messages[]), no solo el mensaje suelto de este momento. Esto
   // es lo que evita que "hazlo en Word" olvide de qué se estaba hablando.
-  establecerHistorial(mensajes: { rol: 'usuario' | 'asistente' | 'herramienta'; texto: string }[]) {
+  // Los avisos técnicos (errorTecnico) nunca son conversación.
+  establecerHistorial(mensajes: { rol: 'usuario' | 'asistente' | 'herramienta'; texto: string; errorTecnico?: true }[]) {
     this.historial = mensajes
-      .filter(m => m.rol === 'usuario' || m.rol === 'asistente')
+      .filter(m => (m.rol === 'usuario' || m.rol === 'asistente') && !m.errorTecnico)
       .map(m => ({ role: m.rol === 'usuario' ? 'user' as const : 'assistant' as const, content: m.texto }))
   }
 
@@ -186,6 +197,17 @@ export class MotorTextoClaude implements MotorConversacional {
     // una generación nueva ni a un error definitivo.
     let turnoDuradero: TurnoSolicitud | null = null
     let porInactividad = false
+    // Lo recibido del servidor (también lo lee el manejo de errores).
+    let recibido = ''
+    let inicioEnvio = Date.now()
+    const relojesOperacion: { etapa: ReturnType<typeof setTimeout> | null; actividad: ReturnType<typeof setTimeout> | null; global: ReturnType<typeof setTimeout> | null } = { etapa: null, actividad: null, global: null }
+    const detenerRelojesOperacion = () => {
+      for (const clave of ['etapa', 'actividad', 'global'] as const) {
+        const reloj = relojesOperacion[clave]
+        if (reloj) clearTimeout(reloj)
+        relojesOperacion[clave] = null
+      }
+    }
     const recuperar = () => emitir({ tipo: 'turno', estado: 'pendiente', requestId: turnoDuradero!.requestId })
     try {
       const { user, session, perfil } = await conLimiteDeTiempo(
@@ -205,7 +227,10 @@ export class MotorTextoClaude implements MotorConversacional {
       // varias fotos a la vez, más lento que un turno de solo texto.
       const esVariasImagenes = !!adjuntos && adjuntos.length > 1
       turnoDuradero = turno && conversacionId && !adjunto && !esVariasImagenes && !finalizarArchivo && !formatoEntrega && canal !== 'voz' ? turno : null
-      temporizadorFetch = setTimeout(() => controlador.abort(), finalizarArchivo || formatoEntrega || esVariasImagenes ? TIMEOUT_FETCH_DOCUMENTO_MS : TIMEOUT_FETCH_MS)
+      // Una edición con formato (formatoEntrega) es una operación con progreso
+      // (CASO 3): ya no necesita el límite largo.
+      temporizadorFetch = setTimeout(() => controlador.abort(), finalizarArchivo || esVariasImagenes ? TIMEOUT_FETCH_DOCUMENTO_MS : TIMEOUT_FETCH_MS)
+      inicioEnvio = Date.now()
 
       const res = await fetch(rutaDelEnvio(canal, turnoDuradero), {
         method: 'POST',
@@ -315,6 +340,22 @@ export class MotorTextoClaude implements MotorConversacional {
         if (temporizadorInactividad) clearTimeout(temporizadorInactividad)
         temporizadorInactividad = setTimeout(() => { porInactividad = true; controlador.abort() }, LIMITES_TURNO.inactividadStreamMs)
       }
+      // Progreso de una operación anunciada por el servidor (ver
+      // LIMITES_OPERACION_CLIENTE): solo vigila; nunca es texto del mensaje.
+      let eventosOperacion = 0
+      let ultimoParcial = ''
+      const vigilarOperacion = () => {
+        const progreso = leerProgresoOperacion(respuesta)
+        if (progreso.eventos === 0) return
+        if (relojesOperacion.actividad) clearTimeout(relojesOperacion.actividad)
+        relojesOperacion.actividad = setTimeout(() => controlador.abort(), LIMITES_OPERACION_CLIENTE.sinActividadMs)
+        if (!relojesOperacion.global) relojesOperacion.global = setTimeout(() => controlador.abort(), Math.max(0, LIMITES_OPERACION_CLIENTE.globalMs - (Date.now() - inicioEnvio)))
+        if (progreso.eventos === eventosOperacion) return
+        eventosOperacion = progreso.eventos
+        if (relojesOperacion.etapa) clearTimeout(relojesOperacion.etapa)
+        const limiteEtapa = progreso.ultimo?.limiteMs
+        relojesOperacion.etapa = limiteEtapa ? setTimeout(() => controlador.abort(), limiteEtapa + LIMITES_OPERACION_CLIENTE.margenEtapaMs) : null
+      }
       if (reader) {
         vigilar()
         while (true) {
@@ -328,10 +369,36 @@ export class MotorTextoClaude implements MotorConversacional {
           if (done) break
           vigilar()
           respuesta += decoder.decode(value, { stream: true })
-          // El marcador de propuesta (largo, en base64) nunca se pinta.
-          emitir({ tipo: 'respuesta-parcial', texto: sinTextoFinalParcial(extraerMarcadorRecuperado(respuesta.replace(/\[\[PROPUESTA_LISTA:[^\]]*(\]\])?/, '')).texto).trim() })
+          recibido = respuesta
+          vigilarOperacion()
+          // El marcador de propuesta (largo, en base64) nunca se pinta; el
+          // progreso de una operación tampoco (sigue «Pensando»).
+          const parcial = sinTextoFinalParcial(extraerMarcadorRecuperado(respuesta.replace(/\[\[PROPUESTA_LISTA:[^\]]*(\]\])?/, '')).texto).trim()
+          if (parcial !== ultimoParcial || eventosOperacion === 0) {
+            ultimoParcial = parcial
+            emitir({ tipo: 'respuesta-parcial', texto: parcial })
+          }
         }
       }
+      detenerRelojesOperacion()
+
+      // Operación terminada sin resultado (aviso del servidor): estado de
+      // la interfaz, nunca una respuesta. Un turno duradero se consulta (el
+      // servidor lo dejó fallido y se ofrece el reintento).
+      const progresoFinal = leerProgresoOperacion(respuesta)
+      if (progresoFinal.error !== null) {
+        if (turnoDuradero) {
+          // El servidor ya lo dejó fallido (lo confirma su cierre): «Reintentar»
+          // y el aviso seguro del servidor; sin cierre, se consulta.
+          const cierre = extraerMarcadorTurno(progresoFinal.texto).turno
+          if (cierre?.estado === 'fallido') emitir({ tipo: 'turno', estado: 'fallido', requestId: turnoDuradero.requestId, ...(progresoFinal.error ? { mensaje: progresoFinal.error } : {}) })
+          else recuperar()
+          return
+        }
+        emitir({ tipo: 'error', mensaje: progresoFinal.error || 'No pude generar la respuesta. Toca para reintentar.' })
+        return
+      }
+      respuesta = progresoFinal.texto
 
       // Confirmación de guardado del turno: solo el marcador del servidor
       // (emitido DESPUÉS de guardar) la da; sin él, el turno queda por
@@ -373,6 +440,12 @@ export class MotorTextoClaude implements MotorConversacional {
         emitir({ tipo: 'error', mensaje: 'Tardó demasiado en responder. Toca para reintentar.' })
         return
       }
+      // Stream cortado después de que el servidor avisó que la operación falló.
+      const avisoOperacion = leerProgresoOperacion(recibido).error
+      if (avisoOperacion !== null && !turnoDuradero) {
+        emitir({ tipo: 'error', mensaje: avisoOperacion || 'No pude generar la respuesta. Toca para reintentar.' })
+        return
+      }
       if (err instanceof ErrorLimiteDeTiempo) {
         console.error('[CHAT]', err.message)
         emitir({ tipo: 'error', mensaje: 'Tardó demasiado en responder. Toca para reintentar.' })
@@ -402,6 +475,7 @@ export class MotorTextoClaude implements MotorConversacional {
       emitir({ tipo: 'error', mensaje: 'Error al conectar con la IA.' })
     } finally {
       if (temporizadorFetch) clearTimeout(temporizadorFetch)
+      detenerRelojesOperacion()
     }
   }
 

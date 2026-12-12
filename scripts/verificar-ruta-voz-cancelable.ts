@@ -205,8 +205,9 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     verificar(r.status === 200 && r.texto.includes('Documento generado correctamente.') && escrituras(r).length >= 3 && r.protegido,
       `5a. Referencia: el archivo por voz se genera, registra, sube y confirma (escrituras ${escrituras(r).length})`)
     const antes = await ejecutar({ cuerpo: word, abortarEn: { linea: '[PIPELINE DOCX:contenido] OK' } })
-    verificar(antes.status === 499 && escrituras(antes).length === 0 && tiene(antes, 'observada etapa=antes_de_archivo') && antes.protegido,
-      `5b. Cancelada antes de iniciar la escritura: ni registro ni subida (escrituras ${escrituras(antes).length})`)
+    // La operación documental ya abrió su respuesta (lib/chat/operacionChat.ts): termina sin resultado ni aviso.
+    verificar(antes.status === 200 && !antes.texto.includes('Documento generado') && !antes.texto.includes('[[ERROR_OPERACION') && escrituras(antes).length === 0 && tiene(antes, 'observada etapa=antes_de_archivo') && antes.protegido,
+      `5b. Cancelada antes de iniciar la escritura: ni registro ni subida (escrituras ${escrituras(antes).length}); la respuesta abierta termina sin resultado`)
 
     let soltar!: () => void
     const retenida = new Promise<void>((r2) => { soltar = r2 })
@@ -263,8 +264,11 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   {
     const ruta = readFileSync('app/api/chat/route.ts', 'utf-8')
     // turnosChat/contextoTurno solo crecen con el vínculo documental (20261211000000).
-    const turnos = execFileSync('git', ['diff', 'd616276', '--', 'app/api/chat/turno/route.ts', 'lib/chat/cancelacionChat.ts', 'lib/chat/transporteVoz.ts', 'app/api/chat/voz/route.ts'], { encoding: 'utf-8' })
-    verificar(turnos === '' && ruta.includes('return conTurnoDuradero(req, (r) => atenderChat(r as NextRequest))') && ruta.includes('crearControlCancelacion(enTurnoDuradero() ? null : req.signal)'),
+    const turnos = execFileSync('git', ['diff', 'd616276', '--', 'app/api/chat/turno/route.ts', 'lib/chat/transporteVoz.ts', 'app/api/chat/voz/route.ts'], { encoding: 'utf-8' })
+    // La cancelación solo crece con transcurridoMs (presupuesto de lib/chat/operacionChat.ts).
+    const cambiosCancelacion = execFileSync('git', ['diff', '-U0', 'd616276', '--', 'lib/chat/cancelacionChat.ts'], { encoding: 'utf-8' }).split('\n').filter((l) => /^[+-](?![+-])/.test(l))
+    verificar(cambiosCancelacion.every((l) => l.startsWith('+') && /transcurridoMs|presupuesto de una operación/.test(l)) &&
+      turnos === '' && ruta.includes('return conTurnoDuradero(req, (r) => atenderChat(r as NextRequest))') && ruta.includes('crearControlCancelacion(enTurnoDuradero() ? null : req.signal)'),
       '6a. La consulta/recuperación de turnos, el transporte de voz y la cancelación de cf8c66c no cambian; /api/chat sigue envolviendo el turno duradero')
   }
 

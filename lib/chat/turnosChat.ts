@@ -36,6 +36,7 @@
 // finalizar, entregas con formato y voz siguen sin turno.
 
 import { createHash, randomUUID } from 'node:crypto'
+import { leerProgresoOperacion, sinMarcadoresDeOperacion } from '../asistente/progresoOperacion'
 import { after } from 'next/server'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { marcadorTurno as marca, mensajeDeRespuesta, textoVisibleDeRespuesta, type MarcaTurno } from '../asistente/textoFinalChat'
@@ -261,7 +262,16 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     return new Response(texto, { status: respuesta.status, headers: respuesta.headers })
   }
 
-  const alTerminar = async (crudo: string): Promise<string | null> => {
+  const alTerminar = async (recibido: string): Promise<string | null> => {
+    // Progreso de una operación (lib/chat/operacionChat.ts): nunca se guarda.
+    // Una operación que terminó sin resultado deja el turno fallido (se
+    // recupera como tal y se ofrece el reintento), nunca un mensaje.
+    const progreso = leerProgresoOperacion(recibido)
+    const crudo = progreso.texto
+    if (progreso.error !== null) {
+      await fallar('error_generacion', crudo, 'operacion sin resultado')
+      return protocolo === 1 ? marcadorTurno({ estado: 'fallido', requestId, turnoId, codigoError: 'error_generacion' }) : null
+    }
     // El mensaje tal como lo guarda el chat: texto visible y tarjetas de
     // archivo/contenido (referencias a archivos ya generados; nada se
     // vuelve a generar). null si depende del estado del cliente.
@@ -294,6 +304,6 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     }
     return protocolo === 1 ? marcadorTurno({ estado: 'completado', requestId, turnoId, mensajeAsistenteId: completado.turno?.mensaje_asistente_id ?? null, creadoEn: completado.turno?.completado_en ?? null }) : null
   }
-  const alFallar = (crudo: string, e: unknown) => fallar('error_generacion', crudo, e instanceof Error ? e.message : String(e))
+  const alFallar = (crudo: string, e: unknown) => fallar('error_generacion', sinMarcadoresDeOperacion(crudo), e instanceof Error ? e.message : String(e))
   return new Response(puenteDuradero(respuesta.body, alTerminar, alFallar, deps.despues), { status: respuesta.status, headers: respuesta.headers })
 }

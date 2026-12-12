@@ -46,6 +46,7 @@ async function main() {
   const { supabase } = await import('../lib/supabaseClient')
   const p = await import('../lib/asistente/persistencia')
   const tfc = await import('../lib/asistente/textoFinalChat')
+  const prog = await import('../lib/asistente/progresoOperacion')
 
   // ---------------- Supabase en memoria (RLS por docente) ----------------
   const tablas: Record<string, Fila[]> = { conversaciones_chat: [], mensajes_chat: [], perfiles_docentes: [{ id: DOCENTE, docente_id: DOCENTE }] }
@@ -134,7 +135,7 @@ async function main() {
   p.establecerPropietarioLocal(DOCENTE)
 
   // ---------------- Servidor simulado ----------------
-  type Modo = 'normal' | 'tarjeta' | 'corte' | 'sin_marcador' | 'colgado' | 'fallido' | 'ocupada' | 'sin_llegar'
+  type Modo = 'normal' | 'tarjeta' | 'corte' | 'sin_marcador' | 'colgado' | 'fallido' | 'ocupada' | 'sin_llegar' | 'operacion' | 'operacion_fallida'
   type TurnoSim = { estado: 'generating' | 'completed' | 'failed'; crudo: string; mensajeId: string | null; cuerpo: Record<string, unknown>; creadoEn?: string }
   const turnos = new Map<string, TurnoSim>()
   const servidor = { retrasoConsultaMs: 0, modo: 'normal' as Modo, completaEnMs: 0, generaciones: 0, llamadasChat: [] as Record<string, unknown>[], consultas: [] as { requestId: string; t: number }[], usuarioGuardadoAntes: [] as boolean[] }
@@ -210,6 +211,17 @@ async function main() {
         materializar(t)
         return new Response(flujo([t.crudo, tfc.marcadorTurno({ estado: 'completado', requestId, mensajeAsistenteId: t.mensajeId, creadoEn: t.creadoEn })], 'cerrar'), { status: 200 })
       }
+      case 'operacion': {
+        // Operación documental (lib/chat/operacionChat.ts): progreso y latidos
+        // antes del resultado; el servidor guarda el mensaje sin ellos.
+        const progreso = prog.marcadorOperacion({ operacion: 'documento', etapa: 'redaccion', limiteMs: 55_000 })
+        materializar(t)
+        return new Response(flujo([progreso, '[[LATIDO]]', '[[LATIDO]]', prog.marcadorOperacion({ operacion: 'documento', etapa: 'archivo', limiteMs: null }), t.crudo, tfc.marcadorTurno({ estado: 'completado', requestId, mensajeAsistenteId: t.mensajeId, creadoEn: t.creadoEn })], 'cerrar'), { status: 200 })
+      }
+      case 'operacion_fallida':
+        // La operación terminó sin resultado: turno fallido, aviso y cierre fallido.
+        t.estado = 'failed'
+        return new Response(flujo([prog.marcadorOperacion({ operacion: 'documento', etapa: 'redaccion', limiteMs: 55_000 }), '[[LATIDO]]', prog.marcadorErrorOperacion('No fue posible generar el documento en este momento. Toca para intentar de nuevo.'), tfc.marcadorTurno({ estado: 'fallido', requestId, codigoError: 'error_generacion' })], 'cerrar'), { status: 200 })
       case 'corte':
         completarLuego(t, servidor.completaEnMs)
         return new Response(flujo([a], 'error'), { status: 200 })
@@ -506,6 +518,55 @@ async function main() {
     const x = await nueva('colgado', 'Sin avisos', 600)
     const ok = await hasta(() => asistentes().some((m) => m.id.startsWith('turno-sim-') && m.requestId === ultimoUsuario().turno?.requestId) && !estado().recuperandoRespuesta, 5000)
     verificar(ok && servidor.consultas.slice(x.antes.consultas).length >= 2 && servidor.generaciones === x.antes.gen + 1, '12h. Si la suscripción falla, la recuperación sigue con las consultas espaciadas')
+  }
+
+  // ============================================================
+  // 13. Operaciones con progreso y avisos técnicos
+  // ============================================================
+  {
+    const x = await nueva('operacion', 'Agrégale una conclusión y guárdalo en PDF')
+    const conv = await x.conv()
+    const respuesta = asistentes()[asistentes().length - 1]
+    verificar(respuesta?.id.startsWith('turno-sim-') && respuesta.texto === RESPUESTA(servidor.generaciones) && !respuesta.texto.includes('[[') && filasAsistente(conv).length === 1 && !String(filasAsistente(conv)[0].texto).includes('[['),
+      '13a. Turno duradero con progreso: se adopta el mensaje canónico sin marcadores de progreso (en pantalla ni guardados)')
+  }
+  {
+    const x = await nueva('operacion_fallida', 'Agrégale una conclusión y guárdalo en PDF')
+    const conv = await x.conv()
+    const ofrecido = await hasta(() => ultimoUsuario().turno?.reintento === 'fallido')
+    verificar(ofrecido && asistentes().length === 0 && filasAsistente(conv).length === 0 && servidor.generaciones === x.antes.gen + 1,
+      '13b. Operación fallida en un turno duradero: turno fallido con «Reintentar»; ningún mensaje del asistente ni regeneración')
+    verificar(chat.avisoGeneracion === 'No fue posible generar el documento en este momento.' && (interno.avisoInformativo as boolean) === true,
+      '13b2. …con el aviso seguro del servidor, informativo y sin la indicación de tocar (la acción es «Reintentar»)')
+  }
+  {
+    // Aviso técnico (tiempo agotado, conexión): estado de la interfaz, no memoria.
+    chat.nuevaConversacion()
+    servidor.modo = 'normal'
+    await chat.enviarMensaje('Hola')
+    const conv = await p.idRemotoDe(DOCENTE, chat.conversacionActivaId!)
+    ;(interno.manejarEventoMotor as (e: unknown) => void).call(chat, { tipo: 'error', mensaje: 'Tardó demasiado en responder. Toca para reintentar.' })
+    const aviso = chat.mensajes[chat.mensajes.length - 1] as Mensaje & { errorTecnico?: true }
+    chat.guardarInmediatamente()
+    await esperar(2400)
+    const local = p.cargarConversacionPorId(chat.conversacionActivaId!)
+    ;(interno.sincronizarHistorialTexto as () => void).call(chat)
+    const historial = ((interno.motorTexto as Record<string, unknown>).historial as { content: string }[])
+    verificar(aviso?.errorTecnico === true && aviso.texto.startsWith('Tardó demasiado'), '13c. El aviso técnico se muestra en la conversación abierta')
+    verificar(!local!.mensajes.some((m) => m.texto.startsWith('Tardó demasiado')) && !tablas.mensajes_chat.some((f) => f.conversacion_id === conv && String(f.texto).startsWith('Tardó demasiado')) && !historial.some((h) => h.content.startsWith('Tardó demasiado')),
+      '13d. …pero nunca se guarda (local ni mensajes_chat) ni entra al historial del modelo')
+    // Solicitud de voz que falla en el Chat: mensaje natural, sin «Toca para reintentar» ni error de voz.
+    interno.modoVoz = true
+    interno.solicitudVoz = { cancelada: false, completa: false }
+    interno.estadoMotor = 'activo'
+    ;(interno.manejarEventoMotor as (e: unknown) => void).call(chat, { tipo: 'error', mensaje: 'Tardó demasiado en responder. Toca para reintentar.' })
+    const avisoVoz = chat.mensajes[chat.mensajes.length - 1] as Mensaje & { errorTecnico?: true }
+    verificar(avisoVoz.texto === servicio.MENSAJE_ERROR_SOLICITUD_VOZ && avisoVoz.errorTecnico === true && interno.estadoMotor !== 'error' && interno.estadoEscucha === 'escuchando',
+      '13e. Voz: «No pude completar la solicitud. Puedes pedírmelo nuevamente.», sin persistir y sin presentarlo como problema de la voz (el orbe vuelve a escuchar)')
+    interno.modoVoz = false
+    interno.solicitudVoz = null
+    interno.estadoMotor = 'inactivo'
+    interno.estadoEscucha = null
   }
 
   // ============================================================
