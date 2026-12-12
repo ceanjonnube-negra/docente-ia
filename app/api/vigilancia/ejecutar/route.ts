@@ -2,9 +2,12 @@
 //
 // Vigilancia oficial (etapa 2, sin IA): ejecuta las fuentes activas con el
 // lease, la evidencia y las marcas de agua de lib/vigilancia/ejecutor.ts.
-// INACTIVA por diseño: además de Authorization: Bearer <CRON_SECRET>, exige
-// VIGILANCIA_ACTIVA=1 en el entorno (no está configurada en ningún entorno);
-// sin eso responde 404. Todavía no hay cron que la invoque (vercel.json).
+// INACTIVA por diseño: exige VIGILANCIA_ACTIVA=1 en el entorno (sin eso
+// responde 404). En Preview, la protege además la autenticación de Vercel del
+// despliegue (la variable se asigna solo a la rama de pruebas, contra E2E);
+// en cualquier otro entorno exige Authorization: Bearer <CRON_SECRET>.
+// Todavía no hay cron que la invoque (vercel.json). ?fuente=<clave> limita la
+// ejecución a una fuente activa (corridas controladas).
 
 import { timingSafeEqual } from 'node:crypto'
 import { extraerBearerToken } from '@/lib/server/authApi'
@@ -27,7 +30,8 @@ function secretoValido(recibido: string | null): boolean {
 
 export async function GET(request: Request): Promise<Response> {
   if (process.env.VIGILANCIA_ACTIVA !== '1') return json({ error: 'No disponible.' }, 404)
-  if (!secretoValido(extraerBearerToken(request))) return json({ error: 'No autorizado.' }, 401)
+  if (process.env.VERCEL_ENV !== 'preview' && !secretoValido(extraerBearerToken(request))) return json({ error: 'No autorizado.' }, 401)
+  const soloFuente = new URL(request.url).searchParams.get('fuente')
   const sb = clienteServidorArchivos()
   const deps = {
     rpc: async (nombre: string, args: Record<string, unknown>) => { const r = await sb.rpc(nombre, args); return { data: r.data, error: r.error ? { message: r.error.message } : null } },
@@ -39,7 +43,8 @@ export async function GET(request: Request): Promise<Response> {
     descargar: (url: string, f: Parameters<typeof descargaReal>[1], extra?: Parameters<typeof descargaReal>[2]) => descargaReal(url, f, extra),
     hoy: () => hoyEnMexico(),
   }
-  const activas = FUENTES_OFICIALES.filter((f) => f.activa)
+  const activas = FUENTES_OFICIALES.filter((f) => f.activa && (!soloFuente || f.clave === soloFuente))
+  if (!activas.length) return json({ error: 'Fuente no activa o inexistente.' }, 400)
   const resultados: ResultadoEjecucion[] = []
   for (let i = 0; i < activas.length; i += CONFIG_VIGILANCIA.fuentesEnParalelo) {
     const lote = await Promise.all(activas.slice(i, i + CONFIG_VIGILANCIA.fuentesEnParalelo).map(async (f) => {
@@ -49,6 +54,6 @@ export async function GET(request: Request): Promise<Response> {
     }))
     resultados.push(...lote)
   }
-  for (const r of resultados) console.log(`[VIGILANCIA] ${r.fuente} ${r.resultado} ${JSON.stringify(r.contadores)}${r.error ? ` error=${r.error.slice(0, 200)}` : ''}`)
+  for (const r of resultados) console.log(`[VIGILANCIA] ${r.fuente} ${r.resultado} recuperacion=${r.recuperacion ?? '-'} marca=${r.marcaAgua ?? '-'} ${JSON.stringify(r.contadores)}${r.error ? ` error=${r.error.slice(0, 200)}` : ''}`)
   return json({ resultados })
 }

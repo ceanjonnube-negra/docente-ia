@@ -14,7 +14,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { analizarDofIndice, analizarDofSumario, analizarListadoGobMx, analizarPaginaHuella, analizarPeriodicoNayarit, analizarRss, type PublicacionAnalizada } from './analizadores'
-import { descargarSeguro, type ResultadoDescarga } from './descargaSegura'
+import { descargarSeguro, ErrorDescarga, type ResultadoDescarga } from './descargaSegura'
 import { CONFIG_VIGILANCIA, HOSTS_PERMITIDOS, type FuenteOficial } from './fuentes'
 import { PREFILTRO_VERSION, prefiltrar } from './prefiltro'
 
@@ -27,9 +27,18 @@ export type DependenciasVigilancia = {
   config?: Partial<typeof CONFIG_VIGILANCIA>
 }
 
+// Estado de la RECUPERACIÓN (distinto del resultado de la ejecución):
+// - con_publicaciones / sin_publicaciones: la fuente respondió completa;
+// - inaccesible: no se pudo descargar nada (red, TLS, HTTP, tiempo…);
+// - incompleta: se procesó una parte (presupuesto o falla a mitad); la marca
+//   de agua queda en el último día COMPLETO y lo demás se recupera después;
+// - error_analisis: respondió, pero con una forma que no se pudo interpretar.
+export type EstadoRecuperacion = 'con_publicaciones' | 'sin_publicaciones' | 'inaccesible' | 'incompleta' | 'error_analisis'
+
 export type ResultadoEjecucion = {
   fuente: string
   resultado: 'completada' | 'ocupada' | 'fallida' | 'lease_perdido'
+  recuperacion?: EstadoRecuperacion
   marcaAgua?: string | null
   contadores: { publicaciones: number; nuevos: number; versiones: number; sin_cambios: number; novedades: number; pendientes: number; descargas: number }
   error?: string
@@ -50,7 +59,13 @@ class PresupuestoAgotado extends Error {}
 
 // Recupera las publicaciones de la fuente agrupadas por «día lógico»: la
 // marca de agua solo avanza hasta el último grupo procesado completo.
-async function recuperar(f: FuenteOficial, deps: DependenciasVigilancia, marca: string | null, cfg: typeof CONFIG_VIGILANCIA, cuenta: { descargas: number }): Promise<{ grupos: { dia: string; publicaciones: PublicacionAnalizada[] }[] }> {
+type Grupo = { dia: string; publicaciones: PublicacionAnalizada[] }
+// Falla de recuperación con los grupos ya completos (días anteriores al error).
+class RecuperacionParcial extends Error {
+  constructor(readonly grupos: Grupo[], readonly causa: unknown) { super(causa instanceof Error ? causa.message : String(causa)) }
+}
+
+async function recuperar(f: FuenteOficial, deps: DependenciasVigilancia, marca: string | null, cfg: typeof CONFIG_VIGILANCIA, cuenta: { descargas: number }): Promise<{ grupos: Grupo[] }> {
   const hoy = deps.hoy()
   const desc = async (url: string, extra?: Parameters<DependenciasVigilancia['descargar']>[2]) => { cuenta.descargas++; return deps.descargar(url, f, extra) }
   switch (f.analizador) {
@@ -75,20 +90,29 @@ async function recuperar(f: FuenteOficial, deps: DependenciasVigilancia, marca: 
       // Días desde la marca (o la línea base inicial), acotados por el presupuesto.
       const inicio = marca ? sumarDias(marca, 1) : sumarDias(hoy, -cfg.diasLineaBaseInicial)
       const dias = diasEntre(inicio < sumarDias(hoy, -cfg.diasLineaBaseInicial) ? sumarDias(hoy, -cfg.diasLineaBaseInicial) : inicio, hoy).slice(0, cfg.maxDiasRecuperacion)
-      const grupos: { dia: string; publicaciones: PublicacionAnalizada[] }[] = []
+      const grupos: Grupo[] = []
       for (const dia of dias) {
         const publicaciones: PublicacionAnalizada[] = []
-        if (f.analizador === 'dof_indice') {
-          const [a, m, d] = dia.split('-')
-          for (const edicion of ['MAT', 'VES']) {
-            publicaciones.push(...analizarDofIndice((await desc(`${f.url}?year=${a}&month=${m}&day=${d}&edicion=${edicion}`)).cuerpo, edicion))
+        try {
+          if (f.analizador === 'dof_indice') {
+            // Recorre todas las ediciones que anuncia la fecha (MAT, VES y
+            // cualquier extraordinaria con código propio).
+            const [a, m, d] = dia.split('-')
+            const base = `${f.url}?year=${a}&month=${m}&day=${d}`
+            const primera = await desc(`${base}&edicion=MAT`)
+            publicaciones.push(...analizarDofIndice(primera.cuerpo, 'MAT'))
+            const otras = [...new Set((primera.cuerpo.toString('utf-8').match(/edicion=([A-Z]{2,5})/g) ?? []).map((x) => x.slice(8)))].filter((e) => e !== 'MAT')
+            for (const edicion of otras) publicaciones.push(...analizarDofIndice((await desc(`${base}&edicion=${edicion}`)).cuerpo, edicion))
+          } else {
+            for (let pagina = 1; pagina <= 20; pagina++) {
+              const r = analizarPeriodicoNayarit((await desc(f.url, { metodo: 'POST', cuerpoFormulario: { tipo: 'fecha', datos: `fecha=${dia}`, pagina: String(pagina) } })).cuerpo)
+              publicaciones.push(...r.publicaciones)
+              if (pagina * r.porPagina >= r.total) break
+            }
           }
-        } else {
-          for (let pagina = 1; pagina <= 20; pagina++) {
-            const r = analizarPeriodicoNayarit((await desc(f.url, { metodo: 'POST', cuerpoFormulario: { tipo: 'fecha', datos: `fecha=${dia}`, pagina: String(pagina) } })).cuerpo)
-            publicaciones.push(...r.publicaciones)
-            if (pagina * r.porPagina >= r.total) break
-          }
+        } catch (e) {
+          // Los días anteriores ya están completos; este y los siguientes, no.
+          throw new RecuperacionParcial(grupos, e)
         }
         grupos.push({ dia, publicaciones })
       }
@@ -116,12 +140,30 @@ export async function ejecutarFuente(f: FuenteOficial, deps: DependenciasVigilan
   let renovadoEn = Date.now()
   let marcaNueva: string | null = null
 
+  let recuperacion: EstadoRecuperacion = 'sin_publicaciones'
+  let detalle: string | null = null
   try {
-    const { grupos } = await recuperar(f, deps, marca, cfg, contadores)
+    let grupos: Grupo[]
+    try {
+      grupos = (await recuperar(f, deps, marca, cfg, contadores)).grupos
+    } catch (e) {
+      if (e instanceof RecuperacionParcial && e.grupos.length) {
+        grupos = e.grupos
+        recuperacion = 'incompleta'
+        detalle = e.message
+      } else {
+        const causa = e instanceof RecuperacionParcial ? e.causa : e
+        recuperacion = causa instanceof ErrorDescarga ? 'inaccesible' : 'error_analisis'
+        throw causa
+      }
+    }
+    if (recuperacion !== 'incompleta' && grupos.some((g) => g.publicaciones.length)) recuperacion = 'con_publicaciones'
     let restantes = cfg.maxPublicacionesPorFuente
     for (const grupo of grupos) {
       if (grupo.publicaciones.length > restantes) {
         contadores.pendientes += grupos.slice(grupos.indexOf(grupo)).reduce((n, g) => n + g.publicaciones.length, 0)
+        recuperacion = 'incompleta'
+        detalle = 'presupuesto de publicaciones alcanzado'
         throw new PresupuestoAgotado()
       }
       for (const p of grupo.publicaciones) {
@@ -158,17 +200,20 @@ export async function ejecutarFuente(f: FuenteOficial, deps: DependenciasVigilan
     if (e instanceof LeasePerdido) return { fuente: f.clave, resultado: 'lease_perdido', contadores, error: e.message }
     if (!(e instanceof PresupuestoAgotado)) {
       const mensaje = e instanceof Error ? e.message : String(e)
-      try { await llamar('vigilancia_fallar', { p_fuente: f.clave, p_generacion: generacion, p_error: mensaje, p_contadores: contadores }) } catch (e2) {
-        if (e2 instanceof LeasePerdido) return { fuente: f.clave, resultado: 'lease_perdido', contadores, error: mensaje }
+      // Fallida sin marca de agua. «recuperacion» dice qué pasó con la fuente
+      // (inaccesible, error de análisis o recuperación completa con una falla
+      // posterior al guardar); el error dice la causa.
+      try { await llamar('vigilancia_fallar', { p_fuente: f.clave, p_generacion: generacion, p_error: `${recuperacion}: ${mensaje}`, p_contadores: { ...contadores, recuperacion } }) } catch (e2) {
+        if (e2 instanceof LeasePerdido) return { fuente: f.clave, resultado: 'lease_perdido', recuperacion, contadores, error: mensaje }
       }
-      return { fuente: f.clave, resultado: 'fallida', contadores, error: mensaje }
+      return { fuente: f.clave, resultado: 'fallida', recuperacion, contadores, error: mensaje }
     }
   }
   try {
-    await llamar('vigilancia_completar', { p_fuente: f.clave, p_generacion: generacion, p_marca_agua: marcaNueva, p_contadores: contadores })
+    await llamar('vigilancia_completar', { p_fuente: f.clave, p_generacion: generacion, p_marca_agua: marcaNueva, p_contadores: { ...contadores, recuperacion, ...(detalle ? { detalle } : {}) } })
   } catch (e) {
     if (e instanceof LeasePerdido) return { fuente: f.clave, resultado: 'lease_perdido', contadores, error: e.message }
     throw e
   }
-  return { fuente: f.clave, resultado: 'completada', marcaAgua: marcaNueva, contadores }
+  return { fuente: f.clave, resultado: 'completada', recuperacion, marcaAgua: marcaNueva, contadores, ...(detalle ? { error: detalle } : {}) }
 }

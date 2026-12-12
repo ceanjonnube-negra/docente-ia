@@ -101,8 +101,8 @@ const fuente = (clave: string) => FUENTES_OFICIALES.find((f) => f.clave === clav
     const resultado = (direcciones: string[]) => new Promise<string>((ok) => lookupSeguro((_h, cb) => cb(null, direcciones.map((a) => ({ address: a, family: a.includes(':') ? 6 : 4 }))))('dof.gob.mx', { all: true }, (err) => ok(err ? (err as NodeJS.ErrnoException).code ?? 'error' : 'ok')))
     verificar(await resultado(['200.38.71.10']) === 'ok' && await resultado(['200.38.71.10', '10.0.0.5']) === 'ESSRF' && await resultado(['127.0.0.1']) === 'ESSRF',
       'C6. SSRF en el momento de conectar: si cualquier dirección resuelta no es pública, el host completo se rechaza (sin ventana de DNS rebinding)')
-    verificar([...HOSTS_PERMITIDOS].every((h) => FUENTES_OFICIALES.some((f) => f.activa && f.host === h)) && !HOSTS_PERMITIDOS.has('sepen.gob.mx') && !HOSTS_PERMITIDOS.has('pensiones.nayarit.gob.mx'),
-      'C7. La lista blanca solo contiene hosts de fuentes activas (SEPEN y Pensiones, inactivas, quedan fuera)')
+    verificar([...HOSTS_PERMITIDOS].every((h) => FUENTES_OFICIALES.some((f) => f.activa && f.host === h)) && !['sepen.gob.mx', 'pensiones.nayarit.gob.mx', 'calendarioescolar.sep.gob.mx', 'www.sep.gob.mx'].some((h) => HOSTS_PERMITIDOS.has(h)),
+      'C7. La lista blanca solo contiene hosts de fuentes activas (SEPEN, Pensiones y las dos páginas SEP inaccesibles desde Vercel quedan fuera)')
   }
 
   // ======================= D. Ejecutor (RPC y Storage en memoria) =======================
@@ -176,8 +176,8 @@ const fuente = (clave: string) => FUENTES_OFICIALES.find((f) => f.clave === clav
   {
     const srv = crearServidor()
     const r = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv, { descargar: async () => { throw new ErrorDescarga('red', 'ECONNRESET') } }))
-    verificar(r.resultado === 'fallida' && srv.estado.estadoFinal === 'fallida' && srv.estado.marca === null && srv.docs.size === 0,
-      'D4. Descarga fallida: la fuente queda fallida, sin marca de agua (fallar ≠ «sin novedades»)')
+    verificar(r.resultado === 'fallida' && r.recuperacion === 'inaccesible' && srv.estado.estadoFinal === 'fallida' && srv.estado.marca === null && srv.docs.size === 0,
+      'D4. Fuente inaccesible: queda fallida como «inaccesible», sin marca de agua (inaccesible ≠ «sin publicaciones»)')
   }
   {
     const srv = crearServidor()
@@ -215,6 +215,44 @@ const fuente = (clave: string) => FUENTES_OFICIALES.find((f) => f.clave === clav
     srv.estado.enCurso = true; srv.estado.generacion = 7; srv.estado.hasta = Number.MAX_SAFE_INTEGER
     const r = await ejecutarFuente(fuente('dof-sumario'), depsCon(srv))
     verificar(r.resultado === 'ocupada' && srv.docs.size === 0, 'D9. Con otro proceso vigente en la fuente, la ejecución no hace nada')
+  }
+
+  // E. Estados de recuperación y ediciones del DOF.
+  {
+    const srv = crearServidor()
+    srv.estado.marca = '2026-12-11'
+    const vacio = await ejecutarFuente(fuente('nay-periodico-oficial'), depsCon(srv, { descargar: async (url) => ({ url, estado: 200, tipoContenido: 'application/json', consultadoEn: '', cuerpo: Buffer.from('{"total":0,"pagina":1,"resultadosPorPagina":10,"resultados":[]}') }) }))
+    verificar(vacio.resultado === 'completada' && vacio.recuperacion === 'sin_publicaciones' && srv.estado.marca === '2026-12-12',
+      'E1. Fuente que respondió sin publicaciones: completada como «sin publicaciones» y la marca avanza (respuesta completa)')
+  }
+  {
+    const srv = crearServidor()
+    srv.estado.marca = '2026-12-08'
+    const r = await ejecutarFuente(fuente('nay-periodico-oficial'), depsCon(srv, {
+      descargar: async (url, _f, extra) => {
+        const dia = String(extra?.cuerpoFormulario?.datos).slice(6)
+        if (dia === '2026-12-11') throw new ErrorDescarga('tiempo', 'se agotó el tiempo')
+        return { url, estado: 200, tipoContenido: 'application/json', consultadoEn: '', cuerpo: Buffer.from(JSON.stringify({ total: 1, pagina: 1, resultadosPorPagina: 10, resultados: [{ id: Number(dia.replace(/\D/g, '')), fecha_publicacion: dia, sumario: 'Acuerdo de pensiones', nombre_pdf: 'p' }] })) }
+      },
+    }))
+    verificar(r.resultado === 'completada' && r.recuperacion === 'incompleta' && r.contadores.nuevos === 2 && srv.estado.marca === '2026-12-10',
+      `E2. Recuperación incompleta (falla el día 11): se guardan los días completos y la marca queda en ${srv.estado.marca}; el resto se recupera después`)
+  }
+  {
+    const srv = crearServidor()
+    srv.estado.marca = '2026-12-09'
+    const pedidas: string[] = []
+    const mat = fixture('dof-indice-mat.html').toString('utf-8').replace('edicion=VES', 'edicion=EXT')
+    const r = await ejecutarFuente(fuente('dof-indice'), depsCon(srv, {
+      hoy: () => '2026-12-10',
+      descargar: async (url) => {
+        pedidas.push(url.split('edicion=')[1])
+        const cuerpo = url.endsWith('edicion=MAT') ? Buffer.from(mat) : url.endsWith('edicion=EXT') ? fixture('dof-indice-ves.html') : Buffer.from('')
+        return { url, estado: 200, tipoContenido: 'text/html', consultadoEn: '', cuerpo }
+      },
+    }))
+    verificar(pedidas.join(',') === 'MAT,EXT' && r.resultado === 'completada' && r.contadores.nuevos === 32 && srv.estado.marca === '2026-12-10',
+      'E3. DOF: se recorren las ediciones que anuncia la fecha (incluida una con código propio, p. ej. extraordinaria), sin fijarlas en el código')
   }
 
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
