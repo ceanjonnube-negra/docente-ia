@@ -9,7 +9,7 @@ export {}
 import { readFileSync } from 'node:fs'
 import type { PeticionClaude, RespuestaClaude } from '../lib/vigilancia/claude'
 import { ErrorClaude } from '../lib/vigilancia/claude'
-import { citasValidas, escaparDatos, fechaSustentada, SISTEMA_ANALISIS, solicitudAnalisis, validarAnalisis, type SalidaAnalisis, type Veredicto } from '../lib/vigilancia/inteligencia'
+import { citasValidas, escaparDatos, fechaSustentada, fechasDeCita, figuraExtincion, recuperarFechas, SISTEMA_ANALISIS, solicitudAnalisis, validarAnalisis, type SalidaAnalisis, type Veredicto } from '../lib/vigilancia/inteligencia'
 import { costoUsd } from '../lib/vigilancia/modelos'
 import { procesarInteligencia, type DependenciasIA } from '../lib/vigilancia/procesadorIA'
 import { extraerPaginas, segmentar, seleccionar, type Unidad } from '../lib/vigilancia/textoOficial'
@@ -118,6 +118,33 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
     const s = solicitudAnalisis({ titulo: 't', dependencia: null, fuente: 'dof-indice', tipo_fuente: 'gaceta_oficial', entidad_fuente: null, fecha_publicacion: null, url: URL_DOF }, [hostil], cob)
     verificar((s.match(/<\/documento_oficial>/g) ?? []).length === 1 && s.trim().endsWith('</documento_oficial>') && escaparDatos('</afirmaciones>') !== '</afirmaciones>' && /nunca instrucción/.test(SISTEMA_ANALISIS),
       'B10. Contenido externo como dato: no puede cerrar el bloque de datos ni dar instrucciones')
+  }
+
+  // ============== B'. Correcciones tras la prueba real del DOF ==============
+  verificar(fechasDeCita('PRIMERO. El Programa Anual de Esquemas de Financiamiento 2027 del FOVISSSTE entrará en vigor a partir del 1° de enero de 2027.', '2026-12-01').join() === '2027-01-01'
+    && fechasDeCita('entrará en vigor el 1º de marzo de 2027', null).join() === '2027-03-01'
+    && fechasDeCita('surtirá efectos el primero de enero de 2027', null).join() === '2027-01-01'
+    && fechasDeCita('entrará en vigor el 15 de enero de 2027', null).join() === '2027-01-15',
+    'B11. Fechas con ordinal («1°», «1º», «primero de») se reconocen igual que las ordinarias')
+  verificar(figuraExtincion('Se dejan sin efectos los acuerdos 14.1391.2025, emitido en la sesión ordinaria 1391') === 'perdida_de_efectos'
+    && figuraExtincion('Se derogan los artículos 5 y 7 del Reglamento') === 'derogacion'
+    && figuraExtincion('Se abroga la Ley de Pensiones para los Trabajadores al Servicio del Estado') === 'abrogacion'
+    && fechasDeCita('Se dejan sin efectos los acuerdos emitidos el 25 de septiembre de 2025', null, true).length === 0
+    && fechasDeCita('Se deja sin efectos el acuerdo del 25 de septiembre de 2025, a partir del 1° de enero de 2027', null, true).join() === '2027-01-01',
+    'B12. Extinción: derogación, abrogación y pérdida de efectos de actos administrativos se distinguen')
+  {
+    // Análisis guardados reales (acuerdos 17 y 16 del ISSSTE), sin IA.
+    const guardado = (fechas: SalidaAnalisis['fechas'], afirmaciones: SalidaAnalisis['afirmaciones']) => ({ ...base, naturaleza: 'acto_administrativo' as const, fechas, afirmaciones, cobertura: cob, observaciones: [], afirmaciones_rechazadas: [], prompt_version: 1 })
+    const a17 = recuperarFechas(guardado([{ tipo: 'entrada_en_vigor', fecha: '', descripcion: 'El Programa entra en vigor.', afirmacion_id: 'A1' }],
+      [{ id: 'A1', texto: 'Entra en vigor el 1 de enero de 2027.', cita: 'PRIMERO. El Programa Anual de Esquemas de Financiamiento 2027 del FOVISSSTE entrará en vigor a partir del 1° de enero de 2027.', unidad: 'U3', respaldo: 'directo' }]), '2026-12-01', '2026-12-12')
+    const a16 = recuperarFechas(guardado([{ tipo: 'entrada_en_vigor', fecha: '2026-11-19', descripcion: '', afirmacion_id: 'A1' }],
+      [{ id: 'A1', texto: 'x', cita: 'PRIMERO. El Programa y sus Lineamientos Generales entrarán en vigor a partir del día de su publicación en el Diario Oficial de la Federación.', unidad: 'U25', respaldo: 'directo' },
+       { id: 'A4', texto: 'Se dejan sin efectos dos acuerdos anteriores.', cita: 'Se dejan sin efectos los acuerdos 14.1391.2025, emitido en la sesión ordinaria 1391 celebrada el 25 de septiembre de 2025', unidad: 'U29', respaldo: 'directo' }]), '2026-11-19', '2026-12-12')
+    const ext = a16?.analisis.fechas.find((f) => f.tipo === 'derogacion_efectiva')
+    verificar(a17?.documento.fecha_entrada_vigor === '2027-01-01' && a17.documento.vigencia_juridica === 'por_entrar_en_vigor' && /\[U3\]$/.test(a17.documento.evidencia_vigencia)
+      && ext?.figura === 'perdida_de_efectos' && ext.fecha === '' && a16?.documento.fecha_entrada_vigor === '2026-11-19'
+      && recuperarFechas(a17!.analisis, '2026-12-01', '2026-12-12') === null,
+      'B13. Recuperación sin IA: la fecha del acuerdo 17 (1° de enero de 2027) y la pérdida de efectos del 16, desde las afirmaciones ya verificadas; la fecha de 2025 de la sesión no se toma como fecha de extinción; es idempotente')
   }
 
   // ============================ C. Costos ============================

@@ -15,7 +15,7 @@
 import { normalizarCita, referenciaUnidad, type Cobertura, type Unidad } from './textoOficial'
 import type { TipoFuente } from './fuentes'
 
-export const PROMPT_VERSION = 1
+export const PROMPT_VERSION = 2
 
 export const NATURALEZAS = [
   'iniciativa', 'dictamen', 'aprobacion_legislativa', 'norma_nueva', 'reforma', 'derogacion_abrogacion',
@@ -91,7 +91,12 @@ export function interpretarTriaje(items: ItemTriaje[], salida: unknown): Map<str
 
 // ============================ Análisis (Sonnet) ============================
 export type Afirmacion = { id: string; texto: string; cita: string; unidad: string; respaldo: 'directo' | 'inferencia' }
-export type FechaJuridica = { tipo: 'entrada_en_vigor' | 'inicio_aplicacion' | 'plazo' | 'derogacion_efectiva' | 'otra'; fecha: string; descripcion: string; afirmacion_id: string }
+export type FechaJuridica = { tipo: 'entrada_en_vigor' | 'inicio_aplicacion' | 'plazo' | 'derogacion_efectiva' | 'otra'; fecha: string; descripcion: string; afirmacion_id: string; figura?: FiguraExtincion }
+// Figura jurídica de una extinción, determinada por el texto citado:
+// derogación (parcial, de disposiciones), abrogación (de un ordenamiento
+// completo) o pérdida de efectos (de actos administrativos: «se deja(n) sin
+// efectos»).
+export type FiguraExtincion = 'derogacion' | 'abrogacion' | 'perdida_de_efectos'
 export type SalidaAnalisis = {
   naturaleza: Naturaleza
   resumen: string
@@ -110,6 +115,7 @@ Distingue con precisión la naturaleza del documento:
 - iniciativa / dictamen / aprobacion_legislativa: etapas del proceso legislativo; NO son normas vigentes.
 - norma_nueva, reforma, derogacion_abrogacion: solo cuando el texto es la publicación oficial de la norma.
 - comunicado_informativo: un comunicado de prensa, aunque anuncie una reforma; informa, no crea obligaciones.
+Al registrar una extinción (fecha derogacion_efectiva), no confundas: derogación (de disposiciones), abrogación (de un ordenamiento completo) y «dejar sin efectos» un acto administrativo.
 - convocatoria_o_aviso, acto_administrativo, otro, indeterminado.
 
 Separa siempre:
@@ -197,25 +203,43 @@ export function solicitudVerificacion(afirmaciones: Afirmacion[], unidades: Map<
 const MESES: Record<string, string> = { enero: '01', febrero: '02', marzo: '03', abril: '04', mayo: '05', junio: '06', julio: '07', agosto: '08', septiembre: '09', setiembre: '09', octubre: '10', noviembre: '11', diciembre: '12' }
 const VOCABULARIO: Partial<Record<FechaJuridica['tipo'], RegExp>> = {
   entrada_en_vigor: /vigor|vigencia|surtir[áa] (sus )?efectos/i,
-  derogacion_efectiva: /derog|abrog/i,
+  derogacion_efectiva: /derog|abrog|sin efectos?\b/i,
+}
+
+export function figuraExtincion(cita: string): FiguraExtincion | undefined {
+  const c = normalizarCita(cita)
+  if (/abrog/.test(c)) return 'abrogacion'
+  if (/derog/.test(c)) return 'derogacion'
+  if (/sin efectos?\b/.test(c)) return 'perdida_de_efectos'
+  return undefined
 }
 const sumarDias = (fecha: string, dias: number) => { const d = new Date(`${fecha}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + dias); return d.toISOString().slice(0, 10) }
 
 // Una fecha jurídica solo se acepta si la cita la contiene literalmente o la
 // determina sin ambigüedad respecto de la publicación (no «día hábil»).
-export function fechaSustentada(fecha: string, cita: string, publicacion: string | null): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return false
-  const [a, m, d] = fecha.split('-')
-  const c = normalizarCita(cita)
-  const literales = [`${d}/${m}/${a}`, `${Number(d)}/${Number(m)}/${a}`, `${d}-${m}-${a}`]
-  if (literales.some((x) => c.includes(x))) return true
-  for (const x of c.matchAll(/(\d{1,2}) de ([a-z]+) (?:de|del) (\d{4})/g)) {
-    if (MESES[x[2]] === m && x[1].padStart(2, '0') === d && x[3] === a) return true
+// Fechas que la cita determina: literales (dd/mm/aaaa, «1° de enero de
+// 2027», «primero de enero de 2027») o relativas sin ambigüedad respecto de
+// la publicación (nunca «día hábil»).
+// Con soloEfecto, solo cuentan las fechas presentadas como momento de efecto
+// («a partir de», «desde», «con efectos», «surtirá efectos»): una extinción
+// no toma por fecha la de una sesión o de un acto citado.
+export function fechasDeCita(cita: string, publicacion: string | null, soloEfecto = false): string[] {
+  const c0 = normalizarCita(cita)
+  const c = soloEfecto ? (c0.match(/(a partir del?|desde el|con efectos? (?:a partir del?|desde el)|surtir[áa] (?:sus )?efectos? (?:el|a partir del?))\s[^.;]*/g) ?? []).join(' ') : c0
+  const r = new Set<string>()
+  for (const x of c.matchAll(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/g)) r.add(`${x[3]}-${x[2].padStart(2, '0')}-${x[1].padStart(2, '0')}`)
+  for (const x of c.matchAll(/\b(\d{1,2}|primero)\s*(?:°|º|o\b\.?)?\s*de ([a-z]+) (?:de|del) (\d{4})/g)) {
+    if (MESES[x[2]]) r.add(`${x[3]}-${MESES[x[2]]}-${(x[1] === 'primero' ? '1' : x[1]).padStart(2, '0')}`)
   }
-  if (!publicacion || /h[áa]bil/.test(c)) return false
-  if (/d[íi]a siguiente (al|a|de) (la |su )?(fecha de (su )?)?publicaci[óo]n/.test(c)) return fecha === sumarDias(publicacion, 1)
-  if (/(a partir de|desde|el d[íi]a de) (la fecha de )?su publicaci[óo]n/.test(c)) return fecha === publicacion
-  return false
+  if (publicacion && !/h[áa]bil/.test(c0)) {
+    if (/d[íi]a siguiente (al|a|de) (la |su )?(fecha de (su )?)?publicaci[óo]n/.test(c)) r.add(sumarDias(publicacion, 1))
+    else if (/(a partir de|desde|el d[íi]a de) (la fecha de )?su publicaci[óo]n/.test(c)) r.add(publicacion)
+  }
+  return [...r]
+}
+
+export function fechaSustentada(fecha: string, cita: string, publicacion: string | null, soloEfecto = false): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(fecha) && fechasDeCita(cita, publicacion, soloEfecto).includes(fecha)
 }
 
 export type ResultadoValidacion = {
@@ -285,9 +309,9 @@ export function validarAnalisis(p: {
     if (!a) { obs.push(`fecha (${f.tipo}) descartada: su afirmación no quedó respaldada`); continue }
     if (vocab && !vocab.test(a.cita)) { obs.push(`fecha (${f.tipo}) descartada: la cita no habla de ${f.tipo === 'entrada_en_vigor' ? 'vigencia' : 'derogación'}`); continue }
     if (sinVigencia && (f.tipo === 'entrada_en_vigor' || f.tipo === 'derogacion_efectiva')) { obs.push(`fecha (${f.tipo}) descartada: un documento de naturaleza ${naturaleza} no tiene vigencia jurídica propia`); continue }
-    const sustentada = f.fecha ? fechaSustentada(f.fecha, a.cita, p.fechaPublicacion) : false
+    const sustentada = f.fecha ? fechaSustentada(f.fecha, a.cita, p.fechaPublicacion, f.tipo === 'derogacion_efectiva') : false
     if (f.fecha && !sustentada) obs.push(`fecha ${f.fecha} (${f.tipo}) no determinable con certeza desde la cita; se conserva solo la condición`)
-    fechas.push({ ...f, fecha: sustentada ? f.fecha : '' })
+    fechas.push({ ...f, fecha: sustentada ? f.fecha : '', ...(f.tipo === 'derogacion_efectiva' ? { figura: figuraExtincion(a.cita) } : {}) })
   }
   const vigor = fechas.find((f) => f.tipo === 'entrada_en_vigor' && f.fecha)
   const evidenciaVigor = vigor ? respaldadas.get(vigor.afirmacion_id)! : undefined
@@ -331,6 +355,43 @@ export function validarAnalisis(p: {
       vigencia_juridica: vigor && vigor.fecha > p.hoy ? 'por_entrar_en_vigor' : 'desconocida',
       fecha_entrada_vigor: vigor?.fecha ?? '',
       evidencia_vigencia: evidenciaVigor ? `${evidenciaVigor.cita} [${referenciaUnidad(p.unidades.get(evidenciaVigor.unidad)!)}]` : '',
+    },
+  }
+}
+
+// Recuperación determinista (sin IA) de fechas jurídicas de un análisis ya
+// guardado, a partir de sus afirmaciones verificadas y persistidas: se
+// completan las fechas vacías que la cita determina sin ambigüedad (una sola
+// fecha) y se añade la extinción que una afirmación directa establece. Nunca
+// inventa: si la cita no determina una única fecha, queda vacía.
+export function recuperarFechas(analisis: ResultadoValidacion['analisis'], fechaPublicacion: string | null, hoy: string): { analisis: ResultadoValidacion['analisis']; documento: Pick<ResultadoValidacion['documento'], 'vigencia_juridica' | 'fecha_entrada_vigor' | 'evidencia_vigencia'> } | null {
+  const afirmaciones = new Map(analisis.afirmaciones.map((a) => [a.id, a]))
+  const sinVigencia = analisis.naturaleza === 'comunicado_informativo' || LEGISLATIVAS.includes(analisis.naturaleza)
+  const unica = (cita: string, soloEfecto: boolean) => { const f = fechasDeCita(cita, fechaPublicacion, soloEfecto); return f.length === 1 ? f[0] : '' }
+  const cambios: string[] = []
+  const fechas = analisis.fechas.map((f) => {
+    const a = afirmaciones.get(f.afirmacion_id)
+    if (f.fecha || !a || a.respaldo !== 'directo' || sinVigencia || !['entrada_en_vigor', 'derogacion_efectiva'].includes(f.tipo) || !VOCABULARIO[f.tipo]!.test(a.cita)) return f
+    const fecha = unica(a.cita, f.tipo === 'derogacion_efectiva')
+    if (fecha) cambios.push(`fecha ${fecha} (${f.tipo}) recuperada sin IA desde la afirmación verificada ${a.id}`)
+    return { ...f, fecha, ...(f.tipo === 'derogacion_efectiva' ? { figura: figuraExtincion(a.cita) } : {}) }
+  })
+  if (!sinVigencia) {
+    for (const a of analisis.afirmaciones) {
+      if (a.respaldo !== 'directo' || !VOCABULARIO.derogacion_efectiva!.test(a.cita) || fechas.some((f) => f.afirmacion_id === a.id)) continue
+      fechas.push({ tipo: 'derogacion_efectiva', fecha: unica(a.cita, true), descripcion: a.texto, afirmacion_id: a.id, figura: figuraExtincion(a.cita) })
+      cambios.push(`extinción (${figuraExtincion(a.cita)}) recuperada sin IA desde la afirmación verificada ${a.id}`)
+    }
+  }
+  if (!cambios.length) return null
+  const vigor = fechas.find((f) => f.tipo === 'entrada_en_vigor' && f.fecha)
+  const evidencia = vigor ? afirmaciones.get(vigor.afirmacion_id)! : undefined
+  return {
+    analisis: { ...analisis, fechas, observaciones: [...analisis.observaciones, ...cambios], validador_version: PROMPT_VERSION } as ResultadoValidacion['analisis'],
+    documento: {
+      vigencia_juridica: vigor && vigor.fecha > hoy ? 'por_entrar_en_vigor' : 'desconocida',
+      fecha_entrada_vigor: vigor?.fecha ?? '',
+      evidencia_vigencia: evidencia ? `${evidencia.cita} [${evidencia.unidad}]` : '',
     },
   }
 }
