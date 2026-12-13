@@ -80,6 +80,8 @@ import type {
 } from './tipos'
 import { MENSAJE_PROPUESTA_VENCIDA } from './tipos'
 import { CONTEXTO_VACIO } from './tipos'
+import { idEntregaNovedades, novedadesDeEntrega, textoNovedadesOficiales } from './novedadesOficiales'
+import type { Entrega } from '../vigilancia/entrega'
 
 // Espera máxima para confirmar la copia remota antes de aprobar una planeación.
 const LIMITE_PERSISTENCIA_ANTES_DE_APROBAR_MS = 5000
@@ -1280,7 +1282,77 @@ class AsistenteServiceImpl {
     this.asegurarMotor()
     void supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user?.id) void this.refrescarConversacionesRemotas(session.user.id)
+      if (session?.user?.id) void this.entregarNovedadesOficiales()
     })
+  }
+
+  // ---------------------------------------------------------------------
+  // Novedades oficiales (etapa 3B-2). Consultar (GET) no cambia nada; la
+  // entrega se registra en la base de forma atómica e idempotente antes de
+  // mostrar el mensaje, así que recargar, otro dispositivo o una sesión
+  // simultánea nunca la duplican. Solo con el Chat en reposo: sin respuesta
+  // en curso, sin modo voz y con la conversación vacía o inactiva hace más
+  // de 30 minutos (nunca interrumpe una conversación activa). Sin novedades
+  // relevantes no se muestra nada.
+  private novedadesEnCurso = false
+  private novedadesVistas = new Set<string>()
+  private chatEnReposo() {
+    if (this.generando || this.modoVoz) return false
+    const ultimo = this.mensajes[this.mensajes.length - 1]
+    return !ultimo || Date.now() - ultimo.creadoEn > 30 * 60 * 1000
+  }
+  private async llamarNovedades(metodo: 'GET' | 'POST', cuerpo?: Record<string, unknown>) {
+    const { data: { session } } = await supabase.auth.getSession()
+    if (!session?.access_token || session.user.id !== propietarioLocal()) return null
+    const r = await fetch('/api/novedades-oficiales', {
+      method: metodo,
+      headers: { Authorization: `Bearer ${session.access_token}`, ...(cuerpo ? { 'Content-Type': 'application/json' } : {}) },
+      ...(cuerpo ? { body: JSON.stringify(cuerpo) } : {}),
+    })
+    return r.ok ? await r.json() : null
+  }
+  async entregarNovedadesOficiales() {
+    if (this.novedadesEnCurso || !this.chatEnReposo()) return
+    this.novedadesEnCurso = true
+    try {
+      const consulta = await this.llamarNovedades('GET') as Pick<Entrega, 'grupos'> | null
+      const ids = consulta ? novedadesDeEntrega(consulta) : []
+      if (!consulta || !ids.length || !this.chatEnReposo()) return
+      const mensajeId = idEntregaNovedades(ids)
+      if (this.mensajes.some((m) => m.id === mensajeId)) return
+      const entrega = await this.llamarNovedades('POST', { accion: 'entregar', novedades: ids, mensajeId }) as { nuevas?: string[] } | null
+      const nuevas = new Set(entrega?.nuevas ?? [])
+      if (!nuevas.size) return
+      const grupos = consulta.grupos.map((g) => ({ ...g, publicaciones: g.publicaciones.filter((p) => nuevas.has(p.novedad_id)) })).filter((g) => g.publicaciones.length)
+      const texto = textoNovedadesOficiales(grupos)
+      if (!texto) return
+      if (!this.conversacionActivaId) this.conversacionActivaId = crearNuevaConversacion()
+      this.mensajes = [...this.mensajes, {
+        id: mensajeId, rol: 'asistente', texto, creadoEn: marcaTiempo(),
+        novedadesOficiales: { novedades: [...nuevas], estado: 'entregada' },
+        acciones: [{ id: 'descartar_novedades', etiqueta: 'Descartar', estilo: 'secundario' }],
+      }]
+      this.notificar()
+    } catch (err) {
+      console.error('[NOVEDADES_OFICIALES] entrega', err instanceof Error ? err.message : err)
+    } finally {
+      this.novedadesEnCurso = false
+    }
+  }
+  // Visualización: una sola vez por mensaje y sesión; no altera el mensaje.
+  marcarNovedadesVistas(mensajeId: string) {
+    const m = this.mensajes.find((x) => x.id === mensajeId)
+    if (!m?.novedadesOficiales || m.novedadesOficiales.estado !== 'entregada' || this.novedadesVistas.has(mensajeId)) return
+    this.novedadesVistas.add(mensajeId)
+    void this.llamarNovedades('POST', { accion: 'vista', novedades: m.novedadesOficiales.novedades }).catch(() => this.novedadesVistas.delete(mensajeId))
+  }
+  async descartarNovedades(mensajeId: string) {
+    const m = this.mensajes.find((x) => x.id === mensajeId)
+    if (!m?.novedadesOficiales || m.novedadesOficiales.estado === 'descartada') return
+    const r = await this.llamarNovedades('POST', { accion: 'descartar', novedades: m.novedadesOficiales.novedades }).catch(() => null)
+    if (!r) { this.mensajes = [...this.mensajes, { id: nuevoId(), rol: 'asistente', texto: 'No se pudieron descartar las novedades. Intenta de nuevo.', creadoEn: marcaTiempo() }]; this.notificar(); return }
+    this.mensajes = this.mensajes.map((x) => x.id === mensajeId ? { ...x, accionElegida: 'descartar_novedades', novedadesOficiales: { ...x.novedadesOficiales!, estado: 'descartada' } } : x)
+    this.notificar()
   }
 
   cerrarPanel() {

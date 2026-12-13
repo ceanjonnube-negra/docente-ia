@@ -5,7 +5,9 @@
 
 export {}
 
-import { claveEntidad, construirPerfil, evaluarAplicabilidad, seleccionarEntrega, similares, type PublicacionCentral } from '../lib/vigilancia/entrega'
+import { idEntregaNovedades, novedadesDeEntrega, textoNovedadesOficiales } from '../lib/asistente/novedadesOficiales'
+import { textoParaCopiar } from '../lib/asistente/copiarRespuesta'
+import { claveEntidad, construirPerfil, evaluarAplicabilidad, seleccionarEntrega, similares, vinculoConDocente, type PublicacionCentral } from '../lib/vigilancia/entrega'
 
 let fallos = 0
 let total = 0
@@ -16,11 +18,11 @@ function verificar(ok: boolean, nombre: string) {
 }
 
 let n = 0
-const pub = (p: Partial<PublicacionCentral> & { aplic?: NonNullable<PublicacionCentral['analisis']>['aplicabilidad'] }): PublicacionCentral => ({
+const pub = (p: Partial<PublicacionCentral> & { aplic?: NonNullable<PublicacionCentral['analisis']>['aplicabilidad']; cita?: string }): PublicacionCentral => ({
   novedad_id: `n${++n}`, documento_id: `d${n}`, version_id: `v${n}`, identidad: `dof:${5800000 + n}`, fuente: 'dof-indice',
   titulo: 'Acuerdo de prueba', dependencia: 'SEP', url: `https://dof.gob.mx/nota_detalle.php?codigo=${5800000 + n}`, fecha_publicacion: '2026-12-10', entidad_fuente: null,
   estado_central: 'publicable', triaje: { relevancia: 'media' }, vigencia_juridica: 'desconocida', fecha_entrada_vigor: null,
-  analisis: { naturaleza: 'acto_administrativo', resumen: 'r', fechas: [], acciones: [], aplicabilidad: p.aplic ?? { ambito: 'federal', niveles: ['indeterminado'], funciones: ['indeterminado'], regimen_laboral: ['indeterminado'], entidades: [], condiciones: [] } },
+  analisis: { naturaleza: 'acto_administrativo', resumen: 'r', fechas: [], acciones: [], afirmaciones: [{ texto: 't', cita: p.cita ?? 'Las presentes disposiciones son aplicables al personal docente de las escuelas públicas.' }], aplicabilidad: p.aplic ?? { ambito: 'federal', niveles: ['indeterminado'], funciones: ['indeterminado'], regimen_laboral: ['indeterminado'], entidades: [], condiciones: [] } },
   ...p,
 })
 
@@ -74,6 +76,32 @@ const muchas = Array.from({ length: 9 }, (_, i) => pub({ titulo: `Aviso distinto
 const s = seleccionarEntrega([...muchas, urgente], docente, { hoy })
 verificar(s.grupos.length === 5 && s.resumen.grupos_disponibles === 10 && s.grupos[0].publicaciones[0].novedad_id === urgente.novedad_id && s.grupos[0].razones.some((r) => /fecha próxima: 2026-12-20/.test(r)),
   'E8. Tope de 5 grupos por entrega, priorizando relevancia, aplicabilidad y urgencia (plazo próximo primero)')
+
+// ====================== Vínculo con el docente (3B-2) ======================
+const afore = pub({ cita: 'Las Administradoras de Fondos para el Retiro y las empresas operadoras de la Base de Datos Nacional SAR deberán cerrar los días señalados.' })
+const fovissste = pub({ cita: 'Personas derechohabientes del FOVISSSTE con ingreso total mensual de hasta 2 salarios mínimos que no cuenten con vivienda propia.' })
+const paae = pub({ cita: 'Listado de vacancias de plazas iniciales del personal de apoyo y asistencia a la educación.', aplic: { ambito: 'estatal', entidades: ['NT'], niveles: ['primaria'], funciones: ['personal_de_apoyo'], regimen_laboral: [], condiciones: [] } })
+verificar(vinculoConDocente(afore).vinculo === 'institucional' && evaluarAplicabilidad(afore, sinDatos).resultado === 'no_aplica' && evaluarAplicabilidad(afore, docente).resultado === 'no_aplica',
+  'E9. Una disposición dirigida a las AFORE es institucional: no se entrega, aunque falten datos en el perfil del docente')
+const ind = evaluarAplicabilidad(fovissste, docente)
+verificar(vinculoConDocente(fovissste).vinculo === 'indirecto' && ind.resultado === 'puede_aplicar' && /derechohabientes del FOVISSSTE/.test(ind.condiciones[0] ?? ''),
+  'E10. Efecto indirecto acreditado por la cita verificada (derechohabientes del FOVISSSTE): condicional, con esa condición textual')
+verificar(evaluarAplicabilidad(paae, sinDatos).resultado === 'no_aplica', 'E11. Lo dirigido a personal de apoyo no se entrega a un docente aunque su perfil no tenga función registrada')
+
+// ====================== Mensaje en el Chat (3B-2) ======================
+const fov17 = { ...a17, url: 'https://dof.gob.mx/nota_detalle.php?codigo=5806134&fecha=01/12/2026', fecha_entrada_vigor: '2027-01-01', analisis: { ...a17.analisis!, resumen: 'El Programa entra en vigor el 1° de enero de 2027.', afirmaciones: [{ texto: 't', cita: 'personas derechohabientes del FOVISSSTE' }] } }
+const entregaReal = seleccionarEntrega([fov17], docente, { hoy })
+const texto = textoNovedadesOficiales(entregaReal.grupos)!
+verificar(textoNovedadesOficiales([]) === null && /\*\*Programa Anual de Esquemas de Financiamiento 2027 del FOVISSSTE\*\*/.test(texto) && /Acto administrativo · publicado el 1 de diciembre de 2026 \(DOF\) · entra en vigor el 1 de enero de 2027/.test(texto)
+  && /Puede aplicarle si forma parte de: personas derechohabientes del FOVISSSTE \(según el texto oficial\)/.test(texto) && /\[Documento oficial\]\(https:\/\/dof\.gob\.mx\/nota_detalle\.php\?codigo=5806134/.test(texto),
+  'E12. Mensaje breve y determinista: título, naturaleza, publicación y vigencia por separado, condición acreditada y enlace oficial; sin novedades no hay mensaje')
+const ids = novedadesDeEntrega(entregaReal)
+verificar(idEntregaNovedades(ids) === idEntregaNovedades([...ids].reverse()) && /^novedades-[a-z0-9]{6,40}$/.test(idEntregaNovedades(ids)) && idEntregaNovedades(['x']) !== idEntregaNovedades(['y']),
+  'E13. Identidad estable de la entrega (misma selección → mismo mensaje), válida para la base')
+const copia = textoParaCopiar({ rol: 'asistente', texto })
+verificar(!!copia && /Programa Anual de Esquemas de Financiamiento 2027/.test(copia) && !/\*\*/.test(copia), 'E14. «Copiar» funciona con el mensaje de novedades (texto limpio, sin Markdown)')
+const conLimitaciones = textoNovedadesOficiales(seleccionarEntrega([{ ...fov17, novedad_id: 'z1', analisis: { ...fov17.analisis!, naturaleza: 'reforma', alcance: 'parcial', cobertura: { adjuntos: [{ estado: 'no_analizado' }] } }, fecha_entrada_vigor: null }], docente, { hoy }).grupos)!
+verificar(/Limitaciones: el análisis cubre solo una parte del documento; hay anexos que no se analizaron; el texto no fija una fecha de entrada en vigor\./.test(conLimitaciones), 'E15. Las limitaciones (cobertura parcial, anexos no analizados, vigencia no fijada) se muestran')
 
 console.log(`\n${total - fallos}/${total} verificaciones correctas`)
 process.exit(fallos ? 1 : 0)

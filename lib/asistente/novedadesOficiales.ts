@@ -1,0 +1,80 @@
+// lib/asistente/novedadesOficiales.ts
+//
+// Presentación de las novedades oficiales como un mensaje natural del
+// asistente en el Chat IA (etapa 3B-2). Determinista y sin IA: el texto se
+// arma con la inteligencia central ya verificada y la aplicabilidad
+// calculada para el docente (lib/vigilancia/entrega.ts). Es Markdown, así
+// que «Copiar» y la lectura existentes funcionan igual que con cualquier
+// respuesta.
+
+import type { Entrega, Grupo } from '@/lib/vigilancia/entrega'
+
+type Publicacion = Grupo['publicaciones'][number]
+
+const NATURALEZA: Record<string, string> = {
+  norma_nueva: 'Disposición nueva', reforma: 'Reforma', derogacion_abrogacion: 'Derogación o abrogación',
+  acto_administrativo: 'Acto administrativo', convocatoria_o_aviso: 'Convocatoria o aviso', comunicado_informativo: 'Comunicado informativo',
+  iniciativa: 'Iniciativa (no vigente)', dictamen: 'Dictamen (no vigente)', aprobacion_legislativa: 'Aprobación legislativa (aún no publicada)',
+}
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+const fechaLarga = (f: string | null | undefined) => {
+  const m = f?.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  return m ? `${Number(m[3])} de ${MESES[Number(m[2]) - 1]} de ${m[1]}` : null
+}
+const fuenteCorta = (fuente: string) => fuente.startsWith('dof-') ? 'DOF' : fuente === 'nay-periodico-oficial' ? 'Periódico Oficial de Nayarit' : fuente.startsWith('nay-') ? 'Gobierno de Nayarit' : fuente.includes('issste') ? 'ISSSTE' : fuente.includes('fovissste') ? 'FOVISSSTE' : fuente.startsWith('sep-') ? 'SEP' : 'fuente oficial'
+
+// Título breve: el objeto del acto («…aprobó el Programa X» → «Programa X»).
+function tituloBreve(titulo: string): string {
+  const objeto = titulo.match(/aprob[oó] (?:el |la |los |las )?(.+?)\.?$/i)?.[1]
+  const t = (objeto ?? titulo).replace(/\s+/g, ' ').trim()
+  return t.length > 140 ? `${t.slice(0, 137).trimEnd()}…` : t
+}
+
+function lineaAplicabilidad(p: Publicacion): string {
+  const a = p.aplicabilidad
+  if (a.resultado === 'aplica') return 'Le aplica según su perfil.'
+  if (a.vinculo === 'indirecto' && a.dirigidaA) return `Puede aplicarle si forma parte de: ${a.dirigidaA} (según el texto oficial).`
+  return a.faltantes.length ? `Puede aplicarle; falta confirmar en su perfil: ${a.faltantes.join(', ')}.` : 'Puede aplicarle según las condiciones del texto oficial.'
+}
+
+function limitaciones(p: Publicacion): string[] {
+  const r: string[] = []
+  if (p.analisis?.alcance === 'parcial') r.push('el análisis cubre solo una parte del documento')
+  if ((p.analisis?.cobertura?.adjuntos ?? []).some((x) => x.estado === 'no_analizado')) r.push('hay anexos que no se analizaron')
+  if (!p.fecha_entrada_vigor && ['norma_nueva', 'reforma', 'derogacion_abrogacion'].includes(p.analisis?.naturaleza ?? '')) r.push('el texto no fija una fecha de entrada en vigor')
+  return r
+}
+
+function bloque(p: Publicacion, titulo: boolean): string {
+  const naturaleza = NATURALEZA[p.analisis?.naturaleza ?? ''] ?? 'Publicación oficial'
+  const fechas = [fechaLarga(p.fecha_publicacion) && `publicado el ${fechaLarga(p.fecha_publicacion)} (${fuenteCorta(p.fuente)})`, fechaLarga(p.fecha_entrada_vigor) && `entra en vigor el ${fechaLarga(p.fecha_entrada_vigor)}`].filter(Boolean).join(' · ')
+  const limites = limitaciones(p)
+  return [
+    titulo ? `**${tituloBreve(p.titulo)}**` : null,
+    `${naturaleza}${fechas ? ` · ${fechas}` : ''}`,
+    p.analisis?.resumen?.trim() || null,
+    lineaAplicabilidad(p),
+    limites.length ? `Limitaciones: ${limites.join('; ')}.` : null,
+    `[Documento oficial](${p.url})`,
+  ].filter(Boolean).join('\n')
+}
+
+// Texto del mensaje. Sin grupos no hay mensaje (nunca avisos vacíos).
+export function textoNovedadesOficiales(grupos: Grupo[]): string | null {
+  if (!grupos.length) return null
+  const total = grupos.reduce((n, g) => n + g.publicaciones.length, 0)
+  const partes = grupos.map((g) => g.publicaciones.length === 1
+    ? bloque(g.publicaciones[0], true)
+    : [`**${tituloBreve(g.titulo)}** — ${g.publicaciones.length} publicaciones relacionadas`, ...g.publicaciones.map((p) => `*${tituloBreve(p.titulo)}*\n${bloque(p, false)}`)].join('\n\n'))
+  return [`Novedades oficiales recientes que pueden interesarle (${total}):`, ...partes].join('\n\n')
+}
+
+// Identidad estable de una entrega: misma selección → mismo mensaje.
+export function idEntregaNovedades(novedades: string[]): string {
+  const texto = [...novedades].sort().join(',')
+  let h = 0x811c9dc5
+  for (let i = 0; i < texto.length; i++) { h ^= texto.charCodeAt(i); h = Math.imul(h, 0x01000193) }
+  return `novedades-${(h >>> 0).toString(36).padStart(7, '0')}${novedades.length.toString(36)}`
+}
+
+export const novedadesDeEntrega = (e: Pick<Entrega, 'grupos'>) => e.grupos.flatMap((g) => g.publicaciones.map((p) => p.novedad_id))

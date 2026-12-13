@@ -63,6 +63,8 @@ psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/2026121401000
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-vigilancia-ia.sql" >/dev/null
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261215000000_vigilancia_presupuesto.sql" >/dev/null
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-vigilancia-presupuesto.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261215010000_vigilancia_entrega.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-vigilancia-entrega.sql" >/dev/null
 
 # Concurrencia real: la misma corrida pedida dos veces a la vez.
 corrida() { psql -X -q -At "$URL" <<SQL

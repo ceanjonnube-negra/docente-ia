@@ -263,6 +263,11 @@ export type MensajeConversacion = {
   turnoId?: string
   requestId?: string
   mensajeUsuarioId?: string
+  // Novedades oficiales entregadas en este mensaje (etapa 3B-2): ids de
+  // las novedades centrales y su estado para este docente. La entrega
+  // queda registrada en la base (novedades_docente); el mensaje tiene una
+  // identidad estable derivada de esas novedades.
+  novedadesOficiales?: { novedades: string[]; estado: 'entregada' | 'descartada' }
 }
 
 // Identidad del turno que viaja con un envío (ver MensajeConversacion.turno).

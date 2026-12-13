@@ -82,16 +82,46 @@ export type PublicacionCentral = {
     fechas?: { tipo: string; fecha: string; descripcion: string; figura?: string }[]
     acciones?: { descripcion: string; fecha_limite: string }[]
     aplicabilidad?: { ambito?: string; entidades?: string[]; niveles?: string[]; funciones?: string[]; regimen_laboral?: string[]; condiciones?: string[] }
+    afirmaciones?: { texto: string; cita: string }[]
+    cobertura?: { completa?: boolean; adjuntos?: { estado: string }[] }
   } | null
   vigencia_juridica: string | null; fecha_entrada_vigor: string | null
 }
 
-export type Aplicabilidad = { resultado: 'aplica' | 'puede_aplicar' | 'no_aplica'; motivos: string[]; condiciones: string[]; faltantes: string[] }
+// Vínculo con el docente, acreditado SOLO con las citas verificadas y la
+// aplicabilidad analizada (nunca por falta de datos):
+// - directo: dirigida a docentes, a funciones o niveles de educación básica;
+// - indirecto: efectos acreditados sobre personas en una categoría que
+//   puede incluir al docente (derechohabientes, trabajadores del Estado,
+//   pensionados…); se entrega como condicional, con esa condición;
+// - institucional: dirigida a instituciones o entidades (p. ej. AFORE) sin
+//   efecto personal acreditado; no se entrega.
+export type Vinculo = 'directo' | 'indirecto' | 'institucional'
+export type Aplicabilidad = { resultado: 'aplica' | 'puede_aplicar' | 'no_aplica'; vinculo: Vinculo; motivos: string[]; condiciones: string[]; faltantes: string[]; dirigidaA?: string }
+
+const FUNCIONES_DOCENTES = ['docente_frente_a_grupo', 'direccion', 'supervision', 'asesoria_tecnica_pedagogica']
+const DIRECTO = /\b(docentes?|maestr[ao]s?|profesor[ae]s?|personal docente|educadoras?|educaci[oó]n (b[aá]sica|preescolar|primaria|secundaria)|alumn[ao]s?|escuelas?)\b/i
+const PERSONAS = /\b((?:las |los )?(?:personas? )?derechohabientes?(?: del? [A-ZÁÉÍÓÚ][\wÁÉÍÓÚáéíóú]*(?: [A-ZÁÉÍÓÚ][\wÁÉÍÓÚáéíóú]*)*)?|(?:las |los )?personas trabajadoras(?: [^,.;]{0,60})?|(?:los )?trabajador(?:es|as)? (?:al servicio )?del estado|(?:los |las )?servidor(?:es|as)? p[uú]blic[oa]s|(?:las |los )?personas? pensionadas?|pensionad[oa]s|jubilad[oa]s|asegurad[oa]s|titulares? de (?:las )?cuentas? individuales?)/i
+
+export function vinculoConDocente(p: PublicacionCentral): { vinculo: Vinculo; dirigidaA?: string } {
+  const ap = p.analisis?.aplicabilidad ?? {}
+  const citas = (p.analisis?.afirmaciones ?? []).map((a) => a.cita)
+  if ((ap.funciones ?? []).some((f) => FUNCIONES_DOCENTES.includes(f)) || (ap.niveles ?? []).some((n) => [...NIVELES_BASICOS, 'educacion_basica_general'].includes(n)) || citas.some((c) => DIRECTO.test(c))) return { vinculo: 'directo' }
+  for (const c of citas) {
+    const m = c.match(PERSONAS)
+    if (m) return { vinculo: 'indirecto', dirigidaA: m[1].replace(/\s+/g, ' ').trim() }
+  }
+  return { vinculo: 'institucional' }
+}
 
 const ESPECIFICO = (xs: string[] | undefined, excluir: string[]) => (xs ?? []).filter((x) => !excluir.includes(x))
 
 export function evaluarAplicabilidad(p: PublicacionCentral, perfil: PerfilEntrega): Aplicabilidad {
   const ap = p.analisis?.aplicabilidad ?? {}
+  const { vinculo, dirigidaA } = vinculoConDocente(p)
+  // Sin efecto personal acreditado no hay relevancia para el docente,
+  // aunque falten datos en su perfil.
+  if (vinculo === 'institucional') return { resultado: 'no_aplica', vinculo, motivos: ['disposición institucional sin efecto personal acreditado'], condiciones: [], faltantes: [] }
   const motivos: string[] = []
   const faltantes: string[] = []
   const condiciones = [...(ap.condiciones ?? [])]
@@ -114,9 +144,11 @@ export function evaluarAplicabilidad(p: PublicacionCentral, perfil: PerfilEntreg
     else if (!basicos.some((n) => perfil.niveles.includes(n))) { noAplica = true; motivos.push(`dirigida a ${basicos.join(', ')}`) }
     else motivos.push('coincide con el nivel de sus grupos')
   } else condicional = true
-  // Función.
+  // Función: dirigida a otra población (p. ej. personal de apoyo) no
+  // aplica a un docente, aunque su perfil no tenga la función.
   const funcionesPub = ESPECIFICO(ap.funciones, ['indeterminado', 'trabajadores_en_general'])
-  if (funcionesPub.length) {
+  if (funcionesPub.length && !funcionesPub.some((f) => FUNCIONES_DOCENTES.includes(f))) { noAplica = true; motivos.push(`dirigida a ${funcionesPub.join(', ').replace(/_/g, ' ')}`) }
+  else if (funcionesPub.length) {
     if (!perfil.funciones.length) { condicional = true; faltantes.push('función') }
     else if (!funcionesPub.some((f) => perfil.funciones.includes(f))) { noAplica = true; motivos.push(`dirigida a ${funcionesPub.join(', ').replace(/_/g, ' ')}`) }
     else motivos.push('coincide con su función')
@@ -125,7 +157,9 @@ export function evaluarAplicabilidad(p: PublicacionCentral, perfil: PerfilEntreg
   const regimenes = ESPECIFICO(ap.regimen_laboral, ['indeterminado', 'cualquiera'])
   if (regimenes.length) { condicional = true; faltantes.push('régimen laboral'); condiciones.push(`Aplica según el régimen laboral: ${regimenes.join(', ')}.`) }
 
-  return { resultado: noAplica ? 'no_aplica' : condicional ? 'puede_aplicar' : 'aplica', motivos, condiciones, faltantes: [...new Set(faltantes)] }
+  // Un vínculo indirecto nunca es «aplica»: depende de la condición acreditada.
+  if (vinculo === 'indirecto') { condicional = true; if (dirigidaA) condiciones.unshift(`Dirigida a ${dirigidaA} (según el texto oficial).`) }
+  return { resultado: noAplica ? 'no_aplica' : condicional ? 'puede_aplicar' : 'aplica', vinculo, motivos, condiciones, faltantes: [...new Set(faltantes)], ...(dirigidaA ? { dirigidaA } : {}) }
 }
 
 // Agrupación temática determinista: misma dependencia y objeto equivalente

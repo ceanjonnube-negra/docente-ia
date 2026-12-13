@@ -738,6 +738,26 @@ export default function AsistentePanel() {
     AsistenteService.limpiarNavegacionPendiente()
   }, [asistente.accionNavegacionPendiente, router])
 
+  // Novedades oficiales (3B-2): se registran como «vistas» cuando el
+  // mensaje aparece realmente en pantalla (no al consultarlas ni al
+  // entregarlas).
+  const idsNovedadesPorVer = asistente.mensajes.filter((m) => m.novedadesOficiales?.estado === 'entregada').map((m) => m.id).join(',')
+  useEffect(() => {
+    if (!idsNovedadesPorVer || typeof IntersectionObserver === 'undefined') return
+    const observador = new IntersectionObserver((entradas) => {
+      for (const e of entradas) {
+        if (!e.isIntersecting) continue
+        AsistenteService.marcarNovedadesVistas(e.target.id.replace('asistente-msg-', ''))
+        observador.unobserve(e.target)
+      }
+    }, { threshold: 0.25 })
+    for (const id of idsNovedadesPorVer.split(',')) {
+      const el = document.getElementById(`asistente-msg-${id}`)
+      if (el) observador.observe(el)
+    }
+    return () => observador.disconnect()
+  }, [idsNovedadesPorVer])
+
   // Baja al final al abrir el panel y con cada mensaje nuevo, salvo
   // mientras hay un mensaje resaltado (archivo reutilizado o versión
   // consultada): ahí manda el desplazamiento hacia ese mensaje, y cuando el
@@ -1246,7 +1266,7 @@ export default function AsistentePanel() {
                         <button
                           key={accion.id}
                           type="button"
-                          onClick={() => m.datosAccionNavegacion ? asistente.confirmarNavegacion(m.id) : asistente.confirmarAccionCalendario(m.id, accion.id)}
+                          onClick={() => m.novedadesOficiales ? void AsistenteService.descartarNovedades(m.id) : m.datosAccionNavegacion ? asistente.confirmarNavegacion(m.id) : asistente.confirmarAccionCalendario(m.id, accion.id)}
                           disabled={asistente.generando}
                           className={
                             accion.estilo === 'primario'
