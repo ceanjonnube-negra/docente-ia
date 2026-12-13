@@ -273,6 +273,13 @@ export function fechasDeCita(cita: string, publicacion: string | null, soloEfect
   return [...r]
 }
 
+// Única fecha que la cita determina para un tipo de fecha jurídica ('' si
+// ninguna o más de una). Compartida por la validación y la recuperación.
+export function fechaUnicaDeCita(cita: string, publicacion: string | null, tipo: FechaJuridica['tipo']): string {
+  const f = fechasDeCita(cita, publicacion, tipo === 'derogacion_efectiva')
+  return f.length === 1 ? f[0] : ''
+}
+
 export function fechaSustentada(fecha: string, cita: string, publicacion: string | null, soloEfecto = false): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(fecha) && fechasDeCita(cita, publicacion, soloEfecto).includes(fecha)
 }
@@ -346,8 +353,12 @@ export function validarAnalisis(p: {
     if (vocab && !vocab.test(a.cita)) { obs.push(`fecha (${f.tipo}) descartada: la cita no habla de ${f.tipo === 'entrada_en_vigor' ? 'vigencia' : 'derogación'}`); continue }
     if (sinVigencia && (f.tipo === 'entrada_en_vigor' || f.tipo === 'derogacion_efectiva')) { obs.push(`fecha (${f.tipo}) descartada: un documento de naturaleza ${naturaleza} no tiene vigencia jurídica propia`); continue }
     const sustentada = f.fecha ? fechaSustentada(f.fecha, a.cita, p.fechaPublicacion, f.tipo === 'derogacion_efectiva') : false
-    if (f.fecha && !sustentada) obs.push(`fecha ${f.fecha} (${f.tipo}) no determinable con certeza desde la cita; se conserva solo la condición`)
-    fechas.push({ ...f, fecha: sustentada ? f.fecha : '', ...(f.tipo === 'derogacion_efectiva' ? { figura: figuraExtincion(a.cita) } : {}) })
+    // Sin fecha sustentada, se completa solo si la cita verificada (y la fecha
+    // oficial de publicación) la determinan sin ambigüedad.
+    const completada = sustentada || f.tipo === 'otra' ? '' : fechaUnicaDeCita(a.cita, p.fechaPublicacion, f.tipo)
+    if (completada) obs.push(`fecha ${completada} (${f.tipo}) determinada desde la cita verificada ${a.id}`)
+    else if (f.fecha && !sustentada) obs.push(`fecha ${f.fecha} (${f.tipo}) no determinable con certeza desde la cita; se conserva solo la condición`)
+    fechas.push({ ...f, fecha: sustentada ? f.fecha : completada, ...(f.tipo === 'derogacion_efectiva' ? { figura: figuraExtincion(a.cita) } : {}) })
   }
   const vigor = fechas.find((f) => f.tipo === 'entrada_en_vigor' && f.fecha)
   const evidenciaVigor = vigor ? respaldadas.get(vigor.afirmacion_id)! : undefined
@@ -410,19 +421,18 @@ export function validarAnalisis(p: {
 export function recuperarFechas(analisis: ResultadoValidacion['analisis'], fechaPublicacion: string | null, hoy: string): { analisis: ResultadoValidacion['analisis']; documento: Pick<ResultadoValidacion['documento'], 'vigencia_juridica' | 'fecha_entrada_vigor' | 'evidencia_vigencia'> } | null {
   const afirmaciones = new Map(analisis.afirmaciones.map((a) => [a.id, a]))
   const sinVigencia = analisis.naturaleza === 'comunicado_informativo' || LEGISLATIVAS.includes(analisis.naturaleza)
-  const unica = (cita: string, soloEfecto: boolean) => { const f = fechasDeCita(cita, fechaPublicacion, soloEfecto); return f.length === 1 ? f[0] : '' }
   const cambios: string[] = []
   const fechas = analisis.fechas.map((f) => {
     const a = afirmaciones.get(f.afirmacion_id)
     if (f.fecha || !a || a.respaldo !== 'directo' || sinVigencia || !['entrada_en_vigor', 'derogacion_efectiva'].includes(f.tipo) || !VOCABULARIO[f.tipo]!.test(a.cita)) return f
-    const fecha = unica(a.cita, f.tipo === 'derogacion_efectiva')
+    const fecha = fechaUnicaDeCita(a.cita, fechaPublicacion, f.tipo)
     if (fecha) cambios.push(`fecha ${fecha} (${f.tipo}) recuperada sin IA desde la afirmación verificada ${a.id}`)
     return { ...f, fecha, ...(f.tipo === 'derogacion_efectiva' ? { figura: figuraExtincion(a.cita) } : {}) }
   })
   if (!sinVigencia) {
     for (const a of analisis.afirmaciones) {
       if (a.respaldo !== 'directo' || !VOCABULARIO.derogacion_efectiva!.test(a.cita) || fechas.some((f) => f.afirmacion_id === a.id)) continue
-      fechas.push({ tipo: 'derogacion_efectiva', fecha: unica(a.cita, true), descripcion: a.texto, afirmacion_id: a.id, figura: figuraExtincion(a.cita) })
+      fechas.push({ tipo: 'derogacion_efectiva', fecha: fechaUnicaDeCita(a.cita, fechaPublicacion, 'derogacion_efectiva'), descripcion: a.texto, afirmacion_id: a.id, figura: figuraExtincion(a.cita) })
       cambios.push(`extinción (${figuraExtincion(a.cita)}) recuperada sin IA desde la afirmación verificada ${a.id}`)
     }
   }

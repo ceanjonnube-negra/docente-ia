@@ -367,6 +367,18 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
       'D16. Prueba controlada: solo las fuentes indicadas y como máximo N análisis por ejecución')
   }
 
+  {
+    // Fecha vacía del modelo, determinable desde la cita verificada y la
+    // publicación oficial (caso real: decreto del Fondo de Ahorro de Nayarit).
+    const decreto: SalidaAnalisis = { ...base, naturaleza: 'reforma', fechas: [{ tipo: 'entrada_en_vigor', fecha: '', descripcion: 'Al día siguiente de su publicación', afirmacion_id: 'v' }],
+      afirmaciones: [...base.afirmaciones, { id: 'v', texto: 'Entra en vigor al día siguiente de su publicación.', cita: 'Único.- El presente Decreto entrará en vigor al día siguiente de su publicación en el Periódico Oficial.', unidad: 'UY', respaldo: 'directo' }] }
+    const mapa = new Map(mapaDof); mapa.set('UY', { id: 'UY', indice: 50, pagina: 40, encabezado: 'Transitorio Único', texto: 'Único.- El presente Decreto entrará en vigor al día siguiente de su publicación en el Periódico Oficial.' })
+    const v = validarAnalisis({ salida: decreto, unidades: mapa, cobertura: cob, tipoFuente: 'gaceta_oficial', fechaPublicacion: '2026-11-27', hoy: '2026-12-12', veredictos: todosRespaldan(decreto), rechazadasPrevias: [] })
+    const habil = validarAnalisis({ salida: decreto, unidades: mapa, cobertura: cob, tipoFuente: 'gaceta_oficial', fechaPublicacion: null, hoy: '2026-12-12', veredictos: todosRespaldan(decreto), rechazadasPrevias: [] })
+    verificar(v.documento.fecha_entrada_vigor === '2026-11-28' && v.analisis.fechas[0].fecha === '2026-11-28' && v.documento.vigencia_juridica === 'desconocida' && habil.documento.fecha_entrada_vigor === '',
+      'B14. Fecha vacía del modelo: se completa desde la cita verificada y la publicación oficial (28/11/2026); sin fecha de publicación no se infiere')
+  }
+
   // ============== F. Mejoras previas al cierre de 3A ==============
   {
     // Página real de la Secretaría de Educación de Nayarit.
