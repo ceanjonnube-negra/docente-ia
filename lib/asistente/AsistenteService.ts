@@ -83,6 +83,7 @@ import { MENSAJE_PROPUESTA_VENCIDA } from './tipos'
 import { CONTEXTO_VACIO } from './tipos'
 import { idEntregaNovedades, novedadesDeEntrega, textoNovedadesOficiales } from './novedadesOficiales'
 import type { Entrega } from '../vigilancia/entrega'
+type NovedadPendiente = { mensaje_id: string; conversacion_id: string; mensaje: { texto: string; contenido: unknown; creado_en: string } }
 
 // Espera máxima para confirmar la copia remota antes de aprobar una planeación.
 const LIMITE_PERSISTENCIA_ANTES_DE_APROBAR_MS = 5000
@@ -1147,6 +1148,8 @@ class AsistenteServiceImpl {
       for (const [localId, mensajes] of lote) void guardarMensajesRemotos(localId, anterior, mensajes)
     }
     establecerPropietarioLocal(nuevo)
+    // Con la sesión ya confirmada: novedades oficiales pendientes o nuevas.
+    if (nuevo && this.panelAbierto) setTimeout(() => void this.entregarNovedadesOficiales(), 0)
     // Sin sesión (salida aquí o en otro dispositivo) no queda el panel del
     // chat encima de la pantalla de bienvenida.
     if (!nuevo) this.panelAbierto = false
@@ -1296,6 +1299,13 @@ class AsistenteServiceImpl {
   // en curso, sin modo voz y con la conversación vacía o inactiva hace más
   // de 30 minutos (nunca interrumpe una conversación activa). Sin novedades
   // relevantes no se muestra nada.
+  //
+  // Desde la pantalla inicial del Chat (sin conversación seleccionada) el
+  // asistente es proactivo: si hay una entrega ya persistida que el docente
+  // aún no vio, abre ESA conversación (mismo mensaje, sin duplicar); si no,
+  // y hay novedades nuevas, las entrega una vez en una conversación nueva.
+  // Una recarga antes de verla vuelve a mostrarla; lo visto o descartado no
+  // vuelve.
   private novedadesEnCurso = false
   private novedadesVistas = new Set<string>()
   private chatEnReposo() {
@@ -1317,10 +1327,18 @@ class AsistenteServiceImpl {
     if (this.novedadesEnCurso || !this.chatEnReposo()) return
     this.novedadesEnCurso = true
     try {
-      const consulta = await this.llamarNovedades('GET') as Pick<Entrega, 'grupos'> | null
-      let grupos = consulta?.grupos ?? []
+      const enInicio = this.conversacionActivaId === null
+      const consulta = await this.llamarNovedades('GET') as (Pick<Entrega, 'grupos'> & { pendiente?: NovedadPendiente | null }) | null
       const docenteId = propietarioLocal()
-      if (!grupos.length || !docenteId || !this.chatEnReposo()) return
+      if (!consulta || !docenteId || !this.chatEnReposo()) return
+      if (consulta.pendiente) {
+        // Recuperar la entrega pendiente; solo desde la pantalla inicial
+        // (nunca cambia una conversación que el docente tiene abierta).
+        if (enInicio && this.conversacionActivaId === null) await this.mostrarNovedadPendiente(consulta.pendiente, docenteId)
+        return
+      }
+      let grupos = consulta.grupos ?? []
+      if (!grupos.length) return
       if (!this.conversacionActivaId) this.conversacionActivaId = crearNuevaConversacion()
       const localId = this.conversacionActivaId
       const remotoId = await asegurarConversacionRemota(localId, docenteId)
@@ -1356,6 +1374,28 @@ class AsistenteServiceImpl {
       this.novedadesEnCurso = false
     }
   }
+  // Abre la conversación que ya contiene la entrega pendiente (local o solo
+  // remota) y se asegura de que el MISMO mensaje esté visible.
+  private async mostrarNovedadPendiente(p: NovedadPendiente, docenteId: string) {
+    let localId: string | null = null
+    for (const c of listarConversaciones()) {
+      if (await idRemotoDe(docenteId, c.id) === p.conversacion_id) { localId = c.id; break }
+    }
+    if (this.conversacionActivaId !== null || this.generando || this.modoVoz) return
+    if (!localId) {
+      // Solo existe en la base (p. ej. se recargó antes del guardado local):
+      // se abre la copia remota, que ya trae el mensaje.
+      await this.refrescarConversacionesRemotas(docenteId, true)
+      if (this.conversacionActivaId === null) this.abrirConversacion(p.conversacion_id)
+      return
+    }
+    this.abrirConversacion(localId)
+    if (this.conversacionActivaId === localId && !this.mensajes.some((m) => m.id === p.mensaje_id)) {
+      this.mensajes = [...this.mensajes, { ...(p.mensaje.contenido as Partial<MensajeConversacion>), id: p.mensaje_id, rol: 'asistente', texto: p.mensaje.texto, creadoEn: Date.parse(p.mensaje.creado_en) }]
+      this.notificar()
+    }
+  }
+
   // Visualización: una sola vez por mensaje y sesión; no altera el mensaje.
   marcarNovedadesVistas(mensajeId: string) {
     const m = this.mensajes.find((x) => x.id === mensajeId)

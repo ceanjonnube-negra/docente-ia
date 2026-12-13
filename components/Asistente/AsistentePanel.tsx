@@ -739,24 +739,45 @@ export default function AsistentePanel() {
     AsistenteService.limpiarNavegacionPendiente()
   }, [asistente.accionNavegacionPendiente, router])
 
-  // Novedades oficiales (3B-2): se registran como «vistas» cuando el
-  // mensaje aparece realmente en pantalla (no al consultarlas ni al
-  // entregarlas).
+  // Novedades oficiales (3B-2): «vista» solo cuando el mensaje permanece
+  // visible al menos 2 segundos seguidos con la página en primer plano (no
+  // al consultarlas, al entregarlas ni por un instante antes de recargar).
   const idsNovedadesPorVer = asistente.mensajes.filter((m) => m.novedadesOficiales?.estado === 'entregada').map((m) => m.id).join(',')
   useEffect(() => {
     if (!idsNovedadesPorVer || typeof IntersectionObserver === 'undefined') return
+    const temporizadores = new Map<Element, ReturnType<typeof setTimeout>>()
+    const visibles = new Set<Element>()
+    const cancelar = (el: Element) => { clearTimeout(temporizadores.get(el)); temporizadores.delete(el) }
+    const programar = (el: Element) => {
+      if (temporizadores.has(el) || document.visibilityState !== 'visible') return
+      temporizadores.set(el, setTimeout(() => {
+        temporizadores.delete(el)
+        if (!visibles.has(el) || document.visibilityState !== 'visible') return
+        AsistenteService.marcarNovedadesVistas(el.id.replace('asistente-msg-', ''))
+        observador.unobserve(el)
+        visibles.delete(el)
+      }, 2000))
+    }
     const observador = new IntersectionObserver((entradas) => {
       for (const e of entradas) {
-        if (!e.isIntersecting) continue
-        AsistenteService.marcarNovedadesVistas(e.target.id.replace('asistente-msg-', ''))
-        observador.unobserve(e.target)
+        if (e.isIntersecting) { visibles.add(e.target); programar(e.target) }
+        else { visibles.delete(e.target); cancelar(e.target) }
       }
     }, { threshold: 0.25 })
+    const alCambiarVisibilidad = () => {
+      if (document.visibilityState === 'visible') visibles.forEach(programar)
+      else [...temporizadores.keys()].forEach(cancelar)
+    }
+    document.addEventListener('visibilitychange', alCambiarVisibilidad)
     for (const id of idsNovedadesPorVer.split(',')) {
       const el = document.getElementById(`asistente-msg-${id}`)
       if (el) observador.observe(el)
     }
-    return () => observador.disconnect()
+    return () => {
+      observador.disconnect()
+      document.removeEventListener('visibilitychange', alCambiarVisibilidad)
+      temporizadores.forEach((t) => clearTimeout(t))
+    }
   }, [idsNovedadesPorVer])
 
   // Baja al final al abrir el panel y con cada mensaje nuevo, salvo

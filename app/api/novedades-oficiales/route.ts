@@ -50,7 +50,25 @@ export async function GET(request: Request): Promise<Response> {
     return d ? [{ novedad_id: n.id, documento_id: n.documento_id, version_id: n.version_id, identidad: d.identidad, fuente: d.fuente, titulo: d.titulo, dependencia: d.dependencia, url: d.url, fecha_publicacion: n.fecha_publicacion, entidad_fuente: d.entidad_fuente, estado_central: n.estado_central, triaje: n.triaje, analisis: n.analisis, vigencia_juridica: d.vigencia_juridica, fecha_entrada_vigor: d.fecha_entrada_vigor }] : []
   })
   const entrega = seleccionarEntrega(publicaciones, perfilEntrega, { hoy: hoyEnMexico(), entregadas: new Set((entregadas.data ?? []).map((x) => x.novedad_id)) })
-  return json({ perfil: perfilEntrega, ...entrega })
+
+  // Entrega ya registrada y persistida que el docente aún no vio: se informa
+  // para recuperar EL MISMO mensaje (nunca se vuelve a entregar). Solo
+  // estado «entregada»: lo visto o descartado no vuelve a aparecer.
+  let pendiente: { mensaje_id: string; conversacion_id: string; mensaje: { texto: string; contenido: unknown; creado_en: string } } | null = null
+  const porVer = await sb.from('novedades_docente').select('mensaje_id').eq('docente_id', user.id).eq('estado', 'entregada')
+  const e5 = fallo(porVer.error); if (e5) return e5
+  const idsPorVer = new Set((porVer.data ?? []).map((x) => x.mensaje_id).filter(Boolean))
+  if (idsPorVer.size) {
+    const filas = await sb.from('mensajes_chat').select('id, conversacion_id, texto, contenido, creado_en').eq('docente_id', user.id).like('id', '%:novedades-%').order('creado_en', { ascending: false }).limit(20)
+    const e6 = fallo(filas.error); if (e6) return e6
+    for (const f of filas.data ?? []) {
+      const mensajeId = f.id.slice(f.id.indexOf(':') + 1)
+      if (!idsPorVer.has(mensajeId)) continue
+      const conversacion = await sb.from('conversaciones_chat').select('id').eq('id', f.conversacion_id).is('eliminada_en', null).maybeSingle()
+      if (conversacion.data) { pendiente = { mensaje_id: mensajeId, conversacion_id: f.conversacion_id, mensaje: { texto: f.texto, contenido: f.contenido, creado_en: f.creado_en } }; break }
+    }
+  }
+  return json({ perfil: perfilEntrega, ...entrega, pendiente })
 }
 
 // Acciones explícitas del docente: entregar (registro + mensaje del Chat en
