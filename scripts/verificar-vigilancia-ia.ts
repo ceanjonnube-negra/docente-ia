@@ -246,7 +246,7 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
         return { datos: {
           naturaleza: 'reforma', resumen: 'Resumen.', que_cambia: 'x', materias: ['educacion_basica'],
           fechas: vigor ? [{ tipo: 'entrada_en_vigor', fecha: '', descripcion: 'según transitorio', afirmacion_id: 'v' }] : [],
-          aplicabilidad: { ambito: 'estatal', entidades: ['NA'], niveles: ['primaria'], funciones: ['docente_frente_a_grupo'], regimen_laboral: ['indeterminado'], condiciones: [], afirmacion_ids: ['a'] },
+          aplicabilidad: { ambito: 'estatal', entidades: ['NT'], niveles: ['primaria'], funciones: ['docente_frente_a_grupo'], regimen_laboral: ['indeterminado'], condiciones: [], afirmacion_ids: ['a'] },
           acciones: [], limitaciones: '',
           afirmaciones: [
             { id: 'a', texto: 'Contenido principal.', cita: u1.primera.slice(0, 120), unidad: u1.id, respaldo: 'directo' },

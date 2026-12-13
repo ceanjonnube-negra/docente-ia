@@ -31,7 +31,7 @@ export type FuenteOficial = {
   tiposPermitidos: RegExp
   nombre: string
   ambito: 'federal' | 'estatal'
-  entidad: string | null        // clave INEGI de 2 letras; null = federal
+  entidad: string | null        // clave de entidad de RENAPO (CURP), p. ej. NT; null = federal
   host: string                  // único host permitido para esta fuente
   url: string
   mecanismo: MecanismoRecuperacion
@@ -116,28 +116,28 @@ export const FUENTES_OFICIALES: readonly FuenteOficial[] = [
   },
   {
     clave: 'nay-periodico-oficial', tipo: 'gaceta_oficial', analizador: 'periodico_na', tiposPermitidos: /^application\/json/i,
-    nombre: 'Periódico Oficial del Estado de Nayarit', ambito: 'estatal', entidad: 'NA',
+    nombre: 'Periódico Oficial del Estado de Nayarit', ambito: 'estatal', entidad: 'NT',
     host: 'periodicooficial.nayarit.gob.mx', url: 'https://periodicooficial.nayarit.gob.mx/controllers/PublicacionesController.php', mecanismo: 'busqueda_json',
     categorias: ['leyes_acuerdos', 'derechos_laborales', 'seguridad_social', 'jubilaciones_pensiones', 'calendario', 'administrativas'], prefiltroTematico: true, activa: true,
     verificacion: 'Búsqueda oficial POST (tipo=fecha|palabra|palabra-fecha) que responde JSON: id, fecha_publicacion, sección, tomo, número, sumario y PDF; probada con un rango de fechas.',
   },
   {
     clave: 'nay-educacion', tipo: 'comunicados', analizador: 'rss', tiposPermitidos: /^application\/(rss\+)?xml/i,
-    nombre: 'Secretaría de Educación de Nayarit', ambito: 'estatal', entidad: 'NA',
+    nombre: 'Secretaría de Educación de Nayarit', ambito: 'estatal', entidad: 'NT',
     host: 'educacion.nayarit.gob.mx', url: 'https://educacion.nayarit.gob.mx/?feed=rss2', mecanismo: 'rss',
     categorias: ['calendario', 'evaluacion', 'carrera_docente', 'administrativas'], prefiltroTematico: false, activa: true,
     verificacion: 'RSS 2.0 (20 elementos; último del 20/11/2026).',
   },
   {
     clave: 'nay-congreso', tipo: 'legislativa', analizador: 'rss', tiposPermitidos: /^application\/(rss\+)?xml/i,
-    nombre: 'Congreso del Estado de Nayarit', ambito: 'estatal', entidad: 'NA',
+    nombre: 'Congreso del Estado de Nayarit', ambito: 'estatal', entidad: 'NT',
     host: 'congresonayarit.gob.mx', url: 'https://congresonayarit.gob.mx/feed/', mecanismo: 'rss',
     categorias: ['leyes_acuerdos', 'derechos_laborales', 'jubilaciones_pensiones'], prefiltroTematico: true, activa: true,
     verificacion: 'RSS 2.0 (10 elementos; último del 11/12/2026). Iniciativas y aprobaciones: no son vigencia; la vigencia la da el Periódico Oficial.',
   },
   {
     clave: 'nay-sepen', tipo: 'portal', analizador: 'pagina', tiposPermitidos: /^text\/html/i,
-    nombre: 'SEPEN — Servicios de Educación Pública del Estado de Nayarit', ambito: 'estatal', entidad: 'NA',
+    nombre: 'SEPEN — Servicios de Educación Pública del Estado de Nayarit', ambito: 'estatal', entidad: 'NT',
     host: 'sepen.gob.mx', url: 'https://sepen.gob.mx/', mecanismo: 'pagina_huella',
     categorias: ['administrativas', 'carrera_docente'], prefiltroTematico: false, activa: false,
     verificacion: 'El dominio responde, pero el servidor no envía el intermedio (Let\'s Encrypt YR1) y su raíz «ISRG Root YR» no está en el almacén de Node ni del sistema.',
@@ -145,7 +145,7 @@ export const FUENTES_OFICIALES: readonly FuenteOficial[] = [
   },
   {
     clave: 'nay-pensiones', tipo: 'portal', analizador: 'pagina', tiposPermitidos: /^text\/html/i,
-    nombre: 'Fondo de Pensiones del Estado de Nayarit', ambito: 'estatal', entidad: 'NA',
+    nombre: 'Fondo de Pensiones del Estado de Nayarit', ambito: 'estatal', entidad: 'NT',
     host: 'pensiones.nayarit.gob.mx', url: 'https://pensiones.nayarit.gob.mx/', mecanismo: 'pagina_huella',
     categorias: ['jubilaciones_pensiones', 'seguridad_social'], prefiltroTematico: false, activa: false,
     verificacion: 'Dominio oficial (citado en documentos del gobierno estatal); responde 403 a clientes automatizados.',

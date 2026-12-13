@@ -1,0 +1,54 @@
+// app/api/novedades-oficiales/route.ts
+//
+// Lectura de las novedades oficiales para el docente autenticado (etapa
+// 3B-1). Solo lectura: no marca nada como entregado ni visto. Usa el cliente
+// con el token del propio docente, así que las políticas RLS garantizan que
+// solo lee SU perfil, SUS grupos y SUS instituciones; la inteligencia
+// normativa (central y compartida) solo se lee en su estado «publicable».
+// La personalización es determinista (lib/vigilancia/entrega.ts), sin IA.
+// Inactiva fuera de la rama de pruebas (VIGILANCIA_ACTIVA).
+
+import { autenticarRequestApi, extraerBearerToken } from '@/lib/server/authApi'
+import { hoyEnMexico } from '@/lib/vigilancia/ejecutor'
+import { construirPerfil, seleccionarEntrega, type PublicacionCentral } from '@/lib/vigilancia/entrega'
+
+export const runtime = 'nodejs'
+
+const json = (cuerpo: unknown, status = 200) => Response.json(cuerpo, { status, headers: { 'Cache-Control': 'no-store' } })
+
+export async function GET(request: Request): Promise<Response> {
+  if (process.env.VIGILANCIA_ACTIVA !== '1') return json({ error: 'No disponible.' }, 404)
+  const auth = await autenticarRequestApi(extraerBearerToken(request))
+  if (!auth.ok) return json({ error: auth.mensaje }, auth.status)
+  const { supabase: sb, user } = auth
+  const fallo = (e: { message: string } | null) => e ? json({ error: 'No se pudieron leer las novedades oficiales.' }, 500) : null
+
+  // Datos confirmados del docente (RLS: solo los propios).
+  const [perfil, vinculos, grupos] = await Promise.all([
+    sb.from('perfiles_docentes').select('estado, nivel, rol, institucion_id').eq('id', user.id).maybeSingle(),
+    sb.from('docente_instituciones').select('institucion_id').eq('docente_id', user.id),
+    sb.from('grupos').select('institucion_id, nivel_educativo').eq('docente_id', user.id).eq('activo', true),
+  ])
+  const e1 = fallo(perfil.error ?? vinculos.error ?? grupos.error); if (e1) return e1
+  const idsInstituciones = [...new Set([perfil.data?.institucion_id, ...(vinculos.data ?? []).map((v) => v.institucion_id), ...(grupos.data ?? []).map((g) => g.institucion_id)].filter(Boolean))]
+  const instituciones = idsInstituciones.length ? await sb.from('instituciones').select('estado').in('id', idsInstituciones) : { data: [], error: null }
+  const e2 = fallo(instituciones.error); if (e2) return e2
+  const perfilEntrega = construirPerfil({ perfil: perfil.data ?? null, instituciones: instituciones.data ?? [], gruposActivos: grupos.data ?? [] })
+
+  // Inteligencia central: solo lo verificado (publicable).
+  const [novedades, entregadas] = await Promise.all([
+    sb.from('novedades_oficiales').select('id, documento_id, version_id, estado_central, triaje, analisis, fecha_publicacion').eq('estado_central', 'publicable'),
+    sb.from('novedades_docente').select('novedad_id').eq('docente_id', user.id),
+  ])
+  const e3 = fallo(novedades.error ?? entregadas.error); if (e3) return e3
+  const idsDocumentos = [...new Set((novedades.data ?? []).map((n) => n.documento_id))]
+  const documentos = idsDocumentos.length ? await sb.from('documentos_oficiales').select('id, identidad, fuente, titulo, dependencia, url, entidad_fuente, vigencia_juridica, fecha_entrada_vigor').in('id', idsDocumentos) : { data: [], error: null }
+  const e4 = fallo(documentos.error); if (e4) return e4
+  const porDocumento = new Map((documentos.data ?? []).map((d) => [d.id, d]))
+  const publicaciones: PublicacionCentral[] = (novedades.data ?? []).flatMap((n) => {
+    const d = porDocumento.get(n.documento_id)
+    return d ? [{ novedad_id: n.id, documento_id: n.documento_id, version_id: n.version_id, identidad: d.identidad, fuente: d.fuente, titulo: d.titulo, dependencia: d.dependencia, url: d.url, fecha_publicacion: n.fecha_publicacion, entidad_fuente: d.entidad_fuente, estado_central: n.estado_central, triaje: n.triaje, analisis: n.analisis, vigencia_juridica: d.vigencia_juridica, fecha_entrada_vigor: d.fecha_entrada_vigor }] : []
+  })
+  const entrega = seleccionarEntrega(publicaciones, perfilEntrega, { hoy: hoyEnMexico(), entregadas: new Set((entregadas.data ?? []).map((x) => x.novedad_id)) })
+  return json({ perfil: perfilEntrega, ...entrega })
+}
