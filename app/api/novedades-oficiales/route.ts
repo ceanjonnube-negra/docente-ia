@@ -53,20 +53,22 @@ export async function GET(request: Request): Promise<Response> {
   return json({ perfil: perfilEntrega, ...entrega })
 }
 
-// Acciones explícitas del docente: entregar (al insertar el mensaje en el
-// Chat), vista (al verse en pantalla) y descartar. Solo sobre sus filas
+// Acciones explícitas del docente: entregar (registro + mensaje del Chat en
+// una transacción), vista (al verse en pantalla) y descartar. Solo sobre sus filas
 // (funciones con auth.uid()); entregar es atómico e idempotente.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function POST(request: Request): Promise<Response> {
   if (process.env.VIGILANCIA_ACTIVA !== '1') return json({ error: 'No disponible.' }, 404)
   const auth = await autenticarRequestApi(extraerBearerToken(request))
   if (!auth.ok) return json({ error: auth.mensaje }, auth.status)
-  let cuerpo: { accion?: string; novedades?: unknown; mensajeId?: string }
+  let cuerpo: { accion?: string; novedades?: unknown; mensaje?: Record<string, unknown> }
   try { cuerpo = await request.json() } catch { return json({ error: 'Solicitud inválida.' }, 400) }
   const novedades = Array.isArray(cuerpo.novedades) ? cuerpo.novedades.filter((x): x is string => typeof x === 'string' && UUID.test(x)) : []
   if (!novedades.length || novedades.length > 50) return json({ error: 'Solicitud inválida.' }, 400)
   if (cuerpo.accion === 'entregar') {
-    const r = await auth.supabase.rpc('vigilancia_entregar_novedades', { p_novedades: novedades, p_mensaje_id: cuerpo.mensajeId ?? '' })
+    // Entrega y mensaje del Chat en una sola transacción (todo o nada).
+    if (!cuerpo.mensaje || typeof cuerpo.mensaje !== 'object') return json({ error: 'Solicitud inválida.' }, 400)
+    const r = await auth.supabase.rpc('vigilancia_entregar_novedades', { p_novedades: novedades, p_mensaje: cuerpo.mensaje })
     return r.error ? json({ error: 'No se pudo registrar la entrega.' }, 500) : json(r.data)
   }
   if (cuerpo.accion === 'vista' || cuerpo.accion === 'descartar') {

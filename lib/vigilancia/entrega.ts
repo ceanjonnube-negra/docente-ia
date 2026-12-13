@@ -81,8 +81,8 @@ export type PublicacionCentral = {
     naturaleza?: string; resumen?: string; alcance?: string
     fechas?: { tipo: string; fecha: string; descripcion: string; figura?: string }[]
     acciones?: { descripcion: string; fecha_limite: string }[]
-    aplicabilidad?: { ambito?: string; entidades?: string[]; niveles?: string[]; funciones?: string[]; regimen_laboral?: string[]; condiciones?: string[] }
-    afirmaciones?: { texto: string; cita: string }[]
+    aplicabilidad?: { ambito?: string; entidades?: string[]; niveles?: string[]; funciones?: string[]; regimen_laboral?: string[]; condiciones?: string[]; afirmacion_ids?: string[] }
+    afirmaciones?: { id?: string; texto: string; cita: string }[]
     cobertura?: { completa?: boolean; adjuntos?: { estado: string }[] }
   } | null
   vigencia_juridica: string | null; fecha_entrada_vigor: string | null
@@ -101,15 +101,34 @@ export type Aplicabilidad = { resultado: 'aplica' | 'puede_aplicar' | 'no_aplica
 
 const FUNCIONES_DOCENTES = ['docente_frente_a_grupo', 'direccion', 'supervision', 'asesoria_tecnica_pedagogica']
 const DIRECTO = /\b(docentes?|maestr[ao]s?|profesor[ae]s?|personal docente|educadoras?|educaci[oó]n (b[aá]sica|preescolar|primaria|secundaria)|alumn[ao]s?|escuelas?)\b/i
-const PERSONAS = /\b((?:las |los )?(?:personas? )?derechohabientes?(?: del? [A-ZÁÉÍÓÚ][\wÁÉÍÓÚáéíóú]*(?: [A-ZÁÉÍÓÚ][\wÁÉÍÓÚáéíóú]*)*)?|(?:las |los )?personas trabajadoras(?: [^,.;]{0,60})?|(?:los )?trabajador(?:es|as)? (?:al servicio )?del estado|(?:los |las )?servidor(?:es|as)? p[uú]blic[oa]s|(?:las |los )?personas? pensionadas?|pensionad[oa]s|jubilad[oa]s|asegurad[oa]s|titulares? de (?:las )?cuentas? individuales?)/i
+// Población que puede incluir al docente. La condición se toma COMPLETA de
+// la cita (desde la población hasta el fin de la oración), sin recortarla.
+const PERSONAS = /\b(?:las |los )?(?:personas? )?(?:derechohabientes?|trabajador(?:es|as)? (?:al servicio )?del estado|personas trabajadoras|servidor(?:es|as)? p[uú]blic[oa]s|pensionad[oa]s|jubilad[oa]s|asegurad[oa]s|titulares? de (?:las )?cuentas? individuales?)/i
+const SIGLAS = /\b(FOVISSSTE|ISSSTE|PENSIONISSSTE|IMSS|INFONAVIT)\b/
+function condicionDeCita(cita: string, titulo: string): string | null {
+  const m = PERSONAS.exec(cita)
+  if (!m) return null
+  const resto = cita.slice(m.index)
+  const fin = resto.search(/[.;](?:\s|$)/)
+  let frase = (fin >= 0 ? resto.slice(0, fin) : resto).replace(/\s+/g, ' ').trim().replace(/[,:]$/, '')
+  // Si la cita no nombra la institución y el título oficial sí, se precisa
+  // con ese dato oficial (p. ej. «derechohabientes» → «… del FOVISSSTE»).
+  const sigla = titulo.match(SIGLAS)?.[1]
+  if (sigla && !SIGLAS.test(frase) && /derechohabientes?$/i.test(frase)) frase = `${frase} del ${sigla}`
+  return frase.charAt(0).toLowerCase() + frase.slice(1)
+}
 
 export function vinculoConDocente(p: PublicacionCentral): { vinculo: Vinculo; dirigidaA?: string } {
   const ap = p.analisis?.aplicabilidad ?? {}
   const citas = (p.analisis?.afirmaciones ?? []).map((a) => a.cita)
   if ((ap.funciones ?? []).some((f) => FUNCIONES_DOCENTES.includes(f)) || (ap.niveles ?? []).some((n) => [...NIVELES_BASICOS, 'educacion_basica_general'].includes(n)) || citas.some((c) => DIRECTO.test(c))) return { vinculo: 'directo' }
-  for (const c of citas) {
-    const m = c.match(PERSONAS)
-    if (m) return { vinculo: 'indirecto', dirigidaA: m[1].replace(/\s+/g, ' ').trim() }
+  // La población la definen, en su orden, las afirmaciones verificadas en
+  // que se basó la aplicabilidad; solo si ninguna la nombra, las demás.
+  const afirmaciones = p.analisis?.afirmaciones ?? []
+  const base = (ap.afirmacion_ids ?? []).map((id) => afirmaciones.find((a) => a.id === id)).filter((a): a is { texto: string; cita: string } => !!a)
+  for (const a of [...base, ...afirmaciones.filter((x) => !base.includes(x))]) {
+    const condicion = condicionDeCita(a.cita, p.titulo)
+    if (condicion) return { vinculo: 'indirecto', dirigidaA: condicion }
   }
   return { vinculo: 'institucional' }
 }
@@ -158,7 +177,7 @@ export function evaluarAplicabilidad(p: PublicacionCentral, perfil: PerfilEntreg
   if (regimenes.length) { condicional = true; faltantes.push('régimen laboral'); condiciones.push(`Aplica según el régimen laboral: ${regimenes.join(', ')}.`) }
 
   // Un vínculo indirecto nunca es «aplica»: depende de la condición acreditada.
-  if (vinculo === 'indirecto') { condicional = true; if (dirigidaA) condiciones.unshift(`Dirigida a ${dirigidaA} (según el texto oficial).`) }
+  if (vinculo === 'indirecto') { condicional = true; if (dirigidaA) condiciones.unshift(`Dirigida a ${dirigidaA}.`) }
   return { resultado: noAplica ? 'no_aplica' : condicional ? 'puede_aplicar' : 'aplica', vinculo, motivos, condiciones, faltantes: [...new Set(faltantes)], ...(dirigidaA ? { dirigidaA } : {}) }
 }
 

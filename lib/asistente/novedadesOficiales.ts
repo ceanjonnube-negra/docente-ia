@@ -17,7 +17,7 @@ const NATURALEZA: Record<string, string> = {
   iniciativa: 'Iniciativa (no vigente)', dictamen: 'Dictamen (no vigente)', aprobacion_legislativa: 'Aprobación legislativa (aún no publicada)',
 }
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
-const fechaLarga = (f: string | null | undefined) => {
+const fechaLarga = (f: string | null | undefined): string | null => {
   const m = f?.match(/^(\d{4})-(\d{2})-(\d{2})$/)
   return m ? `${Number(m[3])} de ${MESES[Number(m[2]) - 1]} de ${m[1]}` : null
 }
@@ -30,11 +30,22 @@ function tituloBreve(titulo: string): string {
   return t.length > 140 ? `${t.slice(0, 137).trimEnd()}…` : t
 }
 
+// Mismo trato («tú») que el resto del Chat IA.
+const unir = (xs: string[]) => xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} ni ${xs[xs.length - 1]}`
 function lineaAplicabilidad(p: Publicacion): string {
   const a = p.aplicabilidad
-  if (a.resultado === 'aplica') return 'Le aplica según su perfil.'
-  if (a.vinculo === 'indirecto' && a.dirigidaA) return `Puede aplicarle si forma parte de: ${a.dirigidaA} (según el texto oficial).`
-  return a.faltantes.length ? `Puede aplicarle; falta confirmar en su perfil: ${a.faltantes.join(', ')}.` : 'Puede aplicarle según las condiciones del texto oficial.'
+  if (a.resultado === 'aplica') return 'Te aplica según tu perfil.'
+  if (a.vinculo === 'indirecto' && a.dirigidaA) return `Dirigido a ${a.dirigidaA}. Te aplica si estás en ese caso.`
+  return a.faltantes.length ? `Podría aplicarte; tu perfil no registra ${unir(a.faltantes)}.` : 'Podría aplicarte según las condiciones del texto oficial.'
+}
+
+// Resumen breve: sin repetir lo que ya dice el encabezado (entrada en
+// vigor) ni la población (va en la línea de aplicabilidad); dos oraciones.
+// Solo se omiten oraciones del resumen verificado; nunca se reescriben.
+function resumenBreve(p: Publicacion): string | null {
+  const oraciones = (p.analisis?.resumen ?? '').split(/(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿])/).map((o) => o.trim()).filter(Boolean)
+  const utiles = oraciones.filter((o) => !/entra(?:n|rá|rán)? en vigor|vigente a partir/i.test(o) && !/poblaci[oó]n objetivo/i.test(o))
+  return utiles.slice(0, 2).join(' ') || null
 }
 
 function limitaciones(p: Publicacion): string[] {
@@ -52,9 +63,9 @@ function bloque(p: Publicacion, titulo: boolean): string {
   return [
     titulo ? `**${tituloBreve(p.titulo)}**` : null,
     `${naturaleza}${fechas ? ` · ${fechas}` : ''}`,
-    p.analisis?.resumen?.trim() || null,
+    resumenBreve(p),
     lineaAplicabilidad(p),
-    limites.length ? `Limitaciones: ${limites.join('; ')}.` : null,
+    limites.length ? `Ten en cuenta: ${limites.join('; ')}.` : null,
     `[Documento oficial](${p.url})`,
   ].filter(Boolean).join('\n')
 }
@@ -66,7 +77,7 @@ export function textoNovedadesOficiales(grupos: Grupo[]): string | null {
   const partes = grupos.map((g) => g.publicaciones.length === 1
     ? bloque(g.publicaciones[0], true)
     : [`**${tituloBreve(g.titulo)}** — ${g.publicaciones.length} publicaciones relacionadas`, ...g.publicaciones.map((p) => `*${tituloBreve(p.titulo)}*\n${bloque(p, false)}`)].join('\n\n'))
-  return [`Novedades oficiales recientes que pueden interesarle (${total}):`, ...partes].join('\n\n')
+  return [total === 1 ? 'Hay una novedad oficial reciente que puede interesarte:' : `Hay ${total} novedades oficiales recientes que pueden interesarte:`, ...partes].join('\n\n')
 }
 
 // Identidad estable de una entrega: misma selección → mismo mensaje.

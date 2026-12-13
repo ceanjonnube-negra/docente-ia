@@ -33,6 +33,7 @@ import {
   conversacionesLocalesEliminadas,
   conversacionesRemotasSinCopiaLocal,
   crearNuevaConversacion,
+  mensajeAFilaRemota,
   contenidoDocumentoDe,
   descargarConversacionRemota,
   documentoRaizDe,
@@ -1287,10 +1288,11 @@ class AsistenteServiceImpl {
   }
 
   // ---------------------------------------------------------------------
-  // Novedades oficiales (etapa 3B-2). Consultar (GET) no cambia nada; la
-  // entrega se registra en la base de forma atómica e idempotente antes de
-  // mostrar el mensaje, así que recargar, otro dispositivo o una sesión
-  // simultánea nunca la duplican. Solo con el Chat en reposo: sin respuesta
+  // Novedades oficiales (etapa 3B-2). Consultar (GET) no cambia nada. La
+  // entrega y el mensaje se guardan en la base en UNA transacción (registro
+  // en novedades_docente + fila en mensajes_chat de esta conversación): una
+  // pérdida de conexión nunca los separa, y recargar, otro dispositivo o una
+  // sesión simultánea nunca duplican el mensaje. Solo con el Chat en reposo: sin respuesta
   // en curso, sin modo voz y con la conversación vacía o inactiva hace más
   // de 30 minutos (nunca interrumpe una conversación activa). Sin novedades
   // relevantes no se muestra nada.
@@ -1316,23 +1318,38 @@ class AsistenteServiceImpl {
     this.novedadesEnCurso = true
     try {
       const consulta = await this.llamarNovedades('GET') as Pick<Entrega, 'grupos'> | null
-      const ids = consulta ? novedadesDeEntrega(consulta) : []
-      if (!consulta || !ids.length || !this.chatEnReposo()) return
-      const mensajeId = idEntregaNovedades(ids)
-      if (this.mensajes.some((m) => m.id === mensajeId)) return
-      const entrega = await this.llamarNovedades('POST', { accion: 'entregar', novedades: ids, mensajeId }) as { nuevas?: string[] } | null
-      const nuevas = new Set(entrega?.nuevas ?? [])
-      if (!nuevas.size) return
-      const grupos = consulta.grupos.map((g) => ({ ...g, publicaciones: g.publicaciones.filter((p) => nuevas.has(p.novedad_id)) })).filter((g) => g.publicaciones.length)
-      const texto = textoNovedadesOficiales(grupos)
-      if (!texto) return
+      let grupos = consulta?.grupos ?? []
+      const docenteId = propietarioLocal()
+      if (!grupos.length || !docenteId || !this.chatEnReposo()) return
       if (!this.conversacionActivaId) this.conversacionActivaId = crearNuevaConversacion()
-      this.mensajes = [...this.mensajes, {
-        id: mensajeId, rol: 'asistente', texto, creadoEn: marcaTiempo(),
-        novedadesOficiales: { novedades: [...nuevas], estado: 'entregada' },
-        acciones: [{ id: 'descartar_novedades', etiqueta: 'Descartar', estilo: 'secundario' }],
-      }]
-      this.notificar()
+      const localId = this.conversacionActivaId
+      const remotoId = await asegurarConversacionRemota(localId, docenteId)
+      if (!remotoId) return // sin conexión: se intentará al volver a abrir el Chat
+      // Hasta 2 intentos: si otra sesión ya entregó alguna, se rehace el
+      // mensaje solo con las restantes (todo o nada en la base).
+      for (let intento = 0; intento < 2 && grupos.length; intento++) {
+        const ids = novedadesDeEntrega({ grupos })
+        const texto = textoNovedadesOficiales(grupos)
+        if (!texto) return
+        const mensaje: MensajeConversacion = {
+          id: idEntregaNovedades(ids), rol: 'asistente', texto, creadoEn: marcaTiempo(),
+          novedadesOficiales: { novedades: ids, estado: 'entregada' },
+          acciones: [{ id: 'descartar_novedades', etiqueta: 'Descartar', estilo: 'secundario' }],
+        }
+        const fila = mensajeAFilaRemota(remotoId, docenteId, mensaje)
+        const r = await this.llamarNovedades('POST', { accion: 'entregar', novedades: ids, mensaje: { conversacion_id: remotoId, id: fila.id, mensaje_id: mensaje.id, texto: fila.texto, contenido: fila.contenido, creado_en: fila.creado_en } }) as { resultado?: string; ya_entregadas?: string[] } | null
+        if (r?.resultado === 'entregada') {
+          // Ya guardado en la base; aquí solo se muestra (sin duplicar).
+          if (this.conversacionActivaId === localId && !this.mensajes.some((m) => m.id === mensaje.id)) {
+            this.mensajes = [...this.mensajes, mensaje]
+            this.notificar()
+          }
+          return
+        }
+        if (r?.resultado !== 'parcial') return
+        const ya = new Set(r.ya_entregadas ?? [])
+        grupos = grupos.map((g) => ({ ...g, publicaciones: g.publicaciones.filter((p) => !ya.has(p.novedad_id)) })).filter((g) => g.publicaciones.length)
+      }
     } catch (err) {
       console.error('[NOVEDADES_OFICIALES] entrega', err instanceof Error ? err.message : err)
     } finally {

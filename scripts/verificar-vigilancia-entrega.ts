@@ -84,7 +84,7 @@ const paae = pub({ cita: 'Listado de vacancias de plazas iniciales del personal 
 verificar(vinculoConDocente(afore).vinculo === 'institucional' && evaluarAplicabilidad(afore, sinDatos).resultado === 'no_aplica' && evaluarAplicabilidad(afore, docente).resultado === 'no_aplica',
   'E9. Una disposición dirigida a las AFORE es institucional: no se entrega, aunque falten datos en el perfil del docente')
 const ind = evaluarAplicabilidad(fovissste, docente)
-verificar(vinculoConDocente(fovissste).vinculo === 'indirecto' && ind.resultado === 'puede_aplicar' && /derechohabientes del FOVISSSTE/.test(ind.condiciones[0] ?? ''),
+verificar(vinculoConDocente(fovissste).vinculo === 'indirecto' && ind.resultado === 'puede_aplicar' && ind.dirigidaA === 'personas derechohabientes del FOVISSSTE con ingreso total mensual de hasta 2 salarios mínimos que no cuenten con vivienda propia',
   'E10. Efecto indirecto acreditado por la cita verificada (derechohabientes del FOVISSSTE): condicional, con esa condición textual')
 verificar(evaluarAplicabilidad(paae, sinDatos).resultado === 'no_aplica', 'E11. Lo dirigido a personal de apoyo no se entrega a un docente aunque su perfil no tenga función registrada')
 
@@ -93,7 +93,7 @@ const fov17 = { ...a17, url: 'https://dof.gob.mx/nota_detalle.php?codigo=5806134
 const entregaReal = seleccionarEntrega([fov17], docente, { hoy })
 const texto = textoNovedadesOficiales(entregaReal.grupos)!
 verificar(textoNovedadesOficiales([]) === null && /\*\*Programa Anual de Esquemas de Financiamiento 2027 del FOVISSSTE\*\*/.test(texto) && /Acto administrativo · publicado el 1 de diciembre de 2026 \(DOF\) · entra en vigor el 1 de enero de 2027/.test(texto)
-  && /Puede aplicarle si forma parte de: personas derechohabientes del FOVISSSTE \(según el texto oficial\)/.test(texto) && /\[Documento oficial\]\(https:\/\/dof\.gob\.mx\/nota_detalle\.php\?codigo=5806134/.test(texto),
+  && /Dirigido a personas derechohabientes del FOVISSSTE\. Te aplica si estás en ese caso\./.test(texto) && !/Puede aplicarle si forma parte de/.test(texto) && /\[Documento oficial\]\(https:\/\/dof\.gob\.mx\/nota_detalle\.php\?codigo=5806134/.test(texto),
   'E12. Mensaje breve y determinista: título, naturaleza, publicación y vigencia por separado, condición acreditada y enlace oficial; sin novedades no hay mensaje')
 const ids = novedadesDeEntrega(entregaReal)
 verificar(idEntregaNovedades(ids) === idEntregaNovedades([...ids].reverse()) && /^novedades-[a-z0-9]{6,40}$/.test(idEntregaNovedades(ids)) && idEntregaNovedades(['x']) !== idEntregaNovedades(['y']),
@@ -101,7 +101,23 @@ verificar(idEntregaNovedades(ids) === idEntregaNovedades([...ids].reverse()) && 
 const copia = textoParaCopiar({ rol: 'asistente', texto })
 verificar(!!copia && /Programa Anual de Esquemas de Financiamiento 2027/.test(copia) && !/\*\*/.test(copia), 'E14. «Copiar» funciona con el mensaje de novedades (texto limpio, sin Markdown)')
 const conLimitaciones = textoNovedadesOficiales(seleccionarEntrega([{ ...fov17, novedad_id: 'z1', analisis: { ...fov17.analisis!, naturaleza: 'reforma', alcance: 'parcial', cobertura: { adjuntos: [{ estado: 'no_analizado' }] } }, fecha_entrada_vigor: null }], docente, { hoy }).grupos)!
-verificar(/Limitaciones: el análisis cubre solo una parte del documento; hay anexos que no se analizaron; el texto no fija una fecha de entrada en vigor\./.test(conLimitaciones), 'E15. Las limitaciones (cobertura parcial, anexos no analizados, vigencia no fijada) se muestran')
+verificar(/Ten en cuenta: el análisis cubre solo una parte del documento; hay anexos que no se analizaron; el texto no fija una fecha de entrada en vigor\./.test(conLimitaciones), 'E15. Las limitaciones (cobertura parcial, anexos no analizados, vigencia no fijada) se muestran')
+
+// ============ Correcciones tras la prueba en iPhone (3B-2) ============
+// Condición completa: la población se toma hasta el fin de la oración (antes
+// se cortaba en «de hasta» por una expresión que ignoraba mayúsculas).
+const conIds = pub({ titulo: 'Acuerdo 17.1395.2026 mediante el cual la Junta Directiva del Instituto de Seguridad y Servicios Sociales de los Trabajadores del Estado, aprobó el Programa Anual de Esquemas de Financiamiento 2027 del FOVISSSTE.',
+  aplic: { ambito: 'federal', niveles: ['indeterminado'], funciones: ['indeterminado'], regimen_laboral: ['indeterminado'], entidades: [], condiciones: [], afirmacion_ids: ['A3'] } })
+conIds.analisis!.afirmaciones = [
+  { id: 'A4', texto: 't', cita: 'se prevé el otorgamiento de hasta 25,000 créditos, para facilitar la adquisición de vivienda de las personas trabajadoras de menores ingresos.' },
+  { id: 'A3', texto: 't', cita: 'El Programa prevé hasta 48,000 créditos hipotecarios y 13,000 acciones de vivienda para las personas derechohabientes.' },
+]
+verificar(vinculoConDocente(conIds).dirigidaA === 'las personas derechohabientes del FOVISSSTE',
+  'E16. La población sale de las afirmaciones que sustentan la aplicabilidad (el programa completo, no un subprograma); la institución, del título oficial')
+const redundante = { ...fov17, novedad_id: 'r1', analisis: { ...fov17.analisis!, resumen: 'El Programa entra en vigor el 1° de enero de 2027. La población objetivo son derechohabientes. Prevé 48,000 créditos. Incluye 13,000 acciones. Tiene metodología nueva.' } }
+const t2 = textoNovedadesOficiales(seleccionarEntrega([redundante], docente, { hoy }).grupos)!
+verificar(!/entra en vigor el 1° de enero/.test(t2) && !/población objetivo/.test(t2) && /Prevé 48,000 créditos\. Incluye 13,000 acciones\./.test(t2) && !/metodología nueva/.test(t2) && /^Hay una novedad oficial reciente que puede interesarte:/.test(t2),
+  'E17. Resumen breve (dos oraciones) sin repetir el encabezado (vigencia) ni la población; redacción natural')
 
 console.log(`\n${total - fallos}/${total} verificaciones correctas`)
 process.exit(fallos ? 1 : 0)

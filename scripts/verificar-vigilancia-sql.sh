@@ -64,6 +64,7 @@ psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-vigilancia-
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261215000000_vigilancia_presupuesto.sql" >/dev/null
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-vigilancia-presupuesto.sql" >/dev/null
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261215010000_vigilancia_entrega.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261215020000_vigilancia_entrega_atomica.sql" >/dev/null
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-vigilancia-entrega.sql" >/dev/null
 
 # Concurrencia real: la misma corrida pedida dos veces a la vez.
@@ -79,6 +80,27 @@ corrida 2 >"$uno" & sleep 0.5; corrida 0 >"$dos"; wait
 r1=$(grep -E '^[a-z_]+$' "$uno" | head -1); r2=$(grep -E '^[a-z_]+$' "$dos" | head -1)
 n=$(psql -X -q -At "$URL" -c "select lease_generacion || '/' || cardinality(corridas) from public.vigilancia_ejecuciones where fuente = 'ia-concurrente'")
 psql -X -q "$URL" -c "insert into public.resultados (nombre, ok) values ('C3. Misma corrida pedida a la vez: $r1 y $r2; una sola adquisición registrada ($n)', '$r1' = 'adquirida' and '$r2' = 'ya_ejecutada' and '$n' = '1/1')" >/dev/null
+: > "$uno"; : > "$dos"
+# Concurrencia real: el mismo docente entrega las mismas novedades desde dos
+# sesiones a la vez (conversaciones distintas). Debe quedar UN mensaje.
+psql -X -q "$URL" >/dev/null <<'SQL'
+delete from public.mensajes_chat where id like '%novedades-%'; delete from public.novedades_docente;
+insert into public.conversaciones_chat (id, docente_id) values ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), ('ffffffff-ffff-4fff-8fff-ffffffffffff', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa') on conflict do nothing;
+SQL
+p1=$(psql -X -q -At "$URL" -c "select id from public.novedades_oficiales where estado_central = 'publicable' order by id limit 1")
+entrega() { psql -X -q -At "$URL" <<SQL
+begin;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true) is not null as x \gset
+set local role authenticated;
+select public.vigilancia_entregar_novedades(array['$p1']::uuid[], jsonb_build_object('conversacion_id', '$1', 'id', '$1:$2', 'mensaje_id', '$2', 'texto', 'Novedades'))->>'resultado';
+select pg_sleep($3);
+commit;
+SQL
+}
+entrega eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee novedades-sesion01 2 >"$uno" & sleep 0.5; entrega ffffffff-ffff-4fff-8fff-ffffffffffff novedades-sesion02 0 >"$dos"; wait
+r1=$(grep -E '^[a-z_]+$' "$uno" | head -1); r2=$(grep -E '^[a-z_]+$' "$dos" | head -1)
+n=$(psql -X -q -At "$URL" -c "select (select count(*) from public.mensajes_chat where id like '%novedades-sesion%') || '/' || (select count(*) from public.novedades_docente)")
+psql -X -q "$URL" -c "insert into public.resultados (nombre, ok) values ('C4. Dos sesiones simultáneas del mismo docente: $r1 y $r2; mensajes/entregas = $n', '$r1' = 'entregada' and '$r2' = 'parcial' and '$n' = '1/1')" >/dev/null
 : > "$uno"; : > "$dos"
 psql -X -q -At "$URL" -c "select case when ok then '✓ ' else '✗ ' end || nombre from public.resultados order by n"
 fallos=$(psql -X -q -At "$URL" -c "select count(*) from public.resultados where not ok")
