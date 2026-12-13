@@ -5,7 +5,7 @@
 
 export {}
 
-import { idEntregaNovedades, novedadesDeEntrega, textoNovedadesOficiales } from '../lib/asistente/novedadesOficiales'
+import { idEntregaNovedades, mensajeDeEntrega, novedadesDeEntrega, textoNovedadesOficiales } from '../lib/asistente/novedadesOficiales'
 import { textoParaCopiar } from '../lib/asistente/copiarRespuesta'
 import { claveEntidad, construirPerfil, evaluarAplicabilidad, seleccionarEntrega, similares, vinculoConDocente, type PublicacionCentral } from '../lib/vigilancia/entrega'
 
@@ -118,6 +118,13 @@ const redundante = { ...fov17, novedad_id: 'r1', analisis: { ...fov17.analisis!,
 const t2 = textoNovedadesOficiales(seleccionarEntrega([redundante], docente, { hoy }).grupos)!
 verificar(!/entra en vigor el 1° de enero/.test(t2) && !/población objetivo/.test(t2) && /Prevé 48,000 créditos\. Incluye 13,000 acciones\./.test(t2) && !/metodología nueva/.test(t2) && /^Hay una novedad oficial reciente que puede interesarte:/.test(t2),
   'E17. Resumen breve (dos oraciones) sin repetir el encabezado (vigencia) ni la población; redacción natural')
+
+// ============ Pantalla inicial: el mensaje es el snapshot entregado ============
+const snapshot = { id: 'novedades-abc123def4567890', texto: 'Hay 2 novedades oficiales recientes que pueden interesarte: …', contenido: { entrega: 'novedades-abc123def4567890' }, estado: 'vista', novedades: ['n1', 'n2'], versiones: ['v1', 'v2'], creada_en: '2026-12-13T06:00:00Z' }
+const m = mensajeDeEntrega(snapshot)
+verificar(m.id === snapshot.id && m.texto === snapshot.texto && m.rol === 'asistente' && m.novedadesOficiales?.entrega === snapshot.id && m.novedadesOficiales.versiones?.join() === 'v1,v2'
+  && m.novedadesOficiales.estado === 'vista' && m.acciones?.[0]?.id === 'descartar_novedades' && !!textoParaCopiar(m),
+  'E18. El mensaje de la pantalla inicial es exactamente el snapshot entregado (texto, identidad, versiones), con Descartar y Copiar; «vista» no lo oculta')
 
 console.log(`\n${total - fallos}/${total} verificaciones correctas`)
 process.exit(fallos ? 1 : 0)

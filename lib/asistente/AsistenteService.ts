@@ -33,7 +33,6 @@ import {
   conversacionesLocalesEliminadas,
   conversacionesRemotasSinCopiaLocal,
   crearNuevaConversacion,
-  mensajeAFilaRemota,
   contenidoDocumentoDe,
   descargarConversacionRemota,
   documentoRaizDe,
@@ -81,9 +80,8 @@ import type {
 } from './tipos'
 import { MENSAJE_PROPUESTA_VENCIDA } from './tipos'
 import { CONTEXTO_VACIO } from './tipos'
-import { idEntregaNovedades, novedadesDeEntrega, textoNovedadesOficiales } from './novedadesOficiales'
+import { mensajeDeEntrega, textoNovedadesOficiales, type EntregaGuardada } from './novedadesOficiales'
 import type { Entrega } from '../vigilancia/entrega'
-type NovedadPendiente = { mensaje_id: string; conversacion_id: string; mensaje: { texto: string; contenido: unknown; creado_en: string } }
 
 // Espera máxima para confirmar la copia remota antes de aprobar una planeación.
 const LIMITE_PERSISTENCIA_ANTES_DE_APROBAR_MS = 5000
@@ -129,6 +127,10 @@ const INDICE_CONVERSACIONES_INICIAL: ConversacionResumen[] = []
 
 export type EstadoAsistente = {
   mensajes: MensajeConversacion[]
+  // Novedades oficiales de la pantalla inicial (solo sin mensajes en
+  // pantalla): mensajes del asistente que aún no pertenecen a ninguna
+  // conversación (ver actualizarNovedadesInicio).
+  novedadesInicio: MensajeConversacion[]
   contexto: ContextoAplicacion
   estadoMotor: EstadoMotor
   panelAbierto: boolean
@@ -535,6 +537,7 @@ class AsistenteServiceImpl {
   private construirSnapshot(): EstadoAsistente {
     return {
       mensajes: this.mensajes,
+      novedadesInicio: this.mensajes.length === 0 ? this.novedadesInicio : [],
       contexto: this.contexto,
       estadoMotor: this.estadoMotor,
       panelAbierto: this.panelAbierto,
@@ -848,6 +851,7 @@ class AsistenteServiceImpl {
     this.documentoActivo = null
     this.limpiarEstadoTransitorio()
     this.notificar()
+    void this.actualizarNovedadesInicio()
   }
 
   // Cambia a una conversación ya guardada — la restaura completa
@@ -1149,7 +1153,7 @@ class AsistenteServiceImpl {
     }
     establecerPropietarioLocal(nuevo)
     // Con la sesión ya confirmada: novedades oficiales pendientes o nuevas.
-    if (nuevo && this.panelAbierto) setTimeout(() => void this.entregarNovedadesOficiales(), 0)
+    if (nuevo && this.panelAbierto) setTimeout(() => void this.actualizarNovedadesInicio(), 0)
     // Sin sesión (salida aquí o en otro dispositivo) no queda el panel del
     // chat encima de la pantalla de bienvenida.
     if (!nuevo) this.panelAbierto = false
@@ -1286,32 +1290,26 @@ class AsistenteServiceImpl {
     this.asegurarMotor()
     void supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user?.id) void this.refrescarConversacionesRemotas(session.user.id)
-      if (session?.user?.id) void this.entregarNovedadesOficiales()
+      if (session?.user?.id) void this.actualizarNovedadesInicio()
     })
   }
 
   // ---------------------------------------------------------------------
-  // Novedades oficiales (etapa 3B-2). Consultar (GET) no cambia nada. La
-  // entrega y el mensaje se guardan en la base en UNA transacción (registro
-  // en novedades_docente + fila en mensajes_chat de esta conversación): una
-  // pérdida de conexión nunca los separa, y recargar, otro dispositivo o una
-  // sesión simultánea nunca duplican el mensaje. Solo con el Chat en reposo: sin respuesta
-  // en curso, sin modo voz y con la conversación vacía o inactiva hace más
-  // de 30 minutos (nunca interrumpe una conversación activa). Sin novedades
-  // relevantes no se muestra nada.
-  //
-  // Desde la pantalla inicial del Chat (sin conversación seleccionada) el
-  // asistente es proactivo: si hay una entrega ya persistida que el docente
-  // aún no vio, abre ESA conversación (mismo mensaje, sin duplicar); si no,
-  // y hay novedades nuevas, las entrega una vez en una conversación nueva.
-  // Una recarga antes de verla vuelve a mostrarla; lo visto o descartado no
-  // vuelve.
+  // Novedades oficiales (etapa 3B-2). Viven en la PANTALLA INICIAL del Chat
+  // (sin mensajes en pantalla) como mensajes naturales del asistente, sin
+  // crear conversaciones. La fuente de verdad es la entrega en la base
+  // (entregas_novedades): snapshot exacto del mensaje, identidad, novedades y
+  // versiones; recargar, otro dispositivo o una sesión simultánea muestran lo
+  // mismo, sin duplicar ni reconstruir. Se muestran las entregas activas de
+  // los últimos 7 días hasta que se descartan, una entrega nueva sustituye a
+  // la ya vista o el docente inicia una conversación con ellas (entonces pasan
+  // a esa conversación y al historial, una sola vez). Consultar no cambia
+  // nada. Nunca interrumpe una conversación ni el modo voz.
   private novedadesEnCurso = false
   private novedadesVistas = new Set<string>()
-  private chatEnReposo() {
-    if (this.generando || this.modoVoz) return false
-    const ultimo = this.mensajes[this.mensajes.length - 1]
-    return !ultimo || Date.now() - ultimo.creadoEn > 30 * 60 * 1000
+  private novedadesInicio: MensajeConversacion[] = []
+  private enPantallaInicial() {
+    return this.mensajes.length === 0 && !this.generando && !this.modoVoz
   }
   private async llamarNovedades(metodo: 'GET' | 'POST', cuerpo?: Record<string, unknown>) {
     const { data: { session } } = await supabase.auth.getSession()
@@ -1323,91 +1321,75 @@ class AsistenteServiceImpl {
     })
     return r.ok ? await r.json() : null
   }
-  async entregarNovedadesOficiales() {
-    if (this.novedadesEnCurso || !this.chatEnReposo()) return
+  async actualizarNovedadesInicio() {
+    if (this.novedadesEnCurso || !this.enPantallaInicial()) return
     this.novedadesEnCurso = true
     try {
-      const enInicio = this.conversacionActivaId === null
-      const consulta = await this.llamarNovedades('GET') as (Pick<Entrega, 'grupos'> & { pendiente?: NovedadPendiente | null }) | null
-      const docenteId = propietarioLocal()
-      if (!consulta || !docenteId || !this.chatEnReposo()) return
-      if (consulta.pendiente) {
-        // Recuperar la entrega pendiente; solo desde la pantalla inicial
-        // (nunca cambia una conversación que el docente tiene abierta).
-        if (enInicio && this.conversacionActivaId === null) await this.mostrarNovedadPendiente(consulta.pendiente, docenteId)
-        return
-      }
+      const consulta = await this.llamarNovedades('GET') as (Pick<Entrega, 'grupos'> & { activas?: EntregaGuardada[] }) | null
+      if (!consulta) return
+      let activas = consulta.activas ?? []
       let grupos = consulta.grupos ?? []
-      if (!grupos.length) return
-      if (!this.conversacionActivaId) this.conversacionActivaId = crearNuevaConversacion()
-      const localId = this.conversacionActivaId
-      const remotoId = await asegurarConversacionRemota(localId, docenteId)
-      if (!remotoId) return // sin conexión: se intentará al volver a abrir el Chat
-      // Hasta 2 intentos: si otra sesión ya entregó alguna, se rehace el
-      // mensaje solo con las restantes (todo o nada en la base).
+      // Novedades nuevas: una entrega atómica con su snapshot; si otra sesión
+      // ya entregó alguna, se rehace solo con las restantes.
       for (let intento = 0; intento < 2 && grupos.length; intento++) {
-        const ids = novedadesDeEntrega({ grupos })
         const texto = textoNovedadesOficiales(grupos)
-        if (!texto) return
-        const mensaje: MensajeConversacion = {
-          id: idEntregaNovedades(ids), rol: 'asistente', texto, creadoEn: marcaTiempo(),
-          novedadesOficiales: { novedades: ids, estado: 'entregada' },
-          acciones: [{ id: 'descartar_novedades', etiqueta: 'Descartar', estilo: 'secundario' }],
+        if (!texto) break
+        const publicaciones = grupos.flatMap((g) => g.publicaciones)
+        const novedades = publicaciones.map((x) => x.novedad_id)
+        const versiones = publicaciones.map((x) => x.version_id)
+        const r = await this.llamarNovedades('POST', { accion: 'entregar', novedades, versiones, texto, contenido: { novedadesOficiales: { novedades, versiones } } }) as { resultado?: string; entrega?: EntregaGuardada; ya_entregadas?: string[] } | null
+        if (r?.resultado === 'entregada' && r.entrega) {
+          // La entrega nueva sustituye a las ya vistas (igual que en la base).
+          activas = [...activas.filter((a) => a.estado !== 'vista'), r.entrega]
+          break
         }
-        const fila = mensajeAFilaRemota(remotoId, docenteId, mensaje)
-        const r = await this.llamarNovedades('POST', { accion: 'entregar', novedades: ids, mensaje: { conversacion_id: remotoId, id: fila.id, mensaje_id: mensaje.id, texto: fila.texto, contenido: fila.contenido, creado_en: fila.creado_en } }) as { resultado?: string; ya_entregadas?: string[] } | null
-        if (r?.resultado === 'entregada') {
-          // Ya guardado en la base; aquí solo se muestra (sin duplicar).
-          if (this.conversacionActivaId === localId && !this.mensajes.some((m) => m.id === mensaje.id)) {
-            this.mensajes = [...this.mensajes, mensaje]
-            this.notificar()
-          }
-          return
-        }
-        if (r?.resultado !== 'parcial') return
+        if (r?.resultado !== 'parcial') break
         const ya = new Set(r.ya_entregadas ?? [])
-        grupos = grupos.map((g) => ({ ...g, publicaciones: g.publicaciones.filter((p) => !ya.has(p.novedad_id)) })).filter((g) => g.publicaciones.length)
+        grupos = grupos.map((g) => ({ ...g, publicaciones: g.publicaciones.filter((x) => !ya.has(x.novedad_id)) })).filter((g) => g.publicaciones.length)
       }
+      if (!this.enPantallaInicial()) return
+      this.novedadesInicio = activas.map(mensajeDeEntrega)
+      this.notificar()
     } catch (err) {
-      console.error('[NOVEDADES_OFICIALES] entrega', err instanceof Error ? err.message : err)
+      console.error('[NOVEDADES_OFICIALES] pantalla inicial', err instanceof Error ? err.message : err)
     } finally {
       this.novedadesEnCurso = false
     }
   }
-  // Abre la conversación que ya contiene la entrega pendiente (local o solo
-  // remota) y se asegura de que el MISMO mensaje esté visible.
-  private async mostrarNovedadPendiente(p: NovedadPendiente, docenteId: string) {
-    let localId: string | null = null
-    for (const c of listarConversaciones()) {
-      if (await idRemotoDe(docenteId, c.id) === p.conversacion_id) { localId = c.id; break }
-    }
-    if (this.conversacionActivaId !== null || this.generando || this.modoVoz) return
-    if (!localId) {
-      // Solo existe en la base (p. ej. se recargó antes del guardado local):
-      // se abre la copia remota, que ya trae el mensaje.
-      await this.refrescarConversacionesRemotas(docenteId, true)
-      if (this.conversacionActivaId === null) this.abrirConversacion(p.conversacion_id)
-      return
-    }
-    this.abrirConversacion(localId)
-    if (this.conversacionActivaId === localId && !this.mensajes.some((m) => m.id === p.mensaje_id)) {
-      this.mensajes = [...this.mensajes, { ...(p.mensaje.contenido as Partial<MensajeConversacion>), id: p.mensaje_id, rol: 'asistente', texto: p.mensaje.texto, creadoEn: Date.parse(p.mensaje.creado_en) }]
-      this.notificar()
-    }
+  // El docente inicia una conversación desde la pantalla inicial (texto o
+  // voz): las entregas mostradas pasan a ella como sus primeros mensajes, con
+  // su misma identidad (una sola vez), y la base registra la incorporación.
+  private incorporarNovedadesInicio() {
+    const entregas = this.mensajes.length === 0 ? this.novedadesInicio : []
+    this.novedadesInicio = []
+    if (!entregas.length || !this.conversacionActivaId) return
+    this.mensajes = [...entregas]
+    const localId = this.conversacionActivaId
+    const docenteId = propietarioLocal()
+    const ids = entregas.map((m) => m.novedadesOficiales?.entrega).filter((x): x is string => !!x)
+    if (!docenteId || !ids.length) return
+    void asegurarConversacionRemota(localId, docenteId)
+      .then((remoto) => remoto ? this.llamarNovedades('POST', { accion: 'incorporar', entregas: ids, conversacion: remoto }) : null)
+      .catch((err) => console.error('[NOVEDADES_OFICIALES] incorporar', err instanceof Error ? err.message : err))
   }
-
-  // Visualización: una sola vez por mensaje y sesión; no altera el mensaje.
+  // Acciones ligadas a la identidad EXACTA de la entrega (los mensajes
+  // antiguos sin entrega no tocan entregas nuevas).
+  private entregaDe(mensajeId: string) {
+    return [...this.novedadesInicio, ...this.mensajes].find((x) => x.id === mensajeId && x.novedadesOficiales?.entrega)
+  }
+  // Visualización: 2 s visibles (ver AsistentePanel); no oculta el mensaje.
   marcarNovedadesVistas(mensajeId: string) {
-    const m = this.mensajes.find((x) => x.id === mensajeId)
-    if (!m?.novedadesOficiales || m.novedadesOficiales.estado !== 'entregada' || this.novedadesVistas.has(mensajeId)) return
+    const m = this.entregaDe(mensajeId)
+    if (!m || m.novedadesOficiales!.estado !== 'entregada' || this.novedadesVistas.has(mensajeId)) return
     this.novedadesVistas.add(mensajeId)
-    void this.llamarNovedades('POST', { accion: 'vista', novedades: m.novedadesOficiales.novedades }).catch(() => this.novedadesVistas.delete(mensajeId))
+    void this.llamarNovedades('POST', { accion: 'vista', entrega: m.novedadesOficiales!.entrega }).catch(() => this.novedadesVistas.delete(mensajeId))
   }
   async descartarNovedades(mensajeId: string) {
-    const m = this.mensajes.find((x) => x.id === mensajeId)
-    if (!m?.novedadesOficiales || m.novedadesOficiales.estado === 'descartada') return
-    const r = await this.llamarNovedades('POST', { accion: 'descartar', novedades: m.novedadesOficiales.novedades }).catch(() => null)
-    if (!r) { this.mensajes = [...this.mensajes, { id: nuevoId(), rol: 'asistente', texto: 'No se pudieron descartar las novedades. Intenta de nuevo.', creadoEn: marcaTiempo() }]; this.notificar(); return }
+    const m = this.entregaDe(mensajeId)
+    if (!m || m.novedadesOficiales!.estado === 'descartada') return
+    const r = await this.llamarNovedades('POST', { accion: 'descartar', entrega: m.novedadesOficiales!.entrega }).catch(() => null)
+    if (!r) { this.mostrarAvisoGeneracion('No se pudieron descartar las novedades. Intenta de nuevo.', true); return }
+    this.novedadesInicio = this.novedadesInicio.filter((x) => x.id !== mensajeId)
     this.mensajes = this.mensajes.map((x) => x.id === mensajeId ? { ...x, accionElegida: 'descartar_novedades', novedadesOficiales: { ...x.novedadesOficiales!, estado: 'descartada' } } : x)
     this.notificar()
   }
@@ -1863,6 +1845,8 @@ class AsistenteServiceImpl {
         if (!this.conversacionActivaId) {
           this.conversacionActivaId = crearNuevaConversacion()
         }
+        // Las novedades de la pantalla inicial pasan a esta conversación.
+        this.incorporarNovedadesInicio()
         this.transcripcionParcial = ''
         this.mensajes = [...this.mensajes, { id: nuevoId(), rol: 'usuario', texto: evento.texto, creadoEn: marcaTiempo() }]
         this.turnoAbierto = null
@@ -2332,6 +2316,8 @@ class AsistenteServiceImpl {
     if (!this.conversacionActivaId) {
       this.conversacionActivaId = crearNuevaConversacion()
     }
+    // Las novedades de la pantalla inicial pasan a esta conversación.
+    this.incorporarNovedadesInicio()
 
     // Aprobación de un borrador de planeación: el servidor identifica el
     // borrador por el id PERSISTIDO de su mensaje, así que antes de enviar

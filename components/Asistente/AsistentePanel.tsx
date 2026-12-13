@@ -742,7 +742,7 @@ export default function AsistentePanel() {
   // Novedades oficiales (3B-2): «vista» solo cuando el mensaje permanece
   // visible al menos 2 segundos seguidos con la página en primer plano (no
   // al consultarlas, al entregarlas ni por un instante antes de recargar).
-  const idsNovedadesPorVer = asistente.mensajes.filter((m) => m.novedadesOficiales?.estado === 'entregada').map((m) => m.id).join(',')
+  const idsNovedadesPorVer = [...asistente.mensajes, ...asistente.novedadesInicio].filter((m) => m.novedadesOficiales?.estado === 'entregada' && m.novedadesOficiales.entrega).map((m) => m.id).join(',')
   useEffect(() => {
     if (!idsNovedadesPorVer || typeof IntersectionObserver === 'undefined') return
     const temporizadores = new Map<Element, ReturnType<typeof setTimeout>>()
@@ -1150,13 +1150,16 @@ export default function AsistentePanel() {
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 flex flex-col">
-        {asistente.mensajes.length === 0 && !asistente.generando && (
+        {asistente.mensajes.length === 0 && asistente.novedadesInicio.length === 0 && !asistente.generando && (
           <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
             <p className="text-lg font-semibold text-gray-800">{saludoPorHora()}{asistente.perfil?.nombre ? `, ${nombrePila(asistente.perfil.nombre)}` : ''}.</p>
             <p className="text-sm text-gray-500 mt-1">¿En qué te puedo echar la mano hoy?</p>
           </div>
         )}
-        {asistente.mensajes.map((m, i) => {
+        {/* Sin mensajes en pantalla, la pantalla inicial muestra las
+            novedades oficiales vigentes como mensajes del asistente (ver
+            AsistenteService.actualizarNovedadesInicio). */}
+        {(asistente.mensajes.length ? asistente.mensajes : asistente.novedadesInicio).map((m, i) => {
           const esUltimoGenerando = asistente.generando && i === asistente.mensajes.length - 1
           const esDoc = m.rol === 'asistente' && esDocumentoFormal(m.texto)
           // Una sola acción "Copiar" por respuesta del asistente, cuando

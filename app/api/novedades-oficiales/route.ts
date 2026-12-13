@@ -51,47 +51,44 @@ export async function GET(request: Request): Promise<Response> {
   })
   const entrega = seleccionarEntrega(publicaciones, perfilEntrega, { hoy: hoyEnMexico(), entregadas: new Set((entregadas.data ?? []).map((x) => x.novedad_id)) })
 
-  // Entrega ya registrada y persistida que el docente aún no vio: se informa
-  // para recuperar EL MISMO mensaje (nunca se vuelve a entregar). Solo
-  // estado «entregada»: lo visto o descartado no vuelve a aparecer.
-  let pendiente: { mensaje_id: string; conversacion_id: string; mensaje: { texto: string; contenido: unknown; creado_en: string } } | null = null
-  const porVer = await sb.from('novedades_docente').select('mensaje_id').eq('docente_id', user.id).eq('estado', 'entregada')
-  const e5 = fallo(porVer.error); if (e5) return e5
-  const idsPorVer = new Set((porVer.data ?? []).map((x) => x.mensaje_id).filter(Boolean))
-  if (idsPorVer.size) {
-    const filas = await sb.from('mensajes_chat').select('id, conversacion_id, texto, contenido, creado_en').eq('docente_id', user.id).like('id', '%:novedades-%').order('creado_en', { ascending: false }).limit(20)
-    const e6 = fallo(filas.error); if (e6) return e6
-    for (const f of filas.data ?? []) {
-      const mensajeId = f.id.slice(f.id.indexOf(':') + 1)
-      if (!idsPorVer.has(mensajeId)) continue
-      const conversacion = await sb.from('conversaciones_chat').select('id').eq('id', f.conversacion_id).is('eliminada_en', null).maybeSingle()
-      if (conversacion.data) { pendiente = { mensaje_id: mensajeId, conversacion_id: f.conversacion_id, mensaje: { texto: f.texto, contenido: f.contenido, creado_en: f.creado_en } }; break }
-    }
-  }
-  return json({ perfil: perfilEntrega, ...entrega, pendiente })
+  // Entregas activas para la pantalla inicial: el snapshot guardado (fuente
+  // única de verdad), de los últimos 7 días, no descartadas, sustituidas ni
+  // incorporadas a una conversación. Es solo presentación: nada se borra.
+  const desde = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+  const activas = await sb.from('entregas_novedades').select('id, texto, contenido, estado, novedades, versiones, creada_en')
+    .eq('docente_id', user.id).in('estado', ['entregada', 'vista']).gte('creada_en', desde).order('creada_en', { ascending: true })
+  const e5 = fallo(activas.error); if (e5) return e5
+  return json({ perfil: perfilEntrega, ...entrega, activas: activas.data ?? [] })
 }
 
-// Acciones explícitas del docente: entregar (registro + mensaje del Chat en
-// una transacción), vista (al verse en pantalla) y descartar. Solo sobre sus filas
-// (funciones con auth.uid()); entregar es atómico e idempotente.
+// Acciones explícitas del docente, solo sobre sus filas (auth.uid()):
+// entregar (snapshot atómico), vista y descartar (sobre una entrega exacta)
+// e incorporar (al iniciar una conversación desde la pantalla inicial).
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function POST(request: Request): Promise<Response> {
   if (process.env.VIGILANCIA_ACTIVA !== '1') return json({ error: 'No disponible.' }, 404)
   const auth = await autenticarRequestApi(extraerBearerToken(request))
   if (!auth.ok) return json({ error: auth.mensaje }, auth.status)
-  let cuerpo: { accion?: string; novedades?: unknown; mensaje?: Record<string, unknown> }
+  let cuerpo: { accion?: string; novedades?: unknown; versiones?: unknown; texto?: unknown; contenido?: unknown; entrega?: unknown; entregas?: unknown; conversacion?: unknown }
   try { cuerpo = await request.json() } catch { return json({ error: 'Solicitud inválida.' }, 400) }
-  const novedades = Array.isArray(cuerpo.novedades) ? cuerpo.novedades.filter((x): x is string => typeof x === 'string' && UUID.test(x)) : []
-  if (!novedades.length || novedades.length > 50) return json({ error: 'Solicitud inválida.' }, 400)
+  const uuids = (x: unknown) => Array.isArray(x) && x.every((y) => typeof y === 'string' && UUID.test(y)) ? x as string[] : null
+  const ENTREGA = /^novedades-[a-z0-9]{6,40}$/
   if (cuerpo.accion === 'entregar') {
-    // Entrega y mensaje del Chat en una sola transacción (todo o nada).
-    if (!cuerpo.mensaje || typeof cuerpo.mensaje !== 'object') return json({ error: 'Solicitud inválida.' }, 400)
-    const r = await auth.supabase.rpc('vigilancia_entregar_novedades', { p_novedades: novedades, p_mensaje: cuerpo.mensaje })
+    const novedades = uuids(cuerpo.novedades), versiones = uuids(cuerpo.versiones)
+    if (!novedades?.length || novedades.length > 50 || versiones?.length !== novedades.length || typeof cuerpo.texto !== 'string' || !cuerpo.texto.trim()) return json({ error: 'Solicitud inválida.' }, 400)
+    const r = await auth.supabase.rpc('vigilancia_entregar_novedades', { p_novedades: novedades, p_versiones: versiones, p_texto: cuerpo.texto, p_contenido: cuerpo.contenido && typeof cuerpo.contenido === 'object' ? cuerpo.contenido : {} })
     return r.error ? json({ error: 'No se pudo registrar la entrega.' }, 500) : json(r.data)
   }
   if (cuerpo.accion === 'vista' || cuerpo.accion === 'descartar') {
-    const r = await auth.supabase.rpc('vigilancia_marcar_novedades', { p_novedades: novedades, p_estado: cuerpo.accion === 'vista' ? 'vista' : 'descartada' })
-    return r.error ? json({ error: 'No se pudo actualizar el estado.' }, 500) : json({ actualizadas: r.data })
+    if (typeof cuerpo.entrega !== 'string' || !ENTREGA.test(cuerpo.entrega)) return json({ error: 'Solicitud inválida.' }, 400)
+    const r = await auth.supabase.rpc('vigilancia_marcar_entrega', { p_entrega: cuerpo.entrega, p_estado: cuerpo.accion === 'vista' ? 'vista' : 'descartada' })
+    return r.error ? json({ error: 'No se pudo actualizar el estado.' }, 500) : json({ estado: r.data })
+  }
+  if (cuerpo.accion === 'incorporar') {
+    const entregas = Array.isArray(cuerpo.entregas) ? cuerpo.entregas.filter((x): x is string => typeof x === 'string' && ENTREGA.test(x)) : []
+    if (!entregas.length || entregas.length > 20 || typeof cuerpo.conversacion !== 'string' || !UUID.test(cuerpo.conversacion)) return json({ error: 'Solicitud inválida.' }, 400)
+    const r = await auth.supabase.rpc('vigilancia_incorporar_entregas', { p_entregas: entregas, p_conversacion: cuerpo.conversacion })
+    return r.error ? json({ error: 'No se pudo registrar la incorporación.' }, 500) : json(r.data)
   }
   return json({ error: 'Acción no válida.' }, 400)
 }

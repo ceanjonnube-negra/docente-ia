@@ -267,7 +267,9 @@ export type MensajeConversacion = {
   // las novedades centrales y su estado para este docente. La entrega
   // queda registrada en la base (novedades_docente); el mensaje tiene una
   // identidad estable derivada de esas novedades.
-  novedadesOficiales?: { novedades: string[]; estado: 'entregada' | 'descartada' }
+  // entrega: identidad exacta de la entrega (entregas_novedades); las
+  // acciones (vista, Descartar) solo actúan sobre ella.
+  novedadesOficiales?: { novedades: string[]; estado: 'entregada' | 'vista' | 'incorporada' | 'descartada' | 'sustituida' | 'reiniciada'; entrega?: string; versiones?: string[] }
 }
 
 // Identidad del turno que viaja con un envío (ver MensajeConversacion.turno).

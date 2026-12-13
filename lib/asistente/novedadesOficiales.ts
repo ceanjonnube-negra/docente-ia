@@ -8,6 +8,7 @@
 // respuesta.
 
 import type { Entrega, Grupo } from '@/lib/vigilancia/entrega'
+import type { MensajeConversacion } from './tipos'
 
 type Publicacion = Grupo['publicaciones'][number]
 
@@ -78,6 +79,20 @@ export function textoNovedadesOficiales(grupos: Grupo[]): string | null {
     ? bloque(g.publicaciones[0], true)
     : [`**${tituloBreve(g.titulo)}** — ${g.publicaciones.length} publicaciones relacionadas`, ...g.publicaciones.map((p) => `*${tituloBreve(p.titulo)}*\n${bloque(p, false)}`)].join('\n\n'))
   return [total === 1 ? 'Hay una novedad oficial reciente que puede interesarte:' : `Hay ${total} novedades oficiales recientes que pueden interesarte:`, ...partes].join('\n\n')
+}
+
+// Entrega guardada (entregas_novedades): fuente única de verdad del mensaje.
+export type EntregaGuardada = { id: string; texto: string; contenido: Record<string, unknown>; estado: string; novedades: string[]; versiones: string[]; creada_en: string }
+
+// El mensaje del Chat es EXACTAMENTE el snapshot entregado (no se
+// reconstruye desde datos que pueden cambiar).
+export function mensajeDeEntrega(e: EntregaGuardada): MensajeConversacion {
+  const estado = e.estado === 'vista' ? 'vista' : 'entregada'
+  return {
+    id: e.id, rol: 'asistente', texto: e.texto, creadoEn: Date.parse(e.creada_en),
+    novedadesOficiales: { novedades: e.novedades, versiones: e.versiones, entrega: e.id, estado },
+    acciones: [{ id: 'descartar_novedades', etiqueta: 'Descartar', estilo: 'secundario' }],
+  }
 }
 
 // Identidad estable de una entrega: misma selección → mismo mensaje.
