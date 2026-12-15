@@ -34,7 +34,10 @@ import {
 } from '@/lib/motorContexto'
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
-import { leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
+import { esFuenteDeModulo, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo } from '@/lib/asistente/fuentesConfirmadas'
+import { CONTRATO_FUNDAMENTACION, FiltroNormativo, fuenteNormativaDe, paqueteParaModelo, type Paquete } from '@/lib/vigilancia/consultaNormativa'
+import { prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
+import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { archivosDerivadosCanonicos, compactarHistorialConReferente, describirDocumento, leerReferente, referentePermiteEditar, resultadoEdicionReferente, validarReferente } from '@/lib/chat/referenteDocumento'
@@ -339,7 +342,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // closure del ReadableStream de más abajo.
   const inicioRequestMs = Date.now()
   console.log('[STREAM][chat] chatRequestIniciado=true')
-  const { mensaje, historial, contexto, imagenBase64, imagenTipo, nombreArchivo, imagenesBase64, userId: userIdCliente, accessToken, zonaHoraria, finalizarArchivo, esEdicionDocumento, formatoEntrega, channel, turnId, voiceDebug, conversacionId, fuentesReferidas, documentoReferente } = await req.json()
+  const { mensaje, historial, contexto, imagenBase64, imagenTipo, nombreArchivo, imagenesBase64, userId: userIdCliente, accessToken, zonaHoraria, finalizarArchivo, esEdicionDocumento, formatoEntrega, channel, turnId, voiceDebug, conversacionId, fuentesReferidas, documentoReferente, referentesNormativos } = await req.json()
 
   // Cliente con la sesión real del docente (necesario para que
   // auth.uid() funcione dentro de las RPC del Motor de Contexto).
@@ -1030,8 +1033,14 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // fuentesDelTurno: la procedencia de ESTA respuesta (marcador al final).
   // procedenciaAnterior: el mensaje anterior tenía procedencia confirmada
   // (regla de integridad) y si su evidencia se volvió a cargar.
-  const referenteAnterior: FuenteConfirmada | null = leerFuentesConfirmadas(fuentesReferidas)[0] ?? null
+  // Las fuentes de módulo y la normativa siguen caminos distintos: el
+  // referente de módulo nunca recibe una fuente normativa (no tiene grupo).
+  const fuentesReferidasLeidas = leerFuentesConfirmadas(fuentesReferidas)
+  const referenteAnterior: FuenteDeModulo | null = fuentesReferidasLeidas.find(esFuenteDeModulo) ?? null
   let fuentesDelTurno: FuenteConfirmada[] = []
+  // Consulta normativa fundamentada (3B-3b): evidencia del turno y filtro
+  // del streaming. null en cualquier otro turno (sin costo adicional).
+  let normativaDelTurno: { paquete: Paquete; filtro: FiltroNormativo; via: string; recuperacionMs: number; uso: { entrada: number; salida: number; cacheLectura: number; cacheEscritura: number } } | null = null
   let procedenciaAnterior: 'cargada' | 'no_cargada' | 'vigente' | null = null
   // Ver "Consultar información oficial vigente de la SEP" — true solo si
   // el Clasificador de Nivel 0 (regla 18) autorizó este turno específico
@@ -1384,7 +1393,32 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       // consultan datos actuales distintos, ni se usa el texto anterior como
       // fuente). Una consulta nueva explícita (referencia_turno_anterior
       // false) siempre consulta datos actuales.
-      const continuaTurnoAnterior = !!referenteAnterior && !accionDocumental && !tieneImagenAdjunta
+      // Consulta normativa fundamentada (3B-3b): solo si Nivel 0 la señaló.
+      // La evidencia se recupera en el servidor (memoria central, RLS) y entra
+      // a la MISMA llamada conversacional; si la referencia no se resuelve, se
+      // responde de forma determinista, sin IA. Ningún otro turno consulta nada.
+      // Cualquier otra intención (planeación, registro, documentos) conserva su
+      // camino de siempre aunque Nivel 0 marque la consulta normativa.
+      if (clasificacion.consulta_normativa === true && clasificacion.intencion_principal === 'conversacion_general' && !edicionDelReferente && !accionDocumental && !tieneImagenAdjunta && supabaseUser && userId) {
+        const archivos = clienteServidorArchivos()
+        const preparacion = await prepararConsultaNormativa({
+          sb: supabaseUser, docenteId: userId, mensaje: String(mensaje ?? ''), referencia: clasificacion.referencia_normativa ?? null, referentes: referentesNormativos,
+          almacen: { descargar: async (ruta) => { const r = await archivos.storage.from('vigilancia-evidencias').download(ruta); return r.error || !r.data ? null : Buffer.from(await r.data.arrayBuffer()) } },
+        }).catch((e) => {
+          console.error('[CONSULTA_NORMATIVA] error', e instanceof Error ? e.message : e)
+          return { tipo: 'respuesta' as const, texto: 'No pude consultar la memoria normativa en este momento. Intenta de nuevo en unos segundos.', motivo: 'error' }
+        })
+        if (preparacion.tipo === 'respuesta') {
+          console.log(`[CONSULTA_NORMATIVA] sin_ia motivo=${preparacion.motivo}`)
+          return respuestaTexto(preparacion.texto)
+        }
+        const pq = preparacion.paquete
+        normativaDelTurno = { paquete: pq, filtro: new FiltroNormativo(pq), via: preparacion.via, recuperacionMs: preparacion.recuperacionMs, uso: { entrada: 0, salida: 0, cacheLectura: 0, cacheEscritura: 0 } }
+        contextoEnriquecido += `\n\n${CONTRATO_FUNDAMENTACION}\n\n${paqueteParaModelo(pq)}`
+        requiereConsultaOficial = false
+        console.log(`[CONSULTA_NORMATIVA] evidencia via=${preparacion.via} analisis=${pq.metadatos.estadoAnalisis} version_vigente=${pq.version.esVigente} afirmaciones=${pq.afirmaciones.length} fragmentos=${pq.fragmentos.length} tokens_estimados=${pq.presupuesto.tokensEstimados} ampliado=${pq.presupuesto.ampliado} recuperacion_ms=${preparacion.recuperacionMs}`)
+      }
+      const continuaTurnoAnterior = !normativaDelTurno && !!referenteAnterior && !accionDocumental && !tieneImagenAdjunta
         && (esIntencionDeModulo(clasificacion.intencion_principal) || clasificacion.intencion_principal === 'conversacion_general')
         && (clasificacion.referencia_turno_anterior === true
           || (clasificacion.intencion_principal === 'conversacion_general' && seRefiereAlTurnoAnterior(String(mensaje ?? ''))))
@@ -1403,7 +1437,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         }
         console.log(`[FUENTES] continuidad ${referenteAnterior!.tipo} — ${evidencia.ok ? 'evidencia reconstruida' : `no reconstruida (${evidencia.motivo})`}; responde la llamada conversacional`)
       }
-      const resultadoDeModulo = accionDocumental || continuaTurnoAnterior ? null : await resolverHerramientaDeModulo(clasificacion, ctxHerramienta)
+      const resultadoDeModulo = accionDocumental || continuaTurnoAnterior || normativaDelTurno ? null : await resolverHerramientaDeModulo(clasificacion, ctxHerramienta)
       marcarTelemetria('tool:execution_finished')
       if (resultadoDeModulo !== null) {
         if (tieneImagenAdjunta) {
@@ -2409,12 +2443,20 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         console.log('[STREAM][chat] streamInicio=true')
         for await (const event of stream) {
           if (event.type === 'message_stop') generacionCompleta = true
+          if (normativaDelTurno && event.type === 'message_start') {
+            const u = event.message.usage
+            normativaDelTurno.uso = { entrada: u.input_tokens, salida: u.output_tokens, cacheLectura: u.cache_read_input_tokens ?? 0, cacheEscritura: u.cache_creation_input_tokens ?? 0 }
+          }
+          if (normativaDelTurno && event.type === 'message_delta') normativaDelTurno.uso.salida = event.usage.output_tokens
           if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
             if (!primerDeltaTelemetria) {
               primerDeltaTelemetria = true
               marcarTelemetria('claude:first_text_received')
             }
-            controller.enqueue(encoder.encode(event.delta.text))
+            // Turno normativo: solo se transmiten unidades completas ya
+            // validadas (lib/vigilancia/consultaNormativa.ts → FiltroNormativo).
+            const visible = normativaDelTurno ? normativaDelTurno.filtro.agregar(event.delta.text) : event.delta.text
+            if (visible) controller.enqueue(encoder.encode(visible))
             if (esTurnoDeBorradorPlaneacion) textoBorradorAcumulado += event.delta.text
             if (edicionDelReferente) textoEdicionReferente += event.delta.text
           }
@@ -2462,7 +2504,8 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
               for await (const eventoContinuacion of streamContinuacion) {
                 if (eventoContinuacion.type === 'message_stop') continuacionCompleta = true
                 if (eventoContinuacion.type === 'content_block_delta' && eventoContinuacion.delta.type === 'text_delta') {
-                  controller.enqueue(encoder.encode(eventoContinuacion.delta.text))
+                  const visibleContinuacion = normativaDelTurno ? normativaDelTurno.filtro.agregar(eventoContinuacion.delta.text) : eventoContinuacion.delta.text
+                  if (visibleContinuacion) controller.enqueue(encoder.encode(visibleContinuacion))
                 }
               }
               if (!continuacionCompleta && cancelacion.cancelada) throw new CancelacionChat('continuacion')
@@ -2499,6 +2542,13 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         // Cortada por la cancelación: lo generado es parcial — no se
         // procesa, guarda ni entrega como definitivo.
         if (!generacionCompleta && cancelacion.cancelada) throw new CancelacionChat('claude_stream')
+        if (normativaDelTurno) {
+          // Cierre: última unidad validada, aviso de omisiones y fuente oficial.
+          const n = normativaDelTurno
+          controller.enqueue(encoder.encode(n.filtro.cerrar()))
+          fuentesDelTurno = [fuenteNormativaDe(n.paquete, [...n.filtro.clavesUsadas])]
+          console.log(`[CONSULTA_NORMATIVA] respuesta oraciones=${n.filtro.estadisticas.oraciones} emitidas=${n.filtro.estadisticas.emitidas} bloqueadas=${n.filtro.estadisticas.bloqueadas} motivos=${[...new Set(n.filtro.estadisticas.motivos)].join(',') || '-'} claves=${n.filtro.clavesUsadas.size} tokens_entrada=${n.uso.entrada} tokens_salida=${n.uso.salida} cache_lectura=${n.uso.cacheLectura} cache_escritura=${n.uso.cacheEscritura} duracion_ms=${Date.now() - inicioRequestMs}`)
+        }
         cancelacion.etapa('cierre')
         marcarTelemetria('claude:response_finished')
         console.log(`[STREAM][chat] streamFinalizado=true duracionStreamMs=${Date.now() - inicioRequestMs}`)

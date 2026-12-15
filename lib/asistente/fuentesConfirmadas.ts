@@ -26,6 +26,30 @@ export type FuenteConfirmada =
   | { tipo: 'resultados_alumno'; grupoId: string; cicloId: string; alumnoId: string; nombre: string; filtro: FiltroReferido; proyectos: RefProyecto[]; consultadoEn: string }
   | { tipo: 'apoyo'; grupoId: string; cicloId: string | null; necesidades: string[]; proyectos: RefProyecto[]; consultadoEn: string }
   | { tipo: 'incidencias_alumno'; grupoId: string; alumnoId: string; nombre: string; incidencias: string[]; consultadoEn: string }
+  | FuenteNormativa
+
+// Consulta normativa fundamentada (3B-3b): referencia a la evidencia usada
+// de la memoria normativa central. No depende de un grupo: la versión
+// EXACTA referida, la vigente al consultar, la entrega de origen y las
+// unidades usadas. El servidor la vuelve a verificar contra la base.
+export type FuenteNormativa = { tipo: 'normativa'; novedadId: string | null; documentoId: string | null; versionId: string; versionVigenteId: string | null; entregaId: string | null; claves: string[]; consultadoEn: string }
+
+// Las fuentes de módulo (datos del grupo) se reconstruyen con herramientas
+// de módulo; la normativa, con la memoria central.
+export type FuenteDeModulo = Exclude<FuenteConfirmada, FuenteNormativa>
+export const esFuenteDeModulo = (f: FuenteConfirmada): f is FuenteDeModulo => f.tipo !== 'normativa'
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const ENTREGA = /^novedades-[a-z0-9]{6,40}$/
+const opcional = (v: unknown, r: RegExp) => v === null || (typeof v === 'string' && r.test(v))
+export function leerFuenteNormativa(v: unknown): FuenteNormativa | null {
+  if (!v || typeof v !== 'object') return null
+  const f = v as Record<string, unknown>
+  if (f.tipo !== 'normativa' || typeof f.versionId !== 'string' || !UUID.test(f.versionId) || !opcional(f.novedadId, UUID) || !opcional(f.documentoId, UUID)
+    || !opcional(f.versionVigenteId, UUID) || !opcional(f.entregaId, ENTREGA) || !Array.isArray(f.claves) || f.claves.length > 50
+    || !f.claves.every((c) => typeof c === 'string' && /^(A\d{1,3}|U\d{1,4})$/.test(c)) || typeof f.consultadoEn !== 'string' || Number.isNaN(Date.parse(f.consultadoEn))) return null
+  return { tipo: 'normativa', novedadId: f.novedadId as string | null, documentoId: f.documentoId as string | null, versionId: f.versionId, versionVigenteId: f.versionVigenteId as string | null, entregaId: f.entregaId as string | null, claves: f.claves as string[], consultadoEn: f.consultadoEn }
+}
 
 const MAX_REFERENCIAS = 100
 const ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -58,6 +82,7 @@ const filtroReferido = (v: unknown): FiltroReferido | null => {
 export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
   if (!valor || typeof valor !== 'object') return null
   const f = valor as Record<string, unknown>
+  if (f.tipo === 'normativa') return leerFuenteNormativa(f)
   if (!esId(f.grupoId) || !esFecha(f.consultadoEn)) return null
   const base = { grupoId: f.grupoId, consultadoEn: f.consultadoEn }
   if (f.tipo === 'resultados_grupo' || f.tipo === 'resultados_alumno') {

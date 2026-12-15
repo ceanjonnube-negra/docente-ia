@@ -64,6 +64,7 @@ b) 2/6
     actual: { texto: string; fin: () => void; viva: boolean } | null = null
     establecerHistorial() {}
     establecerFuentesReferidas() {}
+    establecerReferentesNormativos() {}
     establecerConversacion() {}
     enviarTexto(texto: string) {
       this.envios.push(texto)

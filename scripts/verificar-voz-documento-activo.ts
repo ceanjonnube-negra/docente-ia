@@ -61,6 +61,7 @@ const DOC = '📝 EXAMEN\n\nTema: Fracciones\nGrado: 4°\n\n1. ¿Cuánto es 1/2 
     actual: { fin: () => void } | null = null
     establecerHistorial(h: { rol: string; texto: string }[]) { this.historial = h }
     establecerFuentesReferidas() {}
+    establecerReferentesNormativos() {}
     establecerConversacion() {}
     enviarTexto(texto: string, _adjunto?: unknown, finalizarArchivo?: unknown, esEdicion?: boolean, _adjuntos?: unknown, canal?: string, turnId?: string, voiceDebug?: boolean, _formato?: unknown, turno?: unknown, referente?: { id: string; texto: string }) {
       this.envios.push({ texto, finalizarArchivo, esEdicion, canal, turnId, voiceDebug, turno, referente })

@@ -51,7 +51,7 @@ import { datosConcentradoGrupo, historialAlumnoCompleto } from '../seguimiento/h
 import { construirConcentradoGrupo, cumpleFiltro, type ConcentradoGrupo, type FiltroHistorial, type InscripcionEnHistorialAlumno } from '../seguimiento/historialGrupo'
 import { campoEnTexto, contextoOrientacionGrupo, inscripcionActiva, lineasEvidenciaPorAlumno, periodoEnTexto, proyectoEnTexto, textoFiltro, textoResultadosAlumno, textoResultadosGrupo } from '../seguimiento/consultaHistorial'
 import type { AccionNavegacion } from './tipos'
-import type { FuenteConfirmada, RefProyecto } from './fuentesConfirmadas'
+import type { FuenteConfirmada, FuenteDeModulo, RefProyecto } from './fuentesConfirmadas'
 import { listarPlaneaciones } from '../planeacion/persistencia'
 import {
   MAXIMO_OPCIONES,
@@ -736,7 +736,9 @@ export async function resolverHerramientaDeModulo(
 // se informa (ok:false), sin consultar datos distintos en su lugar.
 export type ReconstruccionFuente = { ok: true; texto: string; fuente: FuenteConfirmada } | { ok: false; motivo: 'otro_grupo' | 'otro_alumno' | 'evidencia_cambio' | 'error' }
 
-export async function reconstruirFuenteConfirmada(fuente: FuenteConfirmada, ctx: ContextoEjecucionHerramienta): Promise<ReconstruccionFuente> {
+// Solo fuentes de módulo (datos del grupo): la normativa se reconstruye con
+// la memoria normativa central (lib/vigilancia/consultaNormativaServidor.ts).
+export async function reconstruirFuenteConfirmada(fuente: FuenteDeModulo, ctx: ContextoEjecucionHerramienta): Promise<ReconstruccionFuente> {
   const grupoId = ctx.sesion.grupo_activo_id
   if (!grupoId || fuente.grupoId !== grupoId) return { ok: false, motivo: 'otro_grupo' }
   const alumnoDelGrupo = (id: string) => ctx.sesion.alumnos_del_grupo_activo.find((a) => a.alumno_id === id) ?? null

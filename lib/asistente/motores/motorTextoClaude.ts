@@ -102,6 +102,7 @@ export class MotorTextoClaude implements MotorConversacional {
   // Procedencia del último mensaje del asistente: referente del turno
   // siguiente (el servidor la valida y reconstruye; ver /api/chat).
   private fuentesReferidas: FuenteConfirmada[] = []
+  private referentesNormativos: ({ entrega: string } | { fuente: FuenteConfirmada })[] = []
   // Distingue una interrupción real (el docente tocó "detener" o cambió
   // de turno) de un abort automático por timeout — ambos producen el
   // mismo AbortError del lado de fetch(), pero solo el primero debe
@@ -130,6 +131,11 @@ export class MotorTextoClaude implements MotorConversacional {
 
   establecerFuentesReferidas(fuentes: FuenteConfirmada[] | undefined) {
     this.fuentesReferidas = fuentes ?? []
+  }
+
+  // Referencias normativas del historial (consulta normativa, 3B-3b).
+  establecerReferentesNormativos(r: ({ entrega: string } | { fuente: FuenteConfirmada })[]) {
+    this.referentesNormativos = r
   }
 
   establecerConversacion(conversacionLocalId: string | null) {
@@ -244,6 +250,7 @@ export class MotorTextoClaude implements MotorConversacional {
           mensaje: texto,
           historial: this.historial,
           fuentesReferidas: this.fuentesReferidas.length ? this.fuentesReferidas : null,
+          referentesNormativos: this.referentesNormativos.length ? this.referentesNormativos : null,
           contexto: contextoTexto,
           institucionId: perfil?.institucion_id || null,
           imagenBase64: adjunto?.base64 || null,

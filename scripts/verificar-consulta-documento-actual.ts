@@ -152,6 +152,7 @@ async function main() {
   const motor = {
     establecerHistorial: () => {},
     establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
     // Con el documento activo como referente, el servidor (Nivel0) decide
     // la edición y la marca con [[VERSION_DE]]: aquí, toda respuesta a un

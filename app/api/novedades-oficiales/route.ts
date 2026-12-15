@@ -10,7 +10,8 @@
 
 import { autenticarRequestApi, extraerBearerToken } from '@/lib/server/authApi'
 import { hoyEnMexico } from '@/lib/vigilancia/ejecutor'
-import { construirPerfil, seleccionarEntrega, type PublicacionCentral } from '@/lib/vigilancia/entrega'
+import { seleccionarEntrega, type PublicacionCentral } from '@/lib/vigilancia/entrega'
+import { cargarPerfilEntrega } from '@/lib/vigilancia/consultaNormativaServidor'
 
 export const runtime = 'nodejs'
 
@@ -24,16 +25,8 @@ export async function GET(request: Request): Promise<Response> {
   const fallo = (e: { message: string } | null) => e ? json({ error: 'No se pudieron leer las novedades oficiales.' }, 500) : null
 
   // Datos confirmados del docente (RLS: solo los propios).
-  const [perfil, vinculos, grupos] = await Promise.all([
-    sb.from('perfiles_docentes').select('estado, nivel, rol, institucion_id').eq('id', user.id).maybeSingle(),
-    sb.from('docente_instituciones').select('institucion_id').eq('docente_id', user.id),
-    sb.from('grupos').select('institucion_id, nivel_educativo').eq('docente_id', user.id).eq('activo', true),
-  ])
-  const e1 = fallo(perfil.error ?? vinculos.error ?? grupos.error); if (e1) return e1
-  const idsInstituciones = [...new Set([perfil.data?.institucion_id, ...(vinculos.data ?? []).map((v) => v.institucion_id), ...(grupos.data ?? []).map((g) => g.institucion_id)].filter(Boolean))]
-  const instituciones = idsInstituciones.length ? await sb.from('instituciones').select('estado').in('id', idsInstituciones) : { data: [], error: null }
-  const e2 = fallo(instituciones.error); if (e2) return e2
-  const perfilEntrega = construirPerfil({ perfil: perfil.data ?? null, instituciones: instituciones.data ?? [], gruposActivos: grupos.data ?? [] })
+  let perfilEntrega: Awaited<ReturnType<typeof cargarPerfilEntrega>>
+  try { perfilEntrega = await cargarPerfilEntrega(sb, user.id) } catch { return json({ error: 'No se pudieron leer las novedades oficiales.' }, 500) }
 
   // Inteligencia central: solo lo verificado (publicable).
   const [novedades, entregadas] = await Promise.all([

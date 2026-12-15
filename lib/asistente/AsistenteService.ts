@@ -81,6 +81,7 @@ import type {
 import { MENSAJE_PROPUESTA_VENCIDA } from './tipos'
 import { CONTEXTO_VACIO } from './tipos'
 import { mensajeDeEntrega, textoNovedadesOficiales, type EntregaGuardada } from './novedadesOficiales'
+import { referentesNormativosDelHistorial } from './referentesNormativos'
 import type { Entrega } from '../vigilancia/entrega'
 
 // Espera máxima para confirmar la copia remota antes de aprobar una planeación.
@@ -3365,6 +3366,7 @@ class AsistenteServiceImpl {
     })
     this.motorTexto?.establecerHistorial(historial)
     this.motorTexto?.establecerFuentesReferidas(referenteDelHistorial(historial))
+    this.motorTexto?.establecerReferentesNormativos(referentesNormativosDelHistorial(historial))
     this.motorTexto?.establecerConversacion(this.conversacionActivaId)
   }
 
@@ -3863,6 +3865,7 @@ class AsistenteServiceImpl {
       this.motorTexto?.establecerHistorial(historialPrevio)
       // Mismo referente que tuvo ese mensaje al enviarse (nunca el de otro turno).
       this.motorTexto?.establecerFuentesReferidas(referenteDelHistorial(historialPrevio))
+      this.motorTexto?.establecerReferentesNormativos(referentesNormativosDelHistorial(historialPrevio))
       this.motorTexto?.establecerConversacion(this.conversacionActivaId)
       await this.persistirIdentidadDelTurno(actualizado)
       if (docente.turno.edicion && this.documentoActivo) {

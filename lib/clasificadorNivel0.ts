@@ -181,6 +181,13 @@ export type ClasificacionNivel0 = {
   // Solo señala continuidad: los datos los reconstruye el servidor desde la
   // procedencia del mensaje anterior (fuentesConfirmadas), nunca de aquí.
   referencia_turno_anterior?: boolean;
+  // Regla 26 (consulta normativa fundamentada, 3B-3b): el mensaje pregunta
+  // por el contenido, efectos, requisitos, beneficios, población, vigencia
+  // o aplicabilidad de una publicación oficial CONCRETA (de la memoria
+  // normativa o una novedad ya mostrada en la conversación). La evidencia la
+  // recupera el servidor; aquí solo se señala y se describe la referencia.
+  consulta_normativa?: boolean;
+  referencia_normativa?: { tipo: 'ordinal'; n: number } | { tipo: 'anafora' } | { tipo: 'nombre'; texto: string } | null;
   // Regla 24: formato de archivo en que el docente pidió recibir el
   // documento activo (entregar_documento_activo) o el resultado de su
   // edición (editar_documento_activo). null = sin formato nombrado.
@@ -254,6 +261,8 @@ const FALLBACK: ClasificacionNivel0 = {
   requiere_consulta_oficial: false,
   proposito_respuesta: 'dato',
   referencia_turno_anterior: false,
+  consulta_normativa: false,
+  referencia_normativa: null,
   formato_documento_activo: null,
   periodo_documento_academico: null,
   con_informacion_disponible: false,
@@ -374,6 +383,8 @@ Formato exacto de salida:
   "requiere_consulta_oficial": boolean,
   "proposito_respuesta": "dato" | "orientacion" | "actividad" | "prioridad",
   "referencia_turno_anterior": boolean,
+  "consulta_normativa": boolean,
+  "referencia_normativa": {"tipo": "ordinal", "n": number} | {"tipo": "anafora"} | {"tipo": "nombre", "texto": string} | null,
   "formato_documento_activo": "word" | "pdf" | "powerpoint" | "excel" | null,
   "periodo_documento_academico": string | null,
   "con_informacion_disponible": boolean,
@@ -447,7 +458,8 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
    - ENTREGAR O CONVERTIR (intencion_principal="entregar_documento_activo", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false): el mensaje pide recibir, descargar, enviar o convertir ESTE documento tal como está ("pásalo a Word", "mándame el archivo", "lo quiero en PDF", "descárgalo"). "formato_documento_activo" = el formato que nombró ("word", "pdf", "powerpoint" o "excel"), o null si no nombró ninguno (se entrega en el formato habitual del documento).
    - CONSULTAR (conversacion_general): pedir ideas, sugerencias, recomendaciones, opiniones, evaluación o propuestas sobre el documento ("¿qué le agregarías?", "¿cómo lo reforzarías?", "¿qué opinas?", "¿le falta algo?") NO autoriza ningún cambio, aunque mencione qué podría agregarse: se responde con la propuesta y el documento queda igual. Preguntar por las capacidades de la aplicación ("¿puedes generar documentos en PDF?", "¿en qué formatos puedes entregarlo?") tampoco autoriza una conversión. Si el docente dice explícitamente que NO cambie o NO convierta todavía, que solo quiere verlo, pensarlo o decidir después ("no lo agregues todavía", "no lo conviertas a Word aún", "solo dime", "no modifiques el documento"), se respeta: nunca es edición ni entrega.
    - CONFIRMAR: una respuesta afirmativa breve ("sí", "hazlo", "adelante", "agrégalo") se interpreta con el ÚLTIMO turno del ASISTENTE en ÚLTIMOS TURNOS (o el cierre del documento activo, si ese fue su último turno): es "editar_documento_activo" SOLO si ese turno propuso o preguntó por UNA modificación concreta de este documento, y "entregar_documento_activo" SOLO si ofreció UNA entrega o conversión concreta. Si propuso VARIAS alternativas y la respuesta no elige una sin ambigüedad, no asumas ninguna: "conversacion_general". Si ese turno no propuso ninguna acción (o la pregunta era de otro tema), tampoco es edición ni entrega. Una pregunta que forma parte del CONTENIDO del documento (un ejercicio, una pregunta de comprensión, una actividad para los alumnos) NUNCA es una propuesta del asistente.
-   - Ninguna de las dos: preguntar por datos escolares (usa su regla), conversar, saludar, agradecer o rechazar ("no", "gracias", "así está bien"); o pedir un documento NUEVO u otro distinto. Las reglas 3 (AJUSTE de fichas y reportes) y 4 (borrador de planeación) tienen prioridad. "formato_documento_activo" solo acompaña a estas dos intenciones; en cualquier otra omítelo. Ante la duda, conversa: "conversacion_general".`;
+   - Ninguna de las dos: preguntar por datos escolares (usa su regla), conversar, saludar, agradecer o rechazar ("no", "gracias", "así está bien"); o pedir un documento NUEVO u otro distinto. Las reglas 3 (AJUSTE de fichas y reportes) y 4 (borrador de planeación) tienen prioridad. "formato_documento_activo" solo acompaña a estas dos intenciones; en cualquier otra omítelo. Ante la duda, conversa: "conversacion_general".
+26. consulta_normativa=true SOLO cuando el mensaje pregunta por el contenido, efectos, requisitos, beneficios, población, plazos, vigencia o aplicabilidad de una publicación oficial CONCRETA: una novedad oficial que ya apareció en la conversación ("¿qué significa la primera novedad?", "¿qué requisitos establece ese acuerdo?", "¿cómo me beneficia?" justo después de una novedad) o una publicación identificable por su nombre ("el Programa de Vivienda para el Bienestar del FOVISSSTE", "el acuerdo del ISSSTE sobre pensiones"). Va con intencion_principal="conversacion_general"; si el docente pide además generar algo (planeación, documento, registro), esa intención gana. referencia_normativa describe a cuál se refiere: {"tipo":"ordinal","n":N} para "la primera/segunda… novedad o publicación"; {"tipo":"anafora"} para "ese acuerdo", "ese programa", "lo anterior" o una pregunta que continúa la publicación recién tratada; {"tipo":"nombre","texto":"…"} con el nombre o tema mencionado; null si no hay. consulta_normativa=false para: preguntas generales sin una publicación concreta (esas usan requiere_consulta_oficial), datos internos del grupo, documentos del docente y conversación casual. Cuando consulta_normativa=true, requiere_consulta_oficial=false.`;
 
 // Contexto variable del turno (grupo, ciclo, alumnos y últimos turnos):
 // va después del bloque fijo y nunca se cachea.
@@ -607,6 +619,16 @@ async function intentarClasificacion(parametros: Anthropic.MessageCreateParamsNo
 // reconstruye de forma determinista el contrato completo de siempre. Un
 // campo ausente o null toma el valor de FALLBACK (null, false, [] o el
 // default de entidades_resueltas); los consumidores no notan el cambio.
+// Forma estricta de la referencia normativa; cualquier otra cosa → null.
+function referenciaNormativaValida(v: unknown): ClasificacionNivel0['referencia_normativa'] {
+  if (!v || typeof v !== 'object') return null
+  const x = v as Record<string, unknown>
+  if (x.tipo === 'ordinal' && Number.isInteger(x.n) && (x.n as number) >= 1 && (x.n as number) <= 20) return { tipo: 'ordinal', n: x.n as number }
+  if (x.tipo === 'anafora') return { tipo: 'anafora' }
+  if (x.tipo === 'nombre' && typeof x.texto === 'string' && x.texto.trim() && x.texto.length <= 200) return { tipo: 'nombre', texto: x.texto.trim() }
+  return null
+}
+
 export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): ClasificacionNivel0 {
   const r: Record<string, unknown> = { ...FALLBACK, ...p };
   for (const [k, v] of Object.entries(FALLBACK)) if (r[k] === null || r[k] === undefined) r[k] = v;
@@ -616,6 +638,8 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
   // Valor desconocido del modelo → 'dato' (la herramienta responde sola).
   if (!(PROPOSITOS_RESPUESTA as readonly unknown[]).includes(r.proposito_respuesta)) r.proposito_respuesta = 'dato';
   r.referencia_turno_anterior = r.referencia_turno_anterior === true;
+  r.consulta_normativa = r.consulta_normativa === true;
+  r.referencia_normativa = referenciaNormativaValida(r.referencia_normativa);
   if (!(FORMATOS_DOCUMENTO_ACTIVO as readonly unknown[]).includes(r.formato_documento_activo)) r.formato_documento_activo = null;
   return r as unknown as ClasificacionNivel0;
 }

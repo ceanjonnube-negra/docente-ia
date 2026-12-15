@@ -132,6 +132,7 @@ type Mensaje = { id: string; rol: 'usuario' | 'asistente'; texto: string; creado
     actual: { texto: string; fin: () => void; viva: boolean } | null = null
     establecerHistorial(h: { texto: string; solicitudCancelada?: string }[]) { this.historiales.push(h) }
     establecerFuentesReferidas() {}
+    establecerReferentesNormativos() {}
     establecerConversacion() {}
     enviarTexto(texto: string) {
       this.envios.push(texto)
