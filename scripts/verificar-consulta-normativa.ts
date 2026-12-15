@@ -100,8 +100,8 @@ const fixture = (n: string) => readFileSync(`scripts/fixtures/vigilancia/${n}`)
   // ============ 5. Contrato y validación determinista ============
   const real = fixture('chat-respuesta-fovissste-17.txt').toString('utf-8')
   const vReal = validarRespuesta(real, todo)
-  verificar(!vReal.valida && vReal.hallazgos.some((h) => h.tipo === 'sin_referencia' && /48,000/.test(h.detalle)) && vReal.hallazgos.some((h) => /2027/.test(h.detalle)),
-    `C1. La respuesta real del Chat no cumple el contrato: presenta datos objetivos como hechos oficiales sin referencia (${vReal.hallazgos.length} hallazgos)`)
+  verificar(!vReal.valida && vReal.hallazgos.some((h) => h.tipo === 'sin_referencia' && /48,000/.test(h.detalle)) && !vReal.hallazgos.some((h) => /2027|2026/.test(h.detalle)),
+    `C1. La respuesta real del Chat no cumple el contrato: presenta cifras como hechos oficiales sin referencia (${vReal.hallazgos.length} hallazgos); el año del título y las fechas de publicación y de entrada en vigor las respaldan los metadatos`)
   const a48 = todo.afirmaciones.find((x) => /48,000/.test(x.cita))!
   const aVigor = todo.afirmaciones.find((x) => /1° de enero de 2027/.test(x.cita))!
   const buena = `**El documento establece**\nEl programa prevé hasta 48,000 créditos hipotecarios y 13,000 acciones de vivienda ${'['}${a48.clave}].\nEntra en vigor el 1 de enero de 2027 ${'['}${aVigor.clave}].\n**Interpretación**\nSi eres derechohabiente, podrías considerar estos esquemas a partir de 2027.\n**El documento no establece**\nNo menciona subsidios.`

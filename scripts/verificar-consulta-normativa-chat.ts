@@ -124,13 +124,14 @@ function baseSimulada(tablas: Record<string, Fila[]>): SupabaseClient {
   }
   const real = fixture('chat-respuesta-fovissste-17.txt').toString('utf-8')
   const r = transmitir(real, 7)
-  verificar(r.f.estadisticas.bloqueadas >= 4 && !/docentes federales/.test(r.salida) && !/subsidios/.test(r.salida) && !/aún no has ejercido/.test(r.salida) && /Omití \d+ afirmaciones que no pude verificar/.test(r.salida) && /Fuente oficial: \[.+\]\(https:\/\/dof\.gob\.mx/.test(r.salida),
-    `F1. La respuesta real del Chat, transmitida en trozos: nunca se muestran las afirmaciones no respaldadas (${r.f.estadisticas.bloqueadas} bloqueadas); se avisa la omisión y se enlaza la fuente oficial`)
+  verificar(r.f.estadisticas.bloqueadas >= 4 && !/docentes federales/.test(r.salida) && !/subsidios/.test(r.salida) && !/aún no has ejercido/.test(r.salida) && !/Omití/.test(r.salida) && /^No pude responder con exactitud a partir del texto oficial consultado\./.test(r.salida)
+    && r.f.bloqueos.some((b) => b.motivo === 'condicion_sin_respaldo') && r.f.bloqueos.filter((b) => b.motivo === 'fuente_redundante').length === 2 && /Fuente oficial: \[.+\]\(https:\/\/dof\.gob\.mx/.test(r.salida),
+    `F1. La respuesta real del Chat, transmitida en trozos: nunca se muestran las afirmaciones no respaldadas (${r.f.estadisticas.bloqueadas} bloqueadas); sin contadores, lo dice con naturalidad y enlaza la fuente oficial; la condición inventada «aún no has ejercido» se bloquea y las líneas de fuente se omiten sin contarse`)
   const buena = `El programa prevé hasta 48,000 créditos hipotecarios y 13,000 acciones de vivienda [${a48.clave}]. Entra en vigor el 1 de enero de 2027 [${aVig.clave}].\nSi eres derechohabiente del FOVISSSTE, podrías considerar estos esquemas.\nEl documento no menciona subsidios.`
   const b1 = transmitir(buena, 3)
   const b2 = transmitir(buena, 1000)
-  verificar(b1.salida === b2.salida && b1.f.estadisticas.bloqueadas === 0 && !/\[A\d+\]/.test(b1.salida) && /48,000 créditos hipotecarios y 13,000 acciones de vivienda \(texto oficial\)/.test(b1.salida) && /Transitorio PRIMERO/.test(b1.salida) && b1.f.clavesUsadas.size === 2 && !/Omití/.test(b1.salida),
-    'F2. Una respuesta fundamentada se transmite igual sin importar el tamaño de los trozos; las claves se vuelven referencias visibles (p. ej. «Transitorio PRIMERO») y nada se omite')
+  verificar(b1.salida === b2.salida && b1.f.estadisticas.bloqueadas === 0 && !/\[A\d+\]/.test(b1.salida) && /48,000 créditos hipotecarios y 13,000 acciones de vivienda \(cuerpo del acuerdo\)\. Entra en vigor el 1 de enero de 2027 \(Transitorio PRIMERO\)\./.test(b1.salida) && /Transitorio PRIMERO/.test(b1.salida) && b1.f.clavesUsadas.size === 2 && !/Omití/.test(b1.salida),
+    'F2. Una respuesta fundamentada se transmite igual sin importar el tamaño de los trozos; las claves se vuelven referencias visibles antes del punto («cuerpo del acuerdo», «Transitorio PRIMERO») y nada se omite')
   const dec = transmitir(`La tasa es de 8.25% para algunos créditos [${a48.clave}]. Fin.`, 2)
   verificar(dec.f.estadisticas.oraciones === 2 && dec.f.estadisticas.bloqueadas === 1, 'F3. Un número con punto decimal no corta la oración; un dato que no está en la evidencia citada se bloquea completo')
   const sec = transmitir(`**¿A quién beneficia?**\nA los trabajadores al servicio del Estado, es decir, docentes federales.\n\n**Fechas**\nEntra en vigor el 1 de enero de 2027 [${aVig.clave}].\n\n\n\nSi tienes dudas, consulta al FOVISSSTE.`, 5)
