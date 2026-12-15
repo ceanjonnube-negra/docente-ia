@@ -8,9 +8,11 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { construirPerfil, type PerfilEntrega, type PublicacionCentral } from './entrega'
-import { construirPaquete, referenciaDeMensaje, resolverReferencia, textoResolucion, type Candidato, type DatosPublicacion, type FuenteNormativa, type MensajeReferente, type Objetivo, type Paquete, type ReferenciaNormativa } from './consultaNormativa'
-import { leerFuenteNormativa } from '../asistente/fuentesConfirmadas'
-import { extraerPaginas, segmentar, unirDocumentos, type Unidad } from './textoOficial'
+import { construirPaquete, referenciaDeMensaje, resolverPorNombre, resolverReferencia, textoResolucion, type Candidato, type DatosPublicacion, type FuenteNormativa, type MensajeReferente, type Objetivo, type Paquete, type ReferenciaNormativa } from './consultaNormativa'
+import { leerFuenteNormativa, leerFuenteOpciones, type FuenteConfirmada, type FuenteOpcionesNormativas } from '../asistente/fuentesConfirmadas'
+import { obtenerTextoCanonico, type AlmacenCanonico, type OrigenCanonico } from './textoCanonico'
+import { fuentesDeNovedad } from './canonicoServidor'
+import type { Unidad } from './textoOficial'
 
 // Perfil del docente con datos confirmados (perfil, instituciones y TODOS
 // sus grupos activos). Compartido por la entrega y la consulta normativa.
@@ -62,12 +64,10 @@ export async function candidatosNormativos(sb: SupabaseClient, limite = 300): Pr
   })
 }
 
-export type Almacen = { descargar: (ruta: string) => Promise<Buffer | null> }
-
-// Datos de la versión EXACTA referida: metadatos, análisis, texto oficial
-// segmentado (mismas claves U# del análisis, incluidos los anexos
-// analizados) y la versión vigente del documento.
-export async function cargarPublicacion(sb: SupabaseClient, almacen: Almacen, objetivo: Objetivo): Promise<DatosPublicacion | null> {
+// Datos de la versión EXACTA referida: metadatos, análisis y TEXTO CANÓNICO
+// (lib/vigilancia/textoCanonico.ts): el guardado si existe; si no, se
+// construye desde los originales (sin IA) y se guarda sin sobrescribir.
+export async function cargarPublicacion(sb: SupabaseClient, almacen: AlmacenCanonico, objetivo: Objetivo): Promise<(DatosPublicacion & { canonico: { origen: OrigenCanonico | 'sin_texto'; cobertura: string; caracteres: number } }) | null> {
   const consulta = sb.from('novedades_oficiales').select('id, documento_id, version_id, estado_central, triaje, analisis, fecha_publicacion, texto_ruta')
   const n = objetivo.novedadId ? await consulta.eq('id', objetivo.novedadId).maybeSingle() : await consulta.eq('version_id', objetivo.versionId).limit(1).maybeSingle()
   if (n.error || !n.data || n.data.version_id !== objetivo.versionId) return null
@@ -83,35 +83,49 @@ export async function cargarPublicacion(sb: SupabaseClient, almacen: Almacen, ob
     vigencia_juridica: d.vigencia_juridica, fecha_entrada_vigor: d.fecha_entrada_vigor,
   }
   let unidades: Unidad[] = []
+  let canonico: { origen: OrigenCanonico | 'sin_texto'; cobertura: string; caracteres: number } = { origen: 'sin_texto', cobertura: 'vacia', caracteres: 0 }
   if (n.data.texto_ruta) {
-    const principal = await almacen.descargar(n.data.texto_ruta)
-    if (principal) {
-      const documentos: { documento: string | null; unidades: Unidad[] }[] = [{ documento: null, unidades: segmentar((await extraerPaginas(principal, '', d.url)).paginas) }]
-      const adjuntos = ((n.data.analisis as { cobertura?: { adjuntos?: { estado: string; ruta?: string; nombre: string; url: string }[] } } | null)?.cobertura?.adjuntos ?? []).filter((a) => a.estado === 'analizado' && a.ruta)
-      for (const a of adjuntos) {
-        const cuerpo = await almacen.descargar(a.ruta!)
-        if (cuerpo) documentos.push({ documento: a.nombre, unidades: segmentar((await extraerPaginas(cuerpo, 'application/pdf', a.url)).paginas) })
-      }
-      unidades = unirDocumentos(documentos)
+    const o = await obtenerTextoCanonico(almacen, { identidad: d.identidad, documentoId: d.id, versionId: n.data.version_id, novedadId: n.data.id }, fuentesDeNovedad({ texto_ruta: n.data.texto_ruta, analisis: n.data.analisis }, d.url))
+    if (o) {
+      unidades = o.canonico.unidades
+      canonico = { origen: o.origen, cobertura: o.canonico.cobertura.estado, caracteres: o.canonico.cobertura.caracteres }
     }
   }
-  return { objetivo: { ...objetivo, documentoId: d.id, novedadId: n.data.id }, publicacion, unidades, versionVigenteId: vigente.data?.id ?? null }
+  return { objetivo: { ...objetivo, documentoId: d.id, novedadId: n.data.id }, publicacion, unidades, versionVigenteId: vigente.data?.id ?? null, coberturaTexto: canonico.cobertura as DatosPublicacion['coberturaTexto'], canonico }
 }
 
-// ============ Orquestación de un turno normativo (3B-3b) ============
+// ============ Orquestación de un turno normativo ============
 
 export type PreparacionNormativa =
-  | { tipo: 'respuesta'; texto: string; motivo: string }
-  | { tipo: 'evidencia'; paquete: Paquete; via: string; recuperacionMs: number }
+  | { tipo: 'respuesta'; texto: string; motivo: string; fuentes: FuenteConfirmada[] }
+  | { tipo: 'evidencia'; paquete: Paquete; via: string; recuperacionMs: number; canonico: { origen: string; cobertura: string; caracteres: number } }
+  // Sin la publicación en la memoria: el turno sigue con la consulta oficial
+  // externa (misma llamada conversacional), nunca con una sustituta.
+  | { tipo: 'sin_memoria'; motivo: string }
+
+// Alternativas de una aclaración, verificadas en la memoria central.
+async function opcionesVerificadas(sb: SupabaseClient, o: FuenteOpcionesNormativas): Promise<Objetivo[]> {
+  const r = await sb.from('novedades_oficiales').select('id, documento_id, version_id').in('version_id', o.opciones.map((x) => x.versionId))
+  if (r.error) return []
+  const porVersion = new Map((r.data ?? []).map((x) => [x.version_id, x]))
+  return o.opciones.flatMap((x) => { const v = porVersion.get(x.versionId); return v ? [{ novedadId: v.id, documentoId: v.documento_id, versionId: v.version_id, entregaId: null }] : [] })
+}
 
 // Resuelve la referencia con las identidades VERIFICADAS en la base (las
 // referencias del cliente solo dicen dónde buscar) y arma la evidencia
-// selectiva. Si no se resuelve, responde de forma determinista (sin IA).
+// selectiva. modo 'memoria_primero': pregunta oficial general; solo cuenta
+// una coincidencia exacta o fuerte por nombre o identificador; si no la hay,
+// el turno sigue con la consulta oficial externa.
 export async function prepararConsultaNormativa(p: {
-  sb: SupabaseClient; docenteId: string; almacen: Almacen; mensaje: string
-  referencia: ReferenciaNormativa | null; referentes: unknown
+  sb: SupabaseClient; docenteId: string; almacen: AlmacenCanonico; mensaje: string
+  referencia: ReferenciaNormativa | null; referentes: unknown; modo?: 'consulta' | 'memoria_primero'
 }): Promise<PreparacionNormativa> {
   const inicio = Date.now()
+  if (p.modo === 'memoria_primero') {
+    const r = resolverPorNombre(p.mensaje, await candidatosNormativos(p.sb), { estricto: true })
+    if (r.estado !== 'resuelta') return { tipo: 'sin_memoria', motivo: r.estado }
+    return evidenciaDe(p, r.objetivo, r.via, inicio)
+  }
   const lista = Array.isArray(p.referentes) ? p.referentes.slice(0, 6) : []
   const idsEntrega = lista.map((x) => (x as { entrega?: unknown })?.entrega).filter((x): x is string => typeof x === 'string')
   const entregas = new Map((await entregasVerificadas(p.sb, p.docenteId, idsEntrega)).map((e) => [e.id, e]))
@@ -124,29 +138,39 @@ export async function prepararConsultaNormativa(p: {
       mensajes.push({ rol: 'asistente', novedadesOficiales: { entrega: e.id, novedades: e.novedades, versiones: e.versiones } })
       continue
     }
+    const o = leerFuenteOpciones((x as { opciones?: unknown })?.opciones)
+    if (o) { const v = await opcionesVerificadas(p.sb, o); if (v.length) mensajes.push({ rol: 'asistente', opciones: v }); continue }
     const f = leerFuenteNormativa((x as { fuente?: unknown })?.fuente)
     const verificada = f ? await fuenteVerificada(p.sb, f) : null
     if (verificada) mensajes.push({ rol: 'asistente', fuenteNormativa: verificada })
   }
-  let referencia: ReferenciaNormativa = p.referencia ?? referenciaDeMensaje(p.mensaje)
-  // Sin referencia explícita: lo recién tratado en la conversación, o el
-  // nombre/tema que el mensaje menciona.
-  if (referencia.tipo === 'ninguna') referencia = mensajes.length ? { tipo: 'anafora' } : { tipo: 'nombre', texto: p.mensaje }
+  // Una descripción explícita o un identificador en el mensaje mandan sobre
+  // la anáfora; sin referencia, la anáfora solo si hay a qué referirse.
+  const local = referenciaDeMensaje(p.mensaje)
+  let referencia: ReferenciaNormativa = p.referencia ?? local
+  if (referencia.tipo === 'anafora' && local.tipo === 'nombre') referencia = local
+  if (referencia.tipo === 'ninguna') referencia = local.tipo !== 'ninguna' ? local : mensajes.length ? { tipo: 'anafora' } : { tipo: 'nombre', texto: p.mensaje }
   const candidatos = referencia.tipo === 'nombre' ? await candidatosNormativos(p.sb) : []
-  const resolucion = resolverReferencia(mensajes, referencia, candidatos)
-  if (resolucion.estado !== 'resuelta') {
-    const titulos = new Map<string, string>()
-    if (resolucion.estado === 'ambigua') {
-      const versiones = resolucion.candidatos.map((c) => c.versionId)
-      const n = await p.sb.from('novedades_oficiales').select('version_id, documento_id').in('version_id', versiones)
-      const docs = n.data?.length ? await p.sb.from('documentos_oficiales').select('id, titulo').in('id', n.data.map((x) => x.documento_id)) : { data: [] }
-      const porDoc = new Map((docs.data ?? []).map((d) => [d.id, d.titulo as string]))
-      for (const x of n.data ?? []) titulos.set(x.version_id, porDoc.get(x.documento_id) ?? '')
-    }
-    return { tipo: 'respuesta', texto: textoResolucion(resolucion, titulos), motivo: resolucion.estado }
+  const resolucion = resolverReferencia(mensajes, referencia, candidatos, { identificadoresDe: p.mensaje })
+  if (resolucion.estado === 'resuelta') return evidenciaDe(p, resolucion.objetivo, resolucion.via, inicio)
+  if (resolucion.estado === 'no_encontrada' && referencia.tipo === 'nombre') return { tipo: 'sin_memoria', motivo: 'no_encontrada' }
+  const titulos = new Map<string, string>()
+  if (resolucion.estado === 'ambigua') {
+    const versiones = resolucion.candidatos.map((c) => c.versionId)
+    const n = await p.sb.from('novedades_oficiales').select('version_id, documento_id').in('version_id', versiones)
+    const docs = n.data?.length ? await p.sb.from('documentos_oficiales').select('id, titulo').in('id', n.data.map((x) => x.documento_id)) : { data: [] }
+    const porDoc = new Map((docs.data ?? []).map((d) => [d.id, d.titulo as string]))
+    for (const x of n.data ?? []) titulos.set(x.version_id, porDoc.get(x.documento_id) ?? '')
+    // Las alternativas quedan como referente persistente («el segundo»).
+    const opciones: FuenteOpcionesNormativas = { tipo: 'normativa_opciones', opciones: resolucion.candidatos.map((c) => ({ novedadId: c.novedadId, documentoId: c.documentoId, versionId: c.versionId })), consultadoEn: new Date().toISOString() }
+    return { tipo: 'respuesta', texto: textoResolucion(resolucion, titulos), motivo: 'ambigua', fuentes: [opciones] }
   }
-  const datos = await cargarPublicacion(p.sb, p.almacen, resolucion.objetivo)
-  if (!datos) return { tipo: 'respuesta', texto: 'No pude consultar esa publicación en la memoria normativa en este momento. Intenta de nuevo en unos segundos.', motivo: 'sin_datos' }
+  return { tipo: 'respuesta', texto: textoResolucion(resolucion, titulos), motivo: resolucion.estado, fuentes: [] }
+}
+
+async function evidenciaDe(p: { sb: SupabaseClient; docenteId: string; almacen: AlmacenCanonico; mensaje: string }, objetivo: Objetivo, via: string, inicio: number): Promise<PreparacionNormativa> {
+  const datos = await cargarPublicacion(p.sb, p.almacen, objetivo)
+  if (!datos) return { tipo: 'respuesta', texto: 'No pude consultar esa publicación en la memoria normativa en este momento. Intenta de nuevo en unos segundos.', motivo: 'sin_datos', fuentes: [] }
   const perfil = await cargarPerfilEntrega(p.sb, p.docenteId)
-  return { tipo: 'evidencia', paquete: construirPaquete(datos, p.mensaje, perfil), via: resolucion.via, recuperacionMs: Date.now() - inicio }
+  return { tipo: 'evidencia', paquete: construirPaquete(datos, p.mensaje, perfil), via, recuperacionMs: Date.now() - inicio, canonico: datos.canonico }
 }

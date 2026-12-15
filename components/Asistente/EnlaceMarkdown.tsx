@@ -7,13 +7,17 @@
 // abren enlaces externos así). La URL se conserva tal cual.
 
 import type { AnchorHTMLAttributes } from 'react'
+import { EnlaceExterno } from './FuentesVerificadas'
 
 export function EnlaceMarkdown({ href, children, ...resto }: AnchorHTMLAttributes<HTMLAnchorElement> & { node?: unknown }) {
   const { node: _node, ...atributos } = resto as typeof resto & { node?: unknown }
   void _node
   const externo = /^https?:\/\//i.test(href ?? '')
+  // Externo: el estilo común de fuentes (azul, icono, otra pestaña). Las URL
+  // no verificadas que escriba el modelo ya llegan como texto (servidor).
+  if (externo) return <EnlaceExterno href={href!}>{children}</EnlaceExterno>
   return (
-    <a {...atributos} href={href} {...(externo ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
+    <a {...atributos} href={href}>
       {children}
     </a>
   )

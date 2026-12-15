@@ -12,6 +12,7 @@
 // mensual; los análisis cuentan además contra el límite diario. Lo que no
 // cabe queda pendiente con su prioridad. Cada llamada registra su costo real.
 
+import { construirTextoCanonico } from './textoCanonico'
 import { createHash, randomUUID } from 'node:crypto'
 import type { ResultadoDescarga } from './descargaSegura'
 import { FUENTES_OFICIALES, type FuenteOficial, type TipoFuente } from './fuentes'
@@ -21,7 +22,7 @@ import {
   citasValidas, ESQUEMA_ANALISIS, ESQUEMA_TRIAJE, ESQUEMA_VERIFICACION, interpretarTriaje, SISTEMA_ANALISIS, SISTEMA_TRIAJE, SISTEMA_VERIFICACION,
   debeAnalizarse, solicitudAnalisis, solicitudTriaje, solicitudVerificacion, validarAnalisis, type ItemTriaje, type SalidaAnalisis, type Veredicto,
 } from './inteligencia'
-import { extraerPaginas, segmentar, seleccionar, unirDocumentos, type AdjuntoCobertura, type Unidad } from './textoOficial'
+import { extraerPaginas, segmentar, seleccionar, type AdjuntoCobertura, type Unidad } from './textoOficial'
 
 export const PROCESO_IA = 'ia-central'
 
@@ -204,13 +205,12 @@ export async function procesarInteligencia(deps: DependenciasIA): Promise<Result
       let original: ResultadoDescarga
       let unidades: Unidad[]
       let totalPaginas: number | null
-      const evidencias: { ruta: string; cuerpo: Buffer; tipo: string }[] = []
+      const evidencias: { ruta: string; cuerpo: Buffer; tipo: string; nombre: string; url: string }[] = []
       const adjuntosCobertura: AdjuntoCobertura[] = []
       try {
         original = await deps.descargar(p.url, FUENTE_TEXTO)
         const principal = await extraerPaginas(original.cuerpo, original.tipoContenido, p.url)
         totalPaginas = principal.formato === 'pdf' ? principal.paginas.length : null
-        const documentos: { documento: string | null; unidades: Unidad[] }[] = [{ documento: null, unidades: segmentar(principal.paginas) }]
         let analizables = 0
         for (const adj of principal.adjuntos) {
           if (adj.omitir) { adjuntosCobertura.push({ url: adj.url, nombre: adj.nombre, estado: 'no_analizado', motivo: adj.omitir }); continue }
@@ -225,14 +225,17 @@ export async function procesarInteligencia(deps: DependenciasIA): Promise<Result
               continue
             }
             const ruta = rutaDe(d.cuerpo)
-            evidencias.push({ ruta, cuerpo: d.cuerpo, tipo: d.tipoContenido })
+            evidencias.push({ ruta, cuerpo: d.cuerpo, tipo: d.tipoContenido, nombre: adj.nombre, url: adj.url })
             adjuntosCobertura.push({ url: adj.url, nombre: adj.nombre, estado: 'analizado', ruta, paginas: x.paginas.length })
-            documentos.push({ documento: adj.nombre, unidades: us })
           } catch (e) {
             adjuntosCobertura.push({ url: adj.url, nombre: adj.nombre, estado: 'no_analizado', motivo: `no se pudo obtener: ${(e as Error).message.slice(0, 120)}` })
           }
         }
-        unidades = unirDocumentos(documentos)
+        // Unidades del TEXTO CANÓNICO (lib/vigilancia/textoCanonico.ts): las
+        // mismas que verán la consulta normativa y cualquier reutilización.
+        const canonico = await construirTextoCanonico({ identidad: p.identidad, documentoId: p.documento_id, versionId: '', novedadId: p.novedad_id },
+          [{ documento: null, url: p.url, ruta: rutaDe(original.cuerpo), cuerpo: original.cuerpo, tipoDeclarado: original.tipoContenido }, ...evidencias.map((ev) => ({ documento: ev.nombre, url: ev.url, ruta: ev.ruta, cuerpo: ev.cuerpo, tipoDeclarado: ev.tipo }))])
+        unidades = canonico.unidades
       } catch (e) {
         await fallar(p.novedad_id, `texto oficial: ${(e as Error).message}`); r.fallidas++; continue
       }

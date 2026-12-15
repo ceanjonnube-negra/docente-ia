@@ -20,7 +20,8 @@ import { fechasDeCita, escaparDatos, type Afirmacion, type SalidaAnalisis } from
 import { evaluarAplicabilidad, type PerfilEntrega, type PublicacionCentral } from './entrega'
 import { normalizarCita, referenciaUnidad, type Cobertura, type Unidad } from './textoOficial'
 import { sinAcentos } from './prefiltro'
-import { leerFuenteNormativa, type FuenteNormativa } from '../asistente/fuentesConfirmadas'
+import { FUENTES_OFICIALES } from './fuentes'
+import { desenlazarNoVerificadas, leerFuenteNormativa, type FuenteNormativa } from '../asistente/fuentesConfirmadas'
 export { leerFuenteNormativa, type FuenteNormativa }
 
 // ============================ Resolución ============================
@@ -33,18 +34,21 @@ export type ReferenciaNormativa =
 // Objetivo exacto: la versión de la publicación referida en la conversación.
 export type Objetivo = { novedadId: string | null; documentoId: string | null; versionId: string; entregaId: string | null }
 
-// Mensaje de la conversación, en la forma mínima que se necesita.
+// Mensaje de la conversación, en la forma mínima que se necesita: una
+// entrega de novedades, una fuente normativa consultada o las alternativas
+// de una aclaración.
 export type MensajeReferente = {
   rol: string
   novedadesOficiales?: { entrega?: string; novedades: string[]; versiones?: string[] }
   fuenteNormativa?: FuenteNormativa
+  opciones?: Objetivo[]
 }
 
 // Candidato de la memoria central para la búsqueda por nombre o tema.
 export type Candidato = { novedadId: string; documentoId: string; versionId: string; titulo: string; dependencia: string | null; identidad: string; resumen?: string }
 
 export type Resolucion =
-  | { estado: 'resuelta'; objetivo: Objetivo; via: 'ordinal' | 'anafora' | 'nombre' }
+  | { estado: 'resuelta'; objetivo: Objetivo; via: 'ordinal' | 'anafora' | 'nombre' | 'identificador' }
   | { estado: 'ambigua'; candidatos: Objetivo[]; motivo: string }
   | { estado: 'no_encontrada'; motivo: string }
 
@@ -53,56 +57,122 @@ const desdeEntrega = (m: MensajeReferente, i: number): Objetivo | null => {
   if (!e?.entrega || !e.versiones || i < 0 || i >= e.novedades.length || !e.versiones[i]) return null
   return { novedadId: e.novedades[i], documentoId: null, versionId: e.versiones[i], entregaId: e.entrega }
 }
+const aObjetivo = (c: Candidato): Objetivo => ({ novedadId: c.novedadId, documentoId: c.documentoId, versionId: c.versionId, entregaId: null })
 
-const VACIAS = new Set('el la los las un una unos unas de del al a en y o que se su sus por para con sobre como cual es son lo le me mi nos este esta ese esa eso esto programa acuerdo aviso decreto'.split(' '))
+const VACIAS = new Set('el la los las un una unos unas de del al a en y o que se su sus por para con sobre como cual es son lo le me mi nos este esta ese esa eso esto programa acuerdo aviso decreto ley reglamento documento publicacion novedad dice dijo establece significa explica explicame quiere decir trata sirve menciona habla primera primero segunda segundo tercera tercero cuarta cuarto quinta quinto cambia cambio cambiaron cuando donde quien quienes cuanto cuanta cuantos cuantas'.split(' '))
+
 const terminosDe = (t: string) => [...new Set(sinAcentos(t).split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !VACIAS.has(w)))]
 
-// Puntaje léxico de un candidato: términos de la consulta presentes en su
-// título, dependencia, identidad o resumen verificado.
-function puntaje(c: Candidato, terminos: string[]): number {
-  const t = sinAcentos(`${c.titulo} ${c.dependencia ?? ''} ${c.identidad} ${c.resumen ?? ''}`)
-  return terminos.reduce((n, x) => n + (t.includes(x) ? 1 : 0), 0) / Math.max(terminos.length, 1)
+// Glosario institucional (transversal, no por documento): siglas de uso
+// común y los términos con que aparecen en los títulos oficiales.
+const GLOSARIO: [RegExp, string[]][] = [
+  [/\bafores?\b/, ['administradoras', 'fondos', 'retiro']],
+  [/\bsiefores?\b/, ['sociedades', 'inversion', 'fondos', 'retiro']],
+  [/\bconsar\b/, ['comision', 'sistema', 'ahorro', 'retiro']],
+  [/\bissste\b/, ['seguridad', 'servicios', 'sociales', 'trabajadores', 'estado']],
+  [/\bimss\b/, ['instituto', 'mexicano', 'seguro', 'social']],
+  [/\bsep\b/, ['secretaria', 'educacion', 'publica']],
+  [/\busicamm\b/, ['carrera', 'maestras', 'maestros']],
+  [/\bcnbv\b/, ['comision', 'bancaria', 'valores']],
+  [/\bnormal(es)?\b/, ['normal']],
+]
+// Siglas de una autoridad a partir de su nombre («Instituto de Seguridad y
+// Servicios Sociales de los Trabajadores del Estado» → issste).
+const siglasDe = (nombre: string | null) => { const s = (nombre ?? '').split(/\s+/).filter((w) => w && !/^(de|del|la|las|los|el|y|e|en|para)$/i.test(w)).map((w) => w[0]).join(''); return s.length >= 3 ? sinAcentos(s) : '' }
+
+// Un concepto de la consulta: una palabra o una sigla con sus términos.
+type Concepto = { palabra: string; terminos: string[] | null }
+function conceptosDe(texto: string): Concepto[] {
+  const t = sinAcentos(texto)
+  return [...new Set(t.split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !VACIAS.has(w)))].map((w) => ({ palabra: w, terminos: GLOSARIO.find(([r]) => r.test(w))?.[1] ?? null }))
+}
+const contiene = (texto: string, c: Concepto) => texto.includes(c.palabra) || (!!c.terminos?.length && c.terminos.every((x) => texto.includes(x)))
+
+// Identificadores oficiales: números compuestos («16.1395.2026») y el número
+// de un acto («Acuerdo 16», «Decreto No. 12»). Las fechas no lo son.
+const COMPUESTO = /\b\d+(?:\.\d+){2,}\b/g
+const NUMERO_DE_ACTO = /\b(?:acuerdo|decreto|aviso|oficio|circular|lineamientos?)\s+(?:n[uú]m(?:ero)?\.?\s*|no\.?\s*)?(\d{1,4})(?![\d.\/-])/gi
+export function identificadoresDe(texto: string): { completos: string[]; principales: string[] } {
+  const completos = [...new Set(texto.match(COMPUESTO) ?? [])]
+  const principales = [...new Set([...completos.map((x) => x.split('.')[0]), ...[...texto.matchAll(NUMERO_DE_ACTO)].map((m) => String(Number(m[1])))])]
+  return { completos, principales }
+}
+const identificadoresDeCandidato = (c: Candidato) => { const x = identificadoresDe(c.titulo); const codigo = c.identidad.match(/:(\d{5,})$/)?.[1]; return { completos: codigo ? [...x.completos, codigo] : x.completos, principales: x.principales } }
+
+// Puntaje de un candidato: conceptos presentes en todo su texto (título,
+// autoridad y sus siglas, identidad, resumen) y solo en el título.
+function puntuar(c: Candidato, conceptos: Concepto[]) {
+  const titulo = `${sinAcentos(c.titulo)} ${siglasDe(c.dependencia)}`.replace(/[^a-z0-9]+/g, ' ')
+  const todo = `${titulo} ${sinAcentos(`${c.dependencia ?? ''} ${c.identidad} ${c.resumen ?? ''}`)}`
+  const n = Math.max(conceptos.length, 1)
+  const enTitulo = conceptos.filter((x) => contiene(titulo, x))
+  return { p: conceptos.filter((x) => contiene(todo, x)).length / n, t: enTitulo.length / n, f: titulo.includes(conceptos.map((x) => x.palabra).join(' ')) ? 1 : 0, palabras: enTitulo.filter((x) => !/^\d+$/.test(x.palabra)).length }
 }
 
-export function resolverReferencia(mensajes: MensajeReferente[], ref: ReferenciaNormativa, candidatos: Candidato[] = []): Resolucion {
-  // Lo más reciente primero: la última entrega y la última fuente usada.
+// Búsqueda por nombre. Primero los identificadores exactos: si el mensaje
+// trae uno y no existe en la memoria, NO se sustituye por otro documento.
+// estricto: para consultar primero la memoria ante una pregunta oficial
+// general (el título debe cubrir la pregunta, no basta un parecido).
+export function resolverPorNombre(texto: string, candidatos: Candidato[], opciones: { identificadoresDe?: string; estricto?: boolean } = {}): Resolucion {
+  const ids = identificadoresDe(`${texto} ${opciones.identificadoresDe ?? ''}`)
+  let grupo = candidatos
+  if (ids.completos.length || ids.principales.length) {
+    const coinciden = candidatos.filter((c) => { const x = identificadoresDeCandidato(c); return ids.completos.some((i) => x.completos.includes(i)) || (!ids.completos.length && ids.principales.some((i) => x.principales.includes(i))) })
+    if (coinciden.length === 1) return { estado: 'resuelta', objetivo: aObjetivo(coinciden[0]), via: 'identificador' }
+    if (!coinciden.length) return { estado: 'no_encontrada', motivo: 'No tengo en la memoria normativa una publicación con ese identificador.' }
+    grupo = coinciden
+  }
+  const conceptos = conceptosDe(texto).filter((x) => !ids.principales.includes(x.palabra) && !ids.completos.some((i) => i.includes(x.palabra)))
+  if (!conceptos.length && grupo.length > 1) return { estado: 'ambigua', candidatos: grupo.map(aObjetivo), motivo: `Hay ${grupo.length} publicaciones que coinciden; ¿a cuál te refieres?` }
+  if (!conceptos.length) return grupo.length === 1 ? { estado: 'resuelta', objetivo: aObjetivo(grupo[0]), via: 'identificador' } : { estado: 'no_encontrada', motivo: 'La referencia no tiene términos identificables.' }
+  const evaluados = grupo.map((c) => ({ c, ...puntuar(c, conceptos) }))
+    .filter((x) => opciones.estricto ? x.t >= 0.7 && x.palabras >= 2 : x.p >= 0.5)
+    .sort((a, b) => b.p - a.p || b.f - a.f || b.t - a.t)
+  if (!evaluados.length) return { estado: 'no_encontrada', motivo: 'No tengo esa publicación en la memoria normativa.' }
+  const mejores = evaluados.filter((x) => x.p === evaluados[0].p && x.f === evaluados[0].f && x.t === evaluados[0].t)
+  return mejores.length === 1
+    ? { estado: 'resuelta', objetivo: aObjetivo(mejores[0].c), via: 'nombre' }
+    : { estado: 'ambigua', candidatos: mejores.map((x) => aObjetivo(x.c)), motivo: `Hay ${mejores.length} publicaciones que coinciden; ¿a cuál te refieres?` }
+}
+
+export function resolverReferencia(mensajes: MensajeReferente[], ref: ReferenciaNormativa, candidatos: Candidato[] = [], opciones: { identificadoresDe?: string } = {}): Resolucion {
+  // Lo más reciente primero: la última entrega, las últimas alternativas y
+  // la última fuente usada.
   const recientes = [...mensajes].reverse()
-  const ultimaEntrega = recientes.find((m) => m.novedadesOficiales?.entrega)
+  const ultimaLista = recientes.find((m) => m.novedadesOficiales?.entrega || m.opciones?.length)
   if (ref.tipo === 'ordinal') {
-    if (!ultimaEntrega) return { estado: 'no_encontrada', motivo: 'No hay novedades oficiales en esta conversación.' }
-    const o = desdeEntrega(ultimaEntrega, ref.n - 1)
-    return o ? { estado: 'resuelta', objetivo: o, via: 'ordinal' } : { estado: 'no_encontrada', motivo: `La entrega solo tiene ${ultimaEntrega.novedadesOficiales!.novedades.length} novedad(es).` }
+    if (!ultimaLista) return { estado: 'no_encontrada', motivo: 'No hay novedades ni alternativas en esta conversación a las cuales referirse.' }
+    if (ultimaLista.opciones?.length) {
+      const o = ultimaLista.opciones[ref.n - 1]
+      return o ? { estado: 'resuelta', objetivo: o, via: 'ordinal' } : { estado: 'no_encontrada', motivo: `Solo mencioné ${ultimaLista.opciones.length} opción(es).` }
+    }
+    const o = desdeEntrega(ultimaLista, ref.n - 1)
+    return o ? { estado: 'resuelta', objetivo: o, via: 'ordinal' } : { estado: 'no_encontrada', motivo: `La entrega solo tiene ${ultimaLista.novedadesOficiales!.novedades.length} novedad(es).` }
   }
   if (ref.tipo === 'anafora') {
-    // La última publicación ya consultada gana sobre la última entrega.
+    // La última publicación ya consultada gana sobre listas anteriores; si lo
+    // último fue una lista, la referencia sigue siendo ambigua.
     const idxFuente = recientes.findIndex((m) => m.fuenteNormativa)
-    const idxEntrega = recientes.findIndex((m) => m.novedadesOficiales?.entrega)
-    if (idxFuente >= 0 && (idxEntrega < 0 || idxFuente <= idxEntrega)) {
+    const idxLista = recientes.findIndex((m) => m.novedadesOficiales?.entrega || m.opciones?.length)
+    if (idxFuente >= 0 && (idxLista < 0 || idxFuente <= idxLista)) {
       const f = recientes[idxFuente].fuenteNormativa!
       return { estado: 'resuelta', objetivo: { novedadId: f.novedadId, documentoId: f.documentoId, versionId: f.versionId, entregaId: f.entregaId }, via: 'anafora' }
     }
-    if (!ultimaEntrega) return { estado: 'no_encontrada', motivo: 'No hay una publicación previa en esta conversación a la cual referirse.' }
-    const todas = ultimaEntrega.novedadesOficiales!.novedades.map((_, i) => desdeEntrega(ultimaEntrega, i)).filter((x): x is Objetivo => !!x)
+    if (!ultimaLista) return { estado: 'no_encontrada', motivo: 'No hay una publicación previa en esta conversación a la cual referirse.' }
+    const todas = ultimaLista.opciones?.length ? ultimaLista.opciones : ultimaLista.novedadesOficiales!.novedades.map((_, i) => desdeEntrega(ultimaLista, i)).filter((x): x is Objetivo => !!x)
     return todas.length === 1
       ? { estado: 'resuelta', objetivo: todas[0], via: 'anafora' }
-      : { estado: 'ambigua', candidatos: todas, motivo: `La entrega tiene ${todas.length} publicaciones; ¿a cuál te refieres?` }
+      : { estado: 'ambigua', candidatos: todas, motivo: `Hay ${todas.length} publicaciones; ¿a cuál te refieres?` }
   }
   if (ref.tipo === 'nombre') {
-    const terminos = terminosDe(ref.texto)
-    if (!terminos.length) return { estado: 'no_encontrada', motivo: 'La referencia no tiene términos identificables.' }
-    // Desempate determinista: la frase completa en el título y, después, los
-    // términos presentes en el título (el resumen puede repetir el tema).
-    const frase = terminos.join(' ')
-    const evaluados = candidatos.map((c) => {
-      const titulo = sinAcentos(c.titulo).replace(/[^a-z0-9]+/g, ' ')
-      return { c, p: puntaje(c, terminos), f: titulo.includes(frase) ? 1 : 0, t: terminos.filter((x) => titulo.includes(x)).length }
-    }).filter((x) => x.p >= 0.5).sort((a, b) => b.p - a.p || b.f - a.f || b.t - a.t)
-    if (!evaluados.length) return { estado: 'no_encontrada', motivo: 'No tengo esa publicación en la memoria normativa.' }
-    const mejores = evaluados.filter((x) => x.p === evaluados[0].p && x.f === evaluados[0].f && x.t === evaluados[0].t)
-    const aObjetivo = (c: Candidato): Objetivo => ({ novedadId: c.novedadId, documentoId: c.documentoId, versionId: c.versionId, entregaId: null })
-    return mejores.length === 1
-      ? { estado: 'resuelta', objetivo: aObjetivo(mejores[0].c), via: 'nombre' }
-      : { estado: 'ambigua', candidatos: mejores.map((x) => aObjetivo(x.c)), motivo: `Hay ${mejores.length} publicaciones que coinciden; ¿a cuál te refieres?` }
+    // Una lista reciente acota la búsqueda («el del acuerdo 16»).
+    const lista = ultimaLista?.opciones ?? null
+    const delGrupo = lista ? candidatos.filter((c) => lista.some((o) => o.versionId === c.versionId)) : []
+    if (delGrupo.length) {
+      const r = resolverPorNombre(ref.texto, delGrupo, opciones)
+      if (r.estado === 'resuelta') return r
+    }
+    return resolverPorNombre(ref.texto, candidatos, opciones)
   }
   return { estado: 'no_encontrada', motivo: 'El mensaje no se refiere a una publicación oficial.' }
 }
@@ -116,6 +186,8 @@ export type DatosPublicacion = {
   unidades: Unidad[] // texto oficial guardado de ESA versión, segmentado (mismas claves U# del análisis)
   versionVigenteId: string | null // versión más reciente del mismo documento
   analisisVigente?: { estado_central: string; fecha_entrada_vigor: string | null } | null
+  // Calidad del texto canónico: 'deficiente' o 'vacia' = cobertura parcial.
+  coberturaTexto?: 'valida' | 'deficiente' | 'vacia'
 }
 
 export type ClaveEvidencia = `A${number}` | `F${number}` | `M${number}`
@@ -124,13 +196,19 @@ export type Paquete = {
   metadatos: {
     titulo: string; dependencia: string | null; naturaleza: string; url: string
     publicacion: string | null; entradaEnVigor: string | null; citaVigor: string | null
+    // Autoridad emisora (null si los metadatos solo traen el medio) y medio
+    // de publicación; vigencia del análisis aún no confirmada.
+    autoridad: string | null; medio: string; entradaEnVigorPendiente: string | null
+    coberturaTexto: 'valida' | 'deficiente' | 'vacia' | 'sin_texto'
     disponibilidad: string[] // condiciones del propio texto para que algo opere (p. ej. «sujeta al desarrollo tecnológico»)
     estadoAnalisis: 'verificado' | 'en_revision' | 'sin_analisis'
   }
   version: { referida: string; vigente: string | null; esVigente: boolean; aviso: string | null }
   // alcance: a qué sujeto o esquema se limita la división que contiene la
   // evidencia (p. ej. «créditos denominados en moneda nacional»).
-  afirmaciones: { clave: ClaveEvidencia; texto: string; cita: string; referencia: string; alcance: Alcance | null }[]
+  // estado: 'confirmada' (análisis verificado) o 'pendiente_revision' (solo
+  // la cita literal, comprobada en el texto canónico; su conclusión no cuenta).
+  afirmaciones: { clave: ClaveEvidencia; texto: string; cita: string; referencia: string; alcance: Alcance | null; estado: 'confirmada' | 'pendiente_revision' }[]
   fragmentos: { clave: ClaveEvidencia; unidad: string; referencia: string; texto: string; ruta: string | null; alcance: Alcance | null }[]
   // Metadatos confirmados como evidencia canónica; cada uno respalda solo su
   // significado (ver SIGNIFICADO). identificadores: números oficiales del
@@ -147,18 +225,19 @@ export type Paquete = {
 
 // Vocabulario de intención de la pregunta → términos del texto oficial.
 const INTENCIONES: [RegExp, string[]][] = [
-  [/requisit|necesit|document/, ['requisit', 'deber', 'debera', 'presentar', 'acreditar', 'cumplir']],
+  [/requisit|necesit|document|elegib|puedo (?:pedir|solicitar|acceder)/, ['requisit', 'deber', 'debera', 'presentar', 'acreditar', 'cumplir', 'condicion', 'elegib', 'antiguedad', 'salario', 'ingreso', 'puntuacion', 'buro', 'cotiz']],
   [/benefic|apoyo|ofrece|otorga|recib|credit|prestac/, ['otorg', 'credit', 'beneficio', 'apoyo', 'prestacion', 'financiamiento', 'monto', 'vivienda']],
   [/plazo|cuando|fecha|vigor|vigencia|desde|hasta/, ['plazo', 'vigor', 'fecha', 'dias', 'a partir', 'transitorio']],
-  [/monto|cuanto|cantidad|dinero|pago|tasa|interes/, ['monto', 'tasa', 'pesos', 'salario', 'uma', 'pago']],
+  [/monto|cuanto|cantidad|dinero|pago|tasa|interes|calcul|comision|cobr/, ['monto', 'tasa', 'pesos', 'salario', 'uma', 'pago', 'calcul', 'interes', 'metodolog', 'comision', 'cobr']],
   [/quien|aplica|dirig|derechohabient|elegib|puedo/, ['derechohabiente', 'trabajador', 'persona', 'dirigid', 'aplicable', 'pensionad']],
 ]
 const VIGENCIA_DISPONIBILIDAD = /sujeta|sujeto|condicion|implementad|disponib|desarrollo tecnol|reglas de operaci|una vez que|a partir de que/i
+const PANORAMA = /\b(que significa|que es|de que (?:se )?trata|que dice|que establece|explica|explicame|resumen|resume|en que consiste|para que sirve|que cambia|que cambio|que se reforma|que reforma|de que va)\b/
 const AMPLIA = /\b(todo|todos|explica|explicame|detalle|completo|resumen|cuales son|enumera|lista)\b/
 const CARACTERES_POR_TOKEN = 3
 
 // ============================ Metadatos ============================
-export type TipoMetadato = 'titulo' | 'autoridad' | 'publicacion' | 'vigor'
+export type TipoMetadato = 'titulo' | 'autoridad' | 'naturaleza' | 'publicacion' | 'vigor'
 const MESES_LARGOS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 const fechaLarga = (f: string | null) => { const m = f?.match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${Number(m[3])} de ${MESES_LARGOS[Number(m[2]) - 1]} de ${m[1]}` : null }
 // Siglas de la autoridad («Instituto de Seguridad y Servicios Sociales de los
@@ -167,12 +246,23 @@ function siglas(nombre: string | null): string | null {
   const s = (nombre ?? '').split(/\s+/).filter((w) => w && !/^(de|del|la|las|los|el|y|e|en|para)$/i.test(w)).map((w) => w[0].toUpperCase()).join('')
   return s.length >= 3 ? s : null
 }
-const MEDIO: [RegExp, string][] = [[/^dof/, 'el Diario Oficial de la Federación'], [/periodico-oficial|^po-/, 'el periódico oficial del estado']]
+// Medio de publicación: el nombre de la gaceta en el catálogo de fuentes; un
+// medio nunca es la autoridad emisora.
+function medioDe(fuente: string): string {
+  const f = FUENTES_OFICIALES.find((x) => x.clave === fuente)
+  return f?.tipo === 'gaceta_oficial' ? f.nombre.split(' — ')[0] : f ? f.nombre : 'la fuente oficial'
+}
+const esMedio = (dependencia: string, medio: string) => /peri[oó]dico oficial|diario oficial|gaceta/i.test(dependencia) || sinAcentos(dependencia) === sinAcentos(medio)
+const NATURALEZA_TEXTO: Record<string, string> = {
+  norma_nueva: 'disposición normativa nueva', reforma: 'reforma de disposiciones', derogacion_abrogacion: 'derogación o abrogación', acto_administrativo: 'acto administrativo (no es una ley ni un reglamento)',
+  convocatoria_o_aviso: 'convocatoria o aviso', comunicado_informativo: 'comunicado informativo (sin efectos normativos)', iniciativa: 'iniciativa (no vigente)', dictamen: 'dictamen (no vigente)', aprobacion_legislativa: 'aprobación legislativa aún no publicada',
+}
 // Significado que cada metadato puede respaldar: del título solo años; de la
 // publicación y la entrada en vigor, su fecha y solo al hablar de eso.
 const SIGNIFICADO: Record<TipoMetadato, (dato: string, oracion: string) => boolean> = {
-  titulo: (d) => /^(19|20)\d{2}$/.test(d),
+  titulo: (d) => /^(19|20)\d{2}$/.test(d) || /art[íi]culo|transitorio/i.test(d),
   autoridad: () => false,
+  naturaleza: () => false,
   publicacion: (_, o) => /public|\bDOF\b|Diario Oficial|Peri[oó]dico Oficial|Gaceta/i.test(o),
   vigor: (_, o) => /vigor|vigencia|a partir|surt/i.test(o),
 }
@@ -181,10 +271,17 @@ const CUERPOS: [RegExp, string][] = [[/^acuerdo/i, 'cuerpo del acuerdo'], [/^dec
 const etiquetaCuerpo = (titulo: string) => CUERPOS.find(([r]) => r.test(titulo.trim()))?.[1] ?? 'cuerpo del documento'
 // Identificadores oficiales: números compuestos del título («17.1395.2026»)
 // y el código de la publicación en su fuente.
-function identificadoresDe(p: PublicacionCentral): string[] {
+function identificadoresDePublicacion(p: PublicacionCentral): string[] {
   return [...new Set([...(p.titulo.match(/\b\d+(?:[.\/-]\d+)+\b/g) ?? []), ...(p.url.match(/codigo=(\d+)/) ?? []).slice(1), ...(p.identidad.match(/:(\d{5,})$/) ?? []).slice(1)])]
 }
+// Identificadores oficiales (del documento o de cualquier otro): números
+// compuestos («17.1395.2026»), el número de un acto («Acuerdo 16»), claves
+// de acuerdos («JGE 02/01/2026») y números de oficio: nunca son cifras.
 const sinIdentificadores = (texto: string, pq: Pick<Paquete, 'identificadores'>) => pq.identificadores.reduce((t, id) => t.split(id).join(' '), texto)
+  .replace(/\b\d+(?:\.\d+){2,}\b/g, ' ')
+  .replace(/\b(acuerdo|decreto|aviso|oficio|circular|lineamientos?)\s+(?:n[uú]m(?:ero)?\.?\s*|no\.?\s*)?\d{1,4}(?![\d.,\/])/gi, '$1 ')
+  .replace(/\b[A-Z]{2,}[\s-]?\d+(?:\/\d+){1,2}\b/g, ' ')
+  .replace(/\b(?:n[uú]m(?:ero)?\.|no\.)\s*\d+\b/gi, ' ')
 
 // ============================ Alcance ============================
 // Alcance declarado por una división (anexo, título, capítulo, sección) en
@@ -229,27 +326,43 @@ export function construirPaquete(d: DatosPublicacion, pregunta: string, perfil: 
   const referencia = (u: Unidad) => { const r = referenciaUnidad(u); return r === 'texto' ? cuerpo : r }
   const limites: string[] = []
   const estadoAnalisis = p.estado_central === 'publicable' ? 'verificado' : p.analisis ? 'en_revision' : 'sin_analisis'
-  if (estadoAnalisis !== 'verificado') limites.push(estadoAnalisis === 'en_revision' ? 'El análisis de esta publicación está en revisión: solo se usan pasajes literales del texto oficial.' : 'Esta publicación no tiene análisis verificado: solo se usan pasajes literales.')
+  if (estadoAnalisis !== 'verificado') limites.push(estadoAnalisis === 'en_revision' ? 'El análisis de esta publicación está pendiente de revisión: sus conclusiones NO están confirmadas; solo se usan pasajes y citas literales del texto oficial.' : 'Esta publicación no tiene análisis verificado: solo se usan pasajes literales.')
+  const coberturaTexto = !d.unidades.length ? (d.coberturaTexto === 'deficiente' ? 'deficiente' : 'sin_texto') : (d.coberturaTexto ?? 'valida')
+  if (coberturaTexto === 'deficiente') limites.push('El texto oficial recuperado es parcial o poco legible: lo que no aparezca puede estar en la parte no recuperada.')
 
-  // Afirmaciones verificadas (solo si el análisis es publicable).
-  const afirmaciones = estadoAnalisis === 'verificado'
-    ? (a.afirmaciones ?? []).map((x, i) => {
-      const u = unidadDeCita(x.cita, x.unidad)
-      return { clave: `A${i + 1}` as ClaveEvidencia, texto: x.texto, cita: x.cita, referencia: u ? referencia(u) : cuerpo, alcance: u ? alcances.get(u.id) ?? null : null }
-    })
-    : []
+  // Afirmaciones: las del análisis verificado, confirmadas. Las de un análisis
+  // en revisión aportan SOLO su cita literal y solo si está en el texto
+  // canónico; su conclusión no adquiere categoría de información confirmada.
+  type AfirmacionPaquete = { texto: string; cita: string; referencia: string; alcance: Alcance | null; estado: 'confirmada' | 'pendiente_revision' }
+  const afirmaciones = (a.afirmaciones ?? []).flatMap((x): AfirmacionPaquete[] => {
+    const u = unidadDeCita(x.cita, x.unidad)
+    if (estadoAnalisis === 'verificado') return [{ texto: x.texto, cita: x.cita, referencia: u ? referencia(u) : cuerpo, alcance: u ? alcances.get(u.id) ?? null : null, estado: 'confirmada' as const }]
+    return u ? [{ texto: '', cita: x.cita, referencia: referencia(u), alcance: alcances.get(u.id) ?? null, estado: 'pendiente_revision' as const }] : []
+  }).map((x, i) => ({ clave: `A${i + 1}` as ClaveEvidencia, ...x }))
 
   // Fragmentos: unidades completas pertinentes a la pregunta, con presupuesto
   // adaptativo (base; se amplía si la pregunta es amplia o pide varias cosas).
+  // Selección por ESTRUCTURA: una pregunta de panorama («¿qué significa?»,
+  // «¿qué cambió?») recibe el cuerpo y las disposiciones operativas del
+  // documento principal, y cada división (anexo, título, capítulo) solo por
+  // su declaración inicial de alcance; una pregunta específica (requisitos,
+  // cálculo, plazos, población) recibe las unidades que tratan eso, incluidas
+  // las de las divisiones. La firma nunca es evidencia.
   const q = sinAcentos(pregunta)
   const intenciones = INTENCIONES.filter(([r]) => r.test(q))
+  const panorama = PANORAMA.test(q) && !intenciones.length
   const terminos = [...new Set([...terminosDe(pregunta), ...intenciones.flatMap(([, t]) => t)])]
-  const ampliado = AMPLIA.test(q) || intenciones.length > 1
-  const maxTokens = ampliado ? presupuesto.maximo : presupuesto.base
-  const puntuadas = d.unidades.map((u) => {
-    const t = sinAcentos(u.texto)
-    return { u, s: terminos.reduce((n, x) => n + (t.includes(x) ? 1 : 0), 0) }
-  }).filter((x) => x.s > 0).sort((x, y) => y.s - x.s || x.u.indice - y.u.indice)
+  const ampliado = AMPLIA.test(q) || intenciones.length > 1 || panorama
+  const maxTokens = ampliado ? (panorama ? Math.round(presupuesto.maximo / 2) : presupuesto.maximo) : presupuesto.base
+  const disponibles = d.unidades.filter((u) => u.encabezado !== 'Firma')
+  const operativa = (u: Unidad) => /^(Transitorio|ART[ÍI]CULO|Art[íi]culo|PRIMERO|SEGUNDO|TERCERO|[ÚU]NICO)/i.test(u.encabezado ?? '')
+  const puntuadas = (panorama
+    ? disponibles.filter((u) => !u.ruta && !u.documento && !/^TRANSITORIOS$/i.test(u.encabezado ?? '')).map((u) => ({ u, s: /^Transitorio/i.test(u.encabezado ?? '') && /vigor|vigencia|surtir/i.test(u.texto) ? 4 : operativa(u) ? 3 : /CONSIDERAND/i.test(u.encabezado ?? '') ? 1 : 2 }))
+    : disponibles.map((u) => {
+      const t = sinAcentos(u.texto)
+      return { u, s: terminos.reduce((n, x) => n + (t.includes(x) ? 1 : 0), 0) }
+    }).filter((x) => x.s > 0)
+  ).sort((x, y) => y.s - x.s || x.u.indice - y.u.indice)
   // La unidad más pertinente entra siempre (dentro del máximo): un
   // presupuesto base menor que una unidad no debe dejar la pregunta sin
   // evidencia. El resto, solo mientras quepa en el presupuesto.
@@ -261,7 +374,13 @@ export function construirPaquete(d: DatosPublicacion, pregunta: string, perfil: 
     elegidas.push(u); usados += tk
   }
   elegidas.sort((x, y) => x.indice - y.indice)
-  const fragmentos = elegidas.map((u, i) => ({ clave: `F${i + 1}` as ClaveEvidencia, unidad: u.id, referencia: referencia(u), texto: u.texto, ruta: u.ruta ?? null, alcance: alcances.get(u.id) ?? null }))
+  // Panorama: cada división de primer nivel, por su declaración inicial
+  // (literal) de lo que es y a qué se limita; nunca completa.
+  const divisiones = panorama ? disponibles.filter((u) => u.ruta && u.encabezado === u.ruta && !u.ruta.includes(' · ') && !elegidas.includes(u)) : []
+  const fragmentos = [
+    ...elegidas.map((u) => ({ u, texto: u.texto })),
+    ...divisiones.map((u) => ({ u, texto: (u.texto.slice(0, 600).match(/^[\s\S]*?[.;](?=\s|$)/)?.[0] ?? u.texto.slice(0, 400)).trim() })),
+  ].sort((x, y) => x.u.indice - y.u.indice).map(({ u, texto }, i) => ({ clave: `F${i + 1}` as ClaveEvidencia, unidad: u.id, referencia: referencia(u), texto, ruta: u.ruta ?? null, alcance: alcances.get(u.id) ?? null }))
 
   // Ausencias: léxicas y solo de los términos PROPIOS de la pregunta. Que no
   // esté en los fragmentos no significa que no esté en el documento.
@@ -272,8 +391,8 @@ export function construirPaquete(d: DatosPublicacion, pregunta: string, perfil: 
   const noRecuperadas = propios.filter((x) => !enDocumento.includes(x) && !recuperado.includes(x.slice(0, Math.max(5, x.length - 2))))
   const anexosSinAnalizar = (a.cobertura?.adjuntos ?? []).some((x) => x.estado === 'no_analizado')
   const textoIncompleto = a.cobertura?.completa === false && !d.unidades.length
-  const concluyente = !anexosSinAnalizar && !textoIncompleto && d.unidades.length > 0
-  const motivoAusencia = !d.unidades.length ? 'No está disponible el texto oficial guardado: no se puede afirmar que algo no esté en el documento.'
+  const concluyente = !anexosSinAnalizar && !textoIncompleto && d.unidades.length > 0 && coberturaTexto === 'valida'
+  const motivoAusencia = !d.unidades.length ? 'No está disponible el texto oficial legible: no se puede afirmar que algo no esté en el documento.'
     : anexosSinAnalizar ? 'Hay anexos que no se analizaron: una ausencia en el documento principal no es concluyente.' : null
   if (motivoAusencia) limites.push(motivoAusencia)
   if (a.alcance === 'parcial') limites.push('El análisis verificado se hizo sobre una parte del documento.')
@@ -287,6 +406,9 @@ export function construirPaquete(d: DatosPublicacion, pregunta: string, perfil: 
   const disponibilidad = [...new Set([...afirmaciones.map((x) => x.cita), ...fragmentos.map((f) => f.texto)].flatMap((t) => t.split(/(?<=[.;])\s+/)).filter((o) => VIGENCIA_DISPONIBILIDAD.test(o)).map((o) => o.trim().slice(0, 300)))].slice(0, 3)
   const vigor = (a.fechas ?? []).find((f) => f.tipo === 'entrada_en_vigor')
   const citaVigor = vigor ? (a.afirmaciones ?? []).find((x) => x.id === vigor.afirmacion_id)?.cita ?? null : null
+  // Vigencia de un análisis en revisión: solo si su cita está en el texto
+  // canónico, y como pendiente de revisión (nunca como dato confirmado).
+  const vigorPendiente = !p.fecha_entrada_vigor && vigor && citaVigor && d.unidades.some((u) => normalizarCita(u.texto).includes(normalizarCita(citaVigor))) ? vigor : null
 
   // Aplicabilidad: nunca se asume afiliación, régimen, antigüedad, ingresos ni elegibilidad.
   const ap = evaluarAplicabilidad(p, perfil)
@@ -296,22 +418,28 @@ export function construirPaquete(d: DatosPublicacion, pregunta: string, perfil: 
   const noConfirmado = NO_CONFIRMABLE.filter(([r]) => r.test(textoCondiciones)).map(([, x]) => x)
 
   // Metadatos confirmados como evidencia canónica.
-  const sig = siglas(p.dependencia)
-  const medio = MEDIO.find(([r]) => r.test(p.fuente))?.[1] ?? 'la fuente oficial'
+  const medio = medioDe(p.fuente)
+  const autoridad = p.dependencia && !esMedio(p.dependencia, medio) ? p.dependencia : null
+  const sig = siglas(autoridad)
+  const naturaleza = a.naturaleza && a.naturaleza !== 'indeterminado' ? NATURALEZA_TEXTO[a.naturaleza] ?? null : null
+  const refVigor = (cita: string | null) => afirmaciones.find((x) => x.cita === cita)?.referencia ?? 'datos de publicación'
   const metadatosEvidencia = ([
     ['titulo', `Título oficial: ${p.titulo}`, 'título oficial'],
-    p.dependencia ? ['autoridad', `Autoridad emisora: ${p.dependencia}${sig ? ` (${sig})` : ''}`, 'autoridad emisora'] : null,
-    fechaLarga(p.fecha_publicacion) ? ['publicacion', `Publicado en ${medio} el ${fechaLarga(p.fecha_publicacion)}`, 'datos de publicación'] : null,
-    fechaLarga(p.fecha_entrada_vigor) ? ['vigor', `Entrada en vigor: ${fechaLarga(p.fecha_entrada_vigor)}`, afirmaciones.find((x) => x.cita === citaVigor)?.referencia ?? 'datos de publicación'] : null,
+    autoridad ? ['autoridad', `Autoridad emisora: ${autoridad}${sig ? ` (${sig})` : ''}`, 'autoridad emisora'] : null,
+    naturaleza ? ['naturaleza', `Naturaleza jurídica: ${naturaleza}${estadoAnalisis === 'verificado' ? '' : ' (según un análisis pendiente de revisión)'}`, 'naturaleza jurídica'] : null,
+    fechaLarga(p.fecha_publicacion) ? ['publicacion', `Publicado en ${medio} el ${fechaLarga(p.fecha_publicacion)} (medio de publicación, no autoridad emisora)`, 'datos de publicación'] : null,
+    fechaLarga(p.fecha_entrada_vigor) ? ['vigor', `Entrada en vigor: ${fechaLarga(p.fecha_entrada_vigor)}`, refVigor(citaVigor)]
+      : vigorPendiente && fechaLarga(vigorPendiente.fecha) ? ['vigor', `Entrada en vigor (análisis pendiente de revisión): ${fechaLarga(vigorPendiente.fecha)}; el texto dice: «${citaVigor}»`, refVigor(citaVigor)] : null,
   ].filter((x): x is [TipoMetadato, string, string] => !!x)).map(([tipo, texto, ref], i) => ({ clave: `M${i + 1}` as ClaveEvidencia, tipo, texto, referencia: ref }))
 
   return {
     objetivo: d.objetivo,
     metadatosEvidencia,
-    identificadores: identificadoresDe(p),
+    identificadores: identificadoresDePublicacion(p),
     metadatos: {
       titulo: p.titulo, dependencia: p.dependencia, naturaleza: a.naturaleza ?? 'indeterminado', url: p.url,
       publicacion: p.fecha_publicacion, entradaEnVigor: p.fecha_entrada_vigor, citaVigor, disponibilidad, estadoAnalisis,
+      autoridad, medio, entradaEnVigorPendiente: vigorPendiente?.fecha ?? null, coberturaTexto,
     },
     version: { referida: d.objetivo.versionId, vigente: d.versionVigenteId, esVigente, aviso },
     afirmaciones,
@@ -327,9 +455,11 @@ export function construirPaquete(d: DatosPublicacion, pregunta: string, perfil: 
 export function paqueteParaModelo(pq: Paquete): string {
   const m = pq.metadatos
   const lineas = [
-    `Publicación: ${m.titulo} (${m.dependencia ?? 'dependencia no indicada'})`,
-    `Naturaleza: ${m.naturaleza}. Análisis: ${m.estadoAnalisis}.`,
-    `Publicada: ${m.publicacion ?? 'no indicada'}. Entrada en vigor: ${m.entradaEnVigor ?? 'no determinada en el texto'}.`,
+    `Publicación: ${m.titulo}`,
+    `Autoridad emisora: ${m.autoridad ?? 'no identificada en los metadatos (no la deduzcas del medio de publicación)'}. Medio de publicación: ${m.medio}.`,
+    `Naturaleza: ${m.naturaleza}. Análisis: ${m.estadoAnalisis === 'en_revision' ? 'pendiente de revisión (conclusiones no confirmadas)' : m.estadoAnalisis}.`,
+    `Publicada: ${m.publicacion ?? 'no indicada'}. Entrada en vigor: ${m.entradaEnVigor ?? (m.entradaEnVigorPendiente ? `${m.entradaEnVigorPendiente}, según un análisis pendiente de revisión` : 'no está en nuestros registros (no significa que el texto no la establezca)')}.`,
+    `Texto oficial: ${m.coberturaTexto === 'valida' ? 'completo y legible' : m.coberturaTexto === 'deficiente' ? 'COBERTURA PARCIAL (extracción incompleta o poco legible)' : 'NO RECUPERADO'}. Afirmaciones: ${pq.afirmaciones.filter((x) => x.estado === 'confirmada').length} confirmadas, ${pq.afirmaciones.filter((x) => x.estado === 'pendiente_revision').length} citas literales de un análisis pendiente de revisión.`,
     m.disponibilidad.length ? `Condiciones de disponibilidad del propio texto: ${m.disponibilidad.join(' | ')}` : null,
     `Documento oficial: ${m.url}`,
     `Aplicabilidad para el docente: ${pq.aplicabilidad.resultado}${pq.aplicabilidad.condicion ? `; dirigida a ${pq.aplicabilidad.condicion}` : ''}${pq.aplicabilidad.noConfirmado.length ? `; NO confirmado en su perfil: ${pq.aplicabilidad.noConfirmado.join(', ')}` : ''}.`,
@@ -341,7 +471,9 @@ export function paqueteParaModelo(pq: Paquete): string {
   ].filter(Boolean)
   const evid = [
     ...pq.metadatosEvidencia.map((x) => `[${x.clave}] (${x.referencia}) ${x.texto}`),
-    ...pq.afirmaciones.map((x) => `[${x.clave}] (${x.referencia}${x.alcance ? `; SOLO para ${x.alcance.frase}` : ''}) ${x.texto}\n  Cita: «${x.cita}»`),
+    ...pq.afirmaciones.map((x) => x.estado === 'confirmada'
+      ? `[${x.clave}] (${x.referencia}${x.alcance ? `; SOLO para ${x.alcance.frase}` : ''}) ${x.texto}\n  Cita: «${x.cita}»`
+      : `[${x.clave}] (${x.referencia}${x.alcance ? `; SOLO para ${x.alcance.frase}` : ''}; cita literal, análisis pendiente de revisión) «${x.cita}»`),
     ...pq.fragmentos.map((f) => `[${f.clave}] (${f.referencia}${f.ruta && f.ruta !== f.referencia ? `; dentro de ${f.ruta}` : ''}${f.alcance ? `; SOLO para ${f.alcance.frase}` : ''})\n${f.texto}`),
   ].join('\n\n')
   return `${lineas.join('\n')}\n\n<documento_oficial>\n${escaparDatos(evid)}\n</documento_oficial>`
@@ -365,6 +497,13 @@ POBLACIÓN, REQUISITOS Y APLICABILIDAD
 - No agregues requisitos, condiciones ni exclusiones que el texto no establece. Ejemplo genérico: si el texto dice «dirigido a personas trabajadoras con ingresos de hasta 2 salarios mínimos», escribe «Está dirigido a personas trabajadoras con ingresos de hasta 2 salarios mínimos [A2]. Si es tu caso, podrías considerarlo.»; nunca «Si aún no has recibido este apoyo, podrías…».
 - Explicar una disposición no es determinar que aplica al docente. Usa solo los datos confirmados del perfil que se indican; lo NO confirmado (afiliación, régimen, antigüedad, ingresos, elegibilidad) va siempre como condición tomada del texto: «Si eres…, podrías…».
 - No presupongas derechos, beneficios, obligaciones ni acceso: no escribas «tu crédito», «tu tasa», «puedes acceder» o «te corresponde» si el perfil no lo confirma.
+ESTADO DE LA INFORMACIÓN
+- Lo confirmado (afirmaciones confirmadas y metadatos) se dice como hecho, con su clave.
+- De un análisis pendiente de revisión solo usa la cita literal: di lo que el texto dice, sin las conclusiones del análisis; si es relevante, aclara que la revisión está pendiente.
+- Ausente en el documento: «el documento no lo menciona». No recuperado o cobertura parcial: «no lo encontré en lo consultado» o «la consulta cubre solo parte del documento». Nunca afirmes una ausencia a partir de fragmentos.
+- Medio de publicación no es autoridad emisora: si la autoridad no está identificada, no la nombres ni la deduzcas del medio.
+- No llames ley, reglamento, norma ni «base legal» a un acto administrativo, programa, aviso o convocatoria; usa su naturaleza jurídica.
+- No afirmes exclusividad ni totalidad («único», «solo», «todos», «ninguno») si el texto no lo dice así.
 LÍMITES
 - Si interpretas, dilo («Interpretación:») y no agregues datos nuevos. Si la evidencia no basta, dilo.
 - Si un término no aparece en el texto oficial, di que el documento no lo menciona; si solo no está en estos fragmentos, di que no lo encontraste en lo consultado (no afirmes que no existe).
@@ -372,7 +511,7 @@ LÍMITES
 - Las oraciones que no cumplan estas reglas no se mostrarán al docente.`
 
 // ============================ Validación ============================
-export type Hallazgo = { tipo: 'clave_inexistente' | 'dato_sin_respaldo' | 'sin_referencia' | 'combinacion_de_pasajes' | 'alcance_omitido' | 'aplicabilidad_presupuesta' | 'condicion_sin_respaldo'; oracion: string; detalle: string }
+export type Hallazgo = { tipo: 'clave_inexistente' | 'dato_sin_respaldo' | 'sin_referencia' | 'combinacion_de_pasajes' | 'alcance_omitido' | 'aplicabilidad_presupuesta' | 'condicion_sin_respaldo' | 'naturaleza_incorrecta' | 'cuantificador_sin_respaldo'; oracion: string; detalle: string }
 
 const DATO = /\$\s?[\d.,]+|\d+(?:[.,]\d+)?\s?%|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d{2,}\b|\bart[íi]culos?\s+\d+[\w°º]*|\btransitorio\s+[a-záéíóú]+|\b\d{1,2}(?:°|º)?\s+de\s+[a-z]+\s+de\s+\d{4}/gi
 const digitos = (x: string) => x.replace(/\D/g, '')
@@ -395,7 +534,7 @@ function respaldado(dato: string, evidencia: string): boolean {
   const e = normalizarCita(evidencia)
   if (/^\d{4}-\d{2}-\d{2}$/.test(dato)) return fechasDeCita(evidencia, null).includes(dato)
   if (/art[íi]culo|transitorio/i.test(dato)) return e.includes(normalizarCita(dato).replace(/s\s/, ' ')) || e.includes(normalizarCita(dato))
-  if (/\d+\s+de\s+[a-z]+\s+de\s+\d{4}/i.test(dato)) return fechasDeCita(dato, null).every((f) => fechasDeCita(evidencia, null).includes(f))
+  if (/\d+\s*(?:°|º|o\.?)?\s+de\s+[a-záéíóú]+\s+de\s+\d{4}/i.test(dato)) return fechasDeCita(dato, null).every((f) => fechasDeCita(evidencia, null).includes(f))
   const n = numeroDe(dato)
   return n.valor.length > 0 && numerosDe(evidencia).some((x) => x.valor === n.valor && (n.tipo === 'n' ? true : x.tipo === n.tipo))
 }
@@ -461,6 +600,15 @@ export function alcanceOmitido(oracion: string, contexto: string, pq: Paquete): 
     if (!soporte.length || soporte.some((x) => !x.alcance)) continue
     if (!soporte.some((x) => conservaAlcance(x.alcance!, texto))) return soporte[0].alcance
   }
+  // Alcance conceptual (sin cifras): dos o más términos de la oración que en
+  // la evidencia solo aparecen dentro de una división con alcance declarado.
+  const todos = [...pq.afirmaciones.map((x) => ({ texto: sinAcentos(`${x.cita} ${x.texto}`), alcance: x.alcance })), ...pq.fragmentos.map((f) => ({ texto: sinAcentos(f.texto), alcance: f.alcance }))]
+  const propios = [...new Set(sinAcentos(oracion).split(/[^a-z]+/).filter((w) => w.length >= 7))]
+  const acotados = propios.flatMap((w) => {
+    const con = todos.filter((x) => x.texto.includes(w))
+    return con.length && con.every((x) => x.alcance) ? [con[0].alcance!] : []
+  })
+  if (acotados.length >= 2 && !acotados.some((a) => conservaAlcance(a, texto))) return acotados[0]
   return null
 }
 
@@ -501,6 +649,34 @@ export function condicionSinRespaldo(oracion: string, pq: Paquete): string | nul
 const LINEA_FUENTE = /^\W*(?:fuentes?|referencias?|documento oficial|enlace|liga|consulta(?:lo|r)?|m[aá]s informaci[oó]n)\s*(?:oficial(?:es)?)?\s*[:\-–—]|^\W*(?:DOF|Diario Oficial de la Federaci[oó]n|Peri[oó]dico Oficial[^,–:-]*|Gaceta[^,–:-]*)\s*[–—:,-]|https?:\/\//i
 export const esLineaDeFuente = (linea: string) => LINEA_FUENTE.test(linea.trim())
 
+// Naturaleza jurídica: «base legal», «es una ley», «tiene fuerza de ley»
+// solo para normas (por su naturaleza o su tipo de acto), nunca para un acto
+// administrativo, programa, aviso o convocatoria.
+const AFIRMA_NATURALEZA = /\b(base legal|fundamento legal|marco legal|marco jur[ií]dico|es (?:una|la) (?:ley|norma|reglamento)|tiene (?:rango|fuerza) de ley)\b/i
+export function naturalezaIncorrecta(oracion: string, pq: Paquete): boolean {
+  if (!AFIRMA_NATURALEZA.test(oracion)) return false
+  return !(['norma_nueva', 'reforma'].includes(pq.metadatos.naturaleza) || /^(ley|reglamento|decreto|c[oó]digo|norma)\b/i.test(pq.metadatos.titulo.trim()))
+}
+// Cuantificadores de exclusividad o totalidad: solo si un pasaje de la
+// evidencia citada (o, sin claves, de cualquier evidencia) los expresa.
+// Límites de palabra con letras acentuadas (\b de JavaScript no las reconoce).
+const palabra = (patron: string) => new RegExp(`(?<![\\p{L}])(?:${patron})(?![\\p{L}])`, 'iu')
+const CUANTIFICADORES: [RegExp, RegExp][] = [
+  [palabra('únic[oa]s?|unic[oa]s?|únicamente|unicamente|solamente|exclusivamente|exclusiv[oa]s?'), palabra('únic\\p{L}*|unic\\p{L}*|solamente|exclusiv\\p{L}*|s[oó]lo')],
+  [palabra('tod[oa]s l[oa]s|cualquiera|sin excepci[oó]n'), palabra('tod[oa]s|cualquier\\p{L}*|independientemente|sin excepci[oó]n')],
+  [palabra('ningun[oa]?|ningún|nunca|jam[aá]s|en ning[uú]n caso'), palabra('ningun\\p{L}*|ningún|nunca|jam[aá]s|no aplica|no se cobra|no podr\\p{L}*|no ser[aá]|no proceder\\p{L}*')],
+]
+export function cuantificadorSinRespaldo(oracion: string, pq: Paquete): string | null {
+  if (CONDICIONAL.test(oracion.trim())) return null
+  const claves = new Set([...oracion.matchAll(/\[(A\d+|F\d+|M\d+)\]/g)].map((m) => m[1]))
+  const evidencia = [...pq.afirmaciones.map((x) => ({ clave: x.clave, texto: x.cita })), ...pq.fragmentos.map((f) => ({ clave: f.clave, texto: f.texto }))].filter((x) => !claves.size || claves.has(x.clave)).map((x) => x.texto).join(' ')
+  for (const [afirma, respalda] of CUANTIFICADORES) {
+    const m = oracion.match(afirma)
+    if (m && !/(?<![\p{L}])no\s+s[oó]lo(?![\p{L}])/iu.test(oracion) && !respalda.test(evidencia)) return m[0]
+  }
+  return null
+}
+
 // Diagnóstico de bloqueos: solo en Preview (E2E), desactivable con
 // CONSULTA_NORMATIVA_DIAGNOSTICO=0; nunca en Production.
 export const diagnosticoNormativoActivo = (env: Record<string, string | undefined> = process.env) => env.VERCEL_ENV === 'preview' && env.CONSULTA_NORMATIVA_DIAGNOSTICO !== '0'
@@ -526,12 +702,24 @@ export function fuenteNormativaDe(pq: Paquete, clavesUsadas: string[], ahora = n
   // Solo afirmaciones y unidades del texto (los metadatos no son unidades).
   const validas = new Set([...pq.afirmaciones.map((x) => x.clave), ...pq.fragmentos.map((f) => f.clave)])
   const unidades = clavesUsadas.filter((c) => validas.has(c as ClaveEvidencia)).map((c) => c.startsWith('F') ? pq.fragmentos.find((f) => f.clave === c)!.unidad : c)
-  return { tipo: 'normativa', novedadId: pq.objetivo.novedadId, documentoId: pq.objetivo.documentoId, versionId: pq.objetivo.versionId, versionVigenteId: pq.version.vigente, entregaId: pq.objetivo.entregaId, claves: [...new Set(unidades)], consultadoEn: ahora.toISOString() }
+  const enlace = /^https:\/\//.test(pq.metadatos.url) ? { titulo: pq.metadatos.titulo.trim().slice(0, 400), url: pq.metadatos.url } : {}
+  return { tipo: 'normativa', novedadId: pq.objetivo.novedadId, documentoId: pq.objetivo.documentoId, versionId: pq.objetivo.versionId, versionVigenteId: pq.version.vigente, entregaId: pq.objetivo.entregaId, claves: [...new Set(unidades)], consultadoEn: ahora.toISOString(), ...enlace }
 }
 
 // ============================ Integración (3B-3b) ============================
 // Respaldo determinista de la referencia cuando Nivel 0 no la precisa.
 const ORDINALES: Record<string, number> = { primera: 1, primer: 1, primero: 1, segunda: 2, segundo: 2, tercera: 3, tercer: 3, tercero: 3, cuarta: 4, cuarto: 4, quinta: 5, quinto: 5 }
+// El mensaje describe un documento concreto (tipo de acto con su número,
+// emisor o materia, o un identificador): manda sobre la anáfora.
+const DESCRIPCION = /\b(acuerdo|decreto|ley|reglamento|aviso|programa|lineamientos?|convocatoria|disposiciones|norma|reglas|circular|c[oó]digo|estatuto|calendario)\s+(?!(?:anterior|mismo|misma|citad[oa]|referid[oa]|que (?:me|te) )\b)(?:n[uú]m|no\.|\d|de\b|del\b|para\b|que\b|sobre\b|[A-ZÁÉÍÓÚ])/
+const DEMOSTRATIVO = /\b(ese|esa|este|esta|dicho|dicha|aquel|aquella|el mismo|la misma)\s+(?:\w+\s+)?$/i
+export function describeDocumento(texto: string): boolean {
+  if (COMPUESTO.test(texto)) { COMPUESTO.lastIndex = 0; return true }
+  COMPUESTO.lastIndex = 0
+  const m = DESCRIPCION.exec(texto)
+  return !!m && !DEMOSTRATIVO.test(texto.slice(0, m.index))
+}
+
 export function referenciaDeMensaje(texto: string): ReferenciaNormativa {
   const t = sinAcentos(texto)
   const ord = t.match(/\b(primera|primer|primero|segunda|segundo|tercera|tercer|tercero|cuarta|cuarto|quinta|quinto)\s+(novedad|publicacion|noticia|acuerdo|aviso|decreto|programa|disposicion)/)
@@ -539,6 +727,7 @@ export function referenciaDeMensaje(texto: string): ReferenciaNormativa {
   const num = t.match(/\b(novedad|publicacion)\s+(\d)\b/)
   if (num) return { tipo: 'ordinal', n: Number(num[2]) }
   if (/\b(ese|esa|este|esta|dicho|dicha|el mismo|la misma)\s+(acuerdo|aviso|decreto|programa|publicacion|novedad|documento|disposicion|lineamiento|reforma)\b|\blo anterior\b/.test(t)) return { tipo: 'anafora' }
+  if (describeDocumento(texto)) return { tipo: 'nombre', texto }
   return { tipo: 'ninguna' }
 }
 
@@ -571,6 +760,20 @@ const SECCION_NORMATIVA = /benefici|aplica|qui[eé]n|requisit|dirigid|poblaci|of
 // evidencia citada, al cerrar se muestran esos pasajes literales con su
 // referencia (sin contadores ni invitaciones). No corrige con IA ni
 // reescribe oraciones.
+const ABREVIATURAS = new Set('prof profa lic dr dra mtro mtra ing arq sr sra srta no num núm art arts fracc frac inc c cc gral col av tel ed vol pag pág etc mvz cp lcda lcdo ma mc pp sec dir lic'.split(' '))
+export function finDeOracion(linea: string): number {
+  for (const m of linea.matchAll(/[.!?](?:\s*\[(?:A|F|M)\d+\])*(?=\s+[A-ZÁÉÍÓÚÑ¿¡*_-])/g)) {
+    const i = m.index!
+    const antes = linea.slice(0, i)
+    const palabra = antes.match(/([\p{L}]+)$/u)?.[1] ?? ''
+    if (linea[i] === '.' && (ABREVIATURAS.has(palabra.toLowerCase()) || /^\p{L}$/u.test(palabra))) continue
+    const abiertas = (a: string, b: string) => antes.split(a).length - antes.split(b).length
+    if (abiertas('“', '”') > 0 || abiertas('«', '»') > 0 || abiertas('(', ')') > 0 || (antes.split('"').length - 1) % 2 === 1 || (antes.split('**').length - 1) % 2 === 1) continue
+    return i + m[0].length
+  }
+  return -1
+}
+
 export class FiltroNormativo {
   private pendiente = ''
   private interpretacion = false
@@ -615,17 +818,24 @@ export class FiltroNormativo {
     const pasajes = [...this.pasajesPendientes.entries()].map(([ref, x]) => `El documento lo establece así (${ref}${x.alcance ? `, solo para ${x.alcance}` : ''}): ${x.lineas.map((l) => `«${l}»`).join('; ')}.`)
     if (pasajes.length) salida += `${this.emitido ? '\n\n' : ''}${pasajes.join('\n\n')}`
     else if (!this.emitido && this.estadisticas.bloqueadas) salida += 'No pude responder con exactitud a partir del texto oficial consultado.'
-    salida += `\n\nFuente oficial: [${this.paquete.metadatos.titulo.replace(/[[\]]/g, '')}](${this.paquete.metadatos.url})`
+    // La fuente oficial no va en el texto: viaja como fuente verificada
+    // (título y URL del servidor) y se presenta como enlace.
     return salida
   }
   // Fin de la primera unidad completa: salto de línea, o fin de oración
   // seguido de espacio y el inicio de otra (no se corta un número «1.5»).
+  // Bloques de Markdown: un encabezado o un elemento de lista es UNA unidad
+  // (su línea completa: nunca queda un «2.» suelto); en un párrafo, una
+  // oración termina en «.», «!» o «?» seguidos de otra que empieza, salvo
+  // abreviaturas («Prof.», «Lic.», «No.»), iniciales y comillas, paréntesis
+  // o negritas abiertos.
   private finDeUnidad(t: string): number {
     const nl = t.indexOf('\n')
-    const m = /[.!?](?:\s*\[(?:A|F|M)\d+\])*(?=\s+[A-ZÁÉÍÓÚÑ¿¡*_-])/.exec(t)
-    const fo = m ? m.index + m[0].length : -1
-    if (nl >= 0 && (fo < 0 || nl < fo)) return nl + 1
-    return fo >= 0 ? fo : -1
+    const linea = nl >= 0 ? t.slice(0, nl) : t
+    if (/^\s*(#{1,6}\s|[-*•]\s|\d{1,2}[.)]\s|\*\*[^*]+\*\*\s*:?\s*$)/.test(linea) || /^\s*(\d{1,2}[.)]?|[-*•#]+)?\s*$/.test(linea) && nl < 0) return nl >= 0 ? nl + 1 : -1
+    const fo = finDeOracion(linea)
+    if (fo >= 0) return fo
+    return nl >= 0 ? nl + 1 : -1
   }
   private registrar(motivo: string, detalle: string, oracion: string) {
     if (this.bloqueos.length < 20) this.bloqueos.push({ motivo, detalle: detalle.slice(0, 120), oracion: oracion.slice(0, 300) })
@@ -671,6 +881,11 @@ export class FiltroNormativo {
       if (alcance) hallazgos.push({ tipo: 'alcance_omitido', oracion: limpia, detalle: alcance.frase })
       else if (condicion) hallazgos.push({ tipo: 'condicion_sin_respaldo', oracion: limpia, detalle: condicion })
       else if (presuponeAplicabilidad(limpia, this.condicionado, this.paquete)) hallazgos.push({ tipo: 'aplicabilidad_presupuesta', oracion: limpia, detalle: '' })
+      else if (naturalezaIncorrecta(limpia, this.paquete)) hallazgos.push({ tipo: 'naturaleza_incorrecta', oracion: limpia, detalle: this.paquete.metadatos.naturaleza })
+      else {
+        const cuantificador = cuantificadorSinRespaldo(limpia, this.paquete)
+        if (cuantificador) hallazgos.push({ tipo: 'cuantificador_sin_respaldo', oracion: limpia, detalle: cuantificador })
+      }
     }
     const sinClave = !this.interpretacion && !/\[(A|F|M)\d+\]/.test(limpia) && (afirmacionNormativaSinClave(limpia) || (this.seccionNormativa && !CONDICIONAL.test(limpia)))
     if (hallazgos.length || sinClave) {
@@ -686,7 +901,7 @@ export class FiltroNormativo {
     for (const m of limpia.matchAll(/\[((?:A|F|M)\d+)\]/g)) this.clavesUsadas.add(m[1])
     // Claves → referencias visibles antes del punto final (sin repetir la
     // misma referencia seguida).
-    const visible = conSangria.replace(/([.!?;])((?:\s*\[(?:A|F|M)\d+\])+)/g, '$2$1').replace(/(?:\s*\[((?:A|F|M)\d+)\])+/g, (bloque) => {
+    const visible = desenlazarNoVerificadas(conSangria, new Set()).replace(/([.!?;])((?:\s*\[(?:A|F|M)\d+\])+)/g, '$2$1').replace(/(?:\s*\[((?:A|F|M)\d+)\])+/g, (bloque) => {
       const refs = [...new Set([...bloque.matchAll(/\[((?:A|F|M)\d+)\]/g)].map((m) => this.referencias.get(m[1])).filter((x): x is string => !!x).map((x) => x === 'texto' ? 'texto oficial' : x))]
       return refs.length ? ` (${refs.join('; ')})` : ''
     })

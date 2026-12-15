@@ -21,6 +21,7 @@ import { CONFIG_VIGILANCIA, FUENTES_OFICIALES } from '@/lib/vigilancia/fuentes'
 import { descargaReal, ejecutarFuente, hoyEnMexico, type ResultadoEjecucion } from '@/lib/vigilancia/ejecutor'
 import { crearContadorTokens, crearLlamadaClaude } from '@/lib/vigilancia/claude'
 import { CONFIG_IA, procesarInteligencia, type ConfigIA } from '@/lib/vigilancia/procesadorIA'
+import { rellenarCanonicos } from '@/lib/vigilancia/canonicoServidor'
 
 // Pruebas controladas en Preview: los parámetros solo REDUCEN los límites.
 function limitesDePrueba(p: URLSearchParams): Partial<ConfigIA> {
@@ -72,6 +73,10 @@ export async function GET(request: Request): Promise<Response> {
     if (process.env.VERCEL_ENV === 'preview' && !limites.corrida) return json({ error: 'Falta el parámetro corrida.' }, 400)
     const r = await procesarInteligencia({ ...deps, llamar: crearLlamadaClaude(clave), contarTokens: crearContadorTokens(clave), descargar: (url, f) => descargaReal(url, f), config: limites })
     console.log(`[VIGILANCIA_IA] ${r.resultado} limites=${JSON.stringify(limites)} ${JSON.stringify({ ...r, errores: r.errores.slice(0, 5) })}`)
+    // Texto canónico de lo recién analizado (sin IA; idempotente). Un fallo
+    // aquí no afecta el análisis: la primera consulta lo crea igual.
+    const canonico = await rellenarCanonicos(sb, 10).catch((e) => ({ error: (e as Error).message.slice(0, 200) }))
+    console.log(`[CANONICO] tras inteligencia ${JSON.stringify('error' in canonico ? canonico : { creadas: canonico.creadas, existentes: canonico.existentes, conflictos: canonico.conflictos })}`)
     return json({ limites, ...r })
   }
   const activas = FUENTES_OFICIALES.filter((f) => f.activa && (!soloFuente || f.clave === soloFuente))

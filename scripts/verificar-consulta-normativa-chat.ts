@@ -70,7 +70,7 @@ function baseSimulada(tablas: Record<string, Fila[]>): SupabaseClient {
   }
   const sb = baseSimulada(tablas)
   const descargas: string[] = []
-  const almacen = { descargar: async (ruta: string) => { descargas.push(ruta); return ruta.endsWith('5806134') ? fixture('dof-fovissste-17.html') : ruta.endsWith('5804320') ? fixture('dof-fovissste-16.html') : null } }
+  const almacen = { descargar: async (ruta: string) => { descargas.push(ruta); const cuerpo = ruta.endsWith('5806134') ? fixture('dof-fovissste-17.html') : ruta.endsWith('5804320') ? fixture('dof-fovissste-16.html') : null; return cuerpo ? { cuerpo, tipo: 'text/html' } : null } }
   const entrega = { entrega: 'novedades-6b57b59d004af13f' }
 
   // ============ Nivel 0 y referencias ============
@@ -106,8 +106,8 @@ function baseSimulada(tablas: Record<string, Fila[]>): SupabaseClient {
     'S4. Identidades verificadas en la base: una entrega de otro docente o una fuente con una versión que no corresponde se ignoran (no se usa nada del cliente como verdad)')
   const nombre = await prepararConsultaNormativa({ sb, docenteId: docente, almacen, mensaje: '¿Qué establece el Programa de Vivienda para el Bienestar?', referencia: { tipo: 'nombre', texto: 'Programa de Vivienda para el Bienestar' }, referentes: [] })
   const inexistente = await prepararConsultaNormativa({ sb, docenteId: docente, almacen, mensaje: '¿Qué dice la ley de aguas nacionales?', referencia: { tipo: 'nombre', texto: 'ley de aguas nacionales' }, referentes: [] })
-  verificar(nombre.tipo === 'evidencia' && nombre.paquete.objetivo.versionId === p16.version_id && inexistente.tipo === 'respuesta' && /memoria normativa/.test(inexistente.texto),
-    'S5. Por nombre: se resuelve en la memoria central; lo que no está se dice sin inventar')
+  verificar(nombre.tipo === 'evidencia' && nombre.paquete.objetivo.versionId === p16.version_id && inexistente.tipo === 'sin_memoria',
+    'S5. Por nombre: se resuelve en la memoria central; lo que no está pasa a la consulta oficial externa (nunca a una publicación sustituta)')
 
   // ============ Streaming por unidades completas ============
   const u17 = unirDocumentos([{ documento: null, unidades: segmentar((await extraerPaginas(fixture('dof-fovissste-17.html'), 'text/html', p17.url)).paginas) }])
@@ -125,8 +125,8 @@ function baseSimulada(tablas: Record<string, Fila[]>): SupabaseClient {
   const real = fixture('chat-respuesta-fovissste-17.txt').toString('utf-8')
   const r = transmitir(real, 7)
   verificar(r.f.estadisticas.bloqueadas >= 4 && !/docentes federales/.test(r.salida) && !/subsidios/.test(r.salida) && !/aún no has ejercido/.test(r.salida) && !/Omití/.test(r.salida) && /^No pude responder con exactitud a partir del texto oficial consultado\./.test(r.salida)
-    && r.f.bloqueos.some((b) => b.motivo === 'condicion_sin_respaldo') && r.f.bloqueos.filter((b) => b.motivo === 'fuente_redundante').length === 2 && /Fuente oficial: \[.+\]\(https:\/\/dof\.gob\.mx/.test(r.salida),
-    `F1. La respuesta real del Chat, transmitida en trozos: nunca se muestran las afirmaciones no respaldadas (${r.f.estadisticas.bloqueadas} bloqueadas); sin contadores, lo dice con naturalidad y enlaza la fuente oficial; la condición inventada «aún no has ejercido» se bloquea y las líneas de fuente se omiten sin contarse`)
+    && r.f.bloqueos.some((b) => b.motivo === 'condicion_sin_respaldo') && r.f.bloqueos.filter((b) => b.motivo === 'fuente_redundante').length === 2 && !/Fuente oficial|https?:\/\//.test(r.salida) && /^https:\/\/dof\.gob\.mx/.test(fuenteNormativaDe(pq, []).url ?? ''),
+    `F1. La respuesta real del Chat, transmitida en trozos: nunca se muestran las afirmaciones no respaldadas (${r.f.estadisticas.bloqueadas} bloqueadas); sin contadores, lo dice con naturalidad; la fuente oficial viaja como enlace verificado (no en el texto); la condición inventada «aún no has ejercido» se bloquea y las líneas de fuente se omiten sin contarse`)
   const buena = `El programa prevé hasta 48,000 créditos hipotecarios y 13,000 acciones de vivienda [${a48.clave}]. Entra en vigor el 1 de enero de 2027 [${aVig.clave}].\nSi eres derechohabiente del FOVISSSTE, podrías considerar estos esquemas.\nEl documento no menciona subsidios.`
   const b1 = transmitir(buena, 3)
   const b2 = transmitir(buena, 1000)

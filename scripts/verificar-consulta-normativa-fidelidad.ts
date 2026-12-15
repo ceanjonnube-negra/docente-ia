@@ -126,17 +126,17 @@ const fixture = (n: string) => readFileSync(`scripts/fixtures/vigilancia/${n}`)
   verificar(real2.f.bloqueos[0]?.motivo === 'condicion_sin_respaldo' && respaldada.f.estadisticas.bloqueadas === 0 && conversacional.f.estadisticas.bloqueadas === 0 && exclusionReal.f.estadisticas.bloqueadas === 0,
     'E1. Condiciones: «aún no has ejercido tu crédito» (no está en el texto) se bloquea aunque sea condicional; «no cuentas con vivienda propia» se admite donde el texto lo establece; una condición conversacional no se valida')
   const real3 = transmitir(`El programa prevé hasta 48,000 créditos hipotecarios [${pq.afirmaciones.find((x) => /48,000/.test(x.cita))!.clave}].\nFuente:\nDOF – Acuerdo 17.1395.2026, Programa Anual de Esquemas de Financiamiento 2027 del FOVISSSTE (1 de diciembre de 2026)`)
-  verificar(real3.f.estadisticas.bloqueadas === 0 && real3.f.bloqueos.filter((b) => b.motivo === 'fuente_redundante').length === 2 && !/DOF –|Fuente:\n/.test(real3.salida) && (real3.salida.match(/Fuente oficial:/g) ?? []).length === 1,
-    'F1. Líneas de fuente redundantes: se omiten en silencio, no cuentan como bloqueo y queda una sola fuente oficial')
+  verificar(real3.f.estadisticas.bloqueadas === 0 && real3.f.bloqueos.filter((b) => b.motivo === 'fuente_redundante').length === 2 && !/DOF –|Fuente/.test(real3.salida),
+    'F1. Líneas de fuente redundantes: se omiten en silencio y no cuentan como bloqueo (la fuente oficial se presenta como enlace verificado)')
   const real4 = transmitir(`Para determinar las condiciones de cada crédito en moneda nacional, se usa un modelo que toma en cuenta el salario, la puntuación en Buró de Crédito y la antigüedad laboral, y con esas variables se asigna una tasa de interés individual (8%, 8.25% u 8.50%) y un monto que va de $203,274.54 a $1,854,434.44 [${k}].`)
-  const nota = real4.salida.split('\n\nFuente oficial:')[0]
+  const nota = real4.salida
   const citas = [...nota.matchAll(/«([^»]+)»/g)].map((m) => m[1])
   verificar(real4.f.bloqueos[0]?.motivo === 'combinacion_de_pasajes' && /^El documento lo establece así \(Anexo 1, solo para créditos en moneda nacional\): «/.test(nota)
     && citas.length === 3 && citas.every((c) => anexo!.texto.includes(c)) && citas.some((c) => /8\.25%/.test(c)) && citas.some((c) => /Monto mínimo: \$203,274\.54/.test(c))
     && !/Omití|si quieres|te lo explico|pregunta/i.test(real4.salida),
     'L1. Limitación natural: la oración que mezclaba tasa y monto se bloquea, y en su lugar se muestran los pasajes LITERALES que respaldan sus datos, con referencia y alcance; sin contador ni invitación')
   const nada = transmitir('Tiene 999 beneficios [A1].')
-  verificar(/^No pude responder con exactitud a partir del texto oficial consultado\./.test(nada.salida) && !/«/.test(nada.salida),
+  verificar(/^No pude responder con exactitud a partir del texto oficial consultado\.$/.test(nada.salida) && !/«/.test(nada.salida),
     'L2. Si nada se puede mostrar y no hay pasajes que respalden lo pedido, se dice con naturalidad; nunca se citan datos sin respaldo')
   const despues = transmitir(`El programa prevé hasta 48,000 créditos hipotecarios y 13,000 acciones de vivienda. [${pq.afirmaciones.find((x) => /48,000/.test(x.cita))!.clave}] Entra en vigor el 1 de enero de 2027. [${aVig.clave}]`)
   verificar(/vivienda \(cuerpo del acuerdo\)\. Entra en vigor el 1 de enero de 2027 \(Transitorio PRIMERO\)\./.test(despues.salida)

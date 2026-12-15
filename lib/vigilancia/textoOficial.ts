@@ -34,9 +34,44 @@ export type Cobertura = {
 
 const BLOQUES = /<\/?(p|div|br|tr|li|h[1-6]|table|section|article|blockquote)\b[^>]*>/gi
 
+// Tablas de datos (sin tablas anidadas, con varias filas y columnas): cada
+// fila se conserva como una línea «celda | celda», repitiendo en sus filas
+// el valor de una celda que abarca varias (rowspan). Las tablas de
+// maquetación (una columna o celdas muy largas) quedan como estaban.
+const atributoNumerico = (atributos: string, nombre: string) => Math.max(1, Math.min(50, Number(atributos.match(new RegExp(`${nombre}\\s*=\\s*["']?(\\d+)`, 'i'))?.[1] ?? 1)))
+const textoDeCelda = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/[ \t\n\r ]+/g, ' ').trim()
+export function tablasATexto(html: string): string {
+  return html.replace(/<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table>/gi, (completa, interior: string) => {
+    const filas = [...interior.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map((f) => [...f[1].matchAll(/<t([dh])\b([^>]*)>([\s\S]*?)<\/t[dh]>/gi)].map((c) => ({ texto: textoDeCelda(c[3]), filas: atributoNumerico(c[2], 'rowspan'), columnas: atributoNumerico(c[2], 'colspan') })))
+    const celdas = filas.flat()
+    const datos = filas.length >= 2 && (filas.some((f) => f.length >= 2) || celdas.some((c) => c.filas > 1)) && celdas.every((c) => c.texto.length <= 1500)
+    if (!datos) return completa
+    const arrastre = new Map<number, { texto: string; restantes: number }>()
+    const lineas: string[] = []
+    for (const fila of filas) {
+      const salida: string[] = []
+      let columna = 0
+      let i = 0
+      while (i < fila.length || (arrastre.get(columna)?.restantes ?? 0) > 0) {
+        const previa = arrastre.get(columna)
+        if (previa && previa.restantes > 0) { salida.push(previa.texto); previa.restantes--; columna++; continue }
+        const c = fila[i++]
+        for (let k = 0; k < c.columnas; k++) {
+          if (k === 0) salida.push(c.texto)
+          if (c.filas > 1) arrastre.set(columna, { texto: c.texto, restantes: c.filas - 1 })
+          columna++
+        }
+      }
+      const linea = salida.filter(Boolean).join(' | ')
+      if (linea) lineas.push(`<p>${linea}</p>`)
+    }
+    return lineas.join('')
+  })
+}
+
 export function htmlATexto(html: string): string {
   return decodificarEntidades(
-    html.replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(BLOQUES, '\n').replace(/<[^>]+>/g, ' '),
+    tablasATexto(html).replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(BLOQUES, '\n').replace(/<[^>]+>/g, ' '),
   ).split('\n').map((l) => l.replace(/[ \t ]+/g, ' ').trim()).filter(Boolean).join('\n')
 }
 
@@ -100,8 +135,23 @@ export function extraerNotaDof(html: string): string {
   return recortarPeriferia(htmlATexto(html.slice(inicio + 1, fin > inicio ? fin : undefined)))
 }
 
+// Formato REAL del contenido (no basta el Content-Type declarado): un PDF
+// se reconoce por su firma «%PDF-», aunque el servidor lo envíe precedido de
+// una cabecera HTML (Periódico Oficial de Nayarit); inicio: dónde empieza.
+export type FormatoReal = { formato: 'pdf' | 'html' | 'texto'; inicio: number; coincideConDeclarado: boolean }
+export function formatoReal(cuerpo: Buffer, tipoDeclarado: string | null): FormatoReal {
+  const cabecera = cuerpo.subarray(0, 16_384).toString('latin1')
+  const firma = cabecera.indexOf('%PDF-')
+  const declaradoPdf = /pdf/i.test(tipoDeclarado ?? '')
+  if (firma >= 0 && (firma === 0 || /^\s*</.test(cabecera))) return { formato: 'pdf', inicio: firma, coincideConDeclarado: declaradoPdf && firma === 0 }
+  const html = /^[\s\uFEFF]*</.test(cabecera)
+  return { formato: html ? 'html' : 'texto', inicio: 0, coincideConDeclarado: html ? /html/i.test(tipoDeclarado ?? '') : /text\/plain/i.test(tipoDeclarado ?? '') }
+}
+
 export async function extraerPaginas(cuerpo: Buffer, tipoContenido: string, url: string): Promise<{ formato: 'html' | 'pdf'; paginas: PaginaTexto[]; adjuntos: Adjunto[] }> {
-  if (/pdf/i.test(tipoContenido) || cuerpo.subarray(0, 5).toString('latin1') === '%PDF-') {
+  const real = formatoReal(cuerpo, tipoContenido)
+  if (real.formato === 'pdf') {
+    if (real.inicio > 0) cuerpo = cuerpo.subarray(real.inicio)
     // pdf-parse/worker instala DOMMatrix, ImageData y Path2D (de
     // @napi-rs/canvas), que pdf.js exige en Node sin navegador (Vercel).
     const { CanvasFactory } = await import('pdf-parse/worker')

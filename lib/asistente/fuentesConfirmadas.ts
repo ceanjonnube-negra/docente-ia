@@ -27,17 +27,63 @@ export type FuenteConfirmada =
   | { tipo: 'apoyo'; grupoId: string; cicloId: string | null; necesidades: string[]; proyectos: RefProyecto[]; consultadoEn: string }
   | { tipo: 'incidencias_alumno'; grupoId: string; alumnoId: string; nombre: string; incidencias: string[]; consultadoEn: string }
   | FuenteNormativa
+  | FuenteOficialExterna
+  | FuenteOpcionesNormativas
 
 // Consulta normativa fundamentada (3B-3b): referencia a la evidencia usada
 // de la memoria normativa central. No depende de un grupo: la versión
 // EXACTA referida, la vigente al consultar, la entrega de origen y las
 // unidades usadas. El servidor la vuelve a verificar contra la base.
-export type FuenteNormativa = { tipo: 'normativa'; novedadId: string | null; documentoId: string | null; versionId: string; versionVigenteId: string | null; entregaId: string | null; claves: string[]; consultadoEn: string }
+// titulo y url: metadata verificada del servidor (nunca del modelo).
+export type FuenteNormativa = { tipo: 'normativa'; novedadId: string | null; documentoId: string | null; versionId: string; versionVigenteId: string | null; entregaId: string | null; claves: string[]; consultadoEn: string; titulo?: string; url?: string }
+// Fuente oficial externa confirmada por la búsqueda oficial del turno
+// (resultado real de la herramienta, dominio oficial), nunca escrita por el modelo.
+export type FuenteOficialExterna = { tipo: 'oficial_externa'; titulo: string; url: string; consultadoEn: string }
+// Alternativas de una aclaración (respuesta determinista ante una referencia
+// ambigua): referente persistente para «el segundo», etc. Sin enlace: aún no
+// hay documento elegido.
+export type FuenteOpcionesNormativas = { tipo: 'normativa_opciones'; opciones: { novedadId: string | null; documentoId: string | null; versionId: string }[]; consultadoEn: string }
 
 // Las fuentes de módulo (datos del grupo) se reconstruyen con herramientas
-// de módulo; la normativa, con la memoria central.
-export type FuenteDeModulo = Exclude<FuenteConfirmada, FuenteNormativa>
-export const esFuenteDeModulo = (f: FuenteConfirmada): f is FuenteDeModulo => f.tipo !== 'normativa'
+// de módulo; la normativa y las externas, nunca por ese camino.
+export type FuenteDeModulo = Exclude<FuenteConfirmada, FuenteNormativa | FuenteOficialExterna | FuenteOpcionesNormativas>
+export const esFuenteDeModulo = (f: FuenteConfirmada): f is FuenteDeModulo => f.tipo !== 'normativa' && f.tipo !== 'oficial_externa' && f.tipo !== 'normativa_opciones'
+
+// Enlaces verificados: solo https; las externas, solo dominios oficiales.
+const enlaceSeguro = (v: unknown): v is string => { if (typeof v !== 'string' || v.length > 600) return false; try { return new URL(v).protocol === 'https:' } catch { return false } }
+export const esDominioOficial = (url: string) => { try { const h = new URL(url).hostname.toLowerCase(); return h === 'gob.mx' || h.endsWith('.gob.mx') } catch { return false } }
+const tituloSeguro = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 400
+export function leerFuenteOficialExterna(v: unknown): FuenteOficialExterna | null {
+  if (!v || typeof v !== 'object') return null
+  const f = v as Record<string, unknown>
+  if (f.tipo !== 'oficial_externa' || !tituloSeguro(f.titulo) || !enlaceSeguro(f.url) || !esDominioOficial(f.url) || typeof f.consultadoEn !== 'string' || Number.isNaN(Date.parse(f.consultadoEn))) return null
+  return { tipo: 'oficial_externa', titulo: f.titulo.trim(), url: f.url, consultadoEn: f.consultadoEn }
+}
+export function leerFuenteOpciones(v: unknown): FuenteOpcionesNormativas | null {
+  if (!v || typeof v !== 'object') return null
+  const f = v as Record<string, unknown>
+  if (f.tipo !== 'normativa_opciones' || !Array.isArray(f.opciones) || !f.opciones.length || f.opciones.length > 10 || typeof f.consultadoEn !== 'string' || Number.isNaN(Date.parse(f.consultadoEn))) return null
+  const opciones = f.opciones.map((o) => { const x = (o ?? {}) as Record<string, unknown>; return typeof x.versionId === 'string' && UUID.test(x.versionId) && opcional(x.novedadId, UUID) && opcional(x.documentoId, UUID) ? { novedadId: x.novedadId as string | null, documentoId: x.documentoId as string | null, versionId: x.versionId } : null })
+  return opciones.every(Boolean) ? { tipo: 'normativa_opciones', opciones: opciones as FuenteOpcionesNormativas['opciones'], consultadoEn: f.consultadoEn } : null
+}
+// Enlaces que escribió el modelo: solo quedan clicables los verificados del
+// turno; los demás pasan a texto (sin URL inventada clicable).
+export function desenlazarNoVerificadas(texto: string, verificadas: Set<string>): string {
+  return texto
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (todo, etiqueta: string, url: string) => verificadas.has(url) ? todo : etiqueta)
+    .replace(/(^|[^\w(\[/=])(https?:\/\/[^\s)<>\]]+)/g, (todo, antes: string, url: string) => {
+      if (verificadas.has(url)) return todo
+      try { return `${antes}${new URL(url).hostname.replace(/^www\./, '')}` } catch { return antes }
+    })
+    .replace(/(^|[^\w/.])www\.([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi, '$1$2')
+}
+
+// Fuentes con enlace verificado de un mensaje (para presentarlas).
+export function fuentesConEnlace(fuentes: FuenteConfirmada[] | undefined): { titulo: string; url: string }[] {
+  const vistos = new Set<string>()
+  return (fuentes ?? []).flatMap((f) => (f.tipo === 'normativa' && f.url && f.titulo) || f.tipo === 'oficial_externa' ? [{ titulo: f.titulo!, url: f.url! }] : [])
+    .filter((x) => enlaceSeguro(x.url) && !vistos.has(x.url) && !!vistos.add(x.url))
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ENTREGA = /^novedades-[a-z0-9]{6,40}$/
@@ -47,8 +93,9 @@ export function leerFuenteNormativa(v: unknown): FuenteNormativa | null {
   const f = v as Record<string, unknown>
   if (f.tipo !== 'normativa' || typeof f.versionId !== 'string' || !UUID.test(f.versionId) || !opcional(f.novedadId, UUID) || !opcional(f.documentoId, UUID)
     || !opcional(f.versionVigenteId, UUID) || !opcional(f.entregaId, ENTREGA) || !Array.isArray(f.claves) || f.claves.length > 50
-    || !f.claves.every((c) => typeof c === 'string' && /^(A\d{1,3}|U\d{1,4})$/.test(c)) || typeof f.consultadoEn !== 'string' || Number.isNaN(Date.parse(f.consultadoEn))) return null
-  return { tipo: 'normativa', novedadId: f.novedadId as string | null, documentoId: f.documentoId as string | null, versionId: f.versionId, versionVigenteId: f.versionVigenteId as string | null, entregaId: f.entregaId as string | null, claves: f.claves as string[], consultadoEn: f.consultadoEn }
+    || !f.claves.every((c) => typeof c === 'string' && /^(A\d{1,3}|U\d{1,4})$/.test(c)) || typeof f.consultadoEn !== 'string' || Number.isNaN(Date.parse(f.consultadoEn))
+    || (f.url !== undefined && !enlaceSeguro(f.url)) || (f.titulo !== undefined && !tituloSeguro(f.titulo))) return null
+  return { tipo: 'normativa', novedadId: f.novedadId as string | null, documentoId: f.documentoId as string | null, versionId: f.versionId, versionVigenteId: f.versionVigenteId as string | null, entregaId: f.entregaId as string | null, claves: f.claves as string[], consultadoEn: f.consultadoEn, ...(f.url && f.titulo ? { url: f.url as string, titulo: (f.titulo as string).trim() } : {}) }
 }
 
 const MAX_REFERENCIAS = 100
@@ -83,6 +130,8 @@ export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
   if (!valor || typeof valor !== 'object') return null
   const f = valor as Record<string, unknown>
   if (f.tipo === 'normativa') return leerFuenteNormativa(f)
+  if (f.tipo === 'oficial_externa') return leerFuenteOficialExterna(f)
+  if (f.tipo === 'normativa_opciones') return leerFuenteOpciones(f)
   if (!esId(f.grupoId) || !esFecha(f.consultadoEn)) return null
   const base = { grupoId: f.grupoId, consultadoEn: f.consultadoEn }
   if (f.tipo === 'resultados_grupo' || f.tipo === 'resultados_alumno') {
@@ -109,7 +158,7 @@ export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
 
 export function leerFuentesConfirmadas(valor: unknown): FuenteConfirmada[] {
   if (!Array.isArray(valor)) return []
-  return valor.slice(0, 4).map(leerFuenteConfirmada).filter((f): f is FuenteConfirmada => f !== null)
+  return valor.slice(0, 8).map(leerFuenteConfirmada).filter((f): f is FuenteConfirmada => f !== null)
 }
 
 // Respaldo determinista para «conversacion_general»: el mensaje se refiere

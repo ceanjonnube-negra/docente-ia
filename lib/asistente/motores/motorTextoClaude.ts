@@ -27,6 +27,7 @@ import { esPropuestaListaParaCliente, type PropuestaListaParaCliente } from '@/l
 import { extraerArchivos, extraerContenidoDocumento, extraerDerivadoDe, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerTextoFinal, extraerVersionDe, sinTextoFinalParcial } from '../textoFinalChat'
 import { leerProgresoOperacion } from '../progresoOperacion'
 import type { FuenteConfirmada } from '../fuentesConfirmadas'
+import type { ReferenteNormativo } from '../referentesNormativos'
 import { camposDeHistorial } from '../documentos'
 
 type TurnoHistorial = { role: 'user' | 'assistant'; content: string }
@@ -102,7 +103,7 @@ export class MotorTextoClaude implements MotorConversacional {
   // Procedencia del último mensaje del asistente: referente del turno
   // siguiente (el servidor la valida y reconstruye; ver /api/chat).
   private fuentesReferidas: FuenteConfirmada[] = []
-  private referentesNormativos: ({ entrega: string } | { fuente: FuenteConfirmada })[] = []
+  private referentesNormativos: ReferenteNormativo[] = []
   // Distingue una interrupción real (el docente tocó "detener" o cambió
   // de turno) de un abort automático por timeout — ambos producen el
   // mismo AbortError del lado de fetch(), pero solo el primero debe
@@ -134,7 +135,7 @@ export class MotorTextoClaude implements MotorConversacional {
   }
 
   // Referencias normativas del historial (consulta normativa, 3B-3b).
-  establecerReferentesNormativos(r: ({ entrega: string } | { fuente: FuenteConfirmada })[]) {
+  establecerReferentesNormativos(r: ReferenteNormativo[]) {
     this.referentesNormativos = r
   }
 

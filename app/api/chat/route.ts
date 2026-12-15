@@ -34,7 +34,8 @@ import {
 } from '@/lib/motorContexto'
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
-import { esFuenteDeModulo, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo } from '@/lib/asistente/fuentesConfirmadas'
+import { desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo } from '@/lib/asistente/fuentesConfirmadas'
+import { almacenServidor } from '@/lib/vigilancia/canonicoServidor'
 import { CONTRATO_FUNDAMENTACION, diagnosticoNormativoActivo, FiltroNormativo, fuenteNormativaDe, paqueteParaModelo, type Paquete } from '@/lib/vigilancia/consultaNormativa'
 import { prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
@@ -1040,7 +1041,29 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   let fuentesDelTurno: FuenteConfirmada[] = []
   // Consulta normativa fundamentada (3B-3b): evidencia del turno y filtro
   // del streaming. null en cualquier otro turno (sin costo adicional).
-  let normativaDelTurno: { paquete: Paquete; filtro: FiltroNormativo; via: string; recuperacionMs: number; uso: { entrada: number; salida: number; cacheLectura: number; cacheEscritura: number } } | null = null
+  let normativaDelTurno: { paquete: Paquete; filtro: FiltroNormativo; via: string; recuperacionMs: number } | null = null
+  // Instrumentación de TODO turno con modelo (ruta, llamadas, tokens, caché,
+  // búsquedas) y fuentes oficiales externas confirmadas por la búsqueda.
+  let rutaDelTurno = 'general'
+  const usoDelTurno = { llamadas: 0, entrada: 0, salida: 0, cacheLectura: 0, cacheEscritura: 0, busquedas: 0 }
+  let salidaPrevia = 0
+  const registrarUso = (event: { type: string; message?: { usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } }; usage?: { output_tokens: number; server_tool_use?: { web_search_requests?: number } | null } }) => {
+    if (event.type === 'message_start' && event.message) {
+      const u = event.message.usage
+      usoDelTurno.llamadas++
+      usoDelTurno.entrada += u.input_tokens
+      usoDelTurno.cacheLectura += u.cache_read_input_tokens ?? 0
+      usoDelTurno.cacheEscritura += u.cache_creation_input_tokens ?? 0
+      salidaPrevia = usoDelTurno.salida
+    }
+    if (event.type === 'message_delta' && event.usage) {
+      usoDelTurno.salida = salidaPrevia + event.usage.output_tokens
+      usoDelTurno.busquedas += event.usage.server_tool_use?.web_search_requests ?? 0
+    }
+  }
+  const resultadosOficiales = new Map<string, string>()
+  const citadasOficiales = new Set<string>()
+  let textoDelModelo = ''
   let procedenciaAnterior: 'cargada' | 'no_cargada' | 'vigente' | null = null
   // Ver "Consultar información oficial vigente de la SEP" — true solo si
   // el Clasificador de Nivel 0 (regla 18) autorizó este turno específico
@@ -1393,30 +1416,42 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       // consultan datos actuales distintos, ni se usa el texto anterior como
       // fuente). Una consulta nueva explícita (referencia_turno_anterior
       // false) siempre consulta datos actuales.
-      // Consulta normativa fundamentada (3B-3b): solo si Nivel 0 la señaló.
-      // La evidencia se recupera en el servidor (memoria central, RLS) y entra
-      // a la MISMA llamada conversacional; si la referencia no se resuelve, se
-      // responde de forma determinista, sin IA. Ningún otro turno consulta nada.
-      // Cualquier otra intención (planeación, registro, documentos) conserva su
-      // camino de siempre aunque Nivel 0 marque la consulta normativa.
-      if (clasificacion.consulta_normativa === true && clasificacion.intencion_principal === 'conversacion_general' && !edicionDelReferente && !accionDocumental && !tieneImagenAdjunta && supabaseUser && userId) {
-        const archivos = clienteServidorArchivos()
+      // Consulta normativa fundamentada: memoria normativa PRIMERO.
+      // - consulta_normativa: publicación concreta (conversación o nombre).
+      // - requiere_consulta_oficial: pregunta oficial general; solo una
+      //   coincidencia exacta o fuerte en la memoria la atiende (sin IA extra).
+      // La evidencia entra a la MISMA llamada conversacional. Una referencia
+      // ambigua o inexistente en la conversación se responde de forma
+      // determinista; una publicación que no está en la memoria pasa a la
+      // consulta oficial externa (nunca a una disposición sustituta). Cualquier
+      // otra intención (planeación, registro, documentos) conserva su camino.
+      const turnoOficial = (clasificacion.consulta_normativa === true || requiereConsultaOficial) && clasificacion.intencion_principal === 'conversacion_general'
+      if (turnoOficial && !edicionDelReferente && !accionDocumental && !tieneImagenAdjunta && supabaseUser && userId) {
+        const modo = clasificacion.consulta_normativa === true ? 'consulta' as const : 'memoria_primero' as const
         const preparacion = await prepararConsultaNormativa({
-          sb: supabaseUser, docenteId: userId, mensaje: String(mensaje ?? ''), referencia: clasificacion.referencia_normativa ?? null, referentes: referentesNormativos,
-          almacen: { descargar: async (ruta) => { const r = await archivos.storage.from('vigilancia-evidencias').download(ruta); return r.error || !r.data ? null : Buffer.from(await r.data.arrayBuffer()) } },
+          sb: supabaseUser, docenteId: userId, mensaje: String(mensaje ?? ''), referencia: clasificacion.referencia_normativa ?? null, referentes: referentesNormativos, modo,
+          almacen: almacenServidor(clienteServidorArchivos(), true),
         }).catch((e) => {
           console.error('[CONSULTA_NORMATIVA] error', e instanceof Error ? e.message : e)
-          return { tipo: 'respuesta' as const, texto: 'No pude consultar la memoria normativa en este momento. Intenta de nuevo en unos segundos.', motivo: 'error' }
+          return modo === 'consulta'
+            ? { tipo: 'respuesta' as const, texto: 'No pude consultar la memoria normativa en este momento. Intenta de nuevo en unos segundos.', motivo: 'error', fuentes: [] }
+            : { tipo: 'sin_memoria' as const, motivo: 'error' }
         })
+        rutaDelTurno = preparacion.tipo === 'evidencia' ? 'normativa' : preparacion.tipo === 'respuesta' ? 'normativa_determinista' : 'consulta_oficial'
+        console.log(`[RUTA_CHAT] ruta=${rutaDelTurno} modo=${modo} nivel0_referencia=${JSON.stringify(clasificacion.referencia_normativa ?? null)} resultado=${preparacion.tipo === 'evidencia' ? `resuelta via=${preparacion.via}` : preparacion.motivo}`)
         if (preparacion.tipo === 'respuesta') {
-          console.log(`[CONSULTA_NORMATIVA] sin_ia motivo=${preparacion.motivo}`)
-          return respuestaTexto(preparacion.texto)
+          // Determinista: sin modelo ni filtro; las alternativas viajan como
+          // referente persistente (sin enlace: aún no hay documento elegido).
+          return respuestaTexto(`${preparacion.texto}${preparacion.fuentes.length ? marcadorFuentesConfirmadas(preparacion.fuentes) : ''}`)
         }
-        const pq = preparacion.paquete
-        normativaDelTurno = { paquete: pq, filtro: new FiltroNormativo(pq), via: preparacion.via, recuperacionMs: preparacion.recuperacionMs, uso: { entrada: 0, salida: 0, cacheLectura: 0, cacheEscritura: 0 } }
-        contextoEnriquecido += `\n\n${CONTRATO_FUNDAMENTACION}\n\n${paqueteParaModelo(pq)}`
-        requiereConsultaOficial = false
-        console.log(`[CONSULTA_NORMATIVA] evidencia via=${preparacion.via} analisis=${pq.metadatos.estadoAnalisis} version_vigente=${pq.version.esVigente} afirmaciones=${pq.afirmaciones.length} fragmentos=${pq.fragmentos.length} tokens_estimados=${pq.presupuesto.tokensEstimados} ampliado=${pq.presupuesto.ampliado} recuperacion_ms=${preparacion.recuperacionMs}`)
+        if (preparacion.tipo === 'sin_memoria') requiereConsultaOficial = true
+        else {
+          const pq = preparacion.paquete
+          normativaDelTurno = { paquete: pq, filtro: new FiltroNormativo(pq), via: preparacion.via, recuperacionMs: preparacion.recuperacionMs }
+          contextoEnriquecido += `\n\n${CONTRATO_FUNDAMENTACION}\n\n${paqueteParaModelo(pq)}`
+          requiereConsultaOficial = false
+          console.log(`[CONSULTA_NORMATIVA] evidencia via=${preparacion.via} canonico=${preparacion.canonico.origen} cobertura=${preparacion.canonico.cobertura} caracteres=${preparacion.canonico.caracteres} analisis=${pq.metadatos.estadoAnalisis} version_vigente=${pq.version.esVigente} afirmaciones=${pq.afirmaciones.length} fragmentos=${pq.fragmentos.length} tokens_estimados=${pq.presupuesto.tokensEstimados} ampliado=${pq.presupuesto.ampliado} recuperacion_ms=${preparacion.recuperacionMs}`)
+        }
       }
       const continuaTurnoAnterior = !normativaDelTurno && !!referenteAnterior && !accionDocumental && !tieneImagenAdjunta
         && (esIntencionDeModulo(clasificacion.intencion_principal) || clasificacion.intencion_principal === 'conversacion_general')
@@ -2443,11 +2478,14 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         console.log('[STREAM][chat] streamInicio=true')
         for await (const event of stream) {
           if (event.type === 'message_stop') generacionCompleta = true
-          if (normativaDelTurno && event.type === 'message_start') {
-            const u = event.message.usage
-            normativaDelTurno.uso = { entrada: u.input_tokens, salida: u.output_tokens, cacheLectura: u.cache_read_input_tokens ?? 0, cacheEscritura: u.cache_creation_input_tokens ?? 0 }
+          registrarUso(event)
+          // Fuentes oficiales externas: solo resultados reales de la búsqueda
+          // (dominio oficial) que la respuesta cita.
+          if (event.type === 'content_block_start' && event.content_block.type === 'web_search_tool_result' && Array.isArray(event.content_block.content)) {
+            for (const r of event.content_block.content) if (esDominioOficial(r.url)) resultadosOficiales.set(r.url, r.title)
           }
-          if (normativaDelTurno && event.type === 'message_delta') normativaDelTurno.uso.salida = event.usage.output_tokens
+          if (event.type === 'content_block_delta' && event.delta.type === 'citations_delta' && event.delta.citation.type === 'web_search_result_location') citadasOficiales.add(event.delta.citation.url)
+          if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') textoDelModelo += event.delta.text
           if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
             if (!primerDeltaTelemetria) {
               primerDeltaTelemetria = true
@@ -2503,7 +2541,9 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
               let continuacionCompleta = false
               for await (const eventoContinuacion of streamContinuacion) {
                 if (eventoContinuacion.type === 'message_stop') continuacionCompleta = true
+                registrarUso(eventoContinuacion)
                 if (eventoContinuacion.type === 'content_block_delta' && eventoContinuacion.delta.type === 'text_delta') {
+                  textoDelModelo += eventoContinuacion.delta.text
                   const visibleContinuacion = normativaDelTurno ? normativaDelTurno.filtro.agregar(eventoContinuacion.delta.text) : eventoContinuacion.delta.text
                   if (visibleContinuacion) controller.enqueue(encoder.encode(visibleContinuacion))
                 }
@@ -2549,7 +2589,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
           fuentesDelTurno = [fuenteNormativaDe(n.paquete, [...n.filtro.clavesUsadas])]
           // Diagnóstico de bloqueos (oraciones y motivos), solo en Preview.
           if (diagnosticoNormativoActivo()) n.filtro.bloqueos.forEach((b, i) => console.log(`[CONSULTA_NORMATIVA][DIAGNOSTICO] bloqueo=${i + 1} motivo=${b.motivo} detalle=${JSON.stringify(b.detalle)} oracion=${JSON.stringify(b.oracion)}`))
-          console.log(`[CONSULTA_NORMATIVA] respuesta oraciones=${n.filtro.estadisticas.oraciones} emitidas=${n.filtro.estadisticas.emitidas} bloqueadas=${n.filtro.estadisticas.bloqueadas} motivos=${[...new Set(n.filtro.estadisticas.motivos)].join(',') || '-'} claves=${n.filtro.clavesUsadas.size} tokens_entrada=${n.uso.entrada} tokens_salida=${n.uso.salida} cache_lectura=${n.uso.cacheLectura} cache_escritura=${n.uso.cacheEscritura} duracion_ms=${Date.now() - inicioRequestMs}`)
+          console.log(`[CONSULTA_NORMATIVA] respuesta oraciones=${n.filtro.estadisticas.oraciones} emitidas=${n.filtro.estadisticas.emitidas} bloqueadas=${n.filtro.estadisticas.bloqueadas} motivos=${[...new Set(n.filtro.estadisticas.motivos)].join(',') || '-'} claves=${n.filtro.clavesUsadas.size} duracion_ms=${Date.now() - inicioRequestMs}`)
         }
         cancelacion.etapa('cierre')
         marcarTelemetria('claude:response_finished')
@@ -2779,6 +2819,20 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
             console.log(`[STREAM][chat] errorEtapa=hoja_pdf nombreError=${e instanceof Error ? e.name : 'desconocido'}`)
           }
         }
+        // Consulta oficial externa: fuentes verificadas = resultados oficiales
+        // reales que la respuesta cita (nunca URLs escritas por el modelo).
+        if (requiereConsultaOficial) {
+          const consultadoEn = new Date().toISOString()
+          const externas: FuenteConfirmada[] = [...citadasOficiales].filter((u) => resultadosOficiales.has(u)).slice(0, 4).map((url) => ({ tipo: 'oficial_externa', titulo: resultadosOficiales.get(url)?.trim() || new URL(url).hostname, url, consultadoEn }))
+          fuentesDelTurno = [...fuentesDelTurno, ...externas]
+        }
+        // Enlaces escritos por el modelo en un turno conversacional: solo
+        // quedan clicables los verificados; los demás pasan a texto.
+        if (!normativaDelTurno && !esTurnoDeBorradorPlaneacion && !edicionDelReferente && cantidadAdjuntos === 0 && textoDelModelo) {
+          const saneado = desenlazarNoVerificadas(textoDelModelo, new Set(resultadosOficiales.keys()))
+          if (saneado !== textoDelModelo) controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(saneado, 'utf-8').toString('base64')}]]`))
+        }
+        console.log(`[USO_CHAT] ruta=${rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno} llamadas=${usoDelTurno.llamadas} entrada=${usoDelTurno.entrada} salida=${usoDelTurno.salida} cache_lectura=${usoDelTurno.cacheLectura} cache_escritura=${usoDelTurno.cacheEscritura} busquedas=${usoDelTurno.busquedas} fuentes_externas=${fuentesDelTurno.filter((f) => f.tipo === 'oficial_externa').length} duracion_ms=${Date.now() - inicioRequestMs}`)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcadorFuentesConfirmadas(fuentesDelTurno)))
         // Edición del referente terminada (generación completa): solo un
