@@ -1,0 +1,338 @@
+[
+ {
+  "identidad": "dof:5804320",
+  "fuente": "dof-indice",
+  "titulo": "Acuerdo 16.1395.2026 mediante el cual la Junta Directiva del Instituto de Seguridad y Servicios Sociales de los Trabajadores del Estado, aprobó el Programa de Vivienda para el Bienestar del FOVISSSTE y sus Lineamientos Generales.",
+  "dependencia": "INSTITUTO DE SEGURIDAD Y SERVICIOS SOCIALES DE LOS TRABAJADORES DEL ESTADO",
+  "url": "https://dof.gob.mx/nota_detalle.php?codigo=5804320&fecha=19/11/2026",
+  "fecha_publicacion": "2026-11-19",
+  "entidad_fuente": null,
+  "estado_central": "publicable",
+  "triaje": {
+   "relevancia": "alta"
+  },
+  "vigencia_juridica": "desconocida",
+  "fecha_entrada_vigor": "2026-11-19",
+  "novedad_id": "d7d78e24-ab60-5fa8-971a-8d6b610a6a26",
+  "documento_id": "3461dcd4-3d35-5478-97ad-0db139da694f",
+  "version_id": "477b8a0d-19c0-543d-81f6-b1951d575147",
+  "analisis": {
+   "naturaleza": "acto_administrativo",
+   "resumen": "El Programa y sus Lineamientos entran en vigor el día de su publicación en el DOF. Las Reglas de Operación se presentarán dentro de 60 días naturales tras la aprobación y puesta en marcha de la estructura orgánica. El Comité Técnico-Operativo debe instalarse en máximo 15 días naturales desde la entrada en vigor de su Manual. Se dejan sin efectos dos acuerdos anteriores. La población objetivo son derechohabientes con ingreso de hasta 2 salarios mínimos sin vivienda propia.",
+   "materias": [
+    "vivienda",
+    "seguridad_social_pensiones"
+   ],
+   "fechas": [
+    {
+     "tipo": "entrada_en_vigor",
+     "fecha": "2026-11-19",
+     "descripcion": "El Programa y sus Lineamientos entran en vigor el día de su publicación en el DOF; la implementación queda sujeta a aprobaciones y a las Reglas de Operación.",
+     "afirmacion_id": "A1"
+    },
+    {
+     "tipo": "plazo",
+     "fecha": "",
+     "descripcion": "Reglas de Operación: se presentarán dentro de los 60 días naturales posteriores a la aprobación y puesta en marcha de la estructura orgánica; fecha no determinada.",
+     "afirmacion_id": "A2"
+    },
+    {
+     "tipo": "plazo",
+     "fecha": "",
+     "descripcion": "El Comité Técnico-Operativo debe instalarse en máximo 15 días naturales desde la entrada en vigor de su Manual; fecha no determinada.",
+     "afirmacion_id": "A3"
+    },
+    {
+     "tipo": "derogacion_efectiva",
+     "fecha": "",
+     "figura": "perdida_de_efectos",
+     "descripcion": "Se dejan sin efectos dos acuerdos anteriores.",
+     "afirmacion_id": "A4"
+    }
+   ],
+   "aplicabilidad": {
+    "ambito": "federal",
+    "niveles": [
+     "indeterminado"
+    ],
+    "entidades": [],
+    "funciones": [
+     "indeterminado"
+    ],
+    "condiciones": [
+     "Población objetivo: derechohabientes del FOVISSSTE con ingreso total mensual de hasta 2 salarios mínimos que no cuenten con vivienda propia.",
+     "Los Lineamientos obligan a las unidades administrativas del FOVISSSTE y a entidades, organismos o personas que participen en el Programa.",
+     "La meta se distribuye por entidades y municipios preferentes, sujeta a disponibilidad de suelo y necesidades de la derechohabiencia."
+    ],
+    "afirmacion_ids": [
+     "A5",
+     "A6"
+    ],
+    "regimen_laboral": [
+     "indeterminado"
+    ]
+   },
+   "afirmaciones": [
+    {
+     "id": "A1",
+     "cita": "PRIMERO. El Programa y sus Lineamientos Generales entrarán en vigor a partir del día de su publicación en el Diario Oficial de la Federación.",
+     "texto": "El Programa y sus Lineamientos entran en vigor el día de su publicación en el DOF.",
+     "unidad": "U25",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A2",
+     "cita": "Las Reglas de Operación del Programa se pondrán a consideración de la Comisión Ejecutiva del FOVISSSTE y de la Junta Directiva del ISSSTE, dentro de los 60 días naturales posteriores a la aprobación y puesta en marcha de la estructura orgánica",
+     "texto": "Las Reglas de Operación se presentarán dentro de 60 días naturales tras la aprobación y puesta en marcha de la estructura orgánica.",
+     "unidad": "U27",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A3",
+     "cita": "El Comité Técnico-Operativo del Programa deberá quedar formalmente instalado en un plazo no mayor a 15 días naturales contados a partir de la entrada en vigor de su Manual de Integración y Funcionamiento",
+     "texto": "El Comité Técnico-Operativo debe instalarse en máximo 15 días naturales desde la entrada en vigor de su Manual.",
+     "unidad": "U28",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A4",
+     "cita": "Se dejan sin efectos los acuerdos 14.1391.2025, emitido en la sesión ordinaria 1391 celebrada el 25 de septiembre de 2025; así como el acuerdo 7739.955.2025 de la Comisión Ejecutiva del Fondo de la Vivienda.",
+     "texto": "Se dejan sin efectos dos acuerdos anteriores.",
+     "unidad": "U29",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A5",
+     "cita": "Personas derechohabientes del FOVISSSTE con ingreso total mensual de hasta 2 salarios mínimos que no cuenten con vivienda propia.",
+     "texto": "La población objetivo son derechohabientes con ingreso de hasta 2 salarios mínimos sin vivienda propia.",
+     "unidad": "U7",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A6",
+     "cita": "Los presentes Lineamientos Generales son de observancia obligatoria para todas las unidades administrativas del FOVISSSTE que intervengan en la planeación, ejecución, seguimiento, supervisión, control y evaluación del Programa",
+     "texto": "Los Lineamientos son de observancia obligatoria para unidades del FOVISSSTE y participantes en el Programa.",
+     "unidad": "U10",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A7",
+     "cita": "La implementación del Programa estará sujeta a la aprobación de la estructura orgánica respectiva, por parte de la Comisión Ejecutiva del FOVISSSTE, de la Junta Directiva del ISSSTE, de la Secretaría de Hacienda y Crédito Público",
+     "texto": "La implementación depende de aprobaciones de estructura orgánica, adecuaciones normativas y Reglas de Operación.",
+     "unidad": "U26",
+     "respaldo": "directo"
+    }
+   ],
+   "cobertura": {
+    "completa": true,
+    "criterio": "encabezado, disposiciones de vigencia y transitorios, y unidades con más términos educativos o laborales",
+    "paginas_totales": null,
+    "unidades_totales": 31,
+    "paginas_incluidas": [],
+    "caracteres_totales": 58735,
+    "unidades_incluidas": 31,
+    "caracteres_incluidos": 58735,
+    "obligatorias_omitidas": []
+   },
+   "alcance": "completo"
+  }
+ },
+ {
+  "identidad": "dof:5806134",
+  "fuente": "dof-indice",
+  "titulo": "Acuerdo 17.1395.2026 mediante el cual la Junta Directiva del Instituto de Seguridad y Servicios Sociales de los Trabajadores del Estado, aprobó el Programa Anual de Esquemas de Financiamiento 2027 del FOVISSSTE.",
+  "dependencia": "INSTITUTO DE SEGURIDAD Y SERVICIOS SOCIALES DE LOS TRABAJADORES DEL ESTADO",
+  "url": "https://dof.gob.mx/nota_detalle.php?codigo=5806134&fecha=01/12/2026",
+  "fecha_publicacion": "2026-12-01",
+  "entidad_fuente": null,
+  "estado_central": "publicable",
+  "triaje": {
+   "relevancia": "alta"
+  },
+  "vigencia_juridica": "por_entrar_en_vigor",
+  "fecha_entrada_vigor": "2027-01-01",
+  "novedad_id": "dc58c998-2c24-53fb-b64d-fe4f0632a383",
+  "documento_id": "d77d8038-3ad2-5467-be30-0a5b78e2f821",
+  "version_id": "34c002c2-5cb6-575b-b483-7f60faaf073f",
+  "analisis": {
+   "naturaleza": "acto_administrativo",
+   "resumen": "El Programa entra en vigor el 1° de enero de 2027. La aplicación de esquemas no implementados queda sujeta a la conclusión del desarrollo tecnológico. El Programa prevé hasta 48,000 créditos hipotecarios y 13,000 acciones de vivienda para personas derechohabientes. Se prevén hasta 25,000 créditos para trabajadores de menores ingresos mediante el Programa de Vivienda para el Bienestar. Las denominaciones de los esquemas son de difusión y no modifican la normatividad vigente.",
+   "materias": [
+    "vivienda",
+    "seguridad_social_pensiones"
+   ],
+   "fechas": [
+    {
+     "tipo": "entrada_en_vigor",
+     "fecha": "2027-01-01",
+     "descripcion": "El Programa entra en vigor el 1° de enero de 2027.",
+     "afirmacion_id": "A1"
+    },
+    {
+     "tipo": "otra",
+     "fecha": "",
+     "descripcion": "Los esquemas no implementados y la metodología del Anexo 1 se aplicarán hasta concluir el desarrollo tecnológico; no hay fecha.",
+     "afirmacion_id": "A2"
+    }
+   ],
+   "aplicabilidad": {
+    "ambito": "federal",
+    "niveles": [
+     "indeterminado"
+    ],
+    "entidades": [],
+    "funciones": [
+     "indeterminado"
+    ],
+    "condiciones": [
+     "Dirigido a personas derechohabientes del FOVISSSTE",
+     "Esquema específico para personas pensionadas",
+     "Programa de Vivienda para el Bienestar para trabajadoras y trabajadores de menores ingresos"
+    ],
+    "afirmacion_ids": [
+     "A3",
+     "A4"
+    ],
+    "regimen_laboral": [
+     "indeterminado"
+    ]
+   },
+   "afirmaciones": [
+    {
+     "id": "A1",
+     "cita": "PRIMERO. El Programa Anual de Esquemas de Financiamiento 2027 del FOVISSSTE entrará en vigor a partir del 1° de enero de 2027.",
+     "texto": "El Programa entra en vigor el 1° de enero de 2027.",
+     "unidad": "U3",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A2",
+     "cita": "La aplicación de los esquemas y/o programas contemplados en el presente Acuerdo que, al momento de su entrada en vigor, no se encuentren implementados, quedará sujeta a la conclusión del desarrollo tecnológico en las plataformas o sistemas operativos del FOVISSSTE.",
+     "texto": "La aplicación de esquemas no implementados queda sujeta a la conclusión del desarrollo tecnológico.",
+     "unidad": "U4",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A3",
+     "cita": "El Programa Anual de Esquemas de Financiamiento 2027 del FOVISSSTE prevé el otorgamiento de hasta 48,000 créditos hipotecarios y 13,000 acciones de vivienda, orientados a la atención de las diversas necesidades habitacionales de las personas derechohabientes",
+     "texto": "El Programa prevé hasta 48,000 créditos hipotecarios y 13,000 acciones de vivienda para personas derechohabientes.",
+     "unidad": "U1",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A4",
+     "cita": "se prevé el otorgamiento de hasta 25,000 créditos, para facilitar la adquisición de vivienda bajo criterios de accesibilidad, ubicación adecuada y desarrollo urbano sostenible, a las personas trabajadoras de menores ingresos.",
+     "texto": "Se prevén hasta 25,000 créditos para trabajadores de menores ingresos mediante el Programa de Vivienda para el Bienestar.",
+     "unidad": "U1",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A6",
+     "cita": "Las denominaciones de los esquemas de financiamiento previstas en el presente Programa tienen fines de difusión, orientación y atención a la derechohabiencia y no implican la modificación en la normatividad vigente",
+     "texto": "Las denominaciones de los esquemas son de difusión y no modifican la normatividad vigente.",
+     "unidad": "U5",
+     "respaldo": "directo"
+    }
+   ],
+   "cobertura": {
+    "adjuntos": [],
+    "completa": true,
+    "criterio": "inicio de cada documento, vigencia y transitorios; después requisitos, obligaciones, plazos y fechas, artículos y términos educativos o laborales; unidades completas",
+    "paginas_totales": null,
+    "tokens_contados": 7926,
+    "unidades_totales": 6,
+    "paginas_incluidas": [],
+    "caracteres_totales": 11124,
+    "unidades_incluidas": 6,
+    "caracteres_incluidos": 11124,
+    "obligatorias_omitidas": []
+   },
+   "alcance": "completo"
+  }
+ },
+ {
+  "identidad": "dof:5803871",
+  "fuente": "dof-indice",
+  "titulo": "Acuerdo 20.1395.2026 mediante el cual la Junta Directiva del Instituto de Seguridad y Servicios Sociales de los Trabajadores del Estado, aprobó el Programa de Financiamiento 2027 del FOVISSSTE.",
+  "dependencia": "INSTITUTO DE SEGURIDAD Y SERVICIOS SOCIALES DE LOS TRABAJADORES DEL ESTADO",
+  "url": "https://dof.gob.mx/nota_detalle.php?codigo=5803871&fecha=17/11/2026",
+  "fecha_publicacion": "2026-11-17",
+  "entidad_fuente": null,
+  "estado_central": "pendiente_revision",
+  "triaje": {
+   "relevancia": "alta"
+  },
+  "vigencia_juridica": "desconocida",
+  "fecha_entrada_vigor": null,
+  "novedad_id": "c31ca85e-3407-5aa1-8ef4-64fd5fa9c682",
+  "documento_id": "12f7bbff-f779-5d50-b05f-2e33c396286c",
+  "version_id": "9bece159-ff65-5809-8e10-3aeaa6151a4b",
+  "analisis": {
+   "naturaleza": "acto_administrativo",
+   "resumen": "El Programa de Vivienda para el Bienestar prevé hasta 25,000 créditos para personas trabajadoras de menores ingresos, y el ejercicio depende de la demanda y de la oferta de viviendas. El programa queda sujeto al techo de gasto definitivo aprobado al ISSSTE en el Presupuesto de Egresos de la Federación 2027. El programa contempla 61,000 financiamientos con un presupuesto de hasta $39,816.6 millones de pesos.",
+   "materias": [
+    "vivienda",
+    "seguridad_social_pensiones"
+   ],
+   "fechas": [],
+   "aplicabilidad": {
+    "ambito": "federal",
+    "niveles": [
+     "indeterminado"
+    ],
+    "entidades": [],
+    "funciones": [
+     "indeterminado"
+    ],
+    "condiciones": [
+     "Dirigido a personas derechohabientes del FOVISSSTE; el texto no precisa niveles educativos ni funciones docentes.",
+     "Algunos esquemas se dirigen a trabajadores de menores ingresos, pensionados o derechohabientes que cotizan también al INFONAVIT.",
+     "La ejecución depende de la demanda, de la oferta de viviendas y del techo de gasto definitivo 2027."
+    ],
+    "afirmacion_ids": [
+     "A1",
+     "A2",
+     "A3"
+    ],
+    "regimen_laboral": [
+     "indeterminado"
+    ]
+   },
+   "afirmaciones": [
+    {
+     "id": "A2",
+     "cita": "se prevé el otorgamiento de hasta 25,000 créditos, para facilitar la adquisición de vivienda bajo criterios de accesibilidad, ubicación adecuada y desarrollo urbano sostenible, a las personas trabajadoras de menores ingresos.",
+     "texto": "El Programa de Vivienda para el Bienestar prevé hasta 25,000 créditos para personas trabajadoras de menores ingresos, y el ejercicio depende de la demanda y de la oferta de viviendas.",
+     "unidad": "U1",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A3",
+     "cita": "se encontrará sujeto al techo de gasto definitivo aprobado al ISSSTE en el Presupuesto de Egresos de la Federación para el Ejercicio 2027.",
+     "texto": "El programa queda sujeto al techo de gasto definitivo aprobado al ISSSTE en el Presupuesto de Egresos de la Federación 2027.",
+     "unidad": "U2",
+     "respaldo": "directo"
+    },
+    {
+     "id": "A4",
+     "cita": "En conjunto, el Programa contempla la colocación de 61,000 financiamientos integrados por créditos hipotecarios y acciones de vivienda, con un presupuesto de hasta $39,816.6 mdp",
+     "texto": "El programa contempla 61,000 financiamientos con un presupuesto de hasta $39,816.6 millones de pesos.",
+     "unidad": "U1",
+     "respaldo": "directo"
+    }
+   ],
+   "cobertura": {
+    "completa": true,
+    "criterio": "encabezado, disposiciones de vigencia y transitorios, y unidades con más términos educativos o laborales",
+    "paginas_totales": null,
+    "unidades_totales": 4,
+    "paginas_incluidas": [],
+    "caracteres_totales": 7961,
+    "unidades_incluidas": 4,
+    "caracteres_incluidos": 7961,
+    "obligatorias_omitidas": []
+   },
+   "alcance": "completo"
+  }
+ }
+]
