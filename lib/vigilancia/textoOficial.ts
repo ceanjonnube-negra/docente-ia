@@ -13,7 +13,9 @@ import { sinAcentos, TEMAS_DIRECTOS, TEMAS_LABORALES } from './prefiltro'
 export type PaginaTexto = { num: number | null; texto: string }
 // documento: null = documento principal; si no, el adjunto de origen.
 // inicio: primera unidad de un documento (siempre se selecciona).
-export type Unidad = { id: string; indice: number; pagina: number | null; encabezado: string | null; texto: string; documento?: string | null; inicio?: boolean }
+// ruta: jerarquía documental de la unidad (anexo, título, capítulo,
+// sección), p. ej. «Anexo 1» o «Título Segundo · Capítulo I».
+export type Unidad = { id: string; indice: number; pagina: number | null; encabezado: string | null; texto: string; documento?: string | null; inicio?: boolean; ruta?: string | null }
 export type Adjunto = { url: string; nombre: string; formato: 'pdf' | 'otro'; omitir?: string }
 export type AdjuntoCobertura = { url: string; nombre: string; estado: 'analizado' | 'no_analizado'; motivo?: string; ruta?: string; paginas?: number }
 export type Cobertura = {
@@ -72,12 +74,30 @@ export function adjuntosDelCuerpo(cuerpoHtml: string, urlPagina: string): Adjunt
   return [...vistos.values()].sort((a, b) => Number(NORMATIVO.test(b.nombre)) - Number(NORMATIVO.test(a.nombre)))
 }
 
+// Periferia de los portales oficiales que puede quedar dentro del cuerpo
+// extraído (avisos del portal, menús, indicadores económicos, encuestas): no
+// pertenece al documento y nunca es evidencia. Se corta en la primera línea
+// de periferia, solo si antes queda contenido.
+const PERIFERIA = [
+  /^En el documento que usted est[aá] visualizando puede haber texto/i,
+  /^El contenido, forma y alcance de los documentos publicados,? son estricta responsabilidad/i,
+  /^Tipo de Cambio y Tasas al\b/i,
+  /^CONSULTA POR FECHA$/,
+  /^AVISO LEGAL\b/,
+  /^(INDICADORES|ENCUESTAS|Enlaces Relevantes|Quejas y Sugerencias)$/,
+]
+export function recortarPeriferia(texto: string): string {
+  const lineas = texto.split('\n')
+  const i = lineas.findIndex((l) => PERIFERIA.some((r) => r.test(l.trim())))
+  return i > 0 && lineas.slice(0, i).join('\n').trim().length >= 200 ? lineas.slice(0, i).join('\n').trimEnd() : texto
+}
+
 // Nota del DOF: el cuerpo va de la marca «DOF: dd/mm/aaaa» al pie de página.
 export function extraerNotaDof(html: string): string {
   const inicio = html.search(/>\s*DOF:\s*\d{2}\/\d{2}\/\d{4}/)
   const fin = html.indexOf('id="pie"', Math.max(inicio, 0))
   if (inicio < 0) throw new Error('nota DOF sin marca de inicio')
-  return htmlATexto(html.slice(inicio + 1, fin > inicio ? fin : undefined))
+  return recortarPeriferia(htmlATexto(html.slice(inicio + 1, fin > inicio ? fin : undefined)))
 }
 
 export async function extraerPaginas(cuerpo: Buffer, tipoContenido: string, url: string): Promise<{ formato: 'html' | 'pdf'; paginas: PaginaTexto[]; adjuntos: Adjunto[] }> {
@@ -97,27 +117,55 @@ export async function extraerPaginas(cuerpo: Buffer, tipoContenido: string, url:
   const html = cuerpo.toString('utf-8')
   if (/dof\.gob\.mx\/nota_detalle\.php/.test(url)) return { formato: 'html', paginas: [{ num: null, texto: extraerNotaDof(html) }], adjuntos: [] }
   const principal = cuerpoPrincipal(html)
-  return { formato: 'html', paginas: [{ num: null, texto: htmlATexto(principal) }], adjuntos: adjuntosDelCuerpo(principal, url) }
+  return { formato: 'html', paginas: [{ num: null, texto: recortarPeriferia(htmlATexto(principal)) }], adjuntos: adjuntosDelCuerpo(principal, url) }
 }
 
 const ORDINALES = 'PRIMERO|SEGUNDO|TERCERO|CUARTO|QUINTO|SEXTO|S[ÉE]PTIMO|OCTAVO|NOVENO|D[ÉE]CIMO|[ÚU]NICO'
 const ENCABEZADO = new RegExp(
-  `^(ART[ÍI]CULO\\s+[\\wºo°.]+|Art[íi]culo\\s+\\d+[\\wº°]*|T\\s?R\\s?A\\s?N\\s?S\\s?I\\s?T\\s?O\\s?R\\s?I\\s?O\\s?S?\\b|(${ORDINALES})\\s*\\.?\\s*[-–.]|CONSIDERANDOS?\\b|CAP[ÍI]TULO\\s+[\\wIVXL]+)`,
+  `^(ART[ÍI]CULO\\s+[\\wºo°.]+|Art[íi]culo\\s+\\d+[\\wº°]*|T\\s?R\\s?A\\s?N\\s?S\\s?I\\s?T\\s?O\\s?R\\s?I\\s?O\\s?S?\\b|(${ORDINALES})\\s*\\.?\\s*[-–.]|CONSIDERANDOS?\\b)`,
   'iu',
 )
+// Divisiones de la jerarquía documental (anexo, título, capítulo, sección):
+// una línea que es SOLO la división (con su número y, si acaso, su nombre en
+// mayúsculas o tras un separador). «…conforme al ANEXO 1 del presente…» no
+// lo es.
+const DIVISION = /^(ANEXO|Anexo|T[ÍI]TULO|CAP[ÍI]TULO|Cap[íi]tulo|SECCI[ÓO]N|Secci[óo]n)(?:\s+(\d+|[IVXLC]+|[A-Z]|[ÚU]NICO|[ÚU]nico|[A-ZÁÉÍÓÚ]+O|[A-ZÁÉÍÓÚ][a-záéíóú]+o))?(?=$|[\s.:–-])(.*)$/u
+const TIPO_DIVISION: Record<string, 'Anexo' | 'Título' | 'Capítulo' | 'Sección'> = { anexo: 'Anexo', titulo: 'Título', capitulo: 'Capítulo', seccion: 'Sección' }
+function division(linea: string): { tipo: 'Anexo' | 'Título' | 'Capítulo' | 'Sección'; etiqueta: string } | null {
+  if (linea.length > 160) return null
+  const m = linea.match(DIVISION)
+  if (!m) return null
+  const tipo = TIPO_DIVISION[m[1].normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()]
+  const resto = m[3].trim()
+  const mayusculas = m[1] === m[1].toUpperCase()
+  // Sin número solo vale «ANEXO» en mayúsculas; el resto de la línea debe ser
+  // un nombre (separador o mayúsculas), nunca prosa.
+  if (!m[2] && !(tipo === 'Anexo' && mayusculas)) return null
+  if (tipo === 'Título' && !mayusculas) return null
+  if (resto && !/^[.:–-]/.test(resto) && resto !== resto.toUpperCase()) return null
+  const id = m[2] ? (/^[IVXLC]+$|^\d+$|^[A-Z]$/.test(m[2]) ? m[2] : m[2][0].toUpperCase() + m[2].slice(1).toLowerCase()) : null
+  return { tipo, etiqueta: id ? `${tipo} ${id}` : tipo }
+}
+// Cierre del documento (fórmula de firma): no pertenece al anexo, capítulo
+// ni transitorio anterior.
+const CIERRE = /^(A\s?t\s?e\s?n\s?t\s?a\s?m\s?e\s?n\s?t\s?e\b|Dado en (?:la|el) )/i
 const MAX_UNIDAD = 6000
 
 export function segmentar(paginas: PaginaTexto[]): Unidad[] {
   const unidades: Unidad[] = []
   let transitorios = false
-  let actual: { pagina: number | null; encabezado: string | null; lineas: string[] } | null = null
+  // Jerarquía vigente: un anexo reinicia todo; un título reinicia capítulo y
+  // sección; un capítulo, la sección; los transitorios salen de la jerarquía.
+  const nivel: { anexo: string | null; titulo: string | null; capitulo: string | null; seccion: string | null } = { anexo: null, titulo: null, capitulo: null, seccion: null }
+  const ruta = () => [nivel.anexo, nivel.titulo, nivel.capitulo, nivel.seccion].filter(Boolean).join(' · ') || null
+  let actual: { pagina: number | null; encabezado: string | null; ruta: string | null; lineas: string[] } | null = null
   const cerrar = () => {
     if (!actual) return
     const texto = actual.lineas.join('\n').trim()
     if (texto) {
       for (let i = 0; i < texto.length; i += MAX_UNIDAD) {
         const parte = texto.length > MAX_UNIDAD ? ` (parte ${i / MAX_UNIDAD + 1})` : ''
-        unidades.push({ id: `U${unidades.length + 1}`, indice: unidades.length, pagina: actual.pagina, encabezado: actual.encabezado ? actual.encabezado + parte : parte.trim() || null, texto: texto.slice(i, i + MAX_UNIDAD) })
+        unidades.push({ id: `U${unidades.length + 1}`, indice: unidades.length, pagina: actual.pagina, encabezado: actual.encabezado ? actual.encabezado + parte : parte.trim() || null, texto: texto.slice(i, i + MAX_UNIDAD), ruta: actual.ruta })
       }
     }
     actual = null
@@ -125,15 +173,31 @@ export function segmentar(paginas: PaginaTexto[]): Unidad[] {
   for (const p of paginas) {
     cerrar()
     for (const linea of p.texto.split('\n')) {
-      const m = linea.match(ENCABEZADO)
-      if (m) {
+      const d = division(linea.trim())
+      const m = d ? null : linea.match(ENCABEZADO)
+      if (!d && !m && CIERRE.test(linea.trim())) {
+        nivel.anexo = nivel.titulo = nivel.capitulo = nivel.seccion = null
+        transitorios = false
+        cerrar()
+        actual = { pagina: p.num, encabezado: 'Firma', ruta: null, lineas: [] }
+      } else if (d) {
+        if (d.tipo === 'Anexo') { nivel.anexo = d.etiqueta; nivel.titulo = nivel.capitulo = nivel.seccion = null; transitorios = false }
+        else if (d.tipo === 'Título') { nivel.titulo = d.etiqueta; nivel.capitulo = nivel.seccion = null }
+        else if (d.tipo === 'Capítulo') { nivel.capitulo = d.etiqueta; nivel.seccion = null }
+        else nivel.seccion = d.etiqueta
+        cerrar()
+        // La unidad de la división lleva su ruta completa como encabezado.
+        actual = { pagina: p.num, encabezado: ruta(), ruta: ruta(), lineas: [] }
+      } else if (m) {
         const etiqueta = m[1].replace(/\s+/g, ' ').replace(/[-–.]+$/, '').trim()
-        if (/^T ?R ?A ?N ?S/i.test(etiqueta)) transitorios = true
+        if (/^T ?R ?A ?N ?S/i.test(etiqueta)) { transitorios = true; nivel.titulo = nivel.capitulo = nivel.seccion = null }
         else if (/^ART/i.test(etiqueta)) transitorios = false
         cerrar()
-        actual = { pagina: p.num, encabezado: transitorios && new RegExp(`^(${ORDINALES})`, 'i').test(etiqueta) ? `Transitorio ${etiqueta}` : etiqueta, lineas: [] }
+        const propio = transitorios && new RegExp(`^(${ORDINALES})`, 'i').test(etiqueta) ? `Transitorio ${etiqueta}` : etiqueta
+        // Dentro de un anexo, la referencia siempre lo nombra.
+        actual = { pagina: p.num, encabezado: nivel.anexo && !transitorios ? `${nivel.anexo} · ${propio}` : propio, ruta: ruta(), lineas: [] }
       }
-      if (!actual) actual = { pagina: p.num, encabezado: null, lineas: [] }
+      if (!actual) actual = { pagina: p.num, encabezado: null, ruta: ruta(), lineas: [] }
       actual.lineas.push(linea)
     }
   }
@@ -178,7 +242,12 @@ export function seleccionar(unidades: Unidad[], maxCaracteres: number, titulo: s
   }
 }
 
-export const referenciaUnidad = (u: Unidad) => [u.documento ? `adjunto ${u.documento}` : null, u.pagina !== null ? `pág. ${u.pagina}` : null, u.encabezado].filter(Boolean).join(' · ') || 'texto'
+// Referencia visible: documento, página, la división más específica que la
+// contiene (si el encabezado no la nombra ya) y el encabezado.
+export const referenciaUnidad = (u: Unidad) => {
+  const division = u.ruta?.split(' · ').at(-1) ?? null
+  return [u.documento ? `adjunto ${u.documento}` : null, u.pagina !== null ? `pág. ${u.pagina}` : null, division && !(u.encabezado ?? '').includes(division) ? division : null, u.encabezado].filter(Boolean).join(' · ') || 'texto'
+}
 
 // Une las unidades del documento principal y de sus adjuntos con
 // identificadores únicos (U1…Un) y la referencia a su documento de origen.

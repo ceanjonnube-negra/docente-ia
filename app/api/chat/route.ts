@@ -35,7 +35,7 @@ import {
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
 import { esFuenteDeModulo, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo } from '@/lib/asistente/fuentesConfirmadas'
-import { CONTRATO_FUNDAMENTACION, FiltroNormativo, fuenteNormativaDe, paqueteParaModelo, type Paquete } from '@/lib/vigilancia/consultaNormativa'
+import { CONTRATO_FUNDAMENTACION, diagnosticoNormativoActivo, FiltroNormativo, fuenteNormativaDe, paqueteParaModelo, type Paquete } from '@/lib/vigilancia/consultaNormativa'
 import { prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
@@ -2547,6 +2547,8 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
           const n = normativaDelTurno
           controller.enqueue(encoder.encode(n.filtro.cerrar()))
           fuentesDelTurno = [fuenteNormativaDe(n.paquete, [...n.filtro.clavesUsadas])]
+          // Diagnóstico de bloqueos (oraciones y motivos), solo en Preview.
+          if (diagnosticoNormativoActivo()) n.filtro.bloqueos.forEach((b, i) => console.log(`[CONSULTA_NORMATIVA][DIAGNOSTICO] bloqueo=${i + 1} motivo=${b.motivo} detalle=${JSON.stringify(b.detalle)} oracion=${JSON.stringify(b.oracion)}`))
           console.log(`[CONSULTA_NORMATIVA] respuesta oraciones=${n.filtro.estadisticas.oraciones} emitidas=${n.filtro.estadisticas.emitidas} bloqueadas=${n.filtro.estadisticas.bloqueadas} motivos=${[...new Set(n.filtro.estadisticas.motivos)].join(',') || '-'} claves=${n.filtro.clavesUsadas.size} tokens_entrada=${n.uso.entrada} tokens_salida=${n.uso.salida} cache_lectura=${n.uso.cacheLectura} cache_escritura=${n.uso.cacheEscritura} duracion_ms=${Date.now() - inicioRequestMs}`)
         }
         cancelacion.etapa('cierre')
