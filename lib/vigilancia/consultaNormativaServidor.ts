@@ -8,7 +8,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { construirPerfil, type PerfilEntrega, type PublicacionCentral } from './entrega'
-import { construirPaquete, referenciaDeMensaje, resolverPorNombre, resolverReferencia, textoResolucion, type Candidato, type DatosPublicacion, type FuenteNormativa, type MensajeReferente, type Objetivo, type Paquete, type ReferenciaNormativa } from './consultaNormativa'
+import { construirPaquete, intencionDocumentalNueva, referenciaDeMensaje, resolverPorNombre, resolverReferencia, sinTerminosPropios, textoResolucion, type Candidato, type DatosPublicacion, type FuenteNormativa, type MensajeReferente, type Objetivo, type Paquete, type ReferenciaNormativa } from './consultaNormativa'
 import { leerFuenteNormativa, leerFuenteOpciones, type FuenteConfirmada, type FuenteOpcionesNormativas } from '../asistente/fuentesConfirmadas'
 import { obtenerTextoCanonico, type AlmacenCanonico, type OrigenCanonico } from './textoCanonico'
 import { fuentesDeNovedad } from './canonicoServidor'
@@ -131,6 +131,7 @@ export async function prepararConsultaNormativa(p: {
   const entregas = new Map((await entregasVerificadas(p.sb, p.docenteId, idsEntrega)).map((e) => [e.id, e]))
   // Historial mínimo en orden cronológico (el cliente lo envía del más reciente al más antiguo).
   const mensajes: MensajeReferente[] = []
+  let consultaPrevia: string | null = null
   for (const x of [...lista].reverse()) {
     const id = (x as { entrega?: unknown })?.entrega
     if (typeof id === 'string' && entregas.has(id)) {
@@ -139,7 +140,7 @@ export async function prepararConsultaNormativa(p: {
       continue
     }
     const o = leerFuenteOpciones((x as { opciones?: unknown })?.opciones)
-    if (o) { const v = await opcionesVerificadas(p.sb, o); if (v.length) mensajes.push({ rol: 'asistente', opciones: v }); continue }
+    if (o) { const v = await opcionesVerificadas(p.sb, o); if (v.length) { mensajes.push({ rol: 'asistente', opciones: v, consulta: o.consulta }); consultaPrevia = o.consulta ?? null }; continue }
     const f = leerFuenteNormativa((x as { fuente?: unknown })?.fuente)
     const verificada = f ? await fuenteVerificada(p.sb, f) : null
     if (verificada) mensajes.push({ rol: 'asistente', fuenteNormativa: verificada })
@@ -150,9 +151,18 @@ export async function prepararConsultaNormativa(p: {
   let referencia: ReferenciaNormativa = p.referencia ?? local
   if (referencia.tipo === 'anafora' && local.tipo === 'nombre') referencia = local
   if (referencia.tipo === 'ninguna') referencia = local.tipo !== 'ninguna' ? local : mensajes.length ? { tipo: 'anafora' } : { tipo: 'nombre', texto: p.mensaje }
-  const candidatos = referencia.tipo === 'nombre' ? await candidatosNormativos(p.sb) : []
-  const resolucion = resolverReferencia(mensajes, referencia, candidatos, { identificadoresDe: p.mensaje })
-  if (resolucion.estado === 'resuelta') return evidenciaDe(p, resolucion.objetivo, resolucion.via, inicio)
+  // Una anáfora que no viene del propio mensaje («ese acuerdo») no sustituye
+  // una publicación nombrada en él: se comprueba contra la memoria.
+  const verificarAnafora = referencia.tipo === 'anafora' && local.tipo !== 'anafora' && mensajes.length > 0
+  const candidatos = referencia.tipo === 'nombre' || verificarAnafora ? await candidatosNormativos(p.sb) : []
+  let resolucion = resolverReferencia(mensajes, referencia, candidatos, { identificadoresDe: p.mensaje })
+  if (verificarAnafora && resolucion.estado === 'resuelta') {
+    const nueva = intencionDocumentalNueva(p.mensaje, candidatos, resolucion.objetivo)
+    if (nueva) { console.log(`[CONSULTA_NORMATIVA] anafora_sustituida motivo=publicacion_nombrada resultado=${nueva.estado}`); resolucion = nueva }
+  }
+  // «El segundo»: la intención es la de la pregunta que originó las alternativas.
+  const pregunta = consultaPrevia && (resolucion.estado === 'resuelta' && (resolucion.via === 'ordinal' || resolucion.via === 'anafora')) && sinTerminosPropios(p.mensaje) ? `${consultaPrevia} ${p.mensaje}` : p.mensaje
+  if (resolucion.estado === 'resuelta') return evidenciaDe({ ...p, mensaje: pregunta }, resolucion.objetivo, resolucion.via, inicio)
   if (resolucion.estado === 'no_encontrada' && referencia.tipo === 'nombre') return { tipo: 'sin_memoria', motivo: 'no_encontrada' }
   const titulos = new Map<string, string>()
   if (resolucion.estado === 'ambigua') {
@@ -162,7 +172,7 @@ export async function prepararConsultaNormativa(p: {
     const porDoc = new Map((docs.data ?? []).map((d) => [d.id, d.titulo as string]))
     for (const x of n.data ?? []) titulos.set(x.version_id, porDoc.get(x.documento_id) ?? '')
     // Las alternativas quedan como referente persistente («el segundo»).
-    const opciones: FuenteOpcionesNormativas = { tipo: 'normativa_opciones', opciones: resolucion.candidatos.map((c) => ({ novedadId: c.novedadId, documentoId: c.documentoId, versionId: c.versionId })), consultadoEn: new Date().toISOString() }
+    const opciones: FuenteOpcionesNormativas = { tipo: 'normativa_opciones', opciones: resolucion.candidatos.map((c) => ({ novedadId: c.novedadId, documentoId: c.documentoId, versionId: c.versionId })), consultadoEn: new Date().toISOString(), consulta: p.mensaje.trim().slice(0, 300) }
     return { tipo: 'respuesta', texto: textoResolucion(resolucion, titulos), motivo: 'ambigua', fuentes: [opciones] }
   }
   return { tipo: 'respuesta', texto: textoResolucion(resolucion, titulos), motivo: resolucion.estado, fuentes: [] }

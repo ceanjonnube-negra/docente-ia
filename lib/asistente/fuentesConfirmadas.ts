@@ -42,7 +42,9 @@ export type FuenteOficialExterna = { tipo: 'oficial_externa'; titulo: string; ur
 // Alternativas de una aclaración (respuesta determinista ante una referencia
 // ambigua): referente persistente para «el segundo», etc. Sin enlace: aún no
 // hay documento elegido.
-export type FuenteOpcionesNormativas = { tipo: 'normativa_opciones'; opciones: { novedadId: string | null; documentoId: string | null; versionId: string }[]; consultadoEn: string }
+// consulta: la pregunta que originó las alternativas (texto del docente),
+// para responder «el segundo» con la misma intención.
+export type FuenteOpcionesNormativas = { tipo: 'normativa_opciones'; opciones: { novedadId: string | null; documentoId: string | null; versionId: string }[]; consultadoEn: string; consulta?: string }
 
 // Las fuentes de módulo (datos del grupo) se reconstruyen con herramientas
 // de módulo; la normativa y las externas, nunca por ese camino.
@@ -64,7 +66,9 @@ export function leerFuenteOpciones(v: unknown): FuenteOpcionesNormativas | null 
   const f = v as Record<string, unknown>
   if (f.tipo !== 'normativa_opciones' || !Array.isArray(f.opciones) || !f.opciones.length || f.opciones.length > 10 || typeof f.consultadoEn !== 'string' || Number.isNaN(Date.parse(f.consultadoEn))) return null
   const opciones = f.opciones.map((o) => { const x = (o ?? {}) as Record<string, unknown>; return typeof x.versionId === 'string' && UUID.test(x.versionId) && opcional(x.novedadId, UUID) && opcional(x.documentoId, UUID) ? { novedadId: x.novedadId as string | null, documentoId: x.documentoId as string | null, versionId: x.versionId } : null })
-  return opciones.every(Boolean) ? { tipo: 'normativa_opciones', opciones: opciones as FuenteOpcionesNormativas['opciones'], consultadoEn: f.consultadoEn } : null
+  if (!opciones.every(Boolean)) return null
+  const consulta = typeof f.consulta === 'string' && f.consulta.trim() ? f.consulta.trim().slice(0, 300) : undefined
+  return { tipo: 'normativa_opciones', opciones: opciones as FuenteOpcionesNormativas['opciones'], consultadoEn: f.consultadoEn, ...(consulta ? { consulta } : {}) }
 }
 // Enlaces que escribió el modelo: solo quedan clicables los verificados del
 // turno; los demás pasan a texto (sin URL inventada clicable).
@@ -76,6 +80,30 @@ export function desenlazarNoVerificadas(texto: string, verificadas: Set<string>)
       try { return `${antes}${new URL(url).hostname.replace(/^www\./, '')}` } catch { return antes }
     })
     .replace(/(^|[^\w/.])www\.([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi, '$1$2')
+}
+
+// Bloques de fuentes que escribe el modelo («Fuentes consultadas:» y su
+// lista, «Fuente: …»): las fuentes verificadas se muestran aparte, como
+// enlaces; el texto no las repite como nombres sueltos.
+const ENCABEZADO_FUENTES = /^\W*(?:fuentes?(?:\s+(?:consultadas|oficiales|utilizadas|de consulta|verificadas))?|referencias(?:\s+consultadas)?|bibliograf[ií]a)\s*:?\W*$/i
+const LINEA_FUENTE_SUELTA = /^\W*(?:fuentes?(?:\s+(?:consultadas|oficiales|utilizadas))?|referencias?)\s*:\s*\S/i
+const ELEMENTO_LISTA = /^\s*(?:[-*•]|\d{1,2}[.)])\s+/
+export function quitarBloqueFuentes(texto: string): string {
+  const lineas = texto.split('\n')
+  const r: string[] = []
+  for (let i = 0; i < lineas.length; i++) {
+    const l = lineas[i]
+    if (ENCABEZADO_FUENTES.test(l.trim()) && l.trim()) {
+      let j = i + 1
+      while (j < lineas.length && (ELEMENTO_LISTA.test(lineas[j]) || (!lineas[j].trim() && j + 1 < lineas.length && ELEMENTO_LISTA.test(lineas[j + 1])))) j++
+      if (j > i + 1 || i === lineas.length - 1) { i = j - 1; continue }
+    }
+    if (LINEA_FUENTE_SUELTA.test(l.trim())) continue
+    r.push(l)
+  }
+  // Sin separadores ni líneas vacías sobrantes al final.
+  while (r.length && (!r.at(-1)!.trim() || /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(r.at(-1)!))) r.pop()
+  return r.join('\n')
 }
 
 // Fuentes con enlace verificado de un mensaje (para presentarlas).

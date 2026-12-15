@@ -33,9 +33,11 @@ const fixture = (n: string) => readFileSync(`scripts/fixtures/vigilancia/${n}`)
   const datos = (p: PublicacionCentral, unidades: typeof u17, vigente: string | null = p.version_id): DatosPublicacion => ({ objetivo: { novedadId: p.novedad_id, documentoId: p.documento_id, versionId: p.version_id, entregaId: null }, publicacion: p, unidades, versionVigenteId: vigente })
 
   // ============ 0. Coherencia con la memoria central ============
-  const enSuUnidad = (p: PublicacionCentral, unidades: typeof u17) => (p.analisis!.afirmaciones ?? []).every((a) => normalizarCita(unidades.find((u) => u.id === (a as { unidad?: string }).unidad)?.texto ?? '').includes(normalizarCita(a.cita)))
+  // texto-oficial-3 resegmenta (instrumentos, encabezados): los análisis
+  // guardados no se reprocesan; cada cita se ubica por su texto literal.
+  const enSuUnidad = (p: PublicacionCentral, unidades: typeof u17) => (p.analisis!.afirmaciones ?? []).every((a) => unidades.some((u) => normalizarCita(u.texto).includes(normalizarCita(a.cita))))
   verificar(enSuUnidad(p17, u17) && enSuUnidad(p16, u16),
-    `0. La segmentación determinista reproduce las unidades del análisis guardado: cada cita verificada está en su unidad (${u17.length} y ${u16.length} unidades)`)
+    `0. Con la segmentación vigente, cada cita verificada del análisis guardado se ubica en una unidad por su texto (${u17.length} y ${u16.length} unidades), sin reprocesar el análisis`)
 
   // ============ 1. Resolución determinista ============
   const entrega: MensajeReferente = { rol: 'asistente', novedadesOficiales: { entrega: 'novedades-6b57b59d004af13f', novedades: [p17.novedad_id, p16.novedad_id], versiones: [p17.version_id, p16.version_id] } }
@@ -68,8 +70,8 @@ const fixture = (n: string) => readFileSync(`scripts/fixtures/vigilancia/${n}`)
     `E1. Presupuesto adaptativo: pregunta puntual con base (${requisitos.fragmentos.length} fragmentos, ~${requisitos.presupuesto.tokensEstimados} tokens); pregunta amplia ampliada hasta 8,000 (${todo.fragmentos.length} fragmentos); cada fragmento con su referencia`)
   const subsidios = construirPaquete(datos(p17, u17), '¿Hay subsidios?', perfil)
   const infonavit = construirPaquete(datos(p17, u17), '¿Participa el INFONAVIT?', perfil)
-  verificar(subsidios.ausencias.concluyente && subsidios.ausencias.enDocumento.includes('subsidios') && !infonavit.ausencias.enDocumento.includes('infonavit'),
-    'E2. Ausencias léxicas: «subsidios» no aparece en el texto oficial completo; «INFONAVIT» sí aparece (no se confunde con no recuperado)')
+  verificar(subsidios.ausencias.concluyente && (subsidios.ausencias.enDocumento.includes('subsidios') || subsidios.ausencias.relacionados.some((x) => x.termino === 'subsidios')) && !infonavit.ausencias.enDocumento.includes('infonavit') && infonavit.ausencias.presentes.includes('infonavit'),
+    'E2. Ausencias léxicas: «subsidios» no aparece literalmente en el texto oficial completo (ausencia literal, con o sin conceptos afines); «INFONAVIT» sí aparece (no se confunde con no recuperado)')
   const ap16 = construirPaquete(datos(p16, u16), '¿Me aplica?', perfil)
   verificar(ap16.aplicabilidad.resultado === 'puede_aplicar' && ap16.aplicabilidad.noConfirmado.includes('afiliación (derechohabiencia)') && ap16.aplicabilidad.noConfirmado.includes('ingresos') && ap16.aplicabilidad.noConfirmado.includes('situación de vivienda'),
     'E3. Aplicabilidad: condicional, sin suponer afiliación, ingresos ni situación de vivienda no confirmados en el perfil')

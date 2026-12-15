@@ -131,7 +131,7 @@ const fixture = (n: string) => readFileSync(`scripts/fixtures/vigilancia/${n}`)
   const real4 = transmitir(`Para determinar las condiciones de cada crédito en moneda nacional, se usa un modelo que toma en cuenta el salario, la puntuación en Buró de Crédito y la antigüedad laboral, y con esas variables se asigna una tasa de interés individual (8%, 8.25% u 8.50%) y un monto que va de $203,274.54 a $1,854,434.44 [${k}].`)
   const nota = real4.salida
   const citas = [...nota.matchAll(/«([^»]+)»/g)].map((m) => m[1])
-  verificar(real4.f.bloqueos[0]?.motivo === 'combinacion_de_pasajes' && /^El documento lo establece así \(Anexo 1, solo para créditos en moneda nacional\): «/.test(nota)
+  verificar(real4.f.bloqueos[0]?.motivo === 'combinacion_de_pasajes' && /^Según el texto oficial \(Anexo 1, solo para créditos en moneda nacional\): «/.test(nota)
     && citas.length === 3 && citas.every((c) => anexo!.texto.includes(c)) && citas.some((c) => /8\.25%/.test(c)) && citas.some((c) => /Monto mínimo: \$203,274\.54/.test(c))
     && !/Omití|si quieres|te lo explico|pregunta/i.test(real4.salida),
     'L1. Limitación natural: la oración que mezclaba tasa y monto se bloquea, y en su lugar se muestran los pasajes LITERALES que respaldan sus datos, con referencia y alcance; sin contador ni invitación')

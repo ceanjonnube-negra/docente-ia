@@ -34,7 +34,8 @@ import {
 } from '@/lib/motorContexto'
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
-import { desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo } from '@/lib/asistente/fuentesConfirmadas'
+import { desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, leerFuentesConfirmadas, quitarBloqueFuentes, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo } from '@/lib/asistente/fuentesConfirmadas'
+import { inspeccionarFuente, pideHistorico, rangoDeFuente, seleccionarFuentesExternas, type Inspeccion } from '@/lib/asistente/fuentesExternas'
 import { almacenServidor } from '@/lib/vigilancia/canonicoServidor'
 import { CONTRATO_FUNDAMENTACION, diagnosticoNormativoActivo, FiltroNormativo, fuenteNormativaDe, paqueteParaModelo, type Paquete } from '@/lib/vigilancia/consultaNormativa'
 import { prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
@@ -1063,6 +1064,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   }
   const resultadosOficiales = new Map<string, string>()
   const citadasOficiales = new Set<string>()
+  // Verificación determinista de las fuentes de la búsqueda (sin IA): se
+  // inicia al llegar los resultados, en paralelo con la respuesta.
+  const inspecciones = new Map<string, Inspeccion>()
+  const inspeccionesEnCurso: Promise<void>[] = []
+  const MAX_INSPECCIONES = 6
   let textoDelModelo = ''
   let procedenciaAnterior: 'cargada' | 'no_cargada' | 'vigente' | null = null
   // Ver "Consultar información oficial vigente de la SEP" — true solo si
@@ -1450,7 +1456,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           normativaDelTurno = { paquete: pq, filtro: new FiltroNormativo(pq), via: preparacion.via, recuperacionMs: preparacion.recuperacionMs }
           contextoEnriquecido += `\n\n${CONTRATO_FUNDAMENTACION}\n\n${paqueteParaModelo(pq)}`
           requiereConsultaOficial = false
-          console.log(`[CONSULTA_NORMATIVA] evidencia via=${preparacion.via} canonico=${preparacion.canonico.origen} cobertura=${preparacion.canonico.cobertura} caracteres=${preparacion.canonico.caracteres} analisis=${pq.metadatos.estadoAnalisis} version_vigente=${pq.version.esVigente} afirmaciones=${pq.afirmaciones.length} fragmentos=${pq.fragmentos.length} tokens_estimados=${pq.presupuesto.tokensEstimados} ampliado=${pq.presupuesto.ampliado} recuperacion_ms=${preparacion.recuperacionMs}`)
+          console.log(`[CONSULTA_NORMATIVA] evidencia via=${preparacion.via} canonico=${preparacion.canonico.origen} cobertura=${preparacion.canonico.cobertura} caracteres=${preparacion.canonico.caracteres} analisis=${pq.metadatos.estadoAnalisis} version_vigente=${pq.version.esVigente} afirmaciones=${pq.afirmaciones.length} fragmentos=${pq.fragmentos.length} tokens_estimados=${pq.presupuesto.tokensEstimados} ampliado=${pq.presupuesto.ampliado} instrumentos=${pq.estructura.length || 1} roles=${[...new Set([...pq.fragmentos, ...pq.afirmaciones].map((x) => x.rol))].join(',') || '-'} listas=${pq.listas.length} ausencias=${pq.ausencias.enDocumento.length}/${pq.ausencias.relacionados.length} recuperacion_ms=${preparacion.recuperacionMs}`)
         }
       }
       const continuaTurnoAnterior = !normativaDelTurno && !!referenteAnterior && !accionDocumental && !tieneImagenAdjunta
@@ -2483,6 +2489,10 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
           // (dominio oficial) que la respuesta cita.
           if (event.type === 'content_block_start' && event.content_block.type === 'web_search_tool_result' && Array.isArray(event.content_block.content)) {
             for (const r of event.content_block.content) if (esDominioOficial(r.url)) resultadosOficiales.set(r.url, r.title)
+            if (requiereConsultaOficial) {
+              const nuevas = event.content_block.content.map((r) => r.url).filter((u) => esDominioOficial(u)).sort((a, b) => rangoDeFuente(b) - rangoDeFuente(a)).slice(0, Math.max(0, MAX_INSPECCIONES - inspeccionesEnCurso.length))
+              for (const url of nuevas) inspeccionesEnCurso.push(inspeccionarFuente(url, AbortSignal.timeout(12_000)).then((i) => { inspecciones.set(url, i) }, (e) => console.log(`[FUENTES_EXTERNAS] inspeccion_fallida host=${new URL(url).hostname} motivo=${e instanceof Error ? e.message.slice(0, 60) : 'desconocido'}`)))
+            }
           }
           if (event.type === 'content_block_delta' && event.delta.type === 'citations_delta' && event.delta.citation.type === 'web_search_result_location') citadasOficiales.add(event.delta.citation.url)
           if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') textoDelModelo += event.delta.text
@@ -2589,7 +2599,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
           fuentesDelTurno = [fuenteNormativaDe(n.paquete, [...n.filtro.clavesUsadas])]
           // Diagnóstico de bloqueos (oraciones y motivos), solo en Preview.
           if (diagnosticoNormativoActivo()) n.filtro.bloqueos.forEach((b, i) => console.log(`[CONSULTA_NORMATIVA][DIAGNOSTICO] bloqueo=${i + 1} motivo=${b.motivo} detalle=${JSON.stringify(b.detalle)} oracion=${JSON.stringify(b.oracion)}`))
-          console.log(`[CONSULTA_NORMATIVA] respuesta oraciones=${n.filtro.estadisticas.oraciones} emitidas=${n.filtro.estadisticas.emitidas} bloqueadas=${n.filtro.estadisticas.bloqueadas} motivos=${[...new Set(n.filtro.estadisticas.motivos)].join(',') || '-'} claves=${n.filtro.clavesUsadas.size} duracion_ms=${Date.now() - inicioRequestMs}`)
+          console.log(`[CONSULTA_NORMATIVA] respuesta oraciones=${n.filtro.estadisticas.oraciones} emitidas=${n.filtro.estadisticas.emitidas} bloqueadas=${n.filtro.estadisticas.bloqueadas} motivos=${[...new Set(n.filtro.estadisticas.motivos)].join(',') || '-'} listas_oficiales=${n.filtro.estadisticas.listasOficiales} pasajes=${n.filtro.estadisticas.pasajes} claves=${n.filtro.clavesUsadas.size} duracion_ms=${Date.now() - inicioRequestMs}`)
         }
         cancelacion.etapa('cierre')
         marcarTelemetria('claude:response_finished')
@@ -2821,15 +2831,26 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         }
         // Consulta oficial externa: fuentes verificadas = resultados oficiales
         // reales que la respuesta cita (nunca URLs escritas por el modelo).
+        let avisoVersion: string | null = null
         if (requiereConsultaOficial) {
           const consultadoEn = new Date().toISOString()
-          const externas: FuenteConfirmada[] = [...citadasOficiales].filter((u) => resultadosOficiales.has(u)).slice(0, 4).map((url) => ({ tipo: 'oficial_externa', titulo: resultadosOficiales.get(url)?.trim() || new URL(url).hostname, url, consultadoEn }))
-          fuentesDelTurno = [...fuentesDelTurno, ...externas]
+          // Espera acotada a las verificaciones en curso (ya corrieron en
+          // paralelo con la respuesta); lo no verificado a tiempo no se
+          // presenta como verificado.
+          const inicioEspera = Date.now()
+          if (inspeccionesEnCurso.length) await Promise.race([Promise.allSettled(inspeccionesEnCurso), new Promise((r) => setTimeout(r, 4_000))])
+          const seleccion = seleccionarFuentesExternas({ resultados: resultadosOficiales, citadas: citadasOficiales, inspecciones, respuesta: textoDelModelo, historico: pideHistorico(String(mensaje ?? '')), consultadoEn })
+          avisoVersion = seleccion.aviso
+          console.log(`[FUENTES_EXTERNAS] resultados=${resultadosOficiales.size} citadas=${citadasOficiales.size} inspeccionadas=${inspecciones.size}/${inspeccionesEnCurso.length} espera_ms=${Date.now() - inicioEspera} mostradas=${seleccion.fuentes.length} version_fuente=${seleccion.versionFuente ?? '-'} version_respuesta=${seleccion.versionRespuesta ?? '-'} descartadas=${seleccion.descartadas.map((d) => `${d.motivo}:${d.host}`).join(',') || '-'}`)
+          fuentesDelTurno = [...fuentesDelTurno, ...seleccion.fuentes]
         }
         // Enlaces escritos por el modelo en un turno conversacional: solo
         // quedan clicables los verificados; los demás pasan a texto.
         if (!normativaDelTurno && !esTurnoDeBorradorPlaneacion && !edicionDelReferente && cantidadAdjuntos === 0 && textoDelModelo) {
-          const saneado = desenlazarNoVerificadas(textoDelModelo, new Set(resultadosOficiales.keys()))
+          // Sin bloques de «Fuentes consultadas» escritos por el modelo: las
+          // verificadas se presentan como enlaces (FuentesVerificadas).
+          const desenlazado = desenlazarNoVerificadas(textoDelModelo, new Set(resultadosOficiales.keys()))
+          const saneado = requiereConsultaOficial ? `${quitarBloqueFuentes(desenlazado)}${avisoVersion ? `\n\n${avisoVersion}` : ''}` : desenlazado
           if (saneado !== textoDelModelo) controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(saneado, 'utf-8').toString('base64')}]]`))
         }
         console.log(`[USO_CHAT] ruta=${rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno} llamadas=${usoDelTurno.llamadas} entrada=${usoDelTurno.entrada} salida=${usoDelTurno.salida} cache_lectura=${usoDelTurno.cacheLectura} cache_escritura=${usoDelTurno.cacheEscritura} busquedas=${usoDelTurno.busquedas} fuentes_externas=${fuentesDelTurno.filter((f) => f.tipo === 'oficial_externa').length} duracion_ms=${Date.now() - inicioRequestMs}`)

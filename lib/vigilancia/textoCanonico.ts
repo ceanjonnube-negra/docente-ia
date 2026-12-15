@@ -8,11 +8,16 @@
 // corresponde a la misma versión y a los mismos originales, es un conflicto.
 
 import { createHash } from 'node:crypto'
-import { extraerPaginas, formatoReal, segmentar, unirDocumentos, type PaginaTexto, type Unidad } from './textoOficial'
+import { extraerPaginas, formatoReal, segmentar, unirDocumentos, type EstadoInstrumento, type PaginaTexto, type Unidad } from './textoOficial'
 
 // Versión del extractor: si cambian la extracción o la segmentación, se
 // sube y se crea un objeto nuevo (nunca se reescribe el anterior).
-export const EXTRACTOR = 'texto-oficial-2'
+// texto-oficial-3: estructura jurídica (instrumentos, naturaleza de cada
+// unidad, texto modificado de otros ordenamientos), encabezados sin falsos
+// positivos y enumeraciones sin cortes. El objeto de texto-oficial-2 se
+// conserva intacto y NUNCA se usa como respaldo de esta versión.
+export const EXTRACTOR = 'texto-oficial-3'
+export const ESQUEMA = 2
 export const rutaCanonica = (versionId: string) => `canonico/${EXTRACTOR}/${versionId}.json`
 
 export type Calidad = { estado: 'valida' | 'deficiente' | 'vacia'; caracteres: number; legibilidad: number; paginas: number }
@@ -23,8 +28,10 @@ export type DocumentoCanonico = {
   paginas: PaginaTexto[]
   calidad: Calidad
 }
+// Estructura jurídica de la versión: instrumentos con su estado y páginas.
+export type Estructura = { instrumentos: { documento: string | null; n: number; tipo: string; titulo: string; estado: EstadoInstrumento; paginas: [number | null, number | null]; unidades: number }[] }
 export type TextoCanonico = {
-  esquema: 1
+  esquema: 2
   extractor: string
   identidad: string
   documentoId: string
@@ -33,6 +40,7 @@ export type TextoCanonico = {
   creadoEn: string
   documentos: DocumentoCanonico[]
   unidades: Unidad[]
+  estructura: Estructura
   // Cobertura: estado global (la peor calidad de los documentos con texto)
   // y adjuntos conocidos que no tienen original guardado.
   cobertura: { estado: Calidad['estado']; caracteres: number; unidades: number; adjuntosSinOriginal: string[] }
@@ -69,9 +77,22 @@ export async function construirTextoCanonico(meta: { identidad: string; document
   const conTexto = documentos.filter((d) => d.calidad.estado !== 'vacia')
   const estado: Calidad['estado'] = !documentos.length || documentos[0].calidad.estado === 'vacia' ? 'vacia' : conTexto.some((d) => d.calidad.estado === 'deficiente') ? 'deficiente' : 'valida'
   return {
-    esquema: 1, extractor: EXTRACTOR, ...meta, creadoEn: ahora.toISOString(), documentos, unidades,
+    esquema: ESQUEMA, extractor: EXTRACTOR, ...meta, creadoEn: ahora.toISOString(), documentos, unidades, estructura: estructuraDe(unidades),
     cobertura: { estado, caracteres: unidades.reduce((n, u) => n + u.texto.length, 0), unidades: unidades.length, adjuntosSinOriginal },
   }
+}
+
+export function estructuraDe(unidades: Unidad[]): Estructura {
+  const porClave = new Map<string, Estructura['instrumentos'][number]>()
+  for (const u of unidades) {
+    if (!u.instrumento) continue
+    const k = `${u.documento ?? ''}#${u.instrumento.n}`
+    const x = porClave.get(k) ?? { documento: u.documento ?? null, n: u.instrumento.n, tipo: u.instrumento.tipo, titulo: u.instrumento.titulo, estado: u.instrumento.estado, paginas: [u.pagina, u.pagina] as [number | null, number | null], unidades: 0 }
+    x.unidades++
+    x.paginas[1] = u.paginaFin ?? u.pagina ?? x.paginas[1]
+    porClave.set(k, x)
+  }
+  return { instrumentos: [...porClave.values()] }
 }
 
 // Un objeto guardado solo vale para LA MISMA versión, el mismo extractor y
@@ -79,7 +100,7 @@ export async function construirTextoCanonico(meta: { identidad: string; document
 export function canonicoValido(x: unknown, esperado: { versionId: string; rutasOriginales: string[] }): x is TextoCanonico {
   if (!x || typeof x !== 'object') return false
   const c = x as TextoCanonico
-  if (c.esquema !== 1 || c.extractor !== EXTRACTOR || c.versionId !== esperado.versionId || !Array.isArray(c.documentos) || !Array.isArray(c.unidades)) return false
+  if (c.esquema !== ESQUEMA || c.extractor !== EXTRACTOR || !c.estructura || !Array.isArray(c.estructura.instrumentos) || c.versionId !== esperado.versionId || !Array.isArray(c.documentos) || !Array.isArray(c.unidades)) return false
   const huellas = new Set(c.documentos.map((d) => d.original?.sha256))
   return esperado.rutasOriginales.every((r) => { const h = hashDeRuta(r); return !h || huellas.has(h) })
 }
