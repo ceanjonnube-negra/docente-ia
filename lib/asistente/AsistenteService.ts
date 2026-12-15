@@ -452,6 +452,9 @@ class AsistenteServiceImpl {
   // estado terminal único, cola de intervenciones y política de sustitución.
   // Antes de snapshot: construirSnapshot() lo lee al inicializar.
   private coordinador = new CoordinadorOperaciones()
+  // Novedades oficiales de la pantalla inicial (ver actualizarNovedadesInicio).
+  // Declarada ANTES del snapshot inicial, que ya la lee.
+  private novedadesInicio: MensajeConversacion[] = []
   private snapshot: EstadoAsistente = this.construirSnapshot()
 
   constructor() {
@@ -1307,7 +1310,6 @@ class AsistenteServiceImpl {
   // nada. Nunca interrumpe una conversación ni el modo voz.
   private novedadesEnCurso = false
   private novedadesVistas = new Set<string>()
-  private novedadesInicio: MensajeConversacion[] = []
   private enPantallaInicial() {
     return this.mensajes.length === 0 && !this.generando && !this.modoVoz
   }
