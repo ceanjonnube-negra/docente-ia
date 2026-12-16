@@ -173,7 +173,7 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
   // ============================ D. Procesador central ============================
   type Nov = { id: string; estado: string; titulo: string; fuente: string; url: string; fecha: string | null; prefiltro: string; relevancia?: string; intentos: number; analisis?: Record<string, unknown>; texto?: string | null; triaje?: unknown; ventana?: boolean; dependencia?: string }
   const crear = (novs: Nov[], opciones: { limiteDia?: number; gastoPrevio?: number } = {}) => {
-    const s = { gen: 0, hasta: 0, enCurso: false, ahora: 0, objetos: new Set<string>(), consumo: [] as Record<string, unknown>[], reservas: 0, llamadas: [] as string[], perderLeaseEn: -1, gasto: opciones.gastoPrevio ?? 0, reservado: new Map<number, number>(), ultimoId: 0 }
+    const s = { gen: 0, hasta: 0, enCurso: false, ahora: 0, objetos: new Set<string>(), consumo: [] as Record<string, unknown>[], reservas: 0, llamadas: [] as string[], perderLeaseEn: -1, gasto: opciones.gastoPrevio ?? 0, reservado: new Map<number, number>(), creadas: new Map<number, number>(), ultimoId: 0 }
     const exigir = (g: unknown) => s.enCurso && g === s.gen && s.hasta > s.ahora
     const rpc: DependenciasIA['rpc'] = async (nombre, a) => {
       s.llamadas.push(nombre)
@@ -202,12 +202,12 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
           if (n!.estado !== 'pendiente_analisis') return { data: { resultado: 'no_pendiente' }, error: null }
           if (s.reservas >= (opciones.limiteDia ?? 15)) return { data: { resultado: 'presupuesto_agotado', motivo: 'limite_diario' }, error: null }
           if (s.gasto + Number(a.p_estimado_usd) > Number(a.p_limite_mensual_usd)) return { data: { resultado: 'presupuesto_agotado', motivo: 'limite_mensual' }, error: null }
-          s.reservas++; s.ultimoId++; s.gasto += Number(a.p_estimado_usd); s.reservado.set(s.ultimoId, Number(a.p_estimado_usd))
+          s.reservas++; s.ultimoId++; s.gasto += Number(a.p_estimado_usd); s.reservado.set(s.ultimoId, Number(a.p_estimado_usd)); s.creadas.set(s.ultimoId, s.ahora)
           return { data: { resultado: 'reservada', consumo_id: s.ultimoId }, error: null }
         }
         case 'vigilancia_ia_reservar_gasto': {
           if (s.gasto + Number(a.p_estimado_usd) > Number(a.p_limite_mensual_usd)) return { data: { resultado: 'presupuesto_agotado' }, error: null }
-          s.ultimoId++; s.gasto += Number(a.p_estimado_usd); s.reservado.set(s.ultimoId, Number(a.p_estimado_usd))
+          s.ultimoId++; s.gasto += Number(a.p_estimado_usd); s.reservado.set(s.ultimoId, Number(a.p_estimado_usd)); s.creadas.set(s.ultimoId, s.ahora)
           return { data: { resultado: 'reservada', consumo_id: s.ultimoId }, error: null }
         }
         case 'vigilancia_ia_registrar_consumo': {
@@ -220,6 +220,12 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
           if (n!.estado !== 'pendiente_analisis') return { data: 'sin_cambios', error: null }
           n!.estado = String(a.p_estado); n!.analisis = a.p_analisis as Record<string, unknown>; n!.texto = a.p_texto_ruta as string
           return { data: n!.estado, error: null }
+        }
+        case 'vigilancia_ia_recuperar_reservas': {
+          // Semántica de 20261216010000: reservas abiertas antiguas → error con su costo máximo.
+          let cerradas = 0
+          for (const [id, monto] of [...s.reservado.entries()]) if ((s.creadas.get(id) ?? s.ahora) < s.ahora - Number(a.p_antiguedad_segundos) * 1000) { s.reservado.delete(id); s.consumo.push({ id, estado: 'error', costo_usd: monto, detalle: 'reserva abandonada' }); cerradas++ }
+          return { data: { cerradas, a_revision: 0 }, error: null }
         }
         case 'vigilancia_ia_reevaluar_elegibilidad': {
           if (n!.estado !== 'pendiente_analisis' || n!.analisis) return { data: 'sin_cambios', error: null }
@@ -441,6 +447,22 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
       && srv.novs[0].estado === 'pendiente_triaje' && srv.novs.filter((x) => x.estado === 'pendiente_analisis').length === 1 && srv.s.reservado.size === 0
       && srv.s.llamadas.filter((x) => x === 'vigilancia_ia_reservar_analisis').length === 1,
       'F5d. Un análisis por corrida: sin triaje, solo el primero de la cola (una reserva de análisis, cerrada); el resto queda pendiente')
+  }
+  {
+    // Terminación abrupta (Vercel corta la función sin manejadores): queda un
+    // lease vencido y una reserva abierta. La siguiente corrida toma el lease
+    // y cierra la reserva huérfana con su costo máximo (conservador); una
+    // reserva reciente (corrida viva) no se toca.
+    const srv = crear([nov('h1', 'Aviso pendiente de triaje')])
+    srv.s.gen = 7; srv.s.enCurso = true; srv.s.hasta = 300_000
+    srv.s.ultimoId = 41; srv.s.reservado.set(41, 0.17); srv.s.creadas.set(41, 0); srv.s.gasto = 0.17
+    srv.s.ahora = 20 * 60_000
+    srv.s.ultimoId = 42; srv.s.reservado.set(42, 0.05); srv.s.creadas.set(42, srv.s.ahora - 60_000)
+    const r = await procesarInteligencia(depsDe(srv, claudeSimulado().llamar, { config: { maxAnalisisPorEjecucion: 0, maxLotesTriaje: 0 } }))
+    const cerrada = srv.s.consumo.find((x) => x.id === 41)
+    verificar(r.resultado === 'completada' && r.reservas_recuperadas === 1 && !srv.s.reservado.has(41) && srv.s.reservado.has(42) && cerrada?.estado === 'error' && cerrada?.costo_usd === 0.17
+      && srv.s.llamadas[0] === 'vigilancia_adquirir_lease' && srv.s.llamadas[1] === 'vigilancia_ia_recuperar_reservas',
+      'F5e. Terminación abrupta: con el lease vencido la siguiente corrida lo toma y, antes de procesar, cierra la reserva huérfana con su costo máximo reservado; la reserva reciente no se toca')
   }
   {
     // Elegibilidad con publicaciones reales (triaje real de Production y E2E):

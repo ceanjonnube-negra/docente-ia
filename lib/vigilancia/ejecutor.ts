@@ -23,6 +23,7 @@ export type DependenciasVigilancia = {
   subirEvidencia: (ruta: string, contenido: Buffer, tipo: string) => Promise<void>
   descargar: (url: string, f: FuenteOficial, extra?: { metodo?: 'GET' | 'POST'; cuerpoFormulario?: Record<string, string> }) => Promise<ResultadoDescarga>
   hoy: () => string // AAAA-MM-DD en hora del centro de México
+  ahora?: () => number // reloj (pruebas); por omisión Date.now
   propietario?: string
   config?: Partial<typeof CONFIG_VIGILANCIA>
 }
@@ -54,6 +55,12 @@ export function hoyEnMexico(ahora = new Date()): string {
 const sumarDias = (fecha: string, dias: number) => { const d = new Date(`${fecha}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + dias); return d.toISOString().slice(0, 10) }
 const diasEntre = (desde: string, hasta: string) => { const r: string[] = []; for (let d = desde; d <= hasta; d = sumarDias(d, 1)) r.push(d); return r }
 
+// Fuentes por antigüedad de su última corrida (las nunca ejecutadas primero):
+// la recopilación de todas las fuentes empieza por ellas, sin inanición.
+export function ordenarPorAntiguedad<T extends { clave: string }>(fuentes: T[], ultimas: Map<string, string>): T[] {
+  return [...fuentes].sort((a, b) => (ultimas.get(a.clave) ?? '').localeCompare(ultimas.get(b.clave) ?? ''))
+}
+
 class LeasePerdido extends Error {}
 class PresupuestoAgotado extends Error {}
 
@@ -65,7 +72,7 @@ class RecuperacionParcial extends Error {
   constructor(readonly grupos: Grupo[], readonly causa: unknown) { super(causa instanceof Error ? causa.message : String(causa)) }
 }
 
-async function recuperar(f: FuenteOficial, deps: DependenciasVigilancia, marca: string | null, cfg: typeof CONFIG_VIGILANCIA, cuenta: { descargas: number }): Promise<{ grupos: Grupo[] }> {
+async function recuperar(f: FuenteOficial, deps: DependenciasVigilancia, marca: string | null, cfg: typeof CONFIG_VIGILANCIA, cuenta: { descargas: number }, inicioMs: number): Promise<{ grupos: Grupo[] }> {
   const hoy = deps.hoy()
   const desc = async (url: string, extra?: Parameters<DependenciasVigilancia['descargar']>[2]) => { cuenta.descargas++; return deps.descargar(url, f, extra) }
   switch (f.analizador) {
@@ -92,6 +99,9 @@ async function recuperar(f: FuenteOficial, deps: DependenciasVigilancia, marca: 
       const dias = diasEntre(inicio < sumarDias(hoy, -cfg.diasLineaBaseInicial) ? sumarDias(hoy, -cfg.diasLineaBaseInicial) : inicio, hoy).slice(0, cfg.maxDiasRecuperacion)
       const grupos: Grupo[] = []
       for (const dia of dias) {
+        // Tiempo de la fuente agotado (tras al menos un día completo): la
+        // marca queda en el último día completo y el resto se retoma después.
+        if (grupos.length && (deps.ahora ?? Date.now)() - inicioMs > cfg.tiempoMaxMs) throw new RecuperacionParcial(grupos, new Error('tiempo de la fuente agotado'))
         const publicaciones: PublicacionAnalizada[] = []
         try {
           if (f.analizador === 'dof_indice') {
@@ -133,6 +143,7 @@ export async function ejecutarFuente(f: FuenteOficial, deps: DependenciasVigilan
     return r.data as Record<string, unknown>
   }
 
+  const inicio = (deps.ahora ?? Date.now)()
   const lease = await llamar('vigilancia_adquirir_lease', { p_fuente: f.clave, p_propietario: deps.propietario ?? randomUUID(), p_segundos: cfg.leaseSegundos })
   if (lease.resultado !== 'adquirida') return { fuente: f.clave, resultado: 'ocupada', contadores }
   const generacion = Number(lease.generacion)
@@ -145,7 +156,7 @@ export async function ejecutarFuente(f: FuenteOficial, deps: DependenciasVigilan
   try {
     let grupos: Grupo[]
     try {
-      grupos = (await recuperar(f, deps, marca, cfg, contadores)).grupos
+      grupos = (await recuperar(f, deps, marca, cfg, contadores, inicio)).grupos
     } catch (e) {
       if (e instanceof RecuperacionParcial && e.grupos.length) {
         grupos = e.grupos

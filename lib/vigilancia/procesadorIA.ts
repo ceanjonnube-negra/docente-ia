@@ -25,6 +25,9 @@ import {
 import { extraerPaginas, segmentar, seleccionar, type AdjuntoCobertura, type Unidad } from './textoOficial'
 
 export const PROCESO_IA = 'ia-central'
+// Antigüedad de una reserva sin consumo registrado para considerarla huérfana
+// (tres veces el lease: ninguna corrida viva puede tenerla abierta).
+const RESERVA_HUERFANA_SEGUNDOS = 900
 
 export const CONFIG_IA = {
   // Presupuesto monetario mensual (zona de México), controlado en la base.
@@ -75,6 +78,8 @@ export type ResultadoIA = {
   triadas: number; a_analisis: number; sin_analisis: number; descartadas: number
   // Pendientes de análisis que el criterio vigente ya no justifica (pasan a sin_analisis, con su motivo).
   reevaluadas: number
+  // Reservas de corridas cortadas abruptamente, cerradas al empezar.
+  reservas_recuperadas: number
   analizadas: number; publicables: number; en_revision: number; fallidas: number
   presupuesto_agotado: boolean; tiempo_agotado: boolean
   costo_usd: number
@@ -99,7 +104,7 @@ export async function procesarInteligencia(deps: DependenciasIA): Promise<Result
   const cfg = { ...CONFIG_IA, ...deps.config }
   const ahora = deps.ahora ?? Date.now
   const inicio = ahora()
-  const r: ResultadoIA = { ...(cfg.corrida ? { corrida: cfg.corrida } : {}), resultado: 'completada', triadas: 0, a_analisis: 0, sin_analisis: 0, descartadas: 0, reevaluadas: 0, analizadas: 0, publicables: 0, en_revision: 0, fallidas: 0, presupuesto_agotado: false, tiempo_agotado: false, costo_usd: 0, errores: [] }
+  const r: ResultadoIA = { ...(cfg.corrida ? { corrida: cfg.corrida } : {}), resultado: 'completada', triadas: 0, a_analisis: 0, sin_analisis: 0, descartadas: 0, reevaluadas: 0, reservas_recuperadas: 0, analizadas: 0, publicables: 0, en_revision: 0, fallidas: 0, presupuesto_agotado: false, tiempo_agotado: false, costo_usd: 0, errores: [] }
 
   const llamarRpc = async (nombre: string, args: Record<string, unknown>) => {
     const x = await deps.rpc(nombre, args)
@@ -161,6 +166,13 @@ export async function procesarInteligencia(deps: DependenciasIA): Promise<Result
   }
 
   try {
+    // ============================ 0. Recuperación ============================
+    // Reservas de corridas anteriores cortadas por la plataforma (sin
+    // manejadores): se cierran con su costo máximo; lo abandonado dos veces
+    // pasa a revisión. Solo reservas más antiguas que el lease.
+    const recuperadas = (await llamarRpc('vigilancia_ia_recuperar_reservas', conLease({ p_antiguedad_segundos: RESERVA_HUERFANA_SEGUNDOS }))) as { cerradas?: number } | null
+    r.reservas_recuperadas = recuperadas?.cerradas ?? 0
+
     // ============================ 1. Triaje ============================
     for (let lote = 0; lote < cfg.maxLotesTriaje; lote++) {
       if (ahora() - inicio > cfg.tiempoMaxMs) { r.tiempo_agotado = true; break }

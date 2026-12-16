@@ -89,7 +89,8 @@ export const FUENTES_OFICIALES: readonly FuenteOficial[] = [
     clave: 'diputados-leyes', tipo: 'legislativa', analizador: 'pagina', tiposPermitidos: /^text\/html/i,
     nombre: 'Cámara de Diputados — leyes federales vigentes', ambito: 'federal', entidad: null,
     host: 'www.diputados.gob.mx', url: 'https://www.diputados.gob.mx/LeyesBiblio/index.htm', mecanismo: 'pagina_huella',
-    categorias: ['leyes_acuerdos', 'derechos_laborales', 'seguridad_social', 'carrera_docente'], prefiltroTematico: false, activa: true,
+    categorias: ['leyes_acuerdos', 'derechos_laborales', 'seguridad_social', 'carrera_docente'], prefiltroTematico: false, activa: false,
+    pendiente: 'Recopilación automática deshabilitada hasta resolver la codificación de la página (charset) y el tratamiento propio de las fuentes por huella (títulos genéricos). No afecta las consultas oficiales bajo demanda del Chat.',
     verificacion: 'Índice con fecha de publicación y de última reforma por ley; páginas de reformas verificadas: ref/lge.htm, ref/lgscmm.htm, ref/lissste.htm (última reforma 15/01/2026), ref/lftse.htm (15/01/2026).',
   },
   {
@@ -168,4 +169,7 @@ export const CONFIG_VIGILANCIA = {
   tiempoDescargaMs: 20_000,
   leaseSegundos: 300,
   fuentesEnParalelo: 3,
+  // Tiempo por fuente en una corrida: pasado este tiempo no se recupera otro
+  // día (la marca queda en el último completo y se retoma en la siguiente).
+  tiempoMaxMs: 100_000,
 }

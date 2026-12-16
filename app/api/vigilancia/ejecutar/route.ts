@@ -18,7 +18,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { extraerBearerToken } from '@/lib/server/authApi'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { CONFIG_VIGILANCIA, FUENTES_OFICIALES } from '@/lib/vigilancia/fuentes'
-import { descargaReal, ejecutarFuente, hoyEnMexico, type ResultadoEjecucion } from '@/lib/vigilancia/ejecutor'
+import { descargaReal, ejecutarFuente, hoyEnMexico, ordenarPorAntiguedad, type ResultadoEjecucion } from '@/lib/vigilancia/ejecutor'
 import { crearContadorTokens, crearLlamadaClaude } from '@/lib/vigilancia/claude'
 import { CONFIG_IA, procesarInteligencia, type ConfigIA } from '@/lib/vigilancia/procesadorIA'
 import { rellenarCanonicos } from '@/lib/vigilancia/canonicoServidor'
@@ -33,6 +33,12 @@ function limitesDePrueba(p: URLSearchParams): Partial<ConfigIA> {
   return {
     ...(corrida ? { corrida } : {}), ...(lotes !== undefined ? { maxLotesTriaje: lotes } : {}), ...(analisis !== undefined ? { maxAnalisisPorEjecucion: analisis } : {}), ...(fuentes.length ? { fuentesAnalisis: fuentes } : {}) }
 }
+
+// Recopilación: no se inician lotes nuevos pasado este tiempo (cada fuente
+// tiene además su propio límite, CONFIG_VIGILANCIA.tiempoMaxMs); con la
+// duración máxima de la función (300 s) queda margen para terminar.
+const TIEMPO_RECOPILACION_MS = 120_000
+const LIMITES_AUTOMATICOS: Partial<ConfigIA> = { maxLotesTriaje: 5, maxAnalisisPorEjecucion: 5 }
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -66,31 +72,35 @@ export async function GET(request: Request): Promise<Response> {
   if (parametros.get('etapa') === 'inteligencia') {
     const clave = process.env.VIGILANCIA_ANTHROPIC_API_KEY
     if (process.env.VIGILANCIA_IA_ACTIVA !== '1' || !clave) return json({ error: 'Inteligencia no disponible en este entorno.' }, 404)
-    // solo_triaje=1 (ruta fija ./triaje): un solo lote de triaje y ningún
-    // análisis (sin descargas, sin reservas ni llamadas del modelo de
-    // análisis). un_analisis=1 (ruta fija ./analisis): ningún triaje y como
-    // máximo un análisis, con las mismas reservas de presupuesto. Solo
-    // reducen el trabajo, en cualquier entorno; solo_triaje prevalece.
-    const soloTriaje = parametros.get('solo_triaje') === '1'
-    const unAnalisis = !soloTriaje && parametros.get('un_analisis') === '1'
-    const limites: Partial<ConfigIA> = { ...(process.env.VERCEL_ENV === 'preview' ? limitesDePrueba(parametros) : {}), ...(soloTriaje ? { maxAnalisisPorEjecucion: 0, maxLotesTriaje: 1 } : unAnalisis ? { maxAnalisisPorEjecucion: 1, maxLotesTriaje: 0 } : {}) }
+    // automatica=1 (ruta fija ./inteligencia, cron): por corrida, hasta
+    // LIMITES_AUTOMATICOS (lotes de triaje y análisis), además del límite
+    // diario y el presupuesto mensual de la base. Solo reduce el trabajo.
+    const automatica = parametros.get('automatica') === '1'
+    const limites: Partial<ConfigIA> = { ...(process.env.VERCEL_ENV === 'preview' ? limitesDePrueba(parametros) : {}), ...(automatica ? LIMITES_AUTOMATICOS : {}) }
     // Una corrida controlada exige su identificador: la base la registra al
     // tomar el lease y nunca la ejecuta dos veces (el navegador puede repetir
     // la petición cuando la respuesta tarda).
     if (process.env.VERCEL_ENV === 'preview' && !limites.corrida) return json({ error: 'Falta el parámetro corrida.' }, 400)
     const r = await procesarInteligencia({ ...deps, llamar: crearLlamadaClaude(clave), contarTokens: crearContadorTokens(clave), descargar: (url, f) => descargaReal(url, f), config: limites })
     console.log(`[VIGILANCIA_IA] ${r.resultado} limites=${JSON.stringify(limites)} ${JSON.stringify({ ...r, errores: r.errores.slice(0, 5) })}`)
-    if (soloTriaje) return json({ limites, ...r })
     // Texto canónico de lo recién analizado (sin IA; idempotente). Un fallo
     // aquí no afecta el análisis: la primera consulta lo crea igual.
     const canonico = await rellenarCanonicos(sb, 10).catch((e) => ({ error: (e as Error).message.slice(0, 200) }))
     console.log(`[CANONICO] tras inteligencia ${JSON.stringify('error' in canonico ? canonico : { creadas: canonico.creadas, existentes: canonico.existentes, conflictos: canonico.conflictos })}`)
     return json({ limites, ...r })
   }
-  const activas = FUENTES_OFICIALES.filter((f) => f.activa && (!soloFuente || f.clave === soloFuente))
+  // Todas las fuentes activas (cron ./recopilacion): primero las de corrida
+  // más antigua (ninguna queda sin turno) y sin iniciar lotes nuevos pasado
+  // TIEMPO_RECOPILACION_MS; lo que no alcanzó se retoma en la siguiente
+  // corrida desde su marca de agua (sin pérdida ni duplicados).
+  const inicio = Date.now()
+  const ultimas = soloFuente ? new Map<string, string>() : new Map(((await sb.from('vigilancia_ejecuciones').select('fuente, ultima_inicio')).data ?? []).map((x: { fuente: string; ultima_inicio: string | null }) => [x.fuente, x.ultima_inicio ?? '']))
+  const activas = ordenarPorAntiguedad(FUENTES_OFICIALES.filter((f) => f.activa && (!soloFuente || f.clave === soloFuente)), ultimas)
   if (!activas.length) return json({ error: 'Fuente no activa o inexistente.' }, 400)
   const resultados: ResultadoEjecucion[] = []
+  const pospuestas: string[] = []
   for (let i = 0; i < activas.length; i += CONFIG_VIGILANCIA.fuentesEnParalelo) {
+    if (Date.now() - inicio > TIEMPO_RECOPILACION_MS) { pospuestas.push(...activas.slice(i).map((f) => f.clave)); break }
     const lote = await Promise.all(activas.slice(i, i + CONFIG_VIGILANCIA.fuentesEnParalelo).map(async (f) => {
       try { return await ejecutarFuente(f, deps) } catch (e) {
         return { fuente: f.clave, resultado: 'fallida' as const, contadores: { publicaciones: 0, nuevos: 0, versiones: 0, sin_cambios: 0, otra_fuente: 0, novedades: 0, pendientes: 0, descargas: 0 }, error: e instanceof Error ? e.message : String(e) }
@@ -99,5 +109,6 @@ export async function GET(request: Request): Promise<Response> {
     resultados.push(...lote)
   }
   for (const r of resultados) console.log(`[VIGILANCIA] ${r.fuente} ${r.resultado} recuperacion=${r.recuperacion ?? '-'} marca=${r.marcaAgua ?? '-'} ${JSON.stringify(r.contadores)}${r.error ? ` error=${r.error.slice(0, 200)}` : ''}`)
-  return json({ resultados })
+  if (pospuestas.length) console.log(`[VIGILANCIA] pospuestas=${pospuestas.join(',')} (se retoman en la siguiente corrida)`)
+  return json({ resultados, pospuestas })
 }

@@ -208,6 +208,28 @@ const sinEspacioInicial = (t: string) => !/^ /m.test(t)
   verificar(okVariantes && !/Fuente|Diario Oficial/.test(rN.salida) && rN.f.estadisticas.bloqueadas === 0 && /publica la comisión/.test(rN.salida),
     'R13. Variantes de bloques de fuentes (viñetas, numeradas, prosa, en una línea, con emoji y separador) se quitan sin eliminar el contenido que continúa ni referencias legítimas; en un turno normativo el bloque se quita antes del filtro, sin contarse como bloqueo')
 
+  // ============ 8. Montos, referencias y exclusiones (Boletín 429 de la SEP, texto oficial) ============
+  const texto429 = [
+    'El secretario de Educación Pública, Mario Delgado Carrillo, informó que, a partir de hoy, 15 de diciembre, la SEP, a través de la Coordinación Nacional de Becas para el Bienestar (CNBB) y el Banco del Bienestar, inicia la dispersión de recursos de la Beca Universal Rita Cetina de continuidad para más de 5.2 millones de estudiantes de secundaria de escuelas públicas, correspondiente al bimestre noviembre-diciembre.',
+    'Delgado Carrillo destacó que las familias beneficiarias recibirán mil 900 pesos por estudiante de secundaria y que, en caso de tener más de un hijo inscrito en este nivel educativo, se depositarán 700 pesos adicionales por cada estudiante.',
+    'El coordinador nacional de Becas para el Bienestar, Julio León Trujillo, invitó a las familias beneficiarias a consultar el calendario y estar pendientes de la fecha que les corresponde para recibir oportunamente el depósito directamente en su tarjeta del Banco del Bienestar. Recordó que este calendario de pagos aplica únicamente para las familias beneficiarias de continuidad.',
+  ].join('\n')
+  const p429: PublicacionCentral = { ...p16, identidad: 'gobmx:/sep/prensa/boletin-429', fuente: 'sep-prensa', titulo: 'Boletín 429. Inicia dispersión de la Beca Rita Cetina para 5.2 millones de estudiantes de secundaria: Mario Delgado', dependencia: 'SEP — comunicados (gob.mx)', url: 'https://www.gob.mx/sep/prensa/boletin-429', analisis: null, estado_central: 'pendiente_revision', fecha_entrada_vigor: null }
+  const u429 = unirDocumentos([{ documento: null, unidades: segmentar([{ num: null as unknown as number, texto: texto429 }]) }])
+  const pqB = construirPaquete(datosDe(p429, u429), '¿Qué dice el boletín de la Beca Rita Cetina?', perfil)
+  const kB = pqB.fragmentos[0].clave
+  const rB = transmitir(`El boletín informa que inicia la dispersión de la Beca Universal Rita Cetina para más de 5.2 millones de estudiantes de secundaria [${kB}]. Las familias recibirán $1,900 por estudiante de secundaria y $700 adicionales por cada otro estudiante inscrito en ese nivel [${kB}]. Los depósitos llegan a la tarjeta del Banco del Bienestar [${kB}].\n\nUn dato importante: este calendario aplica únicamente para las familias beneficiarias de continuidad, no para nuevos registros [${kB}].`, pqB)
+  const estrictos = ['Las familias recibirán $1,900 por cada 5.2 millones [F1].', 'Se depositarán $700 millones adicionales [F1].', 'Recibirán 1,900 becas [F1].', 'Se depositarán $7,000 [F1].'].map((o) => validarOracion(o.replace('F1', kB), pqB).length > 0)
+  verificar(/\$1,900 por estudiante de secundaria y \$700 adicionales/.test(rB.salida) && !rB.f.bloqueos.some((b) => b.motivo === 'dato_sin_respaldo')
+    && estrictos.join() === 'false,true,false,true' && validarOracion(`Recibirán 1,900 pesos [${kB}].`, pqB).length === 0,
+    'R14. Montos: «mil 900 pesos» y «700 pesos» del texto oficial respaldan «$1,900» y «$700»; la validación sigue estricta (millones, otra cifra o un monto inexistente no se respaldan)')
+  const generica = (rB.salida.match(/\(texto del boletín\)/g) ?? []).length
+  const rRef = transmitir(`Se reforma el artículo 2 [${kP}]. Se deroga el artículo 67 [${kP}]. También se reformaron transitorios del decreto original de 2023 [${kS}].`, pqF)
+  verificar(generica === 1 && !/cuerpo del documento/.test(rB.salida) && (rRef.salida.split('\n\n')[0].match(/\(págs\. 22–23 · PRIMERO\)/g) ?? []).length === 2 && /\(pág\. 37 · SEGUNDO\)/.test(rRef.salida.split('\n\n')[0]),
+    'R15. Referencias: la genérica de un texto sin divisiones («texto del boletín») se muestra una sola vez; las específicas (artículos, transitorios) se conservan en cada oración')
+  verificar(!/nuevos registros/.test(rB.salida) && rB.f.bloqueos.some((b) => b.motivo === 'exclusion_sin_respaldo') && /«[^»]*Recordó que este calendario de pagos aplica únicamente para las familias beneficiarias de continuidad\.»/.test(rB.salida),
+    'R16. Inferencias: «…de continuidad, no para nuevos registros» (exclusión que el texto no dice) no se presenta como afirmación del documento; en su lugar se muestra la oración literal que sí lo establece')
+
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   if (fallos) process.exit(1)
 })().catch((e) => { console.error(e); process.exit(1) })

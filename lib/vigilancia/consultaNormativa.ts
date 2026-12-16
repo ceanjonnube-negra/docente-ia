@@ -330,7 +330,7 @@ const SIGNIFICADO: Record<TipoMetadato, (dato: string, oracion: string) => boole
   busqueda: () => false,
 }
 // Etiqueta del texto sin división (cuerpo del acuerdo, del decreto, de la ley…).
-const CUERPOS: [RegExp, string][] = [[/^acuerdo/i, 'cuerpo del acuerdo'], [/^decreto/i, 'cuerpo del decreto'], [/^aviso/i, 'cuerpo del aviso'], [/^lineamientos?/i, 'cuerpo de los lineamientos'], [/^reglamento/i, 'cuerpo del reglamento'], [/^ley\b/i, 'cuerpo de la ley'], [/^convocatoria/i, 'cuerpo de la convocatoria'], [/^reglas/i, 'cuerpo de las reglas'], [/^circular/i, 'cuerpo de la circular'], [/^programa/i, 'cuerpo del programa'], [/^norma/i, 'cuerpo de la norma']]
+const CUERPOS: [RegExp, string][] = [[/^acuerdo/i, 'cuerpo del acuerdo'], [/^decreto/i, 'cuerpo del decreto'], [/^aviso/i, 'cuerpo del aviso'], [/^lineamientos?/i, 'cuerpo de los lineamientos'], [/^reglamento/i, 'cuerpo del reglamento'], [/^ley\b/i, 'cuerpo de la ley'], [/^convocatoria/i, 'cuerpo de la convocatoria'], [/^reglas/i, 'cuerpo de las reglas'], [/^circular/i, 'cuerpo de la circular'], [/^programa/i, 'cuerpo del programa'], [/^norma/i, 'cuerpo de la norma'], [/^bolet[ií]n/i, 'texto del boletín'], [/^comunicado/i, 'texto del comunicado']]
 const etiquetaCuerpo = (titulo: string) => CUERPOS.find(([r]) => r.test(titulo.trim()))?.[1] ?? 'cuerpo del documento'
 // Identificadores oficiales: números compuestos del título («17.1395.2026»)
 // y el código de la publicación en su fuente.
@@ -818,22 +818,24 @@ ESTADO DE LA INFORMACIÓN
 LÍMITES
 - Si interpretas, dilo («Interpretación:») y no agregues datos nuevos. Si la evidencia no basta, dilo.
 - No especules sobre disposiciones, prestaciones, requisitos o derechos futuros («es posible que…», «podría incluirse…», «eventualmente…»).
+- No agregues exclusiones, contrastes ni consecuencias que el texto no dice: «aplica únicamente a X» no autoriza a escribir «no para Y».
 - Si un término no aparece en el texto oficial, di que el documento no lo menciona; si solo no está en estos fragmentos, di que no lo encontraste en lo consultado (no afirmes que no existe).
 - No escribas líneas de fuente, la liga ni la referencia al documento al final: se agregan automáticamente.
 - Las oraciones que no cumplan estas reglas no se mostrarán al docente.`
 
 // ============================ Validación ============================
-export type Hallazgo = { tipo: 'clave_inexistente' | 'dato_sin_respaldo' | 'sin_referencia' | 'combinacion_de_pasajes' | 'alcance_omitido' | 'aplicabilidad_presupuesta' | 'condicion_sin_respaldo' | 'naturaleza_incorrecta' | 'cuantificador_sin_respaldo' | 'especulacion' | 'ausencia_sin_respaldo' | 'enumeracion_incompleta' | 'dependiente_de_bloqueada' | 'metadato_sin_significado' | 'completitud_sin_respaldo' | 'estado_actual_sin_respaldo' | 'contradice_introduccion'; oracion: string; detalle: string }
+export type Hallazgo = { tipo: 'clave_inexistente' | 'dato_sin_respaldo' | 'sin_referencia' | 'combinacion_de_pasajes' | 'alcance_omitido' | 'aplicabilidad_presupuesta' | 'condicion_sin_respaldo' | 'naturaleza_incorrecta' | 'cuantificador_sin_respaldo' | 'especulacion' | 'ausencia_sin_respaldo' | 'enumeracion_incompleta' | 'dependiente_de_bloqueada' | 'metadato_sin_significado' | 'completitud_sin_respaldo' | 'estado_actual_sin_respaldo' | 'contradice_introduccion' | 'exclusion_sin_respaldo'; oracion: string; detalle: string }
 
-const DATO = /\$\s?[\d.,]+|\d+(?:[.,]\d+)?\s?%|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d{1,2}(?:°|º)?\s+de\s+[a-z]+\s+de\s+\d{4}|\b\d{1,2}\s*(?:°|º|o\.)?\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b|\bart[íi]culos?\s+(?:del?\s+)?\d+[°º]?(?:\s+(?:bis|ter|qu[aá]ter)\b)?(?:\s*(?:,|;|\by\b|\be\b|\bal?\b|\bhasta\b)\s*(?:(?:el|los)\s+)?(?:art[íi]culos?\s+)?\d+[°º]?(?:\s+(?:bis|ter|qu[aá]ter)\b)?)*|\b\d{2,}\b|\btransitorio\s+[a-záéíóú]+/gi
+const DATO = /(?:\$\s?)?\d[\d.,]*\s+(?:mil\s+)?(?:millones|billones)\b(?:\s+de\s+pesos\b)?|\$\s?[\d.,]+|\b\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?\s+pesos\b|\b\d+(?:\.\d{1,2})?\s+pesos\b|\d+(?:[.,]\d+)?\s?%|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d{1,2}(?:°|º)?\s+de\s+[a-z]+\s+de\s+\d{4}|\b\d{1,2}\s*(?:°|º|o\.)?\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b|\bart[íi]culos?\s+(?:del?\s+)?\d+[°º]?(?:\s+(?:bis|ter|qu[aá]ter)\b)?(?:\s*(?:,|;|\by\b|\be\b|\bal?\b|\bhasta\b)\s*(?:(?:el|los)\s+)?(?:art[íi]culos?\s+)?\d+[°º]?(?:\s+(?:bis|ter|qu[aá]ter)\b)?)*|\b\d{2,}\b|\btransitorio\s+[a-záéíóú]+/gi
 const digitos = (x: string) => x.replace(/\D/g, '')
 // Números completos con su naturaleza (monto, porcentaje o cantidad): un
 // «$25,000» no queda respaldado por «25,000 créditos», ni «5» por «2025».
 type Numero = { tipo: '$' | '%' | 'n'; valor: string }
 const NUMERO = /\$\s?\d[\d.,]*\d|\$\s?\d|\d[\d.,]*\d\s?%|\d\s?%|\d[\d.,]*\d|\d/g
 function numeroDe(x: string): Numero {
-  const t = x.trim()
-  return { tipo: t.startsWith('$') ? '$' : t.endsWith('%') ? '%' : 'n', valor: digitos(t.replace(/[.,]\d{1,2}(?=\s?%?$)/, (m) => /[.,]\d{2}$/.test(m) && t.startsWith('$') ? '' : m)) }
+  const t = x.trim().replace(/\s+pesos$/i, '')
+  const pesos = /\s+pesos$/i.test(x.trim())
+  return { tipo: t.startsWith('$') || pesos ? '$' : t.endsWith('%') ? '%' : 'n', valor: digitos(t.replace(/[.,]\d{1,2}(?=\s?%?$)/, (m) => /[.,]\d{2}$/.test(m) && t.startsWith('$') ? '' : m)) }
 }
 const numerosDe = (texto: string): Numero[] => (texto.match(NUMERO) ?? []).map(numeroDe)
 
@@ -894,6 +896,25 @@ export function fechasEnLetra(texto: string): string[] {
   return [...r]
 }
 
+// Cantidades equivalentes de un texto, solo para validar: «mil 900» o «dos
+// mil 500» (cifra mixta) es 1900 o 2500, y «1,900 pesos» es un monto en pesos
+// («$1,900»). La moneda solo se reconoce cuando «pesos» sigue a la cifra
+// («60,000 millones de pesos» no equivale a «$60,000»); unidades, porcentajes
+// y contexto se siguen validando igual.
+const MIXTA = new RegExp(`(?<![\\p{L}\\d,.])(?:(\\d{1,3})|(${PALABRAS_NUMERO}))?\\s*mil\\s+(\\d{1,3})(?![\\d,.])(?!\\s*mil(?:l[oó]n|lones))`, 'giu')
+export function cantidadesEquivalentes(texto: string): string[] {
+  const r: string[] = []
+  const conMixtas = texto.replace(MIXTA, (todo, cifra: string | undefined, palabra: string | undefined, resto: string) => {
+    const miles = cifra ? Number(cifra) : palabra ? valorEnLetra(palabra) : 1
+    if (!miles) return todo
+    const valor = (miles * 1000 + Number(resto)).toLocaleString('en-US')
+    r.push(valor)
+    return valor
+  })
+  for (const m of conMixtas.matchAll(/(?<![\d,.$])(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\)?\s+pesos\b/gi)) r.push(`$${Number(m[1].replace(/,/g, '')).toLocaleString('en-US')}`)
+  return [...new Set(r)]
+}
+
 // Artículos que cita un texto: números sueltos y rangos. Reconoce «artículos
 // del 72 al 78», «artículos 176 y 177» y la elisión dentro de una
 // enumeración de artículos («el artículo 80; el 81; el artículo 82»). No
@@ -940,7 +961,8 @@ function paraValidar(evidencia: string): string {
   const previa = preparadas.get(evidencia)
   if (previa !== undefined) return previa
   const fechas = fechasEnLetra(evidencia)
-  const r = `${conNumerosEnLetra(evidencia)}${fechas.length ? ` ${fechas.join('; ')}` : ''}`
+  const extra = [...new Set([...fechas, ...cantidadesEquivalentes(evidencia), ...cantidadesEquivalentes(conNumerosEnLetra(evidencia))])]
+  const r = `${conNumerosEnLetra(evidencia)}${extra.length ? ` ${extra.join('; ')}` : ''}`
   if (preparadas.size > 200) preparadas.clear()
   preparadas.set(evidencia, r)
   return r
@@ -950,6 +972,14 @@ function respaldado(dato: string, evidencia: string): boolean {
   evidencia = paraValidar(evidencia)
   const e = normalizarCita(evidencia)
   if (/^\d{4}-\d{2}-\d{2}$/.test(dato)) return fechasDeCita(evidencia, null).includes(dato)
+  // Cifra con magnitud («5.2 millones», «$60,000 millones»): la misma cifra con
+  // la misma magnitud; si es un monto, el texto debe decir pesos.
+  const magnitud = dato.match(/^(\$\s?)?(\d[\d.,]*)\s+((?:mil\s+)?(?:millones|billones))(\s+de\s+pesos)?$/i)
+  if (magnitud) {
+    const cifra = magnitud[2].replace(/[.,]/g, (x) => `\\${x}`)
+    const base = `(?<![\\d.,])${cifra}\\s+(?:de\\s+)?${magnitud[3].toLowerCase().replace(/\s+/g, '\\s+')}`
+    return magnitud[1] || magnitud[4] ? new RegExp(`\\$\\s?${base}|${base}(?:\\s+de)?\\s+pesos`).test(e) : new RegExp(base).test(e)
+  }
   if (/art[íi]culo/i.test(dato)) return articulosRespaldados(dato, evidencia)
   if (/transitorio/i.test(dato)) return e.includes(normalizarCita(dato).replace(/s\s/, ' ')) || e.includes(normalizarCita(dato))
   if (/\d+\s*(?:°|º|o\.?)?\s+de\s+[a-záéíóú]+\s+de\s+\d{4}/i.test(dato)) return fechasDeCita(dato, null).every((f) => fechasDeCita(evidencia, null).includes(f))
@@ -1220,6 +1250,21 @@ export function estadoActualSinRespaldo(oracion: string, pq: Paquete): string | 
   return ESTADO_ACTUAL.test(evidencia) ? null : m[0]
 }
 
+// Exclusión o contraste inferido («aplica a X, no para nuevos registros»):
+// si sus términos no están en la evidencia citada, es una inferencia y no se
+// presenta como lo que el documento dice expresamente.
+const EXCLUSION = /(?:^|[,;—–-]\s*|\s)(?:pero\s+|y\s+)?(?:no|ni)\s+(?:para|a|aplica(?:n)?\s+(?:a|para)|incluye|contempla|considera|abarca|cubre)\s+((?:l[oa]s?\s+|el\s+|un[oa]?s?\s+)?[\p{L}][^.;:()]{2,80})/iu
+const GENERICAS_EXCLUSION = new Set('quienes aquellos aquellas personas casos otros otras demas'.split(' '))
+export function exclusionSinRespaldo(oracion: string, pq: Paquete): string | null {
+  const m = oracion.replace(/\[(?:A|F|M)\d+\]/g, '').match(EXCLUSION)
+  if (!m) return null
+  const claves = new Set([...oracion.matchAll(/\[(A\d+|F\d+)\]/g)].map((x) => x[1]))
+  const evidencia = sinAcentos([...pq.afirmaciones.map((x) => ({ clave: x.clave, texto: `${x.pasaje} ${x.texto}` })), ...pq.fragmentos.map((f) => ({ clave: f.clave, texto: f.texto }))].filter((x) => !claves.size || claves.has(x.clave)).map((x) => x.texto).join(' '))
+  const terminos = sinAcentos(m[1]).split(/[^a-z0-9]+/).filter((w) => w.length >= 5 && !GENERICAS_EXCLUSION.has(w))
+  if (!terminos.length) return null
+  return terminos.some((t) => evidencia.includes(t.slice(0, Math.max(5, t.length - 2)))) ? null : m[0].trim()
+}
+
 // Claves internas: el modelo puede agruparlas («[M1, M4]», «[A2; A7]»,
 // «(A2, A7)», «[A2][A7]»); se normalizan a «[A2][A7]» antes de validar.
 const GRUPO_CLAVES = /[[(]\s*((?:[AFM]\d{1,3})(?:\s*(?:,|;|\by\b|\]\s*\[)\s*[AFM]\d{1,3})*)\s*[\])]/g
@@ -1399,6 +1444,7 @@ const ORDINALES_TRANSITORIOS = new RegExp(`(?<!parrafos? )\\b${ORDINAL}(?:\\s+${
 const ordinalesDe = (t: string) => [...new Set([...sinAcentos(t).replace(/\s+/g, ' ').matchAll(ORDINALES_TRANSITORIOS)].map((m) => m[0]))]
 const ENCABEZADO_CATEGORIA: Record<Categoria, string> = { reforma: '**Lo que se reformó**', adicion: '**Lo que se adicionó**', derogacion: '**Lo que se derogó**', abrogacion: '**Lo que se abrogó**' }
 const NOTA_ESTADO = 'El texto oficial no indica si ya está en operación.'
+const REFERENCIA_GENERICA = /^(?:cuerpo de|texto del?|texto oficial$)/i
 
 export class FiltroNormativo {
   private pendiente = ''
@@ -1557,9 +1603,15 @@ export class FiltroNormativo {
   }
   // Claves → referencias visibles antes del punto final (sin repetir la
   // misma referencia seguida); ningún marcador interno queda visible.
+  // Una referencia genérica (el texto sin divisiones: «cuerpo del
+  // documento», «texto del boletín»…) se muestra una sola vez; las
+  // específicas (artículos, anexos, apartados, transitorios) siempre.
+  private genericasMostradas = new Set<string>()
   private visible(conSangria: string): string {
     return sinMarcadoresInternos(desenlazarNoVerificadas(conSangria, new Set()).replace(/([.!?;:])((?:\s*\[(?:A|F|M)\d+\])+)/g, '$2$1').replace(/(?:\s*\[((?:A|F|M)\d+)\])+/g, (bloque) => {
       const refs = [...new Set([...bloque.matchAll(/\[((?:A|F|M)\d+)\]/g)].map((m) => this.referencias.get(m[1])).filter((x): x is string => !!x).map((x) => x === 'texto' ? 'texto oficial' : x))]
+        .filter((x) => !REFERENCIA_GENERICA.test(x) || !this.genericasMostradas.has(x))
+      for (const x of refs) if (REFERENCIA_GENERICA.test(x)) this.genericasMostradas.add(x)
       return refs.length ? ` (${refs.join('; ')})` : ''
     }))
   }
@@ -1581,6 +1633,8 @@ export class FiltroNormativo {
     if (especula) return [{ tipo: 'especulacion', oracion: limpia, detalle: especula }]
     const estado = estadoActualSinRespaldo(limpia, this.paquete)
     if (estado) return [{ tipo: 'estado_actual_sin_respaldo', oracion: limpia, detalle: estado }]
+    const exclusion = this.interpretacion ? null : exclusionSinRespaldo(limpia, this.paquete)
+    if (exclusion) return [{ tipo: 'exclusion_sin_respaldo', oracion: limpia, detalle: exclusion }]
     const ausencia = ausenciaSinRespaldo(limpia, this.paquete)
     if (ausencia) return [{ tipo: 'ausencia_sin_respaldo', oracion: limpia, detalle: ausencia }]
     const incompleta = enumeracionIncompleta(limpia, this.paquete)
@@ -1801,7 +1855,13 @@ export class FiltroNormativo {
   // sección de la oración que no se pudo mostrar (no acumulados al final).
   private mostrarPasajes(): string {
     if (!this.pasajesPendientes.size) return ''
-    const texto = [...this.pasajesPendientes.entries()].map(([ref, x]) => `Según el texto oficial (${ref}${x.alcance ? `, solo para ${x.alcance}` : ''}): ${x.lineas.map((l) => `«${l}»`).join('; ')}.`).join('\n\n')
+    const texto = [...this.pasajesPendientes.entries()].map(([ref, x]) => {
+      // La referencia genérica (texto sin divisiones) ya mostrada no se repite.
+      const repetida = REFERENCIA_GENERICA.test(ref) && this.genericasMostradas.has(ref)
+      if (REFERENCIA_GENERICA.test(ref)) this.genericasMostradas.add(ref)
+      const etiqueta = [repetida ? '' : ref, x.alcance ? `solo para ${x.alcance}` : ''].filter(Boolean).join(', ')
+      return `Según el texto oficial${etiqueta ? ` (${etiqueta})` : ''}: ${x.lineas.map((l) => `«${l}»`).join('; ')}.`
+    }).join('\n\n')
     this.pasajesPendientes.clear()
     this.estadisticas.pasajes++
     if (this.emitido && this.saltos < 2) this.saltos = 2
@@ -1823,6 +1883,14 @@ export class FiltroNormativo {
       const grupo = this.pasajesPendientes.get(it.referencia) ?? { alcance: it.alcance?.frase ?? null, lineas: [] }
       if (!grupo.lineas.includes(linea) && total < 4 && !normalizarCita(this.mostrado).includes(normalizarCita(linea))) { grupo.lineas.push(linea); total++ }
       this.pasajesPendientes.set(it.referencia, grupo)
+    }
+    // Exclusión inferida: la oración literal de la evidencia citada que
+    // comparte más términos con la oración (la parte que sí es expresa).
+    if (hallazgos.some((h) => h.tipo === 'exclusion_sin_respaldo')) {
+      const propias = new Set(palabrasDe(oracion).filter((w) => w.length >= 5))
+      const mejor = items.flatMap((it) => lineasDe(it.texto).map((l) => ({ it, l, n: palabrasDe(l).filter((w) => propias.has(w)).length })))
+        .filter((x) => x.l.length <= 450 && x.n >= 3).sort((a, b) => b.n - a.n)[0]
+      if (mejor) agregar(mejor.it, mejor.l)
     }
     const enumeracion = hallazgos.find((h) => h.tipo === 'enumeracion_incompleta')
     if (enumeracion) {

@@ -10,7 +10,7 @@ export {}
 import { readFileSync } from 'node:fs'
 import { analizarDofIndice, analizarDofSumario, analizarListadoGobMx, analizarPaginaHuella, analizarPeriodicoNayarit, analizarRss } from '../lib/vigilancia/analizadores'
 import { descargarSeguro, ErrorDescarga, esIpNoPublica, lookupSeguro, type Transporte } from '../lib/vigilancia/descargaSegura'
-import { ejecutarFuente, type DependenciasVigilancia } from '../lib/vigilancia/ejecutor'
+import { ejecutarFuente, ordenarPorAntiguedad, type DependenciasVigilancia } from '../lib/vigilancia/ejecutor'
 import { FUENTES_OFICIALES, HOSTS_PERMITIDOS, type FuenteOficial } from '../lib/vigilancia/fuentes'
 import { prefiltrar } from '../lib/vigilancia/prefiltro'
 
@@ -214,6 +214,27 @@ const fuente = (clave: string) => FUENTES_OFICIALES.find((f) => f.clave === clav
     const r2 = await ejecutarFuente(fuente('nay-periodico-oficial'), depsCon(srv, { config: { maxPublicacionesPorFuente: 100 }, descargar: async (url, _f, extra) => ({ url, estado: 200, tipoContenido: 'application/json', consultadoEn: '', cuerpo: Buffer.from(JSON.stringify({ total: 3, pagina: 1, resultadosPorPagina: 10, resultados: [1, 2, 3].map((k) => ({ id: Number(String(extra?.cuerpoFormulario?.datos).replace(/\D/g, '')) * 10 + k, fecha_publicacion: String(extra?.cuerpoFormulario?.datos).slice(6), sumario: `Publicación ${k}`, nombre_pdf: `x${k}` })) })) }) }))
     verificar(r2.resultado === 'completada' && srv.estado.marca === '2026-12-12' && r2.contadores.nuevos === 24,
       'D8. La siguiente ejecución recupera lo pendiente (días perdidos) y alcanza hoy')
+  }
+  {
+    // Tiempo por fuente: con 40 s por día, el límite de 100 s corta tras 3
+    // días completos; la marca queda en el último completo y la siguiente
+    // corrida retoma desde ahí, sin pérdidas ni duplicados.
+    const srv = crearServidor()
+    srv.estado.marca = '2026-12-01'
+    let reloj = 0
+    const pagina = (extra?: { cuerpoFormulario?: Record<string, string> }) => Buffer.from(JSON.stringify({ total: 2, pagina: 1, resultadosPorPagina: 10, resultados: [1, 2].map((k) => ({ id: Number(String(extra?.cuerpoFormulario?.datos).replace(/\D/g, '')) * 10 + k, fecha_publicacion: String(extra?.cuerpoFormulario?.datos).slice(6), sumario: `Publicación ${k}`, nombre_pdf: `x${k}` })) }))
+    const r1 = await ejecutarFuente(fuente('nay-periodico-oficial'), depsCon(srv, { ahora: () => reloj, descargar: async (url, _f, extra) => { reloj += 40_000; return { url, estado: 200, tipoContenido: 'application/json', consultadoEn: '', cuerpo: pagina(extra) } } }))
+    const marca1 = srv.estado.marca
+    reloj = 0
+    const r2 = await ejecutarFuente(fuente('nay-periodico-oficial'), depsCon(srv, { ahora: () => reloj, descargar: async (url, _f, extra) => ({ url, estado: 200, tipoContenido: 'application/json', consultadoEn: '', cuerpo: pagina(extra) }) }))
+    // Terminación abrupta de una fuente (lease vencido, sin confirmar): la siguiente corrida lo toma y recupera desde la marca.
+    srv.estado.enCurso = true; srv.estado.hasta = 0
+    const r3 = await ejecutarFuente(fuente('nay-periodico-oficial'), depsCon(srv, { descargar: async (url, _f, extra) => ({ url, estado: 200, tipoContenido: 'application/json', consultadoEn: '', cuerpo: pagina(extra) }) }))
+    const orden = ordenarPorAntiguedad([{ clave: 'a' }, { clave: 'b' }, { clave: 'c' }], new Map([['a', '2026-12-16T02:00:00Z'], ['b', '2026-12-15T14:00:00Z']])).map((x) => x.clave).join()
+    verificar(r1.resultado === 'completada' && r1.recuperacion === 'incompleta' && marca1 === '2026-12-04' && r1.contadores.nuevos === 6
+      && r2.resultado === 'completada' && srv.estado.marca === '2026-12-12' && r2.contadores.nuevos === 16 && r2.contadores.sin_cambios === 0
+      && r3.resultado === 'completada' && r3.contadores.nuevos === 0 && orden === 'c,b,a',
+      'D8b. Tiempo por fuente y recuperación: el límite corta tras días completos (marca en el último completo), la siguiente corrida retoma sin pérdidas ni duplicados; tras una terminación abrupta el lease vencido se retoma; la recopilación empieza por las fuentes de corrida más antigua (sin inanición)')
   }
   {
     const srv = crearServidor()
