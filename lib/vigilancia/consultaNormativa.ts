@@ -255,7 +255,12 @@ export type Paquete = {
   fragmentos: { clave: ClaveEvidencia; unidad: string; referencia: string; texto: string; ruta: string | null; alcance: Alcance | null; rol: Rol }[]
   // Enumeraciones explícitas de la evidencia (días, artículos, requisitos,
   // filas de tabla): completas y literales, para no mostrar listas parciales.
-  listas: { clave: ClaveEvidencia; referencia: string; introduccion: string; elementos: string[] }[]
+  // tabla: filas con sus celdas (concepto, valores) y el encabezado, si lo hay.
+  listas: { clave: ClaveEvidencia; referencia: string; introduccion: string; elementos: string[]; tabla: Tabla | null }[]
+  // Categorías de cambio (reformas, adiciones, derogaciones, abrogaciones):
+  // las que pide la pregunta y los segmentos literales de las disposiciones
+  // que las establecen. exhaustiva: la pregunta pide la relación completa.
+  categorias: { pedidas: Categoria[]; exhaustiva: boolean; segmentos: { categoria: Categoria; clave: ClaveEvidencia; referencia: string; texto: string }[] }
   // Instrumentos de la publicación (texto-oficial-3).
   estructura: { instrumento: string; estado: EstadoInstrumento; paginas: string | null }[]
   // Metadatos confirmados como evidencia canónica; cada uno respalda solo su
@@ -272,7 +277,8 @@ export type Paquete = {
   // aparecen (no equivalentes); presentes: términos de la pregunta que sí
   // están; noRecuperadas: están en el documento pero no en la evidencia.
   // Es una búsqueda de palabras, no una conclusión jurídica.
-  ausencias: { enDocumento: string[]; relacionados: { termino: string; presentes: string[] }[]; presentes: string[]; noRecuperadas: string[]; concluyente: boolean; motivo: string | null }
+  // fuentes: el fragmento literal donde aparece cada término afín.
+  ausencias: { enDocumento: string[]; relacionados: { termino: string; presentes: string[]; fuentes: { termino: string; clave: ClaveEvidencia }[] }[]; presentes: string[]; noRecuperadas: string[]; concluyente: boolean; motivo: string | null }
   limites: string[]
   presupuesto: { tokensEstimados: number; maximo: number; ampliado: boolean }
 }
@@ -291,7 +297,9 @@ const AMPLIA = /\b(todo|todos|explica|explicame|detalle|completo|resumen|cuales 
 const CARACTERES_POR_TOKEN = 3
 
 // ============================ Metadatos ============================
-export type TipoMetadato = 'titulo' | 'autoridad' | 'naturaleza' | 'publicacion' | 'vigor'
+// busqueda: resultado de la búsqueda literal en TODO el texto oficial (para
+// las ausencias), identificado como tal; nunca respalda datos.
+export type TipoMetadato = 'titulo' | 'autoridad' | 'naturaleza' | 'publicacion' | 'vigor' | 'busqueda'
 const MESES_LARGOS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 const fechaLarga = (f: string | null) => { const m = f?.match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${Number(m[3])} de ${MESES_LARGOS[Number(m[2]) - 1]} de ${m[1]}` : null }
 // Siglas de la autoridad («Instituto de Seguridad y Servicios Sociales de los
@@ -319,6 +327,7 @@ const SIGNIFICADO: Record<TipoMetadato, (dato: string, oracion: string) => boole
   naturaleza: () => false,
   publicacion: (_, o) => /public|\bDOF\b|Diario Oficial|Peri[oó]dico Oficial|Gaceta/i.test(o),
   vigor: (_, o) => /vigor|vigencia|a partir|surt/i.test(o),
+  busqueda: () => false,
 }
 // Etiqueta del texto sin división (cuerpo del acuerdo, del decreto, de la ley…).
 const CUERPOS: [RegExp, string][] = [[/^acuerdo/i, 'cuerpo del acuerdo'], [/^decreto/i, 'cuerpo del decreto'], [/^aviso/i, 'cuerpo del aviso'], [/^lineamientos?/i, 'cuerpo de los lineamientos'], [/^reglamento/i, 'cuerpo del reglamento'], [/^ley\b/i, 'cuerpo de la ley'], [/^convocatoria/i, 'cuerpo de la convocatoria'], [/^reglas/i, 'cuerpo de las reglas'], [/^circular/i, 'cuerpo de la circular'], [/^programa/i, 'cuerpo del programa'], [/^norma/i, 'cuerpo de la norma']]
@@ -503,7 +512,7 @@ export function construirPaquete(d: DatosPublicacion, pregunta: string, perfil: 
   const ausentes = distintivos.filter((c) => !presenteEn(completo, c))
   const relacionadosDe = (c: Concepto) => [...new Set((CONCEPTOS_AFINES.find(([r]) => r.test(c.palabra))?.[1] ?? []).filter((t) => !t.startsWith(raiz(c.palabra)) && completo.includes(t)))]
   const enDocumento = ausentes.filter((c) => !relacionadosDe(c).length).map((c) => c.palabra)
-  const relacionados = ausentes.filter((c) => relacionadosDe(c).length).map((c) => ({ termino: c.palabra, presentes: relacionadosDe(c).slice(0, 4) }))
+  const relacionadosBase = ausentes.filter((c) => relacionadosDe(c).length).map((c) => ({ termino: c.palabra, presentes: relacionadosDe(c).slice(0, 4) }))
   const presentes = distintivos.filter((c) => presenteEn(completo, c)).map((c) => c.palabra)
   const noRecuperadas = distintivos.filter((c) => presenteEn(completo, c) && !presenteEn(recuperado, c)).map((c) => c.palabra)
   const anexosSinAnalizar = (a.cobertura?.adjuntos ?? []).some((x) => x.estado === 'no_analizado')
@@ -512,6 +521,33 @@ export function construirPaquete(d: DatosPublicacion, pregunta: string, perfil: 
   const motivoAusencia = !d.unidades.length ? 'No está disponible el texto oficial legible: no se puede afirmar que algo no esté en el documento.'
     : anexosSinAnalizar ? 'Hay anexos que no se analizaron: una ausencia en el documento principal no es concluyente.' : null
   if (motivoAusencia) limites.push(motivoAusencia)
+  // Conceptos afines: cada uno con el pasaje literal que lo contiene (un
+  // fragmento citable), para referirlos a su disposición y no al título.
+  const fuentesAfines = new Map<string, ClaveEvidencia>()
+  if (concluyente) for (const t of [...new Set(relacionadosBase.flatMap((x) => x.presentes))]) {
+    const existente = fragmentos.find((f) => sinAcentos(f.texto).includes(t))
+    if (existente) { fuentesAfines.set(t, existente.clave); continue }
+    const u = disponibles.find((x) => sinAcentos(x.texto).includes(t))
+    const oracion = u ? oracionCon(u.texto, t) : null
+    if (!u || !oracion) continue
+    const clave = `F${fragmentos.length + 1}` as ClaveEvidencia
+    fragmentos.push({ clave, unidad: u.id, referencia: referencia(u), texto: oracion, ruta: u.ruta ?? null, alcance: alcances.get(u.id) ?? null, rol: rolDe(u) })
+    fuentesAfines.set(t, clave)
+  }
+  const relacionados = relacionadosBase.map((x) => ({ ...x, fuentes: x.presentes.filter((t) => fuentesAfines.has(t)).map((t) => ({ termino: t, clave: fuentesAfines.get(t)! })) }))
+
+  // Categorías de cambio: segmentos literales («Se reforman: …», «Se
+  // derogan: …») de las disposiciones vigentes que modifican otro
+  // ordenamiento (no transitorios genéricos ni texto reformado).
+  const naturalezaDe = (id: string) => porId.get(id)?.naturaleza
+  const segmentos = [
+    ...fragmentos.filter((f) => f.rol === 'vigente' && naturalezaDe(f.unidad) !== 'transitorio').map((f) => ({ clave: f.clave, referencia: f.referencia, texto: f.texto })),
+    ...afirmacionesConUnidad.filter((x) => x.rol === 'vigente' && x.unidad?.naturaleza !== 'transitorio').map((x) => ({ clave: x.clave, referencia: x.referencia, texto: x.pasaje })),
+  ].flatMap((x) => segmentosDeCategoria(x.texto).map((sg) => ({ ...sg, clave: x.clave, referencia: x.referencia })))
+    .filter((x, i, todos) => todos.findIndex((y) => y.texto === x.texto) === i)
+  const explicitas = CATEGORIAS.filter((c) => PIDE_CATEGORIA[c].test(q))
+  const pedidas = explicitas.length ? explicitas : /\bcambi|\bmodific/.test(q) ? CATEGORIAS.filter((c) => segmentos.some((x) => x.categoria === c)) : []
+  const exhaustiva = pedidas.length > 0 && /\b(exactamente|todos|todas|cuales|enumera|lista|completa|completo|cada uno|cada una|detalle)\b/.test(q)
   if (a.alcance === 'parcial') limites.push('El análisis verificado se hizo sobre una parte del documento.')
 
   // Vigencia: versión referida frente a la vigente (el historial no cambia).
@@ -548,6 +584,11 @@ export function construirPaquete(d: DatosPublicacion, pregunta: string, perfil: 
     fechaLarga(p.fecha_entrada_vigor) ? ['vigor', `Entrada en vigor: ${fechaLarga(p.fecha_entrada_vigor)}`, refVigor(citaVigor)]
       : vigorPendiente && fechaLarga(vigorPendiente.fecha) ? ['vigor', `Entrada en vigor (análisis pendiente de revisión): ${fechaLarga(vigorPendiente.fecha)}; el texto dice: «${citaVigor}»`, refVigor(citaVigor)] : null,
   ].filter((x): x is [TipoMetadato, string, string] => !!x)).map(([tipo, texto, ref], i) => ({ clave: `M${i + 1}` as ClaveEvidencia, tipo, texto, referencia: ref }))
+  // La búsqueda en todo el texto, como evidencia citable propia (no el título).
+  if (concluyente && (enDocumento.length || relacionados.length)) metadatosEvidencia.push({
+    clave: `M${metadatosEvidencia.length + 1}` as ClaveEvidencia, tipo: 'busqueda', referencia: 'búsqueda en todo el texto oficial',
+    texto: `Búsqueda literal en todo el texto oficial: ${[...enDocumento.map((x) => `«${x}» no aparece`), ...relacionados.map((x) => `«${x.termino}» no aparece; sí aparecen términos afines, no equivalentes: ${x.presentes.map((t) => `«${t}»`).join(', ')}`)].join('; ')}.`,
+  })
 
   // Estructura: instrumentos de la publicación con su estado.
   const vistos = new Map<string, Paquete['estructura'][number]>()
@@ -572,6 +613,7 @@ export function construirPaquete(d: DatosPublicacion, pregunta: string, perfil: 
     afirmaciones,
     fragmentos,
     listas,
+    categorias: { pedidas, exhaustiva, segmentos },
     estructura: mixta ? [...vistos.values()] : [],
     aplicabilidad: { resultado: ap.resultado, condicion, noConfirmado, faltantesPerfil: ap.faltantes, condiciones: estadoAnalisis === 'verificado' ? (a.aplicabilidad?.condiciones ?? []) : [] },
     ausencias: concluyente
@@ -628,12 +670,48 @@ function pasajeDe(u: Unidad, cita: string): string {
   }
   return cita
 }
+// Oración completa (literal) de un texto que contiene un término.
+function oracionCon(texto: string, termino: string): string | null {
+  const oraciones = texto.replace(/\s*\n\s*/g, ' ').split(/(?<=[.;:])\s+(?=[\p{Lu}¿¡«"(])/u)
+  const o = oraciones.find((x) => sinAcentos(x).includes(termino) && x.length >= 30 && x.length <= 600)
+  return o ? o.trim() : null
+}
+
+// Categorías de cambio de una disposición que modifica otro ordenamiento.
+export type Categoria = 'reforma' | 'adicion' | 'derogacion' | 'abrogacion'
+const CATEGORIAS: Categoria[] = ['reforma', 'adicion', 'derogacion', 'abrogacion']
+const PIDE_CATEGORIA: Record<Categoria, RegExp> = { reforma: /\breform/, adicion: /\badicion|\bagreg/, derogacion: /\bderog/, abrogacion: /\babrog/ }
+// Cómo se nombra cada categoría en una respuesta (para saber qué cubre).
+export const VERBO_CATEGORIA: Record<Categoria, RegExp> = { reforma: /reform/, adicion: /adicion|agreg|incorpor/, derogacion: /derog|elimin|suprim/, abrogacion: /abrog/ }
+const MARCA_CATEGORIA = /\bSe\s+(reforma|adiciona|deroga|abroga)n?\b\s*:?\s*/gi
+const CATEGORIA_DE_VERBO: Record<string, Categoria> = { reforma: 'reforma', adiciona: 'adicion', deroga: 'derogacion', abroga: 'abrogacion' }
+const FIN_SEGMENTO = /,?\s*para\s+quedar\s+(?:como\s+sigue|en\s+los\s+(?:siguientes\s+)?t[ée]rminos)[\s\S]*$/i
+export function segmentosDeCategoria(texto: string): { categoria: Categoria; texto: string }[] {
+  const t = texto.replace(/\s+/g, ' ')
+  const marcas = [...t.matchAll(MARCA_CATEGORIA)]
+  return marcas.map((m, i) => ({ categoria: CATEGORIA_DE_VERBO[m[1].toLowerCase()], texto: t.slice(m.index!, i + 1 < marcas.length ? marcas[i + 1].index! : t.length).replace(FIN_SEGMENTO, '').replace(/[\s.;,]+$/, '') }))
+    .filter((x) => x.texto.length > 25)
+}
+
+// Tablas: filas con sus celdas; la clase del valor distingue un valor
+// positivo, un valor cero, la ausencia de cobro y lo no aplicable.
+export type Tabla = { encabezado: string[] | null; filas: string[][] }
+export type ClaseValor = 'positivo' | 'cero' | 'sin_cobro' | 'no_aplica' | 'otro'
+export function claseValor(v: string): ClaseValor {
+  const t = sinAcentos(v)
+  if (/\bno aplica\b|\bno aplicable\b|^n\/?a$/.test(t)) return 'no_aplica'
+  if (/no se cobra|sin costo|gratuit|exent|sin cargo|sin comision|no tiene costo|no tendra costo/.test(t)) return 'sin_cobro'
+  if (/^\$?\s*0+(?:[.,]0+)?\s*%?(?:\s|$)/.test(t.trim())) return 'cero'
+  if (/\d/.test(t)) return 'positivo'
+  return 'otro'
+}
+
 // Enumeraciones explícitas de un texto: elementos de lista consecutivos
 // (incisos, fracciones, numerales, viñetas) o filas de tabla, con su
 // introducción. Un elemento que continúa en la línea siguiente se une.
 const LISTA_ITEM = /^\s*(?:[a-zñ]\)|[ivxlc]+\)|[IVXLC]+\.\s|\d{1,2}[.)]\s|[-•▪●]\s)/
-export function listasDe(texto: string): { introduccion: string; elementos: string[] }[] {
-  const r: { introduccion: string; elementos: string[] }[] = []
+export function listasDe(texto: string): { introduccion: string; elementos: string[]; tabla: Tabla | null }[] {
+  const r: { introduccion: string; elementos: string[]; tabla: Tabla | null }[] = []
   const lineas = texto.split('\n').map((l) => l.trim()).filter(Boolean)
   let i = 0
   while (i < lineas.length) {
@@ -646,15 +724,25 @@ export function listasDe(texto: string): { introduccion: string; elementos: stri
       else elementos.push(lineas[i])
       i++
     }
+    if (tabla) {
+      // Encabezado: primera fila sin cifras seguida de filas con cifras.
+      const celdas = elementos.map((e) => e.split(/\s+\|\s+/).map((c) => c.trim()))
+      const encabezado = celdas.length >= 3 && !celdas[0].some((c) => /\d/.test(c)) && celdas[1].some((c) => /\d/.test(c)) ? celdas[0] : null
+      const filas = encabezado ? celdas.slice(1) : celdas
+      if (filas.length >= 2) r.push({ introduccion, elementos: filas.map((f) => f.join(' | ')), tabla: { encabezado, filas } })
+      continue
+    }
     const limpios = elementos.map((e) => e.replace(LISTA_ITEM, '').replace(/(?:[;,]\s*(?:y|e|o)?|\s+(?:y|e|o))\s*$/, '').replace(/[;,]$/, '').trim()).filter(Boolean)
-    if (limpios.length >= 2) r.push({ introduccion, elementos: limpios })
+    if (limpios.length >= 2) r.push({ introduccion, elementos: limpios, tabla: null })
   }
   return r
 }
 
 // Texto del paquete para el modelo (3B-3b): datos, nunca instrucciones.
+const NOMBRE_CATEGORIA: Record<Categoria, string> = { reforma: 'reformas', adicion: 'adiciones', derogacion: 'derogaciones', abrogacion: 'abrogaciones' }
 export function paqueteParaModelo(pq: Paquete): string {
   const m = pq.metadatos
+  const busqueda = pq.metadatosEvidencia.find((x) => x.tipo === 'busqueda')
   const lineas = [
     `Publicación: ${m.titulo}`,
     `Autoridad emisora: ${m.autoridad ?? 'no identificada en los metadatos (no la deduzcas del medio de publicación)'}. Medio de publicación: ${m.medio}.`,
@@ -667,11 +755,12 @@ export function paqueteParaModelo(pq: Paquete): string {
     pq.aplicabilidad.condiciones.length ? `Población destinataria y condiciones según el análisis verificado: ${pq.aplicabilidad.condiciones.join(' | ')}` : 'Población destinataria y condiciones: solo las que establece la evidencia.',
     'Requisitos de elegibilidad, condiciones de acceso y exclusiones: SOLO los que la evidencia establece expresamente; si no aparecen, no los hay en lo consultado.',
     pq.estructura.length ? `Estructura de la publicación (no mezcles sus partes): ${pq.estructura.map((x, i) => `${i + 1}) ${x.instrumento}${x.paginas ? ` (págs. ${x.paginas})` : ''}: ${ESTADO_TEXTO[x.estado]}`).join('; ')}.` : null,
-    pq.ausencias.enDocumento.length ? `Búsqueda literal en TODO el texto oficial: no aparecen ${pq.ausencias.enDocumento.map((x) => `«${x}»`).join(', ')} ni términos afines revisados (búsqueda de palabras, no conclusión jurídica).` : null,
-    ...pq.ausencias.relacionados.map((x) => `Búsqueda literal en TODO el texto oficial: «${x.termino}» no aparece; sí aparecen términos afines que NO son equivalentes: ${x.presentes.map((t) => `«${t}»`).join(', ')}.`),
+    pq.ausencias.enDocumento.length ? `Búsqueda literal en TODO el texto oficial${busqueda ? ` [${busqueda.clave}]` : ''}: no aparecen ${pq.ausencias.enDocumento.map((x) => `«${x}»`).join(', ')} ni términos afines revisados (búsqueda de palabras, no conclusión jurídica).` : null,
+    ...pq.ausencias.relacionados.map((x) => `Búsqueda literal en TODO el texto oficial${busqueda ? ` [${busqueda.clave}]` : ''}: «${x.termino}» no aparece; sí aparecen términos afines que NO son equivalentes: ${x.presentes.map((t) => { const f = x.fuentes.find((y) => y.termino === t); return `«${t}»${f ? ` [${f.clave}]` : ''}` }).join(', ')}.`),
     pq.ausencias.noRecuperadas.length ? `Términos que están en el documento pero no en estos pasajes (no afirmes que faltan): ${pq.ausencias.noRecuperadas.join(', ')}.` : null,
     !pq.ausencias.concluyente ? 'La consulta no cubre todo el documento: no afirmes que algo no está en él; di que no lo encontraste en lo consultado.' : null,
-    pq.listas.length ? `Enumeraciones oficiales en la evidencia: ${pq.listas.map((l) => `${l.clave} (${l.referencia}) con ${l.elementos.length} elementos`).join('; ')}. Si las enumeras, inclúyelas completas.` : null,
+    pq.listas.length ? `Enumeraciones oficiales en la evidencia: ${pq.listas.map((l) => l.tabla ? `${l.clave} (${l.referencia}) tabla de ${l.tabla.filas.length} filas${l.tabla.encabezado ? ` (columnas: ${l.tabla.encabezado.join(' | ')})` : ' (concepto | valor)'}` : `${l.clave} (${l.referencia}) con ${l.elementos.length} elementos`).join('; ')}. Si las enumeras, inclúyelas completas; de una tabla, cada fila con su concepto y su valor.` : null,
+    pq.categorias.pedidas.length ? `Cambios que pide la pregunta: ${pq.categorias.pedidas.map((c) => `${NOMBRE_CATEGORIA[c]} (${[...new Set(pq.categorias.segmentos.filter((x) => x.categoria === c).map((x) => `[${x.clave}] ${x.referencia}`))].join('; ') || 'no aparecen en la evidencia'})`).join('; ')}. Cubre cada uno con su disposición.` : null,
     ...pq.limites.map((l) => `Límite: ${l}`),
   ].filter(Boolean)
   const evid = [
@@ -715,9 +804,13 @@ ESTRUCTURA
 - Una publicación puede contener varios instrumentos. Lo marcado como PROPUESTA (dictamen, iniciativa, proyecto) o como considerandos/antecedentes NO es disposición aprobada: no lo presentes como lo que el decreto o acuerdo establece; si lo usas, di qué es.
 - El TEXTO MODIFICADO de otro ordenamiento es cómo queda ese ordenamiento («el decreto reforma el transitorio quinto del decreto de 2023, que ahora dice…»), no una disposición propia de la publicación.
 - Si una enumeración oficial (días, artículos, requisitos, filas) es lo que se pregunta, preséntala completa, con todos sus elementos y en su orden; nunca una parte como si fuera el total.
+- Si la pregunta pide lo que se reformó, adicionó o derogó, cubre cada categoría pedida con su disposición y sus límites exactos (un rango solo si el texto lo da como rango). No digas que una enumeración está completa si no la presentas completa.
+- Una tabla relaciona conceptos con valores: presenta cada fila como «concepto: valor». Si respondes sobre un grupo de filas (p. ej. las que no cobran comisión), incluye solo ese grupo, completo; distingue un valor, un valor cero, «no se cobra» y «no aplica». No presentes una cifra (un total, una fila) sin su concepto.
 ESTADO DE LA INFORMACIÓN
 - Lo confirmado (afirmaciones confirmadas y metadatos) se dice como hecho, con su clave.
 - De un análisis pendiente de revisión solo usa la cita literal: di lo que el texto dice, sin las conclusiones del análisis; si es relevante, aclara que la revisión está pendiente.
+- ESTADO ACTUAL: el documento establece contenidos, condiciones y fechas; no informa si algo ya opera, ya se aplica o ya ocurrió. No lo afirmes ni lo niegues («ya está operando», «aún no», «no de forma plena», «actualmente…»): di de qué depende según el texto («su implementación está sujeta a…»).
+- Para una ausencia literal cita la clave de la búsqueda en todo el texto; para un concepto afín, el fragmento que lo contiene. El título y los datos de publicación respaldan solo lo que ellos mismos dicen.
 - Distingue tres casos. Ausencia literal (búsqueda en todo el texto): «el término X no aparece en el texto». Ausencia conceptual: solo si tampoco hay conceptos afines; si los hay, di lo que el documento sí establece sin equipararlo. Evidencia insuficiente o cobertura parcial: «no lo encontré en lo consultado». Nunca afirmes una ausencia a partir de fragmentos, ni presentes una búsqueda de palabras como conclusión jurídica.
 - Medio de publicación no es autoridad emisora: si la autoridad no está identificada, no la nombres ni la deduzcas del medio.
 - No llames ley, reglamento, norma ni «base legal» a un acto administrativo, programa, aviso o convocatoria; usa su naturaleza jurídica.
@@ -730,9 +823,9 @@ LÍMITES
 - Las oraciones que no cumplan estas reglas no se mostrarán al docente.`
 
 // ============================ Validación ============================
-export type Hallazgo = { tipo: 'clave_inexistente' | 'dato_sin_respaldo' | 'sin_referencia' | 'combinacion_de_pasajes' | 'alcance_omitido' | 'aplicabilidad_presupuesta' | 'condicion_sin_respaldo' | 'naturaleza_incorrecta' | 'cuantificador_sin_respaldo' | 'especulacion' | 'ausencia_sin_respaldo' | 'enumeracion_incompleta' | 'dependiente_de_bloqueada'; oracion: string; detalle: string }
+export type Hallazgo = { tipo: 'clave_inexistente' | 'dato_sin_respaldo' | 'sin_referencia' | 'combinacion_de_pasajes' | 'alcance_omitido' | 'aplicabilidad_presupuesta' | 'condicion_sin_respaldo' | 'naturaleza_incorrecta' | 'cuantificador_sin_respaldo' | 'especulacion' | 'ausencia_sin_respaldo' | 'enumeracion_incompleta' | 'dependiente_de_bloqueada' | 'metadato_sin_significado' | 'completitud_sin_respaldo' | 'estado_actual_sin_respaldo' | 'contradice_introduccion'; oracion: string; detalle: string }
 
-const DATO = /\$\s?[\d.,]+|\d+(?:[.,]\d+)?\s?%|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d{1,2}(?:°|º)?\s+de\s+[a-z]+\s+de\s+\d{4}|\b\d{1,2}\s*(?:°|º|o\.)?\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b|\b\d{2,}\b|\bart[íi]culos?\s+\d+[\w°º]*|\btransitorio\s+[a-záéíóú]+/gi
+const DATO = /\$\s?[\d.,]+|\d+(?:[.,]\d+)?\s?%|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d{1,2}(?:°|º)?\s+de\s+[a-z]+\s+de\s+\d{4}|\b\d{1,2}\s*(?:°|º|o\.)?\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b|\bart[íi]culos?\s+(?:del?\s+)?\d+[°º]?(?:\s+(?:bis|ter|qu[aá]ter)\b)?(?:\s*(?:,|;|\by\b|\be\b|\bal?\b|\bhasta\b)\s*(?:(?:el|los)\s+)?(?:art[íi]culos?\s+)?\d+[°º]?(?:\s+(?:bis|ter|qu[aá]ter)\b)?)*|\b\d{2,}\b|\btransitorio\s+[a-záéíóú]+/gi
 const digitos = (x: string) => x.replace(/\D/g, '')
 // Números completos con su naturaleza (monto, porcentaje o cantidad): un
 // «$25,000» no queda respaldado por «25,000 créditos», ni «5» por «2025».
@@ -760,26 +853,105 @@ const NUM_LETRA: Record<string, number> = {
   treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90, cien: 100, ciento: 100, doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300, cuatrocientos: 400, cuatrocientas: 400,
   quinientos: 500, quinientas: 500, seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700, ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900, mil: 1000, uno: 1, una: 1, un: 1,
 }
-const FRASE_NUMERO = new RegExp(`\\b(?:${Object.keys(NUM_LETRA).sort((x, y) => y.length - x.length).join('|')})(?:\\s+(?:y\\s+)?(?:${Object.keys(NUM_LETRA).sort((x, y) => y.length - x.length).join('|')}))*\\b`, 'gi')
+// Tolerante a acentos («veintitrés», «dieciséis»): las palabras del texto
+// oficial se reconocen con o sin tilde.
+const conTildes = (w: string) => w.replace(/[aeiou]/g, (v) => ({ a: '[aá]', e: '[eé]', i: '[ií]', o: '[oó]', u: '[uúü]' })[v]!)
+const PALABRAS_NUMERO = Object.keys(NUM_LETRA).sort((x, y) => y.length - x.length).map(conTildes).join('|')
+const FRASE_NUMERO = new RegExp(`(?<![\\p{L}])(?:${PALABRAS_NUMERO})(?:\\s+(?:y\\s+)?(?:${PALABRAS_NUMERO}))*(?![\\p{L}])`, 'giu')
+function valorEnLetra(frase: string): number | null {
+  const palabras = sinAcentos(frase).split(/\s+/).filter((w) => w && w !== 'y')
+  let total = 0, actual = 0
+  for (const w of palabras) {
+    const v = NUM_LETRA[w]
+    if (v === undefined) return null
+    if (v === 1000) { total += (actual || 1) * 1000; actual = 0 } else actual += v
+  }
+  return total + actual
+}
 export function conNumerosEnLetra(texto: string): string {
   return texto.replace(FRASE_NUMERO, (frase) => {
-    const palabras = sinAcentos(frase).split(/\s+/).filter((w) => w !== 'y')
-    if (palabras.length === 1 && /^(un|una|uno)$/.test(palabras[0])) return frase
-    let total = 0, actual = 0
-    for (const w of palabras) {
-      const v = NUM_LETRA[w]
-      if (v === undefined) return frase
-      if (v === 1000) { total += (actual || 1) * 1000; actual = 0 } else actual += v
-    }
-    return `${frase} (${total + actual})`
+    if (/^(un|una|uno)$/i.test(frase.trim())) return frase
+    const v = valorEnLetra(frase)
+    return v === null ? frase : `${frase} (${v})`
   })
+}
+// Fechas escritas con letra («dieciséis de marzo de dos mil veintitrés», «a
+// los diecinueve días del mes de noviembre de dos mil veintiséis»): su forma
+// normalizada («16 de marzo de 2023»), solo para validar; el texto mostrado
+// conserva la redacción oficial.
+const MESES_FECHA = '(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)'
+const NUMERO_SIN_TILDES = Object.keys(NUM_LETRA).sort((x, y) => y.length - x.length).join('|')
+const FRASE_SIN_TILDES = `(?:${NUMERO_SIN_TILDES})(?: (?:y )?(?:${NUMERO_SIN_TILDES}))*`
+const FECHA_EN_LETRA = new RegExp(`(?<![a-z0-9])(${FRASE_SIN_TILDES}|\\d{1,2}|primero)(?: dias)?(?: del mes)? de ${MESES_FECHA} (?:de |del )?(?:ano )?(${FRASE_SIN_TILDES}|\\d{4})(?![a-z0-9])`, 'g')
+export function fechasEnLetra(texto: string): string[] {
+  const r = new Set<string>()
+  for (const m of sinAcentos(texto).replace(/\s+/g, ' ').matchAll(FECHA_EN_LETRA)) {
+    if (/^\d+$/.test(m[1]) && /^\d{4}$/.test(m[3])) continue
+    const dia = /^\d+$/.test(m[1]) ? Number(m[1]) : m[1] === 'primero' ? 1 : valorEnLetra(m[1])
+    const anio = /^\d{4}$/.test(m[3]) ? Number(m[3]) : valorEnLetra(m[3])
+    if (dia && dia >= 1 && dia <= 31 && anio && anio >= 1900 && anio <= 2100) r.add(`${dia} de ${m[2]} de ${anio}`)
+  }
+  return [...r]
+}
+
+// Artículos que cita un texto: números sueltos y rangos. Reconoce «artículos
+// del 72 al 78», «artículos 176 y 177» y la elisión dentro de una
+// enumeración de artículos («el artículo 80; el 81; el artículo 82»). No
+// convierte fracciones, incisos, párrafos ni transitorios en artículos: un
+// número solo cuenta si sigue, sin otra disposición en medio, a «artículo».
+const INICIO_ARTICULOS = /\b(?:articulos?|arts?\.)\s+/g
+const ITEM_ARTICULO = /^(?:del?\s+)?(\d{1,4})(?:\s*(?:o|°|º)\.?)?(?:\s+(bis|ter|quater)\b)?(?:\s+(?:al?|hasta(?: el)?)\s+(?:el\s+)?(\d{1,4})(?:\s*(?:o|°|º)\.?)?)?(?![\d.,]?\d)(?!\s*(?:%|de (?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b))/
+const SEPARADOR_ARTICULOS = /^\s*(?:[,;]\s*(?:(?:y|e)\s+)?|\s+(?:y|e)\s+)(?:(?:el|los|al)\s+)?(?:articulos?\s+)?/
+const CALIFICADOR_ARTICULO = /^,?\s*(?:fracci(?:on|ones)\s+[ivxlc]+(?:\s*(?:,|y)\s*[ivxlc]+)*|parrafos?\s+[a-z]+|incisos?\s+[a-z]\)?)/
+type Articulos = { sueltos: Set<string>; rangos: [number, number][] }
+export function articulosDe(texto: string): Articulos {
+  const t = sinAcentos(texto).replace(/\s+/g, ' ')
+  const r: Articulos = { sueltos: new Set(), rangos: [] }
+  for (const m of t.matchAll(INICIO_ARTICULOS)) {
+    let resto = t.slice(m.index! + m[0].length)
+    for (let primero = true; ; primero = false) {
+      if (!primero) { const sep = resto.match(SEPARADOR_ARTICULOS); if (!sep) break; resto = resto.slice(sep[0].length) }
+      const it = resto.match(ITEM_ARTICULO)
+      if (!it) break
+      if (it[3] && Number(it[3]) > Number(it[1])) r.rangos.push([Number(it[1]), Number(it[3])])
+      else r.sueltos.add(it[2] ? `${Number(it[1])} ${it[2]}` : `${Number(it[1])}`)
+      resto = resto.slice(it[0].length)
+      const cal = resto.match(CALIFICADOR_ARTICULO)
+      if (cal) resto = resto.slice(cal[0].length)
+    }
+  }
+  return r
+}
+// Un rango afirmado solo lo respalda un rango de la evidencia que lo
+// contenga (no basta con artículos sueltos ni con rangos discontinuos); un
+// artículo suelto, su mención o un rango que lo incluya.
+function articulosRespaldados(dato: string, evidencia: string): boolean {
+  const a = articulosDe(dato)
+  if (!a.sueltos.size && !a.rangos.length) return false
+  const e = articulosDe(evidencia)
+  const enRango = (n: string) => /^\d+$/.test(n) && e.rangos.some(([x, y]) => Number(n) >= x && Number(n) <= y)
+  return [...a.sueltos].every((n) => e.sueltos.has(n) || enRango(n)) && a.rangos.every(([x, y]) => e.rangos.some(([p, q]) => p <= x && y <= q))
+}
+
+// Evidencia preparada para validar (números y fechas con letra), con caché:
+// el mismo pasaje se consulta muchas veces durante una respuesta.
+const preparadas = new Map<string, string>()
+function paraValidar(evidencia: string): string {
+  const previa = preparadas.get(evidencia)
+  if (previa !== undefined) return previa
+  const fechas = fechasEnLetra(evidencia)
+  const r = `${conNumerosEnLetra(evidencia)}${fechas.length ? ` ${fechas.join('; ')}` : ''}`
+  if (preparadas.size > 200) preparadas.clear()
+  preparadas.set(evidencia, r)
+  return r
 }
 
 function respaldado(dato: string, evidencia: string): boolean {
-  evidencia = conNumerosEnLetra(evidencia)
+  evidencia = paraValidar(evidencia)
   const e = normalizarCita(evidencia)
   if (/^\d{4}-\d{2}-\d{2}$/.test(dato)) return fechasDeCita(evidencia, null).includes(dato)
-  if (/art[íi]culo|transitorio/i.test(dato)) return e.includes(normalizarCita(dato).replace(/s\s/, ' ')) || e.includes(normalizarCita(dato))
+  if (/art[íi]culo/i.test(dato)) return articulosRespaldados(dato, evidencia)
+  if (/transitorio/i.test(dato)) return e.includes(normalizarCita(dato).replace(/s\s/, ' ')) || e.includes(normalizarCita(dato))
   if (/\d+\s*(?:°|º|o\.?)?\s+de\s+[a-záéíóú]+\s+de\s+\d{4}/i.test(dato)) return fechasDeCita(dato, null).every((f) => fechasDeCita(evidencia, null).includes(f))
   if (diasMes(dato).length) { const ev = new Set(diasMes(evidencia)); return diasMes(dato).every((x) => ev.has(x)) }
   const n = numeroDe(dato)
@@ -991,6 +1163,63 @@ export function enumeracionIncompleta(oracion: string, pq: Paquete): string | nu
   return null
 }
 
+// Metadatos citados como respaldo de contenido: una ausencia se refiere a
+// la búsqueda en todo el texto (no al título) y un concepto afín, al
+// fragmento que lo contiene. Solo cambia qué clave respalda la oración.
+export function reasignarMetadatos(oracion: string, pq: Paquete): string {
+  const tipos = new Map(pq.metadatosEvidencia.map((x) => [x.clave as string, x.tipo]))
+  const ajenas = [...oracion.matchAll(/\[(M\d+)\]/g)].map((m) => m[1]).filter((c) => tipos.get(c) !== 'busqueda')
+  if (!ajenas.length) return oracion
+  const busqueda = pq.metadatosEvidencia.find((x) => x.tipo === 'busqueda')?.clave
+  const o = sinAcentos(oracion)
+  // Los conceptos afines solo cuando la oración habla de ellos como términos
+  // (no cuando afirma algo sustantivo con uno de ellos).
+  const nombrados = pq.ausencias.relacionados.flatMap((x) => x.fuentes).filter((f) => o.includes(f.termino))
+  const afines = nombrados.length >= 2 || (nombrados.length && /\b(?:terminos?|conceptos?|palabras?|menciona|habla de|se refiere)\b/.test(o)) ? nombrados.map((f) => f.clave as string) : []
+  const ausencia = AFIRMA_AUSENCIA.test(oracion) || /\bno (?:se )?(?:usa|utiliza|emplea|define)\b/i.test(oracion)
+  if (!ausencia && !afines.length) return oracion
+  const nuevas = [...new Set([...(ausencia && busqueda ? [busqueda] : []), ...afines])]
+  let puestas = false
+  return oracion.replace(/(?:\s*\[M\d+\])+/g, (grupo) => {
+    const r = [...[...grupo.matchAll(/\[(M\d+)\]/g)].map((m) => m[1]).filter((c) => !ajenas.includes(c)), ...(puestas ? [] : nuevas)]
+    puestas = true
+    return r.length ? ` ${r.map((c) => `[${c}]`).join('')}` : ''
+  })
+}
+// Contenido sustantivo respaldado solo por metadatos: el título, la
+// autoridad o la publicación no respaldan lo que ellos no dicen.
+const GENERICAS_META = new Set('documento documentos publicacion publicado publicada establece establecen trata acuerdo decreto oficial oficiales texto mediante traves sobre segun respecto entonces tambien'.split(' '))
+export function metadatoSinSignificado(oracion: string, pq: Paquete): boolean {
+  const claves = [...oracion.matchAll(/\[((?:A|F|M)\d+)\]/g)].map((m) => m[1])
+  if (!claves.length || claves.some((c) => !c.startsWith('M'))) return false
+  const citados = pq.metadatosEvidencia.filter((x) => claves.includes(x.clave))
+  if (!citados.length || citados.some((x) => x.tipo === 'busqueda')) return false
+  const texto = sinAcentos(`${citados.map((x) => x.texto).join(' ')} ${pq.metadatos.titulo} ${pq.metadatos.autoridad ?? ''} ${pq.metadatos.medio}`)
+  const palabras = [...new Set(sinAcentos(oracion.replace(/\[(?:A|F|M)\d+\]/g, '')).split(/[^a-z0-9]+/).filter((w) => w.length >= 5 && !GENERICAS_META.has(w)))]
+  if (palabras.length < 3) return false
+  return palabras.filter((w) => !texto.includes(w.slice(0, Math.max(5, w.length - 2)))).length / palabras.length > 0.5
+}
+// «La enumeración completa…»: solo si la evidencia cubre lo pedido.
+const COMPLETITUD = /\b(?:enumeraci[oó]n|lista|relaci[oó]n)\s+complet|\btodos los (?:art[ií]culos|cambios|elementos)\b/i
+export function completitudSinRespaldo(oracion: string, pq: Paquete): boolean {
+  if (!COMPLETITUD.test(oracion)) return false
+  const c = pq.categorias
+  return !pq.ausencias.concluyente || c.pedidas.some((x) => !c.segmentos.some((y) => y.categoria === x))
+}
+// Estado actual («ya está operando», «aún no», «no de forma plena»): el
+// documento establece condiciones y fechas; no informa si algo ya opera.
+// Solo se admite si el pasaje citado lo dice así.
+const ESTADO_ACTUAL = palabra('ya (?:est[aá]n? (?:operando|funcionando|en operaci[oó]n|en marcha|disponibles?|aplic[aá]ndose)|operan?|funcionan?|se aplican?|se est[aá]n? aplicando|comenz[oó]|inici[oó]|entr[oó] en (?:operaci[oó]n|funcionamiento))|a[uú]n no (?:operan?|est[aá]n?|funcionan?|se aplican?|ha|han|inicia|comienza|entra)|todav[ií]a no|no de (?:forma|manera) plena|no (?:est[aá]n?|se encuentran?) (?:operando|funcionando|en operaci[oó]n|en marcha)|actualmente (?:operan?|funcionan?|se aplican?|est[aá]n?|se encuentran?)|en este momento|hoy en d[ií]a|est[aá] en marcha')
+export function estadoActualSinRespaldo(oracion: string, pq: Paquete): string | null {
+  const m = oracion.match(ESTADO_ACTUAL)
+  if (!m) return null
+  // Una pregunta indirecta («verifica qué modalidades ya están disponibles») no afirma un estado.
+  if (/(?<![\p{L}])(?:qu[eé]|cu[aá]l(?:es)?|si)\s+(?:\p{L}+\s+){0,3}$/iu.test(oracion.slice(0, m.index))) return null
+  const claves = new Set([...oracion.matchAll(/\[(A\d+|F\d+)\]/g)].map((x) => x[1]))
+  const evidencia = [...pq.afirmaciones.map((x) => ({ clave: x.clave, texto: x.pasaje })), ...pq.fragmentos.map((f) => ({ clave: f.clave, texto: f.texto }))].filter((x) => claves.has(x.clave)).map((x) => x.texto).join(' ')
+  return ESTADO_ACTUAL.test(evidencia) ? null : m[0]
+}
+
 // Claves internas: el modelo puede agruparlas («[M1, M4]», «[A2; A7]»,
 // «(A2, A7)», «[A2][A7]»); se normalizan a «[A2][A7]» antes de validar.
 const GRUPO_CLAVES = /[[(]\s*((?:[AFM]\d{1,3})(?:\s*(?:,|;|\by\b|\]\s*\[)\s*[AFM]\d{1,3})*)\s*[\])]/g
@@ -1112,6 +1341,65 @@ function coincideElemento(item: string, elemento: string): boolean {
   return pe.length > 0 && pe.filter((w) => pi.has(w)).length / pe.length >= 0.6
 }
 
+// Fila de tabla que corresponde a un elemento de la respuesta: la mayoría
+// de las palabras de su concepto (primera celda). Cada elemento se asigna a
+// la fila que mejor coincide.
+const palabrasDe = (t: string) => sinAcentos(t).split(/[^a-z0-9]+/).filter((w) => w.length >= 4)
+function puntajeFila(item: string, fila: string[]): number {
+  const pc = palabrasDe(fila[0]), pi = new Set(palabrasDe(item))
+  return pc.length ? pc.filter((w) => pi.has(w)).length / pc.length : 0
+}
+function filasCoincidentes(items: string[], filas: string[][]): Map<number, number> {
+  const r = new Map<number, number>()
+  items.forEach((it, k) => {
+    let mejor = -1, puntaje = 0.6
+    filas.forEach((f, i) => { const p = puntajeFila(it, f); if (p >= puntaje && (p > puntaje || mejor < 0)) { mejor = i; puntaje = p } })
+    if (mejor >= 0 && !r.has(mejor)) r.set(mejor, k)
+  })
+  return r
+}
+// Fila visible: «concepto: valor» (o con sus columnas); si la introducción
+// ya expresa el valor común del grupo («no se cobra comisión por…»), solo el concepto.
+function filaVisible(tabla: Tabla, i: number, grupo: ClaseValor | null, intro: string): string {
+  const f = tabla.filas[i]
+  const concepto = f[0].replace(/[.:;,]\s*$/, '')
+  const valores = f.slice(1)
+  if (grupo && valores.length === 1 && claseValor(intro) === grupo) return concepto
+  if (tabla.encabezado && tabla.encabezado.length === f.length) return `${concepto} — ${valores.map((v, j) => `${tabla.encabezado![j + 1]}: ${v}`).join('; ')}`
+  return `${concepto}: ${valores.join('; ')}`
+}
+// Oraciones (o filas) completas de una evidencia: las líneas cortadas de un
+// PDF se unen; las filas de tabla quedan aparte.
+const FILA_TABLA = /\S\s\|\s\S/
+function oracionesDe(texto: string): string[] {
+  const parrafos: string[] = []
+  for (const l of texto.split('\n').map((x) => x.trim()).filter(Boolean)) {
+    const previo = parrafos.at(-1)
+    if (previo !== undefined && !/[.:;!?]$/.test(previo) && !FILA_TABLA.test(previo) && !FILA_TABLA.test(l) && /^[\p{Ll}\d(]/u.test(l)) parrafos[parrafos.length - 1] = `${previo} ${l}`
+    else parrafos.push(l)
+  }
+  return parrafos.flatMap((p) => p.length <= 450 ? [p] : p.split(/(?<=[.;])\s+(?=[\p{Lu}¿¡«"(])/u)).map((x) => x.trim())
+}
+// Un pasaje se muestra solo si se explica por sí mismo: una oración en
+// prosa o un concepto con su valor («Monto mínimo: $203,274.54»); nunca una
+// fila de tabla, un total ni una etiqueta sueltos.
+function autoexplicativo(l: string): boolean {
+  const t = l.trim()
+  if (FILA_TABLA.test(t) || /^total\b/i.test(t)) return false
+  // Elemento de una enumeración con su propio contenido («c) Lunes 15 de marzo;»).
+  if (LISTA_ITEM.test(t)) return t.replace(LISTA_ITEM, '').split(/\s+/).filter((w) => /\p{L}{3,}/u.test(w)).length >= 2
+  const etiqueta = t.match(/^(\p{L}[^:]{3,60}):\s*\S/u)
+  if (etiqueta && etiqueta[1].trim().split(/\s+/).length >= 2) return true
+  return t.split(/\s+/).length >= 8 && /[.;»)"]$/.test(t)
+}
+// Categorías de cambio de una oración y transitorios por su ordinal.
+const categoriasEn = (t: string) => CATEGORIAS.filter((c) => VERBO_CATEGORIA[c].test(sinAcentos(t)))
+const ORDINAL = '(?:primero|segundo|tercero|cuarto|quinto|sexto|septimo|octavo|noveno|decimo|undecimo|duodecimo|vigesimo|trigesimo|unico)'
+const ORDINALES_TRANSITORIOS = new RegExp(`(?<!parrafos? )\\b${ORDINAL}(?:\\s+${ORDINAL})*\\b(?!\\s+parrafo)`, 'g')
+const ordinalesDe = (t: string) => [...new Set([...sinAcentos(t).replace(/\s+/g, ' ').matchAll(ORDINALES_TRANSITORIOS)].map((m) => m[0]))]
+const ENCABEZADO_CATEGORIA: Record<Categoria, string> = { reforma: '**Lo que se reformó**', adicion: '**Lo que se adicionó**', derogacion: '**Lo que se derogó**', abrogacion: '**Lo que se abrogó**' }
+const NOTA_ESTADO = 'El texto oficial no indica si ya está en operación.'
+
 export class FiltroNormativo {
   private pendiente = ''
   private interpretacion = false
@@ -1135,7 +1423,19 @@ export class FiltroNormativo {
   // Claves de la oración que introduce una lista («…los siguientes [A4]:»)
   // y la lista en curso (se valida completa antes de mostrarse).
   private clavesIntro: string[] | null = null
-  private lista: { saltosAntes: number; blancos: number; claves: string[]; items: { conSangria: string; limpia: string }[] } | null = null
+  private lista: { saltosAntes: number; blancos: number; claves: string[]; intro: string; items: { conSangria: string; limpia: string }[] } | null = null
+  private introLista = ''
+  // Categorías de cambio: lo mostrado de cada una, la de la sección y la de
+  // la introducción de la lista en curso, y las ya compuestas.
+  private mostradoCategoria: Record<Categoria, string> = { reforma: '', adicion: '', derogacion: '', abrogacion: '' }
+  private categoriaSeccion: Categoria | null = null
+  private categoriaIntro: Categoria | null = null
+  private segmentosCompuestos = new Set<string>()
+  // Claves citadas en la sección en curso (también por oraciones bloqueadas).
+  private clavesSeccion = new Set<string>()
+  // Elementos de lista ya mostrados (para no repetirlos en una oración).
+  private elementosMostrados: string[] = []
+  private notaEstado = false
   // Diagnóstico (solo se registra donde diagnosticoNormativoActivo lo permite).
   readonly bloqueos: { motivo: string; detalle: string; oracion: string }[] = []
   // Pasajes literales de la evidencia que respaldan datos de oraciones
@@ -1143,7 +1443,7 @@ export class FiltroNormativo {
   private pasajesPendientes = new Map<string, { alcance: string | null; lineas: string[] }>()
   private mostrado = ''
   readonly clavesUsadas = new Set<string>()
-  readonly estadisticas = { oraciones: 0, emitidas: 0, bloqueadas: 0, motivos: [] as string[], listasOficiales: 0, pasajes: 0 }
+  readonly estadisticas = { oraciones: 0, emitidas: 0, bloqueadas: 0, motivos: [] as string[], listasOficiales: 0, pasajes: 0, categorias: 0 }
   private referencias: Map<string, string>
   constructor(private paquete: Paquete) {
     this.referencias = new Map([...paquete.metadatosEvidencia.map((x) => [x.clave, x.referencia] as [string, string]), ...paquete.afirmaciones.map((x) => [x.clave, x.referencia] as [string, string]), ...paquete.fragmentos.map((f) => [f.clave, f.referencia] as [string, string])])
@@ -1165,6 +1465,17 @@ export class FiltroNormativo {
     this.pendiente = ''
     if (this.lista) salida += this.cerrarLista()
     salida += this.mostrarPasajes()
+    // Integridad por categorías: la de la última sección, en su lugar; las
+    // demás pedidas que falten, con su propio encabezado; la que no tiene
+    // evidencia, como límite (nunca como enumeración completa).
+    if (this.categoriaSeccion) salida += this.componerCategorias([this.categoriaSeccion], false, this.clavesSeccion)
+    salida += this.componerCategorias(CATEGORIAS, true)
+    const c = this.paquete.categorias
+    const sinEvidencia = c.exhaustiva ? c.pedidas.filter((x) => !c.segmentos.some((y) => y.categoria === x) && !VERBO_CATEGORIA[x].test(sinAcentos(this.mostrado))) : []
+    if (sinEvidencia.length && c.segmentos.length) {
+      if (this.emitido && this.saltos < 2) this.saltos = 2
+      salida += this.emitir(`No encontré en el texto consultado una relación de ${sinEvidencia.map((x) => NOMBRE_CATEGORIA[x]).join(' ni de ')}.`)
+    }
     if (!this.emitido && this.estadisticas.bloqueadas) salida += 'No pude responder con exactitud a partir del texto oficial consultado.'
     // La fuente oficial no va en el texto: viaja como fuente verificada
     // (título y URL del servidor) y se presenta como enlace.
@@ -1219,13 +1530,15 @@ export class FiltroNormativo {
       if (this.saltos >= 2) { this.condicionado = false; this.bloqueadaEnParrafo = false; this.clavesIntro = null }
     } else if (limpia && inicio && ITEM_LISTA.test(texto) && !ENCABEZADO.test(limpia)) {
       if (this.pasajesPendientes.size) salida += this.mostrarPasajes()
-      this.lista = { saltosAntes: this.saltos, blancos: 0, claves: this.clavesIntro ?? [], items: [{ conSangria: texto.replace(/^\n+/, ''), limpia }] }
+      this.lista = { saltosAntes: this.saltos, blancos: 0, claves: this.clavesIntro ?? [], intro: this.clavesIntro ? this.introLista : '', items: [{ conSangria: texto.replace(/^\n+/, ''), limpia }] }
       if (finLinea) this.inicioDeLinea = true
       return salida
     }
     if (limpia) {
       this.lineaConContenido = true
-      salida += this.unidad(inicio || this.saltos ? texto.replace(/^\n+/, '') : limpia, limpia)
+      // La sangría se conserva solo al inicio real de la línea (tras una
+      // oración bloqueada, la siguiente no arrastra su espacio).
+      salida += this.unidad(inicio ? texto.replace(/^\n+/, '') : limpia, limpia)
     } else if (finLinea) {
       // Línea en blanco: termina el párrafo (sus pasajes y su contexto).
       if (this.pasajesPendientes.size) { this.saltos = Math.max(this.saltos, 2); salida += this.mostrarPasajes(); this.saltos = 1 }
@@ -1254,6 +1567,8 @@ export class FiltroNormativo {
     if (this.bloqueadaEnParrafo && DEPENDIENTE.test(limpia)) return [{ tipo: 'dependiente_de_bloqueada', oracion: limpia, detalle: '' }]
     const hallazgos = validarOracion(limpia, this.paquete, { interpretacion: this.interpretacion })
     if (hallazgos.length) return hallazgos
+    if (metadatoSinSignificado(limpia, this.paquete)) return [{ tipo: 'metadato_sin_significado', oracion: limpia, detalle: '' }]
+    if (completitudSinRespaldo(limpia, this.paquete)) return [{ tipo: 'completitud_sin_respaldo', oracion: limpia, detalle: '' }]
     const alcance = alcanceOmitido(limpia, this.contextoSeccion, this.paquete)
     if (alcance) return [{ tipo: 'alcance_omitido', oracion: limpia, detalle: alcance.frase }]
     const condicion = condicionSinRespaldo(limpia, this.paquete)
@@ -1264,6 +1579,8 @@ export class FiltroNormativo {
     if (cuantificador) return [{ tipo: 'cuantificador_sin_respaldo', oracion: limpia, detalle: cuantificador }]
     const especula = this.interpretacion ? null : especulacion(limpia, this.paquete)
     if (especula) return [{ tipo: 'especulacion', oracion: limpia, detalle: especula }]
+    const estado = estadoActualSinRespaldo(limpia, this.paquete)
+    if (estado) return [{ tipo: 'estado_actual_sin_respaldo', oracion: limpia, detalle: estado }]
     const ausencia = ausenciaSinRespaldo(limpia, this.paquete)
     if (ausencia) return [{ tipo: 'ausencia_sin_respaldo', oracion: limpia, detalle: ausencia }]
     const incompleta = enumeracionIncompleta(limpia, this.paquete)
@@ -1272,9 +1589,20 @@ export class FiltroNormativo {
   }
   private unidad(conSangria: string, limpia: string): string {
     if (esLineaDeFuente(limpia)) { this.registrar('fuente_redundante', '', limpia); return '' }
+    // Una ausencia o un concepto afín citados con el título: su referencia es
+    // la búsqueda en todo el texto o el fragmento que contiene el concepto.
+    const reasignada = reasignarMetadatos(limpia, this.paquete)
+    if (reasignada !== limpia) { conSangria = reasignarMetadatos(conSangria, this.paquete); limpia = reasignada }
     if (ENCABEZADO.test(limpia) && !/\[(A|F|M)\d+\]/.test(limpia)) {
-      // Un encabezado cierra la sección anterior: sus pasajes van antes.
-      const previo = this.pasajesPendientes.size ? this.mostrarPasajes() : ''
+      // Un encabezado cierra la sección anterior: sus pasajes y las
+      // categorías pedidas que en ella faltaron van antes.
+      const saltosAntes = this.saltos
+      const previo = (this.pasajesPendientes.size ? this.mostrarPasajes() : '') + (this.categoriaSeccion ? this.componerCategorias([this.categoriaSeccion], false, this.clavesSeccion) : '')
+      if (previo) this.saltos = Math.max(saltosAntes, 2)
+      const cats = categoriasEn(limpia)
+      this.categoriaSeccion = cats.length === 1 ? cats[0] : null
+      this.clavesSeccion = new Set()
+      this.notaEstado = false
       this.interpretacion = /interpretaci[oó]n/i.test(limpia)
       this.seccionNormativa = SECCION_NORMATIVA.test(limpia)
       this.contextoSeccion = limpia
@@ -1288,6 +1616,9 @@ export class FiltroNormativo {
       return previo
     }
     if (/^\W*(\*\*)?\s*interpretaci[oó]n/i.test(limpia)) this.interpretacion = true
+    for (const m of limpia.matchAll(/\[((?:A|F)\d+)\]/g)) this.clavesSeccion.add(m[1])
+    // Lo que ya se mostró como elemento de una lista no se repite.
+    if (this.repetida(limpia)) { this.registrar('repetida', '', limpia); return '' }
     this.estadisticas.oraciones++
     const hallazgos = this.hallazgosDe(limpia)
     const sinClave = !this.interpretacion && !/\[(A|F|M)\d+\]/.test(limpia) && (afirmacionNormativaSinClave(limpia) || (this.seccionNormativa && !CONDICIONAL.test(limpia)))
@@ -1297,8 +1628,17 @@ export class FiltroNormativo {
       this.registrar(hallazgos[0]?.tipo ?? 'afirmacion_sin_clave', hallazgos[0]?.detalle ?? '', limpia)
       this.bloqueadaEnParrafo = true
       this.clavesIntro = null
-      const sinPasaje: Hallazgo['tipo'][] = ['dato_sin_respaldo', 'clave_inexistente', 'sin_referencia', 'especulacion', 'ausencia_sin_respaldo', 'dependiente_de_bloqueada']
+      const sinPasaje: Hallazgo['tipo'][] = ['dato_sin_respaldo', 'clave_inexistente', 'sin_referencia', 'especulacion', 'ausencia_sin_respaldo', 'dependiente_de_bloqueada', 'metadato_sin_significado', 'completitud_sin_respaldo', 'estado_actual_sin_respaldo']
       if (hallazgos.length && hallazgos.every((h) => !sinPasaje.includes(h.tipo))) this.recuperarPasajes(limpia, hallazgos)
+      // Estado actual no establecido: se dice que el texto no lo indica (una
+      // vez por sección); las condiciones que siguen se muestran como tales.
+      if (hallazgos[0]?.tipo === 'estado_actual_sin_respaldo' && !this.notaEstado) {
+        this.notaEstado = true
+        let salida = ''
+        if (this.encabezado) { salida += this.emitir(this.encabezado); this.saltos = 1; this.encabezado = null }
+        this.mostrado += ` ${NOTA_ESTADO}`
+        return salida + this.emitir(NOTA_ESTADO)
+      }
       return ''
     }
     this.estadisticas.emitidas++
@@ -1308,6 +1648,12 @@ export class FiltroNormativo {
     for (const c of claves) this.clavesUsadas.add(c)
     // Introducción de una lista: sus elementos heredan sus claves.
     this.clavesIntro = /:\s*(?:\*\*)?\s*$/.test(limpia.replace(/(?:\s*\[(?:A|F|M)\d+\])+/g, '')) ? claves.filter((c) => !c.startsWith('M')) : null
+    // Categoría de cambio de lo mostrado: la de la oración (si nombra una
+    // sola) o la de su sección.
+    const cats = categoriasEn(limpia)
+    const categoria = cats.length === 1 ? cats[0] : cats.length ? null : this.categoriaSeccion
+    if (categoria) this.mostradoCategoria[categoria] += ` ${limpia}`
+    if (this.clavesIntro) { this.introLista = limpia; this.categoriaIntro = categoria }
     let salida = ''
     if (this.encabezado) {
       salida += this.emitir(this.encabezado)
@@ -1321,6 +1667,11 @@ export class FiltroNormativo {
   // introducción. Si corresponde a una enumeración oficial de la evidencia
   // citada y algún elemento falta o no se pudo validar, se muestra la
   // enumeración oficial completa y literal (nunca una parte como el total).
+  // De una tabla, la integridad se mide en el grupo de filas al que se
+  // refiere la respuesta (el valor que nombra la introducción, o el común a
+  // las filas que enumera): una selección correcta no se sustituye por la
+  // tabla completa, y una fila de otro grupo no se muestra bajo esa
+  // introducción. Las filas se presentan como «concepto: valor».
   private cerrarLista(): string {
     const l = this.lista!
     this.lista = null
@@ -1333,29 +1684,51 @@ export class FiltroNormativo {
       return { it, conClaves, h: sinClave ? [{ tipo: 'sin_referencia' as const, oracion: conClaves, detalle: '' }] : h }
     })
     this.estadisticas.oraciones += evaluados.length
+    const textos = l.items.map((it) => it.limpia)
+    const coinciden = (x: Paquete['listas'][number]): Map<number, number> => x.tabla
+      ? filasCoincidentes(textos, x.tabla.filas)
+      : new Map(x.elementos.flatMap((e, i) => { const k = textos.findIndex((t) => coincideElemento(t, e)); return k >= 0 ? [[i, k] as [number, number]] : [] }))
     const candidatas = pq.listas.filter((x) => l.claves.includes(x.clave))
-      .map((x) => ({ x, n: x.elementos.filter((e) => l.items.some((it) => coincideElemento(it.limpia, e))).length }))
-      .filter((c) => c.n >= Math.min(2, c.x.elementos.length) || c.n / c.x.elementos.length >= 0.5)
-      .sort((a, b) => b.n - a.n)
+      .map((x) => ({ x, m: coinciden(x) }))
+      .filter((c) => c.m.size >= Math.min(2, c.x.elementos.length) || c.m.size / c.x.elementos.length >= 0.5)
+      .sort((a, b) => b.m.size - a.m.size)
     const oficial = candidatas[0]?.x ?? null
-    const incompleta = !!oficial && oficial.elementos.some((e) => !l.items.some((it) => coincideElemento(it.limpia, e)))
+    const asignadas = candidatas[0]?.m ?? new Map<number, number>()
+    let indices = oficial ? oficial.elementos.map((_, i) => i) : []
+    let grupo: ClaseValor | null = null
+    const contradicen = new Set<number>()
+    if (oficial?.tabla) {
+      const filas = oficial.tabla.filas
+      const claseFila = (i: number) => claseValor(filas[i].at(-1) ?? '')
+      const deIntro = claseValor(l.intro)
+      const clases = new Set([...asignadas.keys()].map(claseFila))
+      grupo = deIntro === 'sin_cobro' || deIntro === 'no_aplica' || deIntro === 'cero' ? deIntro : clases.size === 1 && asignadas.size < filas.length ? [...clases][0] : null
+      if (grupo) {
+        indices = indices.filter((i) => claseFila(i) === grupo && !/^total\b/i.test(filas[i][0]))
+        for (const [i, k] of asignadas) if (!indices.includes(i)) contradicen.add(k)
+      }
+    }
+    const incompleta = !!oficial && indices.some((i) => !asignadas.has(i))
     let lineas: string[]
-    if (oficial && (incompleta || evaluados.some((x) => x.h.length))) {
-      lineas = oficial.elementos.map((e) => `- ${e}`)
+    if (oficial && indices.length && (incompleta || evaluados.some((x, k) => x.h.length && !contradicen.has(k)))) {
+      lineas = indices.map((i) => `- ${oficial.tabla ? filaVisible(oficial.tabla, i, grupo, l.intro) : oficial.elementos[i]}`)
       this.estadisticas.listasOficiales++
       this.estadisticas.emitidas += lineas.length
-      this.registrar('lista_oficial', `${oficial.clave} ${oficial.elementos.length} elementos`, l.items.map((x) => x.limpia).join(' | '))
+      this.registrar('lista_oficial', `${oficial.clave} ${indices.length}/${oficial.elementos.length}${grupo ? ` grupo=${grupo}` : ''}`, l.items.map((x) => x.limpia).join(' | '))
       for (const c of l.claves) this.clavesUsadas.add(c)
     } else {
-      const validos = evaluados.filter((x) => !x.h.length)
-      for (const x of evaluados.filter((y) => y.h.length)) {
+      const validos = evaluados.filter((x, k) => !x.h.length && !contradicen.has(k))
+      for (const [k, x] of evaluados.entries()) {
+        const motivo = contradicen.has(k) ? 'contradice_introduccion' : x.h[0]?.tipo
+        if (!motivo) continue
         this.estadisticas.bloqueadas++
-        this.estadisticas.motivos.push(x.h[0].tipo)
-        this.registrar(x.h[0].tipo, x.h[0].detalle, x.it.limpia)
+        this.estadisticas.motivos.push(motivo)
+        this.registrar(motivo, x.h[0]?.detalle ?? grupo ?? '', x.it.limpia)
       }
       this.estadisticas.emitidas += validos.length
       for (const x of validos) for (const m of x.conClaves.matchAll(/\[((?:A|F|M)\d+)\]/g)) this.clavesUsadas.add(m[1])
-      lineas = validos.map((x) => this.visible(x.it.conSangria))
+      // Filas de tabla escritas con su separador: «concepto: valor».
+      lineas = validos.map((x) => this.visible(x.it.conSangria.replace(/\s+\|\s+/g, ': ')))
       if (validos.length && validos.length < evaluados.length) lineas.push('Hay otros elementos que no pude mostrar con exactitud a partir del texto oficial.')
     }
     if (!lineas.length) { this.saltos = l.saltosAntes; return '' }
@@ -1367,9 +1740,61 @@ export class FiltroNormativo {
       this.encabezado = null
     }
     this.mostrado += ` ${lineas.join(' ')}`
+    const categoria = this.categoriaIntro ?? this.categoriaSeccion
+    if (categoria) this.mostradoCategoria[categoria] += ` ${lineas.join(' ')}`
+    this.elementosMostrados.push(...lineas.map((x) => x.replace(/^\s*[-*•]\s*/, '')))
     salida += this.emitir(lineas.join('\n'))
     this.saltos = 1 + l.blancos
     this.alInicioDeLinea = true
+    return salida
+  }
+  // Una oración sin cifras que solo repite un elemento ya mostrado.
+  private repetida(limpia: string): boolean {
+    if (!this.elementosMostrados.length || /\d/.test(limpia.replace(/\[(?:A|F|M)\d+\]/g, ''))) return false
+    const p = new Set(palabrasDe(limpia))
+    return this.elementosMostrados.some((e) => { const pe = palabrasDe(e); return pe.length >= 3 && pe.filter((w) => p.has(w)).length / pe.length >= 0.8 })
+  }
+  // Una categoría pedida está cubierta si se mostró (pregunta general) o si
+  // lo mostrado en ella contiene todas sus disposiciones (relación
+  // completa): artículos (con sus rangos exactos) o transitorios.
+  private cubierto(x: Paquete['categorias']['segmentos'][number]): boolean {
+    const mostrado = this.mostradoCategoria[x.categoria]
+    if (!this.paquete.categorias.exhaustiva) return !!mostrado.trim()
+    if (normalizarCita(mostrado).includes(normalizarCita(x.texto))) return true
+    const a = articulosDe(x.texto), m = articulosDe(mostrado)
+    const tieneNumero = (n: number | string) => m.sueltos.has(`${n}`) || (/^\d+$/.test(`${n}`) && m.rangos.some(([p, q]) => Number(n) >= p && Number(n) <= q))
+    if (a.sueltos.size || a.rangos.length) return [...a.sueltos].every(tieneNumero) && a.rangos.every(([p, q]) => m.rangos.some(([r, t]) => r <= p && q <= t) || Array.from({ length: q - p + 1 }, (_, i) => p + i).every(tieneNumero))
+    const ords = ordinalesDe(x.texto)
+    const mo = sinAcentos(mostrado).replace(/\s+/g, ' ')
+    if (ords.length) return ords.every((o) => new RegExp(`\\b${o}\\b`).test(mo))
+    const pe = palabrasDe(x.texto), pm = new Set(palabrasDe(mostrado))
+    return pe.length > 0 && pe.filter((w) => pm.has(w)).length / pe.length >= 0.8
+  }
+  // Categorías pedidas que faltan: su segmento literal, con su referencia.
+  // Al cerrar una sección, solo los segmentos de las disposiciones que esa
+  // sección citó (en su lugar); al final, los demás que sigan faltando, con
+  // su propio encabezado si la categoría no se mostró.
+  private componerCategorias(categorias: Categoria[], alFinal: boolean, citadas?: Set<string>): string {
+    const c = this.paquete.categorias
+    let salida = ''
+    for (const categoria of categorias) {
+      if (!c.pedidas.includes(categoria)) continue
+      const faltantes = c.segmentos.filter((x) => x.categoria === categoria && !this.segmentosCompuestos.has(x.texto) && (!citadas || citadas.has(x.clave)) && !this.cubierto(x))
+      if (!faltantes.length) continue
+      const parcial = !!this.mostradoCategoria[categoria].trim()
+      const texto = faltantes.map((x, i) => `${parcial && !i ? 'La relación completa, según' : 'Según'} el texto oficial (${x.referencia}): «${x.texto}».`).join('\n\n')
+      for (const x of faltantes) { this.clavesUsadas.add(x.clave); this.segmentosCompuestos.add(x.texto) }
+      this.estadisticas.categorias++
+      this.registrar('categoria_compuesta', `${categoria} ${faltantes.map((x) => x.clave).join(',')}`, '')
+      if (this.emitido && this.saltos < 2) this.saltos = 2
+      if (alFinal && !parcial) { salida += this.emitir(ENCABEZADO_CATEGORIA[categoria]); this.saltos = 1 }
+      else if (this.encabezado) { salida += this.emitir(this.encabezado); this.saltos = 1; this.encabezado = null }
+      this.mostrado += ` ${texto}`
+      this.mostradoCategoria[categoria] += ` ${texto}`
+      salida += this.emitir(texto)
+      this.saltos = 2
+      this.alInicioDeLinea = true
+    }
     return salida
   }
   // Pasajes pendientes, como su propio párrafo, al cerrar el párrafo o la
@@ -1390,7 +1815,9 @@ export class FiltroNormativo {
   private recuperarPasajes(oracion: string, hallazgos: Hallazgo[]) {
     const claves = new Set([...oracion.matchAll(/\[((?:A|F)\d+)\]/g)].map((m) => m[1]))
     const items = [...this.paquete.afirmaciones.map((x) => ({ clave: x.clave, referencia: x.referencia, alcance: x.alcance, texto: x.pasaje })), ...this.paquete.fragmentos.map((f) => ({ clave: f.clave, referencia: f.referencia, alcance: f.alcance, texto: f.texto }))].filter((x) => claves.has(x.clave))
-    const lineasDe = (t: string) => t.split('\n').flatMap((l) => l.length <= 280 ? [l] : l.split(/(?<=[.;])\s+/)).map((l) => l.trim())
+    // Solo oraciones completas que se explican solas: nunca una fila de
+    // tabla, un total ni una cifra sin su concepto.
+    const lineasDe = (t: string) => oracionesDe(t).filter(autoexplicativo)
     let total = [...this.pasajesPendientes.values()].reduce((n, x) => n + x.lineas.length, 0)
     const agregar = (it: (typeof items)[number], linea: string) => {
       const grupo = this.pasajesPendientes.get(it.referencia) ?? { alcance: it.alcance?.frase ?? null, lineas: [] }
@@ -1408,7 +1835,7 @@ export class FiltroNormativo {
     const datos = datosVerificables(sinIdentificadores(oracion, this.paquete).replace(/\[(A|F|M)\d+\]/g, '')).filter((x) => !/^(19|20)\d{2}$/.test(x) && !respaldado(x, this.mostrado))
     for (const dato of datos) {
       for (const it of items) {
-        const linea = lineasDe(it.texto).find((l) => l.length <= 280 && respaldado(dato, l))
+        const linea = lineasDe(it.texto).find((l) => l.length <= 450 && respaldado(dato, l))
         if (!linea) continue
         agregar(it, linea)
         break

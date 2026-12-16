@@ -34,7 +34,7 @@ import {
 } from '@/lib/motorContexto'
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
-import { desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, leerFuentesConfirmadas, quitarBloqueFuentes, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo } from '@/lib/asistente/fuentesConfirmadas'
+import { desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloqueFuentes, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo } from '@/lib/asistente/fuentesConfirmadas'
 import { inspeccionarFuente, pideHistorico, rangoDeFuente, seleccionarFuentesExternas, type Inspeccion } from '@/lib/asistente/fuentesExternas'
 import { almacenServidor } from '@/lib/vigilancia/canonicoServidor'
 import { CONTRATO_FUNDAMENTACION, diagnosticoNormativoActivo, FiltroNormativo, fuenteNormativaDe, paqueteParaModelo, type Paquete } from '@/lib/vigilancia/consultaNormativa'
@@ -2474,6 +2474,18 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
   let textoBorradorAcumulado = ''
   // Texto generado de una edición del referente (para decidir su versión).
   let textoEdicionReferente = ''
+  // Turnos con fuentes verificadas (consulta normativa u oficial): los
+  // bloques de fuentes que escribe el modelo se quitan YA en el streaming
+  // (mismo filtro para lo transmitido, lo guardado y lo recargado); la
+  // presentación de las fuentes es solo la del servidor.
+  const filtroFuentes = normativaDelTurno || requiereConsultaOficial ? new FiltroBloqueFuentes() : null
+  let textoVisible = ''
+  const pasarTexto = (delta: string) => {
+    const sinFuentes = filtroFuentes ? filtroFuentes.agregar(delta) : delta
+    const visible = normativaDelTurno ? normativaDelTurno.filtro.agregar(sinFuentes) : sinFuentes
+    textoVisible += visible
+    return visible
+  }
   const readable = new ReadableStream({
     async start(controladorStream) {
       const controller = controladorTolerante(controladorStream, cancelacion)
@@ -2503,7 +2515,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
             }
             // Turno normativo: solo se transmiten unidades completas ya
             // validadas (lib/vigilancia/consultaNormativa.ts → FiltroNormativo).
-            const visible = normativaDelTurno ? normativaDelTurno.filtro.agregar(event.delta.text) : event.delta.text
+            const visible = pasarTexto(event.delta.text)
             if (visible) controller.enqueue(encoder.encode(visible))
             if (esTurnoDeBorradorPlaneacion) textoBorradorAcumulado += event.delta.text
             if (edicionDelReferente) textoEdicionReferente += event.delta.text
@@ -2554,7 +2566,7 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
                 registrarUso(eventoContinuacion)
                 if (eventoContinuacion.type === 'content_block_delta' && eventoContinuacion.delta.type === 'text_delta') {
                   textoDelModelo += eventoContinuacion.delta.text
-                  const visibleContinuacion = normativaDelTurno ? normativaDelTurno.filtro.agregar(eventoContinuacion.delta.text) : eventoContinuacion.delta.text
+                  const visibleContinuacion = pasarTexto(eventoContinuacion.delta.text)
                   if (visibleContinuacion) controller.enqueue(encoder.encode(visibleContinuacion))
                 }
               }
@@ -2592,14 +2604,17 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         // Cortada por la cancelación: lo generado es parcial — no se
         // procesa, guarda ni entrega como definitivo.
         if (!generacionCompleta && cancelacion.cancelada) throw new CancelacionChat('claude_stream')
+        // Última línea retenida por el filtro de fuentes.
+        const restoFuentes = filtroFuentes ? filtroFuentes.cerrar() : ''
+        if (restoFuentes && !normativaDelTurno) { textoVisible += restoFuentes; controller.enqueue(encoder.encode(restoFuentes)) }
         if (normativaDelTurno) {
           // Cierre: última unidad validada, aviso de omisiones y fuente oficial.
           const n = normativaDelTurno
-          controller.enqueue(encoder.encode(n.filtro.cerrar()))
+          controller.enqueue(encoder.encode(n.filtro.agregar(restoFuentes) + n.filtro.cerrar()))
           fuentesDelTurno = [fuenteNormativaDe(n.paquete, [...n.filtro.clavesUsadas])]
           // Diagnóstico de bloqueos (oraciones y motivos), solo en Preview.
           if (diagnosticoNormativoActivo()) n.filtro.bloqueos.forEach((b, i) => console.log(`[CONSULTA_NORMATIVA][DIAGNOSTICO] bloqueo=${i + 1} motivo=${b.motivo} detalle=${JSON.stringify(b.detalle)} oracion=${JSON.stringify(b.oracion)}`))
-          console.log(`[CONSULTA_NORMATIVA] respuesta oraciones=${n.filtro.estadisticas.oraciones} emitidas=${n.filtro.estadisticas.emitidas} bloqueadas=${n.filtro.estadisticas.bloqueadas} motivos=${[...new Set(n.filtro.estadisticas.motivos)].join(',') || '-'} listas_oficiales=${n.filtro.estadisticas.listasOficiales} pasajes=${n.filtro.estadisticas.pasajes} claves=${n.filtro.clavesUsadas.size} duracion_ms=${Date.now() - inicioRequestMs}`)
+          console.log(`[CONSULTA_NORMATIVA] respuesta oraciones=${n.filtro.estadisticas.oraciones} emitidas=${n.filtro.estadisticas.emitidas} bloqueadas=${n.filtro.estadisticas.bloqueadas} motivos=${[...new Set(n.filtro.estadisticas.motivos)].join(',') || '-'} listas_oficiales=${n.filtro.estadisticas.listasOficiales} pasajes=${n.filtro.estadisticas.pasajes} categorias=${n.filtro.estadisticas.categorias} claves=${n.filtro.clavesUsadas.size} duracion_ms=${Date.now() - inicioRequestMs}`)
         }
         cancelacion.etapa('cierre')
         marcarTelemetria('claude:response_finished')
@@ -2847,11 +2862,12 @@ CUENTOS, FÁBULAS Y LECTURAS — cuando el maestro pida un cuento, fábula, lect
         // Enlaces escritos por el modelo en un turno conversacional: solo
         // quedan clicables los verificados; los demás pasan a texto.
         if (!normativaDelTurno && !esTurnoDeBorradorPlaneacion && !edicionDelReferente && cantidadAdjuntos === 0 && textoDelModelo) {
-          // Sin bloques de «Fuentes consultadas» escritos por el modelo: las
-          // verificadas se presentan como enlaces (FuentesVerificadas).
-          const desenlazado = desenlazarNoVerificadas(textoDelModelo, new Set(resultadosOficiales.keys()))
-          const saneado = requiereConsultaOficial ? `${quitarBloqueFuentes(desenlazado)}${avisoVersion ? `\n\n${avisoVersion}` : ''}` : desenlazado
-          if (saneado !== textoDelModelo) controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(saneado, 'utf-8').toString('base64')}]]`))
+          // Sin bloques de fuentes escritos por el modelo (ya quitados en el
+          // streaming): las verificadas se presentan como enlaces
+          // (FuentesVerificadas). El texto final parte de lo transmitido.
+          const desenlazado = desenlazarNoVerificadas(textoVisible, new Set(resultadosOficiales.keys()))
+          const saneado = requiereConsultaOficial ? `${desenlazado.replace(/\s+$/, '')}${avisoVersion ? `\n\n${avisoVersion}` : ''}` : desenlazado
+          if (saneado !== textoVisible) controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(saneado, 'utf-8').toString('base64')}]]`))
         }
         console.log(`[USO_CHAT] ruta=${rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno} llamadas=${usoDelTurno.llamadas} entrada=${usoDelTurno.entrada} salida=${usoDelTurno.salida} cache_lectura=${usoDelTurno.cacheLectura} cache_escritura=${usoDelTurno.cacheEscritura} busquedas=${usoDelTurno.busquedas} fuentes_externas=${fuentesDelTurno.filter((f) => f.tipo === 'oficial_externa').length} duracion_ms=${Date.now() - inicioRequestMs}`)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).

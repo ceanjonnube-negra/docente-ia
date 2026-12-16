@@ -1,0 +1,703 @@
+{
+ "origen": "Ronda de validación V3 del 15/12/2026 (Preview 937d6bb, E2E): texto canónico generado con el extractor real a partir de los documentos oficiales; respuestas guardadas y oraciones registradas en el diagnóstico.",
+ "extractor": "texto-oficial-3",
+ "publicaciones": {
+  "a8597271": {
+   "fuente": {
+    "sha256": "e30539490468576f66705aa17fcd775cdf074ab25257dda522ce90ea7741bbf8",
+    "bytes": 544051,
+    "tipo": "application/pdf",
+    "url": "https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archivo=271126%20(05).pdf"
+   },
+   "publicacion": {
+    "novedad_id": "c4ef97bf-4ecd-4b0d-bdc2-9d5b94b67720",
+    "documento_id": "57400e9f-3783-42c7-8d54-746812dfbd51",
+    "version_id": "a8597271-0659-49d3-a55a-d094b7134913",
+    "identidad": "po-na:52640",
+    "fuente": "nay-periodico-oficial",
+    "titulo": "DECRETO QUE REFORMA, ADICIONA Y DEROGA DIVERSAS DISPOSICIONES DE LA LEY DEL FONDO DE AHORRO PARA EL RETIRO DIGNO DE LAS TRABAJADORAS Y DE LOS TRABAJADORES DEL ESTADO LIBRE Y SOBERANO DE NAYARIT, CON MOTIVO DE LAS OBSERVACIONES PARCIALES FORMULADAS POR EL TITULAR DEL PODER EJECUTIVO EN EJERCICIO DE SU FACULTAD DE VETO",
+    "dependencia": "Periódico Oficial del Estado de Nayarit",
+    "url": "https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archivo=271126%20(05).pdf",
+    "fecha_publicacion": "2026-11-27",
+    "entidad_fuente": "NT",
+    "estado_central": "pendiente_revision",
+    "triaje": {
+     "ambito": "estatal",
+     "modelo": "claude-haiku-5-5",
+     "motivo": "Reforma a la ley de ahorro para el retiro de trabajadores del Estado de Nayarit, que puede incluir a docentes estatales.",
+     "niveles": [
+      "indeterminado"
+     ],
+     "materias": [
+      "seguridad_social_pensiones",
+      "condiciones_laborales"
+     ],
+     "relevancia": "media",
+     "naturaleza_probable": "reforma"
+    },
+    "analisis": {
+     "fechas": [
+      {
+       "tipo": "entrada_en_vigor",
+       "fecha": "2026-11-28",
+       "descripcion": "El decreto de reforma a la Ley del Fondo de Ahorro entra en vigor al día siguiente de su publicación en el Periódico Oficial. La fecha publicada en la fuente es 2026-11-27, por lo que se infiere el día 28, pero el texto no la indica expresamente.",
+       "afirmacion_id": "A1"
+      }
+     ],
+     "alcance": "parcial",
+     "modelos": {
+      "analisis": "claude-sonnet-5-5",
+      "verificacion": "claude-haiku-5-5"
+     },
+     "resumen": "El decreto de reforma a la Ley del Fondo de Ahorro entra en vigor al día siguiente de su publicación en el Periódico Oficial.",
+     "acciones": [],
+     "materias": [
+      "seguridad_social_pensiones",
+      "condiciones_laborales",
+      "administracion_escolar"
+     ],
+     "auditoria": {
+      "motivo": "hubo afirmaciones sin respaldo",
+      "resumen_modelo": "Publicación en el Periódico Oficial de Nayarit del decreto del Congreso local que reforma, adiciona y deroga disposiciones de la Ley del Fondo de Ahorro para el Retiro Digno de las Trabajadoras y los Trabajadores del Estado de Nayarit, y de sus transitorios, en materia de límite a las jubilaciones y pensiones. El texto incluye además el dictamen y un proyecto de reforma al artículo 137 de la Constitución estatal. La cobertura es parcial.",
+      "que_cambia_modelo": "Se reforman, adicionan y derogan artículos de la Ley del Fondo de Ahorro y de sus transitorios. La definición de pensión remite al artículo 137 constitucional estatal. Se derogan, entre otros, el artículo 67 y los artículos 72 a 83, 86 a 88, 90, 176 y 177, además de varios transitorios. Se ordena que las solicitudes de pensión se resuelvan conforme al sistema vigente de cuentas individuales. La Secretaría de Administración y Finanzas debe ajustar las pensiones en curso de pago del personal de confianza a los parámetros constitucionales."
+     },
+     "cobertura": {
+      "adjuntos": [],
+      "completa": false,
+      "criterio": "inicio de cada documento, vigencia y transitorios; después requisitos, obligaciones, plazos y fechas, artículos y términos educativos o laborales; unidades completas",
+      "paginas_totales": 40,
+      "tokens_contados": 29307,
+      "unidades_totales": 154,
+      "paginas_incluidas": [
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17,
+       18,
+       22,
+       23,
+       24,
+       25,
+       27,
+       28,
+       29,
+       30,
+       36,
+       37,
+       38,
+       39
+      ],
+      "caracteres_totales": 101433,
+      "unidades_incluidas": 69,
+      "caracteres_incluidos": 60501,
+      "obligatorias_omitidas": []
+     },
+     "naturaleza": "reforma",
+     "que_cambia": "",
+     "afirmaciones": [
+      {
+       "id": "A1",
+       "cita": "Primero. El presente Decreto entrará en vigor al día siguiente de su publicación en el Periódico Oficial, Órgano del Gobierno del Estado de Nayarit.",
+       "texto": "El decreto de reforma a la Ley del Fondo de Ahorro entra en vigor al día siguiente de su publicación en el Periódico Oficial.",
+       "unidad": "U148",
+       "respaldo": "directo"
+      }
+     ],
+     "limitaciones": "Cobertura parcial: se incluyen 69 de 154 unidades. No se analizan los artículos y transitorios no incluidos, por lo que el alcance completo de las reformas queda sin confirmar. El proyecto de reforma al artículo 137 constitucional aparece como parte de un dictamen, no como publicación de norma vigente. El texto no precisa niveles educativos ni funciones docentes, y la relevancia para docentes de educación básica depende de su régimen de seguridad social.",
+     "aplicabilidad": {
+      "ambito": "estatal",
+      "niveles": [
+       "indeterminado"
+      ],
+      "entidades": [
+       "Nayarit"
+      ],
+      "funciones": [
+       "trabajadores_en_general"
+      ],
+      "condiciones": [
+       "Aplica a las entidades públicas patronales y a las personas trabajadoras sujetas a la Ley del Fondo de Ahorro de Nayarit. El texto no precisa niveles educativos ni funciones docentes específicas.",
+       "Los ajustes a pensiones en curso de pago del personal de confianza corresponden a la Secretaría de Administración y Finanzas estatal."
+      ],
+      "afirmacion_ids": [
+       "A1",
+       "A2",
+       "A3"
+      ],
+      "regimen_laboral": [
+       "estatal"
+      ]
+     },
+     "observaciones": [
+      "se omitieron acciones sin respaldo directo",
+      "cobertura parcial: 69 de 154 unidades",
+      "revisión: evidencia esencial sin respaldo: A2, A3",
+      "resumen reconstruido desde afirmaciones verificadas: hubo afirmaciones sin respaldo",
+      "fecha 2026-11-28 (entrada_en_vigor) recuperada sin IA desde la afirmación verificada A1"
+     ],
+     "prompt_version": 3,
+     "resumen_origen": "afirmaciones_verificadas",
+     "validador_version": 3,
+     "documento_original": "https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archivo=271126%20(05).pdf",
+     "afirmaciones_rechazadas": [
+      {
+       "id": "A2",
+       "cita": "deberán ser resueltos exclusivamente por la autoridad competente conforme al marco normativo vigente previsto en la Ley del Fondo de Ahorro para el Retiro Digno de las Trabajadoras y Trabajadores del Estado Libre y Soberano de Nayarit",
+       "texto": "Las solicitudes y trámites de pensiones se resuelven conforme a la Ley del Fondo de Ahorro, sin que subsistan facultades de órganos del régimen abrogado.",
+       "motivo": "verificación semántica: parcial (La cita recoge que las solicitudes deben resolverse conforme al marco vigente de la nueva ley y que no puede invocarse la subsistencia de facultades del régimen abrogado, pero la afirmación generaliza)",
+       "critica": true
+      },
+      {
+       "id": "A3",
+       "cita": "la persona titular de dicha Secretaría deberá realizar los ajustes administrativos, presupuestarios y operativos necesarios, a fin de adecuarlas a los parámetros constitucionales aplicables.",
+       "texto": "Se ordena a la Secretaría de Administración y Finanzas ajustar las pensiones en curso de pago del personal de confianza a los parámetros constitucionales.",
+       "motivo": "verificación semántica: parcial (El contexto ordena a la titular de la Secretaría realizar ajustes para adecuar las pensiones a parámetros constitucionales, pero solo para las pensiones en curso de pago del personal de confianza cuyo)",
+       "critica": true
+      }
+     ]
+    },
+    "vigencia_juridica": "desconocida",
+    "fecha_entrada_vigor": null
+   },
+   "unidades": [
+    {
+     "id": "U1",
+     "indice": 0,
+     "pagina": 1,
+     "encabezado": null,
+     "texto": "Directora: Lic. Veronica Guerrero Hernández\nSección Quinta Tomo CCXIX\nTepic, Nayarit; 27 de Noviembre de 2026 Número: 101\nTiraje: 020\nSUMARIO\nDECRETO QUE REFORMA, ADICIONA Y DEROGA DIVERSAS\nDISPOSICIONES DE LA LEY DEL FONDO DE AHORRO PARA EL\nRETIRO DIGNO DE LAS TRABAJADORAS Y DE LOS TRABAJADORES\nDEL ESTADO LIBRE Y SOBERANO DE NAYARIT, CON MOTIVO DE LAS\nOBSERVACIONES PARCIALES FORMULADAS POR EL TITULAR DEL\nPODER EJECUTIVO EN EJERCICIO DE SU FACULTAD DE VETO",
+     "ruta": null,
+     "instrumento": {
+      "n": 1,
+      "tipo": "sumario",
+      "titulo": "Sumario",
+      "estado": "indeterminado",
+      "pagina": 1,
+      "objeto": null
+     },
+     "naturaleza": "preambulo",
+     "documento": null,
+     "inicio": true
+    },
+    {
+     "id": "U27",
+     "indice": 26,
+     "pagina": 22,
+     "encabezado": null,
+     "texto": "Al margen un Sello con el Escudo Nacional que dice: Estados Unidos Mexicanos.-\nPoder Legislativo.- Nayarit.\nDR. MIGUEL ÁNGEL NAVARRO QUINTERO, Gobernador Constitucional del Estado Libre\ny Soberano de Nayarit, a los habitantes del mismo, sabed:\nQue el H. Congreso Local, se ha servido dirigirme para su promulgación, el siguiente:\nDECRETO\nEl Congreso del Estado Libre y Soberano de Nayarit representado\npor su XXXIV Legislatura, decreta:\nReformar, Adicionar y Derogar diversas disposiciones de la Ley\ndel Fondo de Ahorro para el Retiro Digno de las Trabajadoras y de\nlos Trabajadores del Estado Libre y Soberano de Nayarit, con\nmotivo de las observaciones parciales formuladas por el titular del\nPoder Ejecutivo en ejercicio de su facultad de veto.",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "preambulo",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U28",
+     "indice": 27,
+     "pagina": 22,
+     "encabezado": "PRIMERO",
+     "texto": "PRIMERO. Se reforman: el artículo 2; las fracciones II, IV, V, VII, VIII, IX, X, XI, XIV, XVI,\nXXII, XXVI y XXVIII del artículo 4; el artículo 6; el artículo 7; el primer párrafo del artículo 9;\nel artículo 10; la denominación del Título II; los párrafos primero y segundo del artículo 12;\nel artículo 13; las fracciones III, IV, V y VIII del artículo 15; el primer párrafo del artículo 20;\nla fracción IV del artículo 21; el artículo 29; el primer párrafo y las fracciones III y VI del\nartículo 42; el inciso c) del segundo párrafo del artículo 52; la fracción II del segundo párrafo\ndel artículo 53; las fracciones III y IV del artículo 57; el artículo 58; el primer párrafo del\nartículo 59; el artículo 61; el artículo 62; el artículo 63; el artículo 93; el artículo 101; el primer\npárrafo del artículo 102; el artículo 105; el primer párrafo del artículo 106; el artículo 109; el\nsegundo párrafo del artículo 115; el artículo 122; las fracciones IV y V del artículo 133; el\npárrafo primero del artículo 135; los párrafos primero y segundo del artículo 139; los párrafos\nprimero y segundo del artículo 140; los párrafos segundo y tercero del artículo 143; el artículo\n144; la fracción I del artículo 151; el artículo 152; el artículo 153; el primer párrafo del artículo\n157; el primer párrafo del artículo 162; el artículo 168; el primer párrafo del artículo 169; el\nsegundo párrafo del artículo 173; el artículo 178; el artículo 179; el primer párrafo del artículo\n180; el artículo 182, y el primer párrafo del artículo 184. Se adicionan: un tercer párrafo al\nartículo 3; el artículo 11 Bis; la fracción V al artículo 20; el artículo 54 Bis; el artículo 123 Bis;\nun segundo párrafo al artículo 133; un segundo párrafo al artículo 134; un segundo y tercer\npárrafo al artículo 136; el artículo 137 Bis; un segundo párrafo al artículo 141; el artículo 142\nBis, y el artículo 143 Bis. Se derogan: las fracciones I, III, XIII, XXVII y XXX del artículo 4;\nel segundo párrafo del artículo 9; las fracciones I, II, III, IV y V del artículo 11; la fracción VI\ndel artículo 21; las fracciones V y VI del artículo 57; el artículo 67; las secciones II y III del\nCapítulo II del Título III con sus respectivos artículos del 72 al 78; el artículo 79; el artículo\n80; el 81; el artículo 82;el artículo 83; el artículo 86; el artículo 87; el artículo 88; el artículo\n90; el artículo 176, y el artículo 177, todos de la Ley del Fondo de Ahorro para el Retiro Digno\nde las Trabajadoras y de los Trabajadores del Estado Libre y Soberano de Nayarit, para\nquedar como sigue:",
+     "ruta": null,
+     "paginaFin": 23,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "disposicion",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U29",
+     "indice": 28,
+     "pagina": 23,
+     "encabezado": null,
+     "texto": "En cumplimiento del Engrose de la Acción de Inconstitucionalidad 99/2023 y\nsu acumulada 100/2023 publicada el 9 de octubre de 2026 en:\nhttps://www2.scjn.gob.mx/ConsultasTematica/detalle/312802",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "reformado",
+     "reforma": "Ley del Fondo de Ahorro para el Retiro Digno de las Trabajadoras y de los Trabajadores del Estado Libre y Soberano de Nayarit",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U30",
+     "indice": 29,
+     "pagina": 23,
+     "encabezado": "Artículo 2",
+     "texto": "Artículo 2. Objeto. Esta Ley tiene por objeto establecer un régimen previsional para los\ntrabajadores y las trabajadoras de las dependencias y entidades de la Administración\nPública del Estado de Nayarit; de los poderes Legislativo y Judicial; de los organismos\nconstitucionales autónomos; de los Ayuntamientos, así como de sus organismos\ndescentralizados.",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "reformado",
+     "reforma": "Ley del Fondo de Ahorro para el Retiro Digno de las Trabajadoras y de los Trabajadores del Estado Libre y Soberano de Nayarit",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U31",
+     "indice": 30,
+     "pagina": 23,
+     "encabezado": "Artículo 3",
+     "texto": "Artículo 3. …\n…\nEl régimen previsional establecido en la presente Ley se regirá por los principios\nde sostenibilidad financiera, proporcionalidad, austeridad, eficiencia, honradez en\nel uso de recursos públicos, responsabilidad hacendaria y equilibrio actuarial, en\ncongruencia con el artículo 137 de la Constitución Política del Estado Libre y\nSoberano de Nayarit.",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "reformado",
+     "reforma": "Ley del Fondo de Ahorro para el Retiro Digno de las Trabajadoras y de los Trabajadores del Estado Libre y Soberano de Nayarit",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U112",
+     "indice": 111,
+     "pagina": 37,
+     "encabezado": "SEGUNDO",
+     "texto": "SEGUNDO. Se reforman los Transitorios Cuarto; Quinto; Octavo; Décimo Quinto; el primer\npárrafo del Transitorio Décimo Noveno; el tercer párrafo del Transitorio Vigésimo Segundo,\ny el Transitorio Vigésimo Sexto. Se derogan: el Transitorio Décimo Octavo; segundo párrafo\ndel Transitorio Decimo Noveno; Transitorio Vigésimo; Transitorio Vigésimo Primero; primer\npárrafo del Transitorio Vigésimo Segundo; Transitorio Vigésimo Tercero; Transitorio\nVigésimo Cuarto, y Transitorio Vigésimo Quinto, todos del Decreto mediante el cual se\nexpidió la Ley del Fondo de Ahorro para el Retiro Digno de las Trabajadoras y de los\nTrabajadores del Estado Libre y Soberano de Nayarit, publicado con fecha dieciséis de\nmarzo de dos mil veintitrés en el Periódico Oficial, Órgano de Gobierno del Estado de\nNayarit, para quedar como sigue:",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "disposicion",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U113",
+     "indice": 112,
+     "pagina": 37,
+     "encabezado": "TRANSITORIOS",
+     "texto": "TRANSITORIOS",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "reformado",
+     "reforma": "Decreto mediante el cual se expidió la Ley del Fondo de Ahorro para el Retiro Digno de las Trabajadoras y de los Trabajadores del Estado Libre y Soberano de Nayarit",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U114",
+     "indice": 113,
+     "pagina": 37,
+     "encabezado": "Transitorio PRIMERO",
+     "texto": "PRIMERO. al TERCERO. …",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "reformado",
+     "reforma": "Decreto mediante el cual se expidió la Ley del Fondo de Ahorro para el Retiro Digno de las Trabajadoras y de los Trabajadores del Estado Libre y Soberano de Nayarit",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U115",
+     "indice": 114,
+     "pagina": 37,
+     "encabezado": "Transitorio CUARTO",
+     "texto": "CUARTO. Los derechos y obligaciones que se hubieren generado conforme a la Ley de\nPensiones para los Trabajadores al Servicio del Estado de Nayarit, publicada el 30 de julio\nde 1997, se reconocerán en los términos en que hayan sido previamente\ndeterminados.",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "reformado",
+     "reforma": "Decreto mediante el cual se expidió la Ley del Fondo de Ahorro para el Retiro Digno de las Trabajadoras y de los Trabajadores del Estado Libre y Soberano de Nayarit",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U116",
+     "indice": 115,
+     "pagina": 37,
+     "encabezado": "Transitorio QUINTO",
+     "texto": "QUINTO. Las personas trabajadoras inscritas en el Fondo de Pensiones con\nanterioridad a la entrada en vigor de esta Ley que, a esa fecha, se encontraban en\nperíodo de conservación de derechos, por haber cumplido los requisitos de edad,\ntiempo de servicio y cotización establecidos en el artículo 19 de la Ley de Pensiones\npara los Trabajadores al Servicio del Estado de Nayarit, que se abroga mediante el\npresente Decreto, podrán optar entre:\nI. Acogerse al régimen pensionario previsto en la Ley que se abroga, o\nII. Incorporarse al esquema de retiro previsto en la Ley del Fondo de Ahorro para\nel Retiro Digno de las Trabajadoras y de los Trabajadores del Estado Libre y\nSoberano de Nayarit.\nLas personas trabajadoras que, a la fecha de entrada en vigor de esta Ley, no se\nencontraban en periodo de conservación de derechos no podrán ejercer dicha opción\ny quedarán sujetas al esquema de retiro de cuentas individuales establecido en la\npresente Ley, toda vez que, al no haber satisfecho los requisitos legales para acceder\na una pensión, contaban únicamente con una expectativa de derecho y no con un\nderecho adquirido, por lo que la aplicación del nuevo régimen pensionario no\nconstituye, por sí misma, una violación al principio de irretroactividad de la ley.",
+     "ruta": null,
+     "paginaFin": 38,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "reformado",
+     "reforma": "Decreto mediante el cual se expidió la Ley del Fondo de Ahorro para el Retiro Digno de las Trabajadoras y de los Trabajadores del Estado Libre y Soberano de Nayarit",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U132",
+     "indice": 131,
+     "pagina": 39,
+     "encabezado": "Transitorios",
+     "texto": "Transitorios",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "transitorio",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U133",
+     "indice": 132,
+     "pagina": 39,
+     "encabezado": "Transitorio Primero",
+     "texto": "Primero. El presente Decreto entrará en vigor al día siguiente de su publicación en el\nPeriódico Oficial, Órgano del Gobierno del Estado de Nayarit.",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "transitorio",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U134",
+     "indice": 133,
+     "pagina": 39,
+     "encabezado": "Transitorio Segundo",
+     "texto": "Segundo. En términos de lo dispuesto por el artículo 123 de la Constitución Política de los\nEstados Unidos Mexicanos, corresponde a las entidades público patronales garantizar a las\npersonas trabajadoras un sistema previsional que asegure el acceso a prestaciones de\nretiro, conforme al marco normativo vigente y a los principios de sostenibilidad financiera,\nresponsabilidad hacendaria y supremacía constitucional, por lo que dicho sistema no será\nopcional para la trabajadora o el trabajador, al constituir una obligación patronal.",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "transitorio",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U135",
+     "indice": 134,
+     "pagina": 39,
+     "encabezado": "Transitorio Tercero",
+     "texto": "Tercero. A partir de la entrada en vigor del presente Decreto, las solicitudes, trámites o\nprocedimientos relacionados con el reconocimiento, dictaminación o determinación de\npensiones deberán ser resueltos exclusivamente por la autoridad competente conforme al\nmarco normativo vigente previsto en la Ley del Fondo de Ahorro para el Retiro Digno de las\nTrabajadoras y Trabajadores del Estado Libre y Soberano de Nayarit, sin que pueda\ninvocarse la subsistencia de facultades en órganos del régimen abrogado.",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "transitorio",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U136",
+     "indice": 135,
+     "pagina": 39,
+     "encabezado": "Transitorio Cuarto",
+     "texto": "Cuarto. A partir de la entrada en vigor del presente Decreto, en ningún caso podrá ordenarse\nla emisión de actos administrativos con fundamento en disposiciones transitorias derogadas\no en un régimen pensionario cuya fuente de financiamiento se encuentre extinguida, salvo\naquellos asuntos que, a la entrada en vigor del presente Decreto se encuentren en trámite\nante las autoridades competentes, los cuales deberán resolverse conforme a las\ndisposiciones jurídicas que les resulten aplicables.\nCualquier otra determinación deberá sujetarse al sistema vigente de cuentas individuales y\na los principios de sostenibilidad financiera y supremacía constitucional.",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "transitorio",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U137",
+     "indice": 136,
+     "pagina": 39,
+     "encabezado": "Transitorio Quinto",
+     "texto": "Quinto. En aquellas leyes, decretos, acuerdos y demás disposiciones normativas,\nadministrativas, de planeación o programación o en cualquier otro instrumento jurídico que\nhaga referencia al Fondo de Ahorro para el Retiro digno de las trabajadoras y de los\ntrabajadores del Estado Libre y Soberano de Nayarit, se deberá entender Fondo de Ahorro\nNayarit.",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "transitorio",
+     "documento": null,
+     "inicio": false
+    },
+    {
+     "id": "U138",
+     "indice": 137,
+     "pagina": 39,
+     "encabezado": "Transitorio Sexto",
+     "texto": "Sexto. Quedan sin efectos todas las disposiciones que se opongan al presente Decreto.",
+     "ruta": null,
+     "instrumento": {
+      "n": 4,
+      "tipo": "decreto",
+      "titulo": "Decreto",
+      "estado": "definitivo",
+      "pagina": 22,
+      "objeto": "Reformar, Adicionar y Derogar diversas disposiciones de la Ley"
+     },
+     "naturaleza": "transitorio",
+     "documento": null,
+     "inicio": false
+    }
+   ]
+  },
+  "07b2cfb6": {
+   "fuente": {
+    "sha256": "57dd35f6c5099809e31cc6a21dc11811b7150b3345b9604f72a153f2acfff706",
+    "bytes": 92832,
+    "tipo": "text/plain",
+    "url": "https://dof.gob.mx/nota_detalle.php?codigo=5806924&fecha=08/12/2026"
+   },
+   "publicacion": {
+    "novedad_id": "99728d23-e97a-4984-b04e-898a1e9b6cc4",
+    "documento_id": "bf4cfb34-6171-468d-a001-4eeafbcc1fdd",
+    "version_id": "07b2cfb6-5687-4f8b-b28c-485fb350e8de",
+    "identidad": "dof:5806924",
+    "fuente": "dof-indice",
+    "titulo": "Aviso que contiene las comisiones por administración de Cuentas Individuales que cobrará el PENSIONISSSTE a partir del 1o. de enero de 2027 para sus Sociedades de Inversión Especializadas de Fondos para el Retiro Básicas.",
+    "dependencia": "FONDO NACIONAL DE PENSIONES DE LOS TRABAJADORES AL SERVICIO DEL ESTADO",
+    "url": "https://dof.gob.mx/nota_detalle.php?codigo=5806924&fecha=08/12/2026",
+    "fecha_publicacion": "2026-12-08",
+    "entidad_fuente": null,
+    "estado_central": "pendiente_revision",
+    "triaje": {
+     "ambito": "federal",
+     "modelo": "claude-haiku-5-5",
+     "motivo": "Comisiones de PENSIONISSSTE que afectan cuentas individuales de trabajadores al servicio del Estado, incluido el magisterio.",
+     "niveles": [
+      "indeterminado"
+     ],
+     "materias": [
+      "seguridad_social_pensiones"
+     ],
+     "relevancia": "media",
+     "naturaleza_probable": "acto_administrativo"
+    },
+    "analisis": {
+     "fechas": [],
+     "alcance": "completo",
+     "modelos": {
+      "analisis": "claude-sonnet-5-5",
+      "verificacion": "claude-haiku-5-5"
+     },
+     "resumen": "La comisión sobre saldo es de 0.52% anual, vigente a partir del 1 de enero de 2027.",
+     "acciones": [],
+     "materias": [
+      "seguridad_social_pensiones"
+     ],
+     "auditoria": {
+      "motivo": "hubo afirmaciones sin respaldo",
+      "resumen_modelo": "El PENSIONISSSTE publica en el DOF la comisión sobre saldo que cobrará por administrar las Cuentas Individuales invertidas en sus SIEFORE Básicas durante 2027: 0.52% anual, vigente a partir del 1 de enero de 2027. La comisión fue autorizada por la Junta de Gobierno de la CONSAR.",
+      "que_cambia_modelo": "Informa la comisión por administración que se cobrará en 2027: 0.52% anual sobre saldo. No se cobra comisión por estados de cuenta adicionales y la comisión para SIEFORE Adicionales con ahorro voluntario no aplica. El texto no indica cuál era la comisión anterior, por lo que no precisa si hay aumento o reducción."
+     },
+     "cobertura": {
+      "adjuntos": [],
+      "completa": true,
+      "criterio": "inicio de cada documento, vigencia y transitorios; después requisitos, obligaciones, plazos y fechas, artículos y términos educativos o laborales; unidades completas",
+      "paginas_totales": null,
+      "tokens_contados": 4904,
+      "unidades_totales": 1,
+      "paginas_incluidas": [],
+      "caracteres_totales": 4018,
+      "unidades_incluidas": 1,
+      "caracteres_incluidos": 4018,
+      "obligatorias_omitidas": []
+     },
+     "naturaleza": "convocatoria_o_aviso",
+     "que_cambia": "",
+     "afirmaciones": [
+      {
+       "id": "A3",
+       "cita": "Comisión sobre saldo.\n0.52% anual; vigente a partir del 1º de enero de 2027",
+       "texto": "La comisión sobre saldo es de 0.52% anual, vigente a partir del 1 de enero de 2027.",
+       "unidad": "U1",
+       "respaldo": "directo"
+      }
+     ],
+     "limitaciones": "El texto no indica la comisión del año anterior ni distingue por nivel, función o régimen laboral de los trabajadores. Es un aviso de comisiones de un fondo de pensiones, sin cambios a normas educativas ni laborales. La aplicabilidad a docentes depende de que sus cuentas estén administradas por el PENSIONISSSTE, algo que el texto no precisa.",
+     "aplicabilidad": {
+      "ambito": "indeterminado",
+      "niveles": [
+       "indeterminado"
+      ],
+      "entidades": [],
+      "funciones": [
+       "indeterminado"
+      ],
+      "condiciones": [],
+      "afirmacion_ids": [],
+      "regimen_laboral": [
+       "indeterminado"
+      ]
+     },
+     "observaciones": [
+      "fecha (inicio_aplicacion) descartada: su afirmación no quedó respaldada",
+      "fecha (plazo) descartada: su afirmación no quedó respaldada",
+      "aplicabilidad no sustentada por el texto: queda indeterminada",
+      "revisión: evidencia esencial sin respaldo: A1, A2",
+      "resumen reconstruido desde afirmaciones verificadas: hubo afirmaciones sin respaldo"
+     ],
+     "prompt_version": 3,
+     "resumen_origen": "afirmaciones_verificadas",
+     "documento_original": "https://dof.gob.mx/nota_detalle.php?codigo=5806924&fecha=08/12/2026",
+     "afirmaciones_rechazadas": [
+      {
+       "id": "A1",
+       "cita": "cobrará a las personas trabajadoras titulares de las Cuentas Individuales cuyos recursos se encuentren invertidos en las Sociedades de Inversión Especializadas de Fondos para el Retiro Básicas que opera y administra dicho Fondo, a partir del 1o. de enero y hasta el 31 de diciembre de 2027",
+       "texto": "La comisión autorizada se cobrará a las personas trabajadoras titulares de Cuentas Individuales invertidas en las SIEFORE Básicas del PENSIONISSSTE del 1 de enero al 31 de diciembre de 2027.",
+       "motivo": "verificación semántica: parcial (La cita establece que se cobrará a titulares de cuentas invertidas en SIEFORE Básicas de PENSIONISSSTE a partir del 1 de enero y hasta el 31 de diciembre de 2027, lo que respalda la afirmación. Sin em)",
+       "critica": true
+      },
+      {
+       "id": "A2",
+       "cita": "La comisión será aplicable a todas las personas trabajadoras registradas o asignadas, a las que el Fondo Nacional de Pensiones de los Trabajadores al Servicio del Estado administre los fondos de su Cuenta Individual a partir del 1o. de enero de 2027, independientemente de la fecha de su registro o asignación.",
+       "texto": "La comisión aplica a todas las personas trabajadoras registradas o asignadas cuyos fondos administre el PENSIONISSSTE a partir del 1 de enero de 2027.",
+       "motivo": "verificación semántica: parcial (La cita dice que la comisión es aplicable a todas las personas trabajadoras registradas o asignadas cuyos fondos administre el Fondo a partir del 1 de enero de 2027, independientemente de la fecha de )",
+       "critica": true
+      }
+     ]
+    },
+    "vigencia_juridica": "desconocida",
+    "fecha_entrada_vigor": null
+   },
+   "unidades": [
+    {
+     "id": "U1",
+     "indice": 0,
+     "pagina": null,
+     "encabezado": null,
+     "texto": "DOF: 08/12/2026\nAVISO que contiene las comisiones por administración de Cuentas Individuales que cobrará el PENSIONISSSTE a partir del 1o\nAVISO que contiene las comisiones por administración de Cuentas Individuales que cobrará el PENSIONISSSTE a partir del 1o. de enero de 2027 para sus Sociedades de Inversión Especializadas de Fondos para el Retiro Básicas.\nAl margen un logotipo, que dice: Instituto de Seguridad y Servicios Sociales de los Trabajadores del Estado.- Fondo Nacional de Pensiones de los Trabajadores al Servicio del Estado.\nAVISO QUE CONTIENE LAS COMISIONES POR ADMINISTRACIÓN DE CUENTAS INDIVIDUALES QUE COBRARÁ EL PENSIONISSSTE A PARTIR DEL 1o. DE ENERO DE 2027 PARA SUS SOCIEDADES DE INVERSIÓN ESPECIALIZADAS DE FONDOS PARA EL RETIRO BÁSICAS.\nFONDO NACIONAL DE PENSIONES DE LOS TRABAJADORES AL SERVICIO DEL ESTADO\nMediante oficio D00/100/603/2026 de fecha 25 de noviembre de 2026 y en cumplimiento al Acuerdo No. JGE 02/01/2026 adoptado por la Junta de Gobierno de la Comisión Nacional del Sistema de Ahorro para el Retiro en su Segunda Sesión Extraordinaria de 2026, celebrada el 25 de noviembre de 2026, se hizo constar la autorización a la comisión que el Fondo Nacional de Pensiones de los Trabajadores al Servicio del Estado, Órgano Desconcentrado del Instituto de Seguridad y Servicios Sociales de los Trabajadores del Estado, cobrará a las personas trabajadoras titulares de las Cuentas Individuales cuyos recursos se encuentren invertidos en las Sociedades de Inversión Especializadas de Fondos para el Retiro Básicas que opera y administra dicho Fondo, a partir del 1o. de enero y hasta el 31 de diciembre de 2027, de conformidad con lo dispuesto por el artículo 37, quinto y sexto párrafos y demás relativos y aplicables de la Ley de los Sistemas de Ahorro para el Retiro y su Reglamento.\nDe acuerdo con lo dispuesto en el oficio antes referido, a continuación, se publica en tiempo y forma, en el Diario Oficial de la Federación, la comisión de referencia:\nComisiones por Administración de la Cuenta Individual\nLas Sociedades de Inversión Especializadas de Fondos para el Retiro ( SIEFORE ) cobrarán una comisión de conformidad con lo siguiente:\nComisión sobre saldo. | 0.52% anual; vigente a partir del 1º de enero de 2027\nComisión para SIEFORE Adicionales que manejen Ahorro Voluntario. | No aplica\nExpedición de estados de cuenta adicionales a los previstos en la Ley de los Sistemas de Ahorro para el Retiro. | No se cobra comisión\nReposición de documentos de la cuenta individual de los trabajadores. | No se cobra comisión\nConsultas adicionales a las previstas en la Ley de los Sistemas de Ahorro para el Retiro. | No se cobra comisión\nPago de retiros programados. | No se cobra comisión\nPor depósitos o retiros de la subcuenta de aportaciones voluntarias de los trabajadores afiliados. | No se cobra comisión\nLa comisión será aplicable a todas las personas trabajadoras registradas o asignadas, a las que el Fondo Nacional de Pensiones de los Trabajadores al Servicio del Estado administre los fondos de su Cuenta Individual a partir del 1o. de enero de 2027, independientemente de la fecha de su registro o asignación.\nCiudad de México; 01 de diciembre de 2026. - Vocal Ejecutivo del PENSIONISSSTE , Mtro. Edgar Díaz Garcilazo .- Rúbrica.\n(R.- 583291)",
+     "ruta": null,
+     "instrumento": {
+      "n": 1,
+      "tipo": "aviso",
+      "titulo": "AVISO que contiene las comisiones por administración de Cuentas Individuales que cobrará el PENSIONISSSTE a partir del 1o",
+      "estado": "definitivo",
+      "pagina": null,
+      "objeto": null
+     },
+     "naturaleza": "preambulo",
+     "documento": null,
+     "inicio": true
+    }
+   ]
+  }
+ },
+ "respuestasGuardadas": {
+  "fondoCambios": {
+   "pregunta": "¿Qué cambió en la Ley del Fondo de Ahorro para el Retiro Digno de Nayarit?",
+   "texto": "Se trata de un decreto publicado en el Periódico Oficial del Estado de Nayarit el 27 de noviembre de 2026, que reforma, adiciona y deroga diversas disposiciones de esa ley, con motivo de observaciones parciales del titular del Poder Ejecutivo en ejercicio de su facultad de veto (título oficial; datos de publicación). Entró en vigor al día siguiente de su publicación, es decir, el 28 de noviembre de 2026 (pág. 39 · Transitorio Primero).\n\nLos cambios son amplios.\n\n**Lo que se reformó**\nSe modificaron artículos centrales de la ley: el objeto (artículo 2), varias fracciones del catálogo de definiciones (artículo 4), las reglas de interpretación y aplicación (artículos 6 y 7), la obligatoriedad de las cuotas (artículo 10), y una larga lista de disposiciones sobre pensiones, aportaciones, procedimientos y estructura del Fondo (págs. 22–23 · PRIMERO).\n\n**Lo que se adicionó**\nSe incorporaron nuevos artículos y párrafos, entre ellos el artículo 11 Bis, el 54 Bis, el 123 Bis, el 137 Bis, el 142 Bis y el 143 Bis, así como párrafos nuevos en varios artículos ya existentes (págs. 22–23 · PRIMERO).\n\n**Principios que guían el nuevo texto**\nEl régimen se rige por sostenibilidad financiera, proporcionalidad, austeridad, eficiencia, honradez, responsabilidad hacendaria y equilibrio actuarial, en congruencia con el artículo 137 de la Constitución Política de Nayarit (pág. 23 · Artículo 3 (texto reformado)).\n\n**Aspectos transitorios relevantes**\nA partir de la entrada en vigor, las solicitudes y trámites de pensiones solo pueden resolverse conforme al marco normativo vigente de esta ley, sin invocar facultades de órganos del régimen abrogado (pág. 39 · Transitorio Tercero). No podrán emitirse actos administrativos con base en disposiciones transitorias derogadas ni en un régimen cuya fuente de financiamiento esté extinguida, salvo asuntos ya en trámite al momento de la entrada en vigor (pág. 39 · Transitorio Cuarto). Además, cualquier referencia al nombre anterior del organismo deberá entenderse como \"Fondo de Ahorro Nayarit\" (pág. 39 · Transitorio Quinto).\n\nVale aclarar que el análisis de esta publicación está pendiente de revisión, por lo que las conclusiones no están confirmadas; los datos arriba provienen directamente de los pasajes del texto oficial."
+  },
+  "fondoEnumeracion": {
+   "pregunta": "¿Cuáles son exactamente todos los artículos que se reformaron, adicionaron y derogaron?",
+   "texto": "La enumeración completa está en el artículo PRIMERO y en el artículo SEGUNDO del decreto. Te la transcribo tal como aparece en el texto oficial (págs. 22–23 · PRIMERO; pág. 37 · SEGUNDO).\n\n**Lo que se REFORMÓ (artículo PRIMERO)**\nEl artículo 2; las fracciones II, IV, V, VII, VIII, IX, X, XI, XIV, XVI, XXII, XXVI y XXVIII del artículo 4; el artículo 6; el artículo 7; el primer párrafo del artículo 9; el artículo 10; la denominación del Título II; los párrafos primero y segundo del artículo 12; el artículo 13; las fracciones III, IV, V y VIII del artículo 15; el primer párrafo del artículo 20; la fracción IV del artículo 21; el artículo 29; el primer párrafo y las fracciones III y VI del artículo 42; el inciso c) del segundo párrafo del artículo 52; la fracción II del segundo párrafo del artículo 53; las fracciones III y IV del artículo 57; el artículo 58; el primer párrafo del artículo 59; el artículo 61; el artículo 62; el artículo 63; el artículo 93; el artículo 101; el primer párrafo del artículo 102; el artículo 105; el primer párrafo del artículo 106; el artículo 109; el segundo párrafo del artículo 115; el artículo 122; las fracciones IV y V del artículo 133; el párrafo primero del artículo 135; los párrafos primero y segundo del artículo 139; los párrafos primero y segundo del artículo 140; los párrafos segundo y tercero del artículo 143; el artículo 144; la fracción I del artículo 151; el artículo 152; el artículo 153; el primer párrafo del artículo 157; el primer párrafo del artículo 162; el artículo 168; el primer párrafo del artículo 169; el segundo párrafo del artículo 173; el artículo 178; el artículo 179; el primer párrafo del artículo 180; el artículo 182, y el primer párrafo del artículo 184 (págs. 22–23 · PRIMERO).\n\n**Lo que se ADICIONÓ (artículo PRIMERO)**\nUn tercer párrafo al artículo 3; el artículo 11 Bis; la fracción V al artículo 20; el artículo 54 Bis; el artículo 123 Bis; un segundo párrafo al artículo 133; un segundo párrafo al artículo 134; un segundo y tercer párrafo al artículo 136; el artículo 137 Bis; un segundo párrafo al artículo 141; el artículo 142 Bis, y el artículo 143 Bis (págs. 22–23 · PRIMERO).\n\n**Cambios en transitorios del decreto original de 2023 (artículo SEGUNDO)**\nSe reformaron los transitorios Cuarto, Quinto, Octavo, Décimo Quinto, el primer párrafo del Transitorio Décimo Noveno, el tercer párrafo del Transitorio Vigésimo Segundo y el Transitorio Vigésimo Sexto (pág. 37 · SEGUNDO)."
+  },
+  "consar": {
+   "pregunta": "¿Qué días de 2027 no abrirán las Afores?",
+   "texto": "Según las disposiciones publicadas en el DOF el 11 de diciembre de 2026 (datos de publicación), las AFORE, SIEFORE, instituciones públicas que realicen funciones similares y empresas operadoras de la Base de Datos Nacional SAR deberán cerrar sus puertas y suspender operaciones, además de todos los sábados y domingos, en los siguientes días de 2027 (Artículo 1):\n\na) Viernes 1° de enero\nb) Lunes 1° de febrero\nc) Lunes 15 de marzo\nd) Jueves 25 y viernes 26 de marzo\ne) Jueves 16 de septiembre\nf) Martes 2 de noviembre\ng) Lunes 15 de noviembre\n\nAdicionalmente, también se considerarán inhábiles los días en que el Sistema Financiero deba suspender operaciones por disposición de cualquier otra autoridad competente (Artículo 1).\n\nVale la pena aclarar que, aunque los servicios presenciales cierran esos días, las AFORE y las empresas operadoras de la Base de Datos Nacional SAR están obligadas a mantener en funcionamiento los servicios en línea que consulten los Institutos de Seguridad Social, los días que sean hábiles para estos (Artículo 1).\n\nPor último, la CONSAR tiene facultad para ordenar cierres en días distintos a los listados, o bien para ordenar que las entidades abran en alguno de esos días cuando lo requiera para ejercer visitas de inspección (Artículo 4)."
+  },
+  "pensionissste": {
+   "pregunta": "¿Cuánto cobrará PENSIONISSSTE de comisión a partir de 2027 y qué servicios no tendrán costo?",
+   "texto": "El PENSIONISSSTE cobrará una comisión sobre saldo de **0.52% anual**, vigente a partir del 1° de enero de 2027, aplicable a todas las personas trabajadoras registradas o asignadas a las que administre los fondos de su Cuenta Individual, independientemente de la fecha de su registro o asignación (cuerpo del aviso).\n\nEsta comisión fue autorizada mediante oficio D00/100/603/2026 del 25 de noviembre de 2026, en cumplimiento al Acuerdo No. JGE 02/01/2026 de la Junta de Gobierno de la CONSAR (cuerpo del aviso).\n\nEn cuanto a los servicios sin costo, el aviso establece que no se cobra comisión por los siguientes conceptos (cuerpo del aviso):\n\n- Comisión sobre saldo. | 0.52% anual; vigente a partir del 1º de enero de 2027\n- Comisión para SIEFORE Adicionales que manejen Ahorro Voluntario. | No aplica\n- Expedición de estados de cuenta adicionales a los previstos en la Ley de los Sistemas de Ahorro para el Retiro. | No se cobra comisión\n- Reposición de documentos de la cuenta individual de los trabajadores. | No se cobra comisión\n- Consultas adicionales a las previstas en la Ley de los Sistemas de Ahorro para el Retiro. | No se cobra comisión\n- Pago de retiros programados. | No se cobra comisión\n- Por depósitos o retiros de la subcuenta de aportaciones voluntarias de los trabajadores afiliados. | No se cobra comisión\n\nAdemás, el aviso indica que no aplica comisión para SIEFORE Adicionales que manejen Ahorro Voluntario (cuerpo del aviso)."
+  },
+  "subsidios": {
+   "pregunta": "¿El Acuerdo 16.1395.2026 del FOVISSSTE menciona subsidios?",
+   "texto": "El término \"subsidios\" no aparece en ninguna parte del texto del Acuerdo 16.1395.2026 (título oficial).\n\nEl documento sí establece esquemas relacionados con el acceso a vivienda, pero bajo términos distintos: crédito, financiamiento y arrendamiento (título oficial).\n\nSi te interesa, puedo resumirte en qué consisten los esquemas de vivienda que sí contempla el Acuerdo."
+  },
+  "aclaracion": {
+   "pregunta": "¿Qué dice el acuerdo de la Junta Directiva del ISSSTE?",
+   "texto": "Hay 3 publicaciones que coinciden; ¿a cuál te refieres?\n\n1. Acuerdo 17.1395.2026 mediante el cual la Junta Directiva del Instituto de Seguridad y Servicios Sociales de los Trabajadores del Estado, aprobó el Programa Anual de Esquemas de Financiamiento 2027 del FOVISSSTE.\n2. Acuerdo 16.1395.2026 mediante el cual la Junta Directiva del Instituto de Seguridad y Servicios Sociales de los Trabajadores del Estado, aprobó el Programa de Vivienda para el Bienestar del FOVISSSTE y sus Lineamientos Generales.\n3. Acuerdo 20.1395.2026 mediante el cual la Junta Directiva del Instituto de Seguridad y Servicios Sociales de los Trabajadores del Estado, aprobó el Programa de Financiamiento 2027 del FOVISSSTE."
+  },
+  "acuerdo16Segundo": {
+   "pregunta": "El segundo.",
+   "texto": "El acuerdo aprueba el **Programa de Vivienda para el Bienestar del FOVISSSTE** y sus Lineamientos Generales, y al mismo tiempo deja sin efectos dos acuerdos anteriores: el 14.1391.2025 y el 7739.955.2025 de la Comisión Ejecutiva del Fondo de la Vivienda (Transitorio QUINTO).\n\n**¿A quién va dirigido?**\nLa población objetivo son las personas derechohabientes del FOVISSSTE con ingreso total mensual de hasta 2 salarios mínimos que no cuenten con vivienda propia (Programa de vivienda para el bienestar del FOVISSSTE lineamientos generales).\n\n**¿Qué busca el Programa?**\nContribuir a hacer efectivo el derecho a una vivienda adecuada para los derechohabientes de menores ingresos, ampliando y diversificando la oferta de vivienda asequible cercana a sus centros de trabajo (Programa de vivienda para el bienestar del FOVISSSTE lineamientos generales). Para ello contempla esquemas de construcción, adquisición, rehabilitación e impulso a la autoproducción, así como un Programa de Crédito y un Programa de Arrendamiento (Programa de vivienda para el bienestar del FOVISSSTE lineamientos generales).\n\n**Meta y presupuesto**\n Durante el periodo 2025-2030 se destinarán al menos 60,000 millones de pesos a partir del arranque del Programa (Programa de vivienda para el bienestar del FOVISSSTE lineamientos generales).\n\nSegún el texto oficial (Programa de vivienda para el bienestar del FOVISSSTE lineamientos generales): «Total | 100,000».\n\n**¿Ya está operando?**\nNo de forma plena. La implementación está sujeta a la aprobación de la estructura orgánica por parte de la Comisión Ejecutiva del FOVISSSTE, la Junta Directiva del ISSSTE, la Secretaría de Hacienda y Crédito Público y la Secretaría Anticorrupción y Buen Gobierno, además de las adecuaciones normativas necesarias y la emisión de las Reglas de Operación (Transitorio SEGUNDO). Estas Reglas de Operación se presentarán dentro de los 60 días naturales posteriores a que se apruebe y ponga en marcha dicha estructura orgánica (Transitorio TERCERO).\n\n**Proyectos en curso**\nLos proyectos iniciados bajo el programa anterior continuarán vigentes y les seguirán aplicando las disposiciones correspondientes a cada caso (Transitorio SEXTO).\n\nLos Lineamientos son de observancia obligatoria para todas las unidades administrativas del FOVISSSTE involucradas en el Programa, así como para cualquier entidad, organismo o persona física o moral que participe en él (Capítulo Primero · Segundo)."
+  },
+  "aguas": {
+   "pregunta": "¿Qué dice la Ley de Aguas Nacionales?",
+   "texto": "Aquí tienes un resumen de los puntos esenciales de la Ley de Aguas Nacionales:\n\n---\n\n**¿Qué es y cuál es su base?**\n\nEsta Ley es reglamentaria del Artículo 27 de la Constitución Política de los Estados Unidos Mexicanos en materia de aguas nacionales; es de observancia general en todo el territorio nacional, y tiene por objeto regular la explotación, uso o aprovechamiento de dichas aguas, su distribución y control, así como la preservación de su cantidad y calidad para lograr su desarrollo integral sustentable.\n\nLa ley fue publicada originalmente el 1.° de diciembre de 1992, con última reforma publicada en el DOF el 11 de diciembre de 2025.\n\n---\n\n**¿A qué aguas aplica?**\n\nLas disposiciones son aplicables a todas las aguas nacionales, sean superficiales o del subsuelo, así como a los bienes nacionales que señala la propia Ley. También aplica a las aguas de zonas marinas mexicanas en cuanto a la conservación y control de su calidad.\n\n---\n\n**¿Quién tiene la autoridad?**\n\nLa autoridad y administración en materia de aguas nacionales y de sus bienes públicos inherentes corresponde al Ejecutivo Federal, quien la ejercerá directamente o a través de \"la Comisión\" (CONAGUA).\n\n---\n\n**Concesiones y asignaciones**\n\nLa \"Asignación\" es el título que otorga el Ejecutivo Federal, a través de la Comisión o del Organismo de Cuenca que corresponda, para realizar la explotación, uso o aprovechamiento de las aguas nacionales a los municipios, estados o la Ciudad de México, destinadas a los servicios de agua pública urbana o doméstica.\n\nNo se requiere concesión para la extracción de aguas marinas interiores y del mar territorial, salvo aquellas que tengan como fin la desalinización, las cuales sí son objeto de concesión.\n\n---\n\n**Aguas residuales y descargas**\n\nLas personas que infiltren o descarguen aguas residuales en el suelo, subsuelo o cuerpos receptores distintos de los sistemas municipales de alcantarillado deberán obtener el permiso de descarga respectivo.\n\nCorresponde al municipio, a la Ciudad de México y, en términos de Ley, al estado, así como a los organismos o empresas que presten el servicio, el tratamiento de las aguas residuales de uso público urbano, previa a su descarga a cuerpos receptores de propiedad nacional, conforme a las Normas Oficiales Mexicanas.\n\n---\n\n**Atribuciones de la Comisión (CONAGUA)**\n\nEntre sus principales responsabilidades, la Comisión debe:\n- Formular la política hídrica nacional y proponerla al Titular del Poder Ejecutivo Federal, así como darle seguimiento y evaluarla periódicamente.\n- Promover el uso eficiente del agua y su conservación en todas las fases del ciclo hidrológico, e impulsar el desarrollo de una cultura del agua.\n- En situaciones de emergencia, escasez extrema o sobreexplotación, tomar las medidas necesarias para garantizar el abastecimiento del uso doméstico y público urbano.\n\n---\n\nEn términos generales, la Ley de Aguas Nacionales es el marco legal que regula **quién puede usar el agua, cómo, en qué cantidad y con qué permisos**, buscando el equilibrio entre el aprovechamiento humano y la sustentabilidad del recurso hídrico en México.\n\nFuente:\nSEP/DOF – Ley de Aguas Nacionales (texto vigente, última reforma DOF 11-12-2025), Cámara de Diputados del H. Congreso de la Unión."
+  }
+ }
+}

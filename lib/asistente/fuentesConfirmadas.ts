@@ -82,28 +82,107 @@ export function desenlazarNoVerificadas(texto: string, verificadas: Set<string>)
     .replace(/(^|[^\w/.])www\.([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi, '$1$2')
 }
 
-// Bloques de fuentes que escribe el modelo («Fuentes consultadas:» y su
-// lista, «Fuente: …»): las fuentes verificadas se muestran aparte, como
-// enlaces; el texto no las repite como nombres sueltos.
-const ENCABEZADO_FUENTES = /^\W*(?:fuentes?(?:\s+(?:consultadas|oficiales|utilizadas|de consulta|verificadas))?|referencias(?:\s+consultadas)?|bibliograf[ií]a)\s*:?\W*$/i
-const LINEA_FUENTE_SUELTA = /^\W*(?:fuentes?(?:\s+(?:consultadas|oficiales|utilizadas))?|referencias?)\s*:\s*\S/i
+// Bloques de fuentes que escribe el modelo («Fuente:», «Fuentes:», «Fuente
+// oficial:», «Fuentes consultadas:», «Referencias:», «Bibliografía:», con o
+// sin Markdown, seguidos de viñetas o de prosa, o en una sola línea): las
+// fuentes verificadas se presentan aparte (FuentesVerificadas); el texto no
+// las repite ni atribuye fuentes que el servidor no verificó. Un solo
+// mecanismo, línea por línea, para el streaming y para el texto final: lo
+// que se transmite es lo que se guarda y lo que se ve al recargar. Solo se
+// quitan bloques encabezados; las referencias jurídicas dentro de la
+// explicación («conforme al artículo 27…») no se tocan.
+const NOMBRE_FUENTES = String.raw`(?:fuentes?(?:\s+(?:oficial(?:es)?|consultadas?|utilizadas?|de consulta|verificadas?|de (?:la )?informaci[oó]n))?|referencias?(?:\s+(?:consultadas|oficiales|bibliogr[aá]ficas))?|bibliograf[ií]a)`
+const ENCABEZADO_FUENTES = new RegExp(String.raw`^[^\p{L}\p{N}]*${NOMBRE_FUENTES}[\s*_]*:?[\s*_]*$`, 'iu')
+const LINEA_FUENTE_SUELTA = new RegExp(String.raw`^[^\p{L}\p{N}]*${NOMBRE_FUENTES}[\s*_]*:[\s*_]*\S`, 'iu')
 const ELEMENTO_LISTA = /^\s*(?:[-*•]|\d{1,2}[.)])\s+/
-export function quitarBloqueFuentes(texto: string): string {
-  const lineas = texto.split('\n')
-  const r: string[] = []
-  for (let i = 0; i < lineas.length; i++) {
-    const l = lineas[i]
-    if (ENCABEZADO_FUENTES.test(l.trim()) && l.trim()) {
-      let j = i + 1
-      while (j < lineas.length && (ELEMENTO_LISTA.test(lineas[j]) || (!lineas[j].trim() && j + 1 < lineas.length && ELEMENTO_LISTA.test(lineas[j + 1])))) j++
-      if (j > i + 1 || i === lineas.length - 1) { i = j - 1; continue }
+const SEPARADOR = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/
+// Prosa que, después de una línea en blanco, todavía es parte del bloque.
+const PARECE_CITA = /\b(?:DOF|Diario Oficial|Peri[oó]dico Oficial|Gaceta|C[aá]mara de Diputados|Congreso|SEP|Secretar[ií]a|[uú]ltima reforma|versi[oó]n vigente|consultad[oa])\b|gob\.mx|https?:\/\/|www\./i
+const INICIOS_ENCABEZADO = ['fuente', 'referencia', 'bibliografia']
+const letrasDe = (s: string) => s.replace(/^[^\p{L}\p{N}]+/u, '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+export class FiltroBloqueFuentes {
+  // Parte aún no transmitida de la línea en curso; si ya se decidió que la
+  // línea no es de fuentes, el resto se transmite directo.
+  private linea = ''
+  private pasante = false
+  // Dentro de un bloque: 'inicio' (tras el encabezado), 'lista' o 'prosa'.
+  private bloque: null | 'inicio' | 'lista' | 'prosa' = null
+  private blancosEnBloque = 0
+  // Líneas en blanco y separadores pendientes: se transmiten solo si sigue contenido.
+  private retenidas: string[] = []
+  agregar(delta: string): string {
+    let salida = ''
+    for (const parte of delta.split(/(\n)/)) {
+      if (parte === '\n') { salida += this.finDeLinea(); continue }
+      if (!parte) continue
+      if (this.pasante) { salida += parte; continue }
+      this.linea += parte
+      salida += this.decidirParcial()
     }
-    if (LINEA_FUENTE_SUELTA.test(l.trim())) continue
-    r.push(l)
+    return salida
   }
-  // Sin separadores ni líneas vacías sobrantes al final.
-  while (r.length && (!r.at(-1)!.trim() || /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(r.at(-1)!))) r.pop()
-  return r.join('\n')
+  cerrar(): string {
+    if (this.pasante) { this.pasante = false; return '' }
+    const l = this.linea
+    this.linea = ''
+    const salida = l ? this.lineaCompleta(l, false) : ''
+    this.retenidas = []
+    return salida
+  }
+  // Una línea incompleta se retiene solo mientras pueda ser el inicio de un
+  // encabezado de fuentes (o esté en blanco o sea un separador).
+  private decidirParcial(): string {
+    if (this.bloque) return ''
+    const letras = letrasDe(this.linea)
+    if (!letras.trim() || INICIOS_ENCABEZADO.some((p) => p.startsWith(letras) || letras.startsWith(p))) return ''
+    this.pasante = true
+    const salida = this.soltarRetenidas() + this.linea
+    this.linea = ''
+    return salida
+  }
+  // (Como máximo una línea en blanco seguida: un bloque quitado no deja hueco.)
+  private soltarRetenidas(): string {
+    const r = this.retenidas.filter((x, i, a) => x.trim() || !i || a[i - 1].trim()).map((x) => `${x}\n`).join('')
+    this.retenidas = []
+    return r
+  }
+  private finDeLinea(): string {
+    if (this.pasante) { this.pasante = false; return '\n' }
+    const l = this.linea
+    this.linea = ''
+    return this.lineaCompleta(l, true)
+  }
+  private lineaCompleta(l: string, conSalto: boolean): string {
+    if (this.bloque) {
+      if (!l.trim()) { if (this.bloque === 'inicio') this.blancosEnBloque++; else this.bloque = null; this.retenidas.push(''); return '' }
+      if (this.bloque === 'inicio') {
+        if (ELEMENTO_LISTA.test(l)) { this.bloque = 'lista'; return '' }
+        if (!this.blancosEnBloque || PARECE_CITA.test(l)) { this.bloque = 'prosa'; return '' }
+        this.bloque = null
+      } else if (this.bloque === 'lista') {
+        if (ELEMENTO_LISTA.test(l) || /^\s{2,}\S/.test(l)) return ''
+        this.bloque = null
+      } else return ''
+    }
+    if (!l.trim() || SEPARADOR.test(l)) { this.retenidas.push(l); return '' }
+    if (ENCABEZADO_FUENTES.test(l.trim())) {
+      this.retenidas = this.retenidas.filter((x) => !x.trim())
+      this.bloque = 'inicio'
+      this.blancosEnBloque = 0
+      return ''
+    }
+    if (LINEA_FUENTE_SUELTA.test(l.trim())) {
+      this.retenidas = this.retenidas.filter((x) => !x.trim())
+      this.bloque = 'lista'
+      return ''
+    }
+    return this.soltarRetenidas() + l + (conSalto ? '\n' : '')
+  }
+}
+// Texto completo sin bloques de fuentes (mismo filtro que el streaming).
+export function quitarBloqueFuentes(texto: string): string {
+  const f = new FiltroBloqueFuentes()
+  return (f.agregar(texto) + f.cerrar()).replace(/\s+$/, '')
 }
 
 // Fuentes con enlace verificado de un mensaje (para presentarlas).
