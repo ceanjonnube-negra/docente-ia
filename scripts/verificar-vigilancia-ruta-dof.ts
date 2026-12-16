@@ -35,12 +35,17 @@ function verificar(ok: boolean, nombre: string) {
   verificar(apagada.status === 404 && sinSecreto.status === 401 && secretoMal.status === 401 && inteligencia.status === 401,
     'D1. Protecciones heredadas: sin VIGILANCIA_ACTIVA responde 404; sin CRON_SECRET válido responde 401 (también si se pide la etapa de inteligencia u otra fuente)')
 
-  const fuente = readFileSync('app/api/vigilancia/ejecutar/dof-sumario/route.ts', 'utf-8')
+  const fija = readFileSync('app/api/vigilancia/ejecutar/fuenteFija.ts', 'utf-8')
+  const dof = readFileSync('app/api/vigilancia/ejecutar/dof-sumario/route.ts', 'utf-8')
+  const sepPrensa = readFileSync('app/api/vigilancia/ejecutar/sep-prensa/route.ts', 'utf-8')
   const cron = JSON.parse(readFileSync('vercel.json', 'utf-8')).crons as { path: string; schedule: string }[]
-  verificar(/url\.search = '\?fuente=dof-sumario'/.test(fuente) && /url\.pathname = '\/api\/vigilancia\/ejecutar'/.test(fuente) && !/etapa/.test(fuente.split('\n').filter((l) => !l.startsWith('//')).join('\n'))
-    && cron.length === 3 && cron[0].path === '/api/documentos-academicos/limpieza' && cron[0].schedule === '0 10 * * *'
-    && cron[1].path === '/api/vigilancia/ejecutar/dof-sumario' && cron[1].schedule === '0 10 29 2 *',
-    'D2. La ruta fija reemplaza todos los parámetros por ?fuente=dof-sumario (nunca la etapa de inteligencia ni otra fuente); el cron de limpieza queda igual y el de vigilancia solo coincide el 29 de febrero')
+  const { GET: sep } = await import('../app/api/vigilancia/ejecutar/sep-prensa/route')
+  const sepSinSecreto = await sep(new Request('https://ejemplo.vercel.app/api/vigilancia/ejecutar/sep-prensa?etapa=inteligencia&fuente=dof-indice'))
+  verificar(/url\.search = `\?fuente=\$\{encodeURIComponent\(clave\)\}`/.test(fija) && /url\.pathname = '\/api\/vigilancia\/ejecutar'/.test(fija) && !/etapa/.test(fija.split('\n').filter((l) => !l.startsWith('//')).join('\n'))
+    && /ejecutarFuenteFija\(request, 'dof-sumario'\)/.test(dof) && /ejecutarFuenteFija\(request, 'sep-prensa'\)/.test(sepPrensa) && sepSinSecreto.status === 401
+    && cron.length === 4 && cron[0].path === '/api/documentos-academicos/limpieza' && cron[0].schedule === '0 10 * * *'
+    && ['dof-sumario', 'triaje', 'sep-prensa'].every((r) => cron.some((x) => x.path === `/api/vigilancia/ejecutar/${r}` && x.schedule === '0 10 29 2 *')),
+    'D2. Rutas fijas de una fuente (dof-sumario, sep-prensa): reemplazan todos los parámetros por ?fuente=<su clave> (nunca la etapa de inteligencia ni otra fuente) y exigen CRON_SECRET; el cron de limpieza queda igual y los de vigilancia solo coinciden el 29 de febrero')
 
   // Ruta fija de solo triaje: mismas protecciones (también VIGILANCIA_IA_ACTIVA).
   const { GET: triaje } = await import('../app/api/vigilancia/ejecutar/triaje/route')
