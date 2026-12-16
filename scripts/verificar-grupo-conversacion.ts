@@ -230,7 +230,7 @@ async function main() {
   const { construirInstrucciones } = await import('../lib/asistente/perfilDocente')
   const instrucciones = construirInstrucciones({ id: 'doc', nombre: 'Docente Ficticio', escuela: 'Escuela Ficticia', grado: '5°', grupo: 'C', municipio: 'Mexicali', estado: 'Baja California' }, { pantalla: 'chat' })
   verificar(!/Grado:|Grupo:|5°/.test(instrucciones) && ['Nombre: Docente Ficticio', 'Escuela: Escuela Ficticia', 'Municipio: Mexicali', 'Estado: Baja California', 'Pantalla actual: chat'].every((l) => instrucciones.includes(l)), '8h. Perfil 5° C: las instrucciones del cliente conservan nombre, escuela, municipio y estado, sin grado ni grupo')
-  verificar(/const resumenGrupoTexto = \[textoGrupoAcademico\(sesion\), detalleGrupoTexto\]/.test(ruta) && /let contextoEnriquecido = \[contexto \|\| '', resumenGrupoTexto \|\| ''\]/.test(ruta) && /DATOS DEL MAESTRO \(ya los conoces[^`]*\n\$\{contextoEnriquecido\}/.test(ruta), '8i. /api/chat: el grado y grupo de la sesión llegan a DATOS DEL MAESTRO del prompt que redacta el documento')
+  verificar(/const resumenGrupoTexto = \[textoGrupoAcademico\(sesion\), detalleGrupoTexto\]/.test(ruta) && /let contextoEnriquecido = \[contexto \|\| '', resumenGrupoTexto \|\| ''\]/.test(ruta) && /const contextoDocenteBase = contextoEnriquecido/.test(ruta) && /separarDatosDocente\(contextoDocenteBase, contextoEnriquecido\)/.test(ruta) && readFileSync('lib/asistente/sistemaChat.ts', 'utf-8').includes("ENCABEZADO_DATOS_DOCENTE = 'DATOS DEL MAESTRO (ya los conoces, NUNCA los vuelvas a preguntar):\\n'"), '8i. /api/chat: el grado y grupo de la sesión llegan a DATOS DEL MAESTRO del prompt que redacta el documento')
 
   // 6. La resolución del contexto no escribe nada ni llama RPC.
   efectos.length = 0

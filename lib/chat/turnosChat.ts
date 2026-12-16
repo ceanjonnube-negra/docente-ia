@@ -248,7 +248,7 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     const r = await servidorTurnos.rpc('fallar_turno_chat', { p_turno_id: turnoId, p_ejecucion_id: ejecucionId, p_codigo: codigo, p_texto_parcial: parcial, p_error: detalle.slice(0, 500) })
     if (r.error) console.error('[TURNO] no se pudo marcar fallido:', r.error.message)
   }
-  const contexto: ContextoTurno = { conversacionId: cuerpo.conversacionId, ajuste: null, vinculo: null }
+  const contexto: ContextoTurno = { conversacionId: cuerpo.conversacionId, ajuste: null, vinculo: null, identidad: { requestId, turnoId, ejecucionId } }
   let respuesta: Response
   try {
     respuesta = await ejecutarEnTurno(contexto, () => procesar(req))

@@ -165,7 +165,7 @@ async function generar() {
   const usos = ['app/api/chat/route.ts', 'lib/documentGen/herramientas.ts', 'lib/asistente/documentos.ts', 'lib/asistente/motores/motorTextoClaude.ts', 'lib/documentGen/generarPptxServidor.ts', 'lib/documentGen/generarXlsxServidor.ts']
     .filter((f) => readFileSync(f, 'utf8').includes('quitarDuplicadosInstitucionales'))
   verificar(usos.length === 0, '8a. Ni la ruta, ni el historial, ni PowerPoint/Excel usan la limpieza: el contenido guardado es el original')
-  const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
+  const ruta = readFileSync('app/api/chat/route.ts', 'utf8') + readFileSync('lib/asistente/sistemaChat.ts', 'utf8')
   verificar(!/Grado: \[grado\]|Escuela: \[escuela\]|Ciclo Escolar: \$\{cicloEscolar\}|\[nombre del maestro\]|Docente de \[grado\] grado grupo \[grupo\]/.test(ruta),
     '8b. Las plantillas del prompt ya no piden encabezado institucional ni firma')
   verificar((ruta.match(/^Fase: \[fase según el grado, ver MARCO CURRICULAR VIGENTE\]$/gm) || []).length === 3 && ruta.includes('Estimado padre/madre de familia de: _______________') && ruta.includes('Grado y Grupo: [grado] [grupo]'),
@@ -261,7 +261,7 @@ Docente de 3° A`
     'R8. Sin datos institucionales confirmados, la escuela nunca se quita')
 
   // P. Prompt y contexto de sesión coherentes con la limpieza.
-  const rutaP = readFileSync('app/api/chat/route.ts', 'utf8')
+  const rutaP = readFileSync('app/api/chat/route.ts', 'utf8') + readFileSync('lib/asistente/sistemaChat.ts', 'utf8')
   verificar(rutaP.includes('y también a CUALQUIER otro documento que se entrega como archivo o como documento formal (aviso, comunicado, circular, oficio, constancia, carta, reporte, invitación…)'),
     'P1. Las reglas del MODO DOCUMENTO cubren avisos, comunicados, oficios, constancias, circulares…')
   verificar(rutaP.includes('termina con una fórmula de cortesía en su propia línea (por ejemplo "Atentamente,") y nada después: la aplicación pone la firma debajo')

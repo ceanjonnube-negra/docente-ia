@@ -15,7 +15,10 @@ export type AjusteDelTurno = { planeacionId: string; versionBase: number; grupoI
 // validado (como mucho uno): versión nueva o archivo derivado. La raíz la
 // calcula completar_turno_chat desde la identidad persistida del referente.
 export type VinculoDocumental = { versionDe: string } | { documentoOrigenId: string }
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null }
+// identidad: requestId del cliente, id del turno y de su ejecución (para
+// correlacionar la telemetría de uso; nunca contenido).
+export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: string }
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; identidad?: IdentidadTurno }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -47,4 +50,9 @@ export function diferirVinculoAlTurno(conversacionId: string | null, vinculo: Vi
 // lib/chat/cancelacionChat.ts).
 export function enTurnoDuradero(): boolean {
   return almacen.getStore() !== undefined
+}
+
+// Identidad del turno duradero en curso (null fuera de un turno).
+export function identidadDelTurno(): IdentidadTurno | null {
+  return almacen.getStore()?.identidad ?? null
 }

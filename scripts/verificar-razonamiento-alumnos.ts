@@ -54,7 +54,7 @@ verificar(!/Ambas necesidades requieren atención\. Si necesitas comenzar por un
 
 // Integración: /api/chat inserta estas instrucciones en la llamada conversacional.
 const ruta = readFileSync('app/api/chat/route.ts', 'utf-8')
-verificar(ruta.includes('${orientacionDelTurno ? `${instruccionesOrientacion(orientacionDelTurno)}'), 'E. /api/chat inserta las instrucciones en el prompt conversacional existente (sin otra llamada)')
+verificar(ruta.includes("orientacionDelTurno ? instruccionesOrientacion(orientacionDelTurno) : ''"), 'E. /api/chat inserta las instrucciones en el prompt conversacional existente (sin otra llamada)')
 
 // El texto determinista de «¿Cómo va mi grupo?» no cambia.
 const P = { nombre: 'Proyecto', docente_id: 'd', grupo_id: 'g', ciclo_escolar_id: 'c', periodo_evaluacion_id: null, campos_formativos: ['Lenguajes'], fecha_inicio: '2026-11-10', fecha_fin: '2026-11-20', origen_resultados: 'fotografia', confirmado_en: '2026-11-26T01:58:30+00:00' }

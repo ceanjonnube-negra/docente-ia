@@ -18,7 +18,7 @@ function verificar(ok: boolean, nombre: string) {
   console.log(`${ok ? '✓' : '✗'} ${nombre}`)
 }
 
-const ruta = readFileSync('app/api/chat/route.ts', 'utf-8')
+const ruta = readFileSync('app/api/chat/route.ts', 'utf-8') + readFileSync('lib/asistente/sistemaChat.ts', 'utf-8')
 const inicio = ruta.indexOf('EXÁMENES Y ACTIVIDADES —')
 const bloque = ruta.slice(inicio, ruta.indexOf('CITATORIOS —', inicio))
 const examen = bloque.slice(bloque.indexOf('EXAMEN (pidió'), bloque.indexOf('ACTIVIDAD (pidió'))
