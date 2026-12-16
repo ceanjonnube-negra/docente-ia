@@ -171,7 +171,7 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
     'C1. Costo por llamada con tarifas verificadas: Haiku (normal y >100K), Sonnet con lectura y escritura de caché')
 
   // ============================ D. Procesador central ============================
-  type Nov = { id: string; estado: string; titulo: string; fuente: string; url: string; fecha: string | null; prefiltro: string; relevancia?: string; intentos: number; analisis?: Record<string, unknown>; texto?: string | null; triaje?: unknown; ventana?: boolean }
+  type Nov = { id: string; estado: string; titulo: string; fuente: string; url: string; fecha: string | null; prefiltro: string; relevancia?: string; intentos: number; analisis?: Record<string, unknown>; texto?: string | null; triaje?: unknown; ventana?: boolean; dependencia?: string }
   const crear = (novs: Nov[], opciones: { limiteDia?: number; gastoPrevio?: number } = {}) => {
     const s = { gen: 0, hasta: 0, enCurso: false, ahora: 0, objetos: new Set<string>(), consumo: [] as Record<string, unknown>[], reservas: 0, llamadas: [] as string[], perderLeaseEn: -1, gasto: opciones.gastoPrevio ?? 0, reservado: new Map<number, number>(), ultimoId: 0 }
     const exigir = (g: unknown) => s.enCurso && g === s.gen && s.hasta > s.ahora
@@ -187,7 +187,7 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
           const est = a.p_etapa === 'triaje' ? 'pendiente_triaje' : 'pendiente_analisis'
           const rango = (x: Nov) => a.p_etapa === 'triaje' ? ['candidata', 'revisar', 'fuera_de_tema'].indexOf(x.prefiltro) : x.relevancia === 'alta' ? 0 : 1
           const lista = novs.filter((x) => x.estado === est).sort((x, y) => rango(x) - rango(y) || String(y.fecha).localeCompare(String(x.fecha))).slice(0, Number(a.p_limite))
-          return { data: lista.map((x) => ({ novedad_id: x.id, documento_id: `d-${x.id}`, identidad: x.id, fuente: x.fuente, url: x.url, titulo: x.titulo, dependencia: null, entidad_fuente: null, fecha_publicacion: x.fecha, prefiltro: x.prefiltro, intentos_proceso: x.intentos, triaje: x.triaje ?? null, dentro_ventana: x.ventana ?? true })), error: null }
+          return { data: lista.map((x) => ({ novedad_id: x.id, documento_id: `d-${x.id}`, identidad: x.id, fuente: x.fuente, url: x.url, titulo: x.titulo, dependencia: x.dependencia ?? null, entidad_fuente: null, fecha_publicacion: x.fecha, prefiltro: x.prefiltro, intentos_proceso: x.intentos, triaje: x.triaje ?? null, dentro_ventana: x.ventana ?? true })), error: null }
         }
         case 'vigilancia_ia_guardar_triaje': {
           if (n!.estado !== 'pendiente_triaje') return { data: 'sin_cambios', error: null }
@@ -220,6 +220,12 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
           if (n!.estado !== 'pendiente_analisis') return { data: 'sin_cambios', error: null }
           n!.estado = String(a.p_estado); n!.analisis = a.p_analisis as Record<string, unknown>; n!.texto = a.p_texto_ruta as string
           return { data: n!.estado, error: null }
+        }
+        case 'vigilancia_ia_reevaluar_elegibilidad': {
+          if (n!.estado !== 'pendiente_analisis' || n!.analisis) return { data: 'sin_cambios', error: null }
+          n!.estado = 'sin_analisis'
+          n!.triaje = { ...(n!.triaje as Record<string, unknown>), reevaluaciones: [...(((n!.triaje as Record<string, unknown>)?.reevaluaciones as unknown[]) ?? []), { criterio: a.p_criterio, motivo: a.p_motivo, de: 'pendiente_analisis', a: 'sin_analisis' }] }
+          return { data: 'sin_analisis', error: null }
         }
         case 'vigilancia_ia_fallar_novedad': n!.intentos++; if (n!.intentos >= 3) n!.estado = 'pendiente_revision'; return { data: n!.estado, error: null }
         case 'vigilancia_completar': case 'vigilancia_fallar': s.enCurso = false; return { data: null, error: null }
@@ -395,13 +401,15 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
     verificar(otros.length === 2 && otros[0].url === 'https://educacion.nayarit.gob.mx/docs/Lineamientos%20USICAMM.pdf' && !otros[0].omitir && otros[1].url.startsWith('https://') && /formato no soportado/.test(otros[1].omitir ?? ''),
       'F3. Adjuntos: URL absoluta, https, sin duplicados; formatos distintos de PDF quedan registrados como no analizables')
   }
-  verificar(debeAnalizarse({ relevancia: 'alta', niveles: [], materias: [] }, false)
-    && debeAnalizarse({ relevancia: 'media', niveles: ['primaria'], materias: [] }, true)
-    && debeAnalizarse({ relevancia: 'media', niveles: ['otros_niveles'], materias: ['seguridad_social_pensiones'] }, true)
-    && !debeAnalizarse({ relevancia: 'media', niveles: ['otros_niveles'], materias: ['educacion_basica'] }, true)
-    && !debeAnalizarse({ relevancia: 'media', niveles: ['primaria'], materias: [] }, false)
-    && !debeAnalizarse({ relevancia: 'baja', niveles: ['primaria'], materias: [] }, true),
-    'F4. Prioridad en el servidor: alta siempre; media solo con nivel básico o materia transversal (pensiones, prestaciones…) y dentro de la ventana')
+  const sep = { titulo: 'Acuerdo por el que se modifica el calendario escolar de educación básica', dependencia: 'SECRETARIA DE EDUCACION PUBLICA' }
+  const issste = { titulo: 'Acuerdo de la Junta Directiva sobre pensiones de los trabajadores', dependencia: 'INSTITUTO DE SEGURIDAD Y SERVICIOS SOCIALES DE LOS TRABAJADORES DEL ESTADO' }
+  verificar(debeAnalizarse({ relevancia: 'alta', niveles: [], materias: [] }, sep, false)
+    && debeAnalizarse({ relevancia: 'media', niveles: ['primaria'], materias: [] }, sep, true)
+    && debeAnalizarse({ relevancia: 'media', niveles: ['otros_niveles'], materias: ['seguridad_social_pensiones'] }, issste, true)
+    && !debeAnalizarse({ relevancia: 'media', niveles: ['otros_niveles'], materias: ['administracion_escolar'] }, sep, true)
+    && !debeAnalizarse({ relevancia: 'media', niveles: ['primaria'], materias: [] }, sep, false)
+    && !debeAnalizarse({ relevancia: 'baja', niveles: ['primaria'], materias: [] }, sep, true),
+    'F4. Prioridad en el servidor: alta con vínculo; media solo dentro de la ventana, con vínculo y con nivel básico, materia educativa o laboral transversal')
   {
     const srv = crear([nov('g1', 'Convocatoria Telebachillerato Comunitario'), nov('g2', 'Acuerdo de pensiones del ISSSTE'), nov('g3', 'Programa escolar de primaria')])
     const c = claudeSimulado()
@@ -421,6 +429,35 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
       && srv.novs.filter((x) => x.estado === 'pendiente_triaje').length === 10 && srv.novs.some((x) => x.estado === 'pendiente_analisis')
       && !srv.s.llamadas.includes('vigilancia_ia_reservar_analisis') && srv.s.reservado.size === 0 && srv.s.consumo.length === 1 && srv.s.consumo[0].proceso === 'triaje',
       'F5b. Solo triaje: un lote (50 de 60), sin descargas, sin reservas de análisis ni llamadas al modelo de análisis; la única reserva (triaje) queda cerrada con su consumo real')
+  }
+  {
+    // Elegibilidad con publicaciones reales (triaje real de Production y E2E):
+    // la coincidencia temática no basta; se exige vínculo por autoridad,
+    // población o ámbito laboral. Las pendientes que el criterio vigente ya no
+    // justifica pasan a sin_analisis sin IA, conservando su triaje original.
+    const tri = (relevancia: string, materias: string[], niveles = ['indeterminado'], motivo = 'triaje original') => ({ relevancia, materias, niveles, motivo, naturaleza_probable: 'acto_administrativo', ambito: 'federal', modelo: 'claude-haiku-5-5', analizar: true })
+    const casos: [Nov, boolean][] = [
+      [{ ...nov('r1', 'Acuerdo por el que se dan a conocer los días inhábiles y la suspensión de labores del año 2027 en la Secretaría de Ciencia, Humanidades, Tecnología e Innovación.'), dependencia: 'PODER EJECUTIVO SECRETARIA DE CIENCIA, HUMANIDADES, TECNOLOGIA E INNOVACION', estado: 'pendiente_analisis', triaje: tri('media', ['calendario_escolar'], ['indeterminado'], 'Días inhábiles y suspensión de labores 2027 en una secretaría') }, false],
+      [{ ...nov('r2', 'Aviso por el que se da a conocer la suspensión de labores del Instituto Nacional para la Educación de los Adultos (INEA), en el año 2027.'), dependencia: 'SECRETARIA DE EDUCACION PUBLICA', estado: 'pendiente_analisis', triaje: tri('media', ['calendario_escolar']) }, false],
+      [{ ...nov('r3', 'Acuerdo por el que se dan a conocer los días del mes de diciembre de 2026 y del año 2027 que no se considerarán hábiles para efectos de los trámites'), dependencia: 'SECRETARIA DE SALUD', estado: 'pendiente_analisis', triaje: tri('media', ['calendario_escolar', 'salud_escolar']) }, false],
+      [{ ...nov('r4', 'Acuerdo 16.1395.2026 mediante el cual la Junta Directiva del Instituto de Seguridad y Servicios Sociales de los Trabajadores del Estado, aprobó el Programa de Vivienda para el Bienestar del FOVISSSTE'), dependencia: 'INSTITUTO DE SEGURIDAD Y SERVICIOS SOCIALES DE LOS TRABAJADORES DEL ESTADO', estado: 'pendiente_analisis', triaje: tri('alta', ['vivienda', 'seguridad_social_pensiones']) }, true],
+      [{ ...nov('r5', 'Disposiciones de carácter general que señalan los días del año 2027 en los que las Administradoras de Fondos para el Retiro cerrarán sus puertas y suspenderán operaciones'), dependencia: 'PODER EJECUTIVO SECRETARIA DE HACIENDA Y CREDITO PUBLICO', estado: 'pendiente_analisis', triaje: tri('media', ['seguridad_social_pensiones']) }, true],
+      [{ ...nov('r6', 'Extracto del Acuerdo G/JGA/94/2026, denominado "Inicio de operaciones de las Salas Especializadas en materia de Pensiones Civiles y Prestaciones de Seguridad Social"'), dependencia: 'TRIBUNAL FEDERAL DE JUSTICIA ADMINISTRATIVA', estado: 'pendiente_analisis', triaje: tri('media', ['seguridad_social_pensiones']) }, true],
+      [{ ...nov('r7', 'DECRETO QUE REFORMA, ADICIONA Y DEROGA DIVERSAS DISPOSICIONES DE LA LEY DEL FONDO DE AHORRO PARA EL RETIRO DIGNO DE LAS TRABAJADORAS Y DE LOS TRABAJADORES DEL ESTADO LIBRE Y SOBERANO DE NAYARIT'), dependencia: 'Periódico Oficial del Estado de Nayarit', estado: 'pendiente_analisis', triaje: tri('media', ['seguridad_social_pensiones', 'condiciones_laborales']) }, true],
+      [{ ...nov('r8', 'CONVOCATORIA ESTATAL DE ESCOLTAS DE BANDERA RUMBO AL CONCURSO ESTATAL CICLO ESCOLAR 2026-2027'), dependencia: 'Secretaría de Educación de Nayarit', estado: 'pendiente_analisis', triaje: tri('media', ['educacion_basica'], ['primaria', 'secundaria']) }, true],
+      [{ ...nov('r9', 'Decreto que no ratifica al Maestro Raymundo García Chávez en el cargo de Magistrado Numerario del Tribunal de Justicia Administrativa'), dependencia: 'Periódico Oficial del Estado de Nayarit', estado: 'pendiente_analisis', triaje: tri('media', ['educacion_basica']) }, false],
+    ]
+    const directos = casos.every(([n, esperado]) => debeAnalizarse(n.triaje as never, { titulo: n.titulo, dependencia: n.dependencia ?? null }, true) === esperado)
+    const srv = crear(casos.map(([n]) => ({ ...n, triaje: JSON.parse(JSON.stringify(n.triaje)) })))
+    const c = claudeSimulado()
+    const r = await procesarInteligencia(depsDe(srv, c.llamar, { config: { maxAnalisisPorEjecucion: 0, maxLotesTriaje: 1 } }))
+    const r1 = srv.novs[0].triaje as { relevancia: string; motivo: string; materias: string[]; analizar: boolean; reevaluaciones: { criterio: string; motivo: string; de: string; a: string }[] }
+    verificar(directos && c.peticiones.length === 0 && r.reevaluadas === 4 && srv.novs.filter((x) => x.estado === 'sin_analisis').map((x) => x.id).join() === 'r1,r2,r3,r9'
+      && srv.novs.filter((x) => x.estado === 'pendiente_analisis').length === 5
+      && r1.relevancia === 'media' && r1.motivo === 'Días inhábiles y suspensión de labores 2027 en una secretaría' && r1.analizar === true && r1.materias.join() === 'calendario_escolar'
+      && r1.reevaluaciones.length === 1 && r1.reevaluaciones[0].criterio === 'elegibilidad-2' && /organización interna/.test(r1.reevaluaciones[0].motivo) && r1.reevaluaciones[0].de === 'pendiente_analisis' && r1.reevaluaciones[0].a === 'sin_analisis'
+      && !srv.s.llamadas.includes('vigilancia_ia_reservar_analisis'),
+      'F5c. Elegibilidad con publicaciones reales: el calendario interno de SECIHTI, la suspensión de labores del INEA y los días no hábiles de Salud dejan de ser elegibles; ISSSTE, CONSAR, el tribunal de pensiones, el Fondo de Nayarit y una convocatoria de educación básica se conservan; «el Maestro …» no es población docente (tampoco se analiza). Sin IA: la reevaluación pasa esas 4 a sin_analisis conservando su triaje original y registrando criterio y motivo')
   }
   {
     // Conteo real: la primera selección excede; se ajusta con unidades completas.

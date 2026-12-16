@@ -94,16 +94,49 @@ export function interpretarTriaje(items: ItemTriaje[], salida: unknown): Map<str
 export type Afirmacion = { id: string; texto: string; cita: string; unidad: string; respaldo: 'directo' | 'inferencia' }
 export type Rechazada = { id: string; motivo: string; texto?: string; cita?: string; critica?: boolean }
 
-// Prioridad del análisis, decidida en el servidor con el resultado del
-// triaje: relevancia alta siempre; media solo si es justificada (dentro de la
-// ventana y con nivel básico o materia transversal para el magisterio).
+// Prioridad del análisis, decidida en el servidor (sin IA) con el resultado
+// del triaje y los metadatos de la publicación. La coincidencia temática no
+// basta: se exige un vínculo real con el magisterio por la autoridad emisora,
+// la población a la que se dirige o el ámbito laboral que rige.
+//   - Laboral transversal (pensiones, salario, prestaciones, vivienda,
+//     seguridad social, derechos laborales): elegible aunque no venga de la
+//     SEP, si la autoridad o la población son de trabajadores en general.
+//   - Educativa (calendario escolar, planes, evaluación, educación básica…):
+//     elegible si la autoridad o la población son del sector educativo.
+//   - Organización interna de una dependencia (sus días inhábiles, su
+//     suspensión de labores, su código de conducta, sus manuales, sus
+//     delegaciones de facultades): no rige a docentes ni a escuelas, salvo que
+//     su propio título los nombre o su materia sea laboral transversal.
+// Cada decisión lleva su motivo (trazabilidad) y la versión del criterio.
+export const CRITERIO_ELEGIBILIDAD = 'elegibilidad-2'
 const NIVELES_BASICOS = ['preescolar', 'primaria', 'secundaria', 'educacion_basica_general']
-const MATERIAS_TRANSVERSALES = ['condiciones_laborales', 'seguridad_social_pensiones', 'vivienda', 'calendario_escolar', 'evaluacion_usicamm', 'planes_programas']
-export function debeAnalizarse(t: Pick<Triaje, 'relevancia' | 'niveles' | 'materias'>, dentroVentana: boolean): boolean {
-  if (t.relevancia === 'alta') return true
-  if (t.relevancia !== 'media' || !dentroVentana) return false
-  return (t.niveles ?? []).some((n) => NIVELES_BASICOS.includes(n)) || (t.materias ?? []).some((m) => MATERIAS_TRANSVERSALES.includes(m))
+const MATERIAS_LABORALES = ['condiciones_laborales', 'seguridad_social_pensiones', 'vivienda']
+const MATERIAS_EDUCATIVAS = ['educacion_basica', 'calendario_escolar', 'planes_programas', 'evaluacion_usicamm']
+const SECTOR_EDUCATIVO = /\beducaci[oó]n\b|\beducativ[oa]s?\b|\busicamm\b|carrera de las maestras|\bsepen\b|\bconafe\b|\btelesecundaria\b/i
+const POBLACION_DOCENTE = /\b(?:docentes?|maestr[oa]s|profesor(?:es|as)?|magisterio|trabajador(?:es|as) de la educaci[oó]n|personal (?:docente|directivo|de apoyo y asistencia a la educaci[oó]n)|directiv[oa]s|escuelas?|planteles?|centros escolares|alumn[oa]s|educandos|ciclo escolar|calendario escolar|educaci[oó]n b[aá]sica|preescolar|primaria|secundaria|telesecundaria)\b/i
+const POBLACION_TRABAJADORA = /\b(?:trabajador(?:es|as)?|servidor(?:es|as)? p[uú]blic[oa]s?|pensionad[oa]s|jubilad[oa]s|derechohabientes?|asegurad[oa]s|salari[oa]s?|salario m[ií]nimo|unidad de medida y actualizaci[oó]n|aguinaldo|prestaciones|pensi[oó]n(?:es)?|seguridad social|ahorro para el retiro|fondos para el retiro|afores?|cuentas? individual(?:es)?|vivienda|cr[eé]ditos? hipotecari[oa]s?)\b/i
+const AUTORIDAD_LABORAL = /\b(?:issste|fovissste|pensionissste|consar|imss|infonavit|seguro social|seguridad y servicios sociales|sistema de ahorro para el retiro|salarios m[ií]nimos|secretar[ií]a del trabajo|fondo nacional de pensiones|pensiones (?:civiles|del estado)|fondo de ahorro para el retiro)\b/i
+const ORGANIZACION_INTERNA = /\b(?:d[ií]as (?:inh[aá]biles|[^.]{0,80}que no se considera(?:n|r[aá]n) h[aá]biles)|suspensi[oó]n de labores|c[oó]digo de (?:conducta|[eé]tica)|manual(?:es)? de (?:integraci[oó]n|organizaci[oó]n|procedimientos)|estructura org[aá]nica|calendario de presupuesto|se delegan? (?:la|las) facultad)/i
+// «el Maestro Juan…», «la Doctora…»: tratamiento de una persona, no población docente.
+const sinTratamientos = (t: string) => t.replace(/\b(?:maestr[oa]|mtr[oa]\.|doctor[a]?|licenciad[oa])\s+\p{Lu}[\p{L}]+/giu, ' ')
+export type Elegibilidad = { analizar: boolean; motivo: string; criterio: string }
+export function elegibilidadAnalisis(t: Pick<Triaje, 'relevancia' | 'niveles' | 'materias'>, pub: { titulo: string; dependencia: string | null }, dentroVentana: boolean): Elegibilidad {
+  const r = (analizar: boolean, motivo: string): Elegibilidad => ({ analizar, motivo, criterio: CRITERIO_ELEGIBILIDAD })
+  if (t.relevancia !== 'alta' && t.relevancia !== 'media') return r(false, `relevancia ${t.relevancia}`)
+  if (t.relevancia === 'media' && !dentroVentana) return r(false, 'relevancia media fuera de la ventana de vigilancia')
+  const titulo = sinTratamientos(pub.titulo)
+  const autoridad = pub.dependencia ?? ''
+  const materias = t.materias ?? []
+  const docentes = POBLACION_DOCENTE.test(titulo)
+  const laboral = materias.some((m) => MATERIAS_LABORALES.includes(m)) && (AUTORIDAD_LABORAL.test(`${autoridad} ${titulo}`) || POBLACION_TRABAJADORA.test(titulo))
+  if (ORGANIZACION_INTERNA.test(titulo) && !docentes && !laboral) return r(false, 'acto de organización interna de la dependencia emisora: no rige a docentes ni a escuelas')
+  if (laboral) return r(true, 'disposición laboral o de seguridad social cuya población incluye a trabajadores de la educación')
+  const educativa = docentes || SECTOR_EDUCATIVO.test(`${autoridad} ${titulo}`)
+  const tema = (t.niveles ?? []).some((n) => NIVELES_BASICOS.includes(n)) || materias.some((m) => MATERIAS_EDUCATIVAS.includes(m))
+  if (educativa && (t.relevancia === 'alta' || tema)) return r(true, 'vínculo con el sector educativo por su autoridad o su población')
+  return r(false, educativa ? 'sector educativo sin relación con educación básica ni con trabajadores de la educación' : 'coincidencia temática sin vínculo con el magisterio por autoridad, población ni ámbito laboral')
 }
+export const debeAnalizarse = (t: Pick<Triaje, 'relevancia' | 'niveles' | 'materias'>, pub: { titulo: string; dependencia: string | null }, dentroVentana: boolean) => elegibilidadAnalisis(t, pub, dentroVentana).analizar
 
 // Criticidad evaluada por el SERVIDOR (no por el modelo): una afirmación es
 // crítica si sustenta naturaleza, vigencia, aplicabilidad, derechos,

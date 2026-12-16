@@ -20,7 +20,7 @@ import { ErrorClaude, type ContarTokens, type LlamadaClaude, type PeticionClaude
 import { costoUsd, MODELOS_VIGILANCIA, type ModeloVigilancia, type UsoTokens } from './modelos'
 import {
   citasValidas, ESQUEMA_ANALISIS, ESQUEMA_TRIAJE, ESQUEMA_VERIFICACION, interpretarTriaje, SISTEMA_ANALISIS, SISTEMA_TRIAJE, SISTEMA_VERIFICACION,
-  debeAnalizarse, solicitudAnalisis, solicitudTriaje, solicitudVerificacion, validarAnalisis, type ItemTriaje, type SalidaAnalisis, type Veredicto,
+  elegibilidadAnalisis, solicitudAnalisis, solicitudTriaje, solicitudVerificacion, validarAnalisis, type ItemTriaje, type SalidaAnalisis, type Triaje, type Veredicto,
 } from './inteligencia'
 import { extraerPaginas, segmentar, seleccionar, type AdjuntoCobertura, type Unidad } from './textoOficial'
 
@@ -73,6 +73,8 @@ export type DependenciasIA = {
 export type ResultadoIA = {
   resultado: 'completada' | 'ocupada' | 'ya_ejecutada' | 'lease_perdido' | 'fallida'
   triadas: number; a_analisis: number; sin_analisis: number; descartadas: number
+  // Pendientes de análisis que el criterio vigente ya no justifica (pasan a sin_analisis, con su motivo).
+  reevaluadas: number
   analizadas: number; publicables: number; en_revision: number; fallidas: number
   presupuesto_agotado: boolean; tiempo_agotado: boolean
   costo_usd: number
@@ -97,7 +99,7 @@ export async function procesarInteligencia(deps: DependenciasIA): Promise<Result
   const cfg = { ...CONFIG_IA, ...deps.config }
   const ahora = deps.ahora ?? Date.now
   const inicio = ahora()
-  const r: ResultadoIA = { ...(cfg.corrida ? { corrida: cfg.corrida } : {}), resultado: 'completada', triadas: 0, a_analisis: 0, sin_analisis: 0, descartadas: 0, analizadas: 0, publicables: 0, en_revision: 0, fallidas: 0, presupuesto_agotado: false, tiempo_agotado: false, costo_usd: 0, errores: [] }
+  const r: ResultadoIA = { ...(cfg.corrida ? { corrida: cfg.corrida } : {}), resultado: 'completada', triadas: 0, a_analisis: 0, sin_analisis: 0, descartadas: 0, reevaluadas: 0, analizadas: 0, publicables: 0, en_revision: 0, fallidas: 0, presupuesto_agotado: false, tiempo_agotado: false, costo_usd: 0, errores: [] }
 
   const llamarRpc = async (nombre: string, args: Record<string, unknown>) => {
     const x = await deps.rpc(nombre, args)
@@ -181,7 +183,9 @@ export async function procesarInteligencia(deps: DependenciasIA): Promise<Result
         const t = triajes.get(p.novedad_id)
         if (!t) { await fallar(p.novedad_id, 'triaje: sin resultado para la publicación'); continue }
         // La prioridad la decide el servidor, no el modelo.
-        const estado = (await llamarRpc('vigilancia_ia_guardar_triaje', conLease({ p_novedad: p.novedad_id, p_triaje: { ...t, modelo: MODELOS_VIGILANCIA.triaje, analizar: debeAnalizarse(t, p.dentro_ventana) } }))) as string
+        // La prioridad la decide el servidor, con su motivo y la versión del criterio.
+        const e = elegibilidadAnalisis(t, p, p.dentro_ventana)
+        const estado = (await llamarRpc('vigilancia_ia_guardar_triaje', conLease({ p_novedad: p.novedad_id, p_triaje: { ...t, modelo: MODELOS_VIGILANCIA.triaje, analizar: e.analizar, elegibilidad: { criterio: e.criterio, motivo: e.motivo } } }))) as string
         if (estado === 'sin_cambios') continue
         r.triadas++
         if (estado === 'pendiente_analisis') r.a_analisis++
@@ -192,8 +196,21 @@ export async function procesarInteligencia(deps: DependenciasIA): Promise<Result
 
     // ============================ 2. Análisis ============================
     await renovar()
-    const cola = ((await llamarRpc('vigilancia_ia_pendientes', conLease({ p_etapa: 'analisis', p_limite: 200 }))) as Pendiente[])
-      .filter((p) => !cfg.fuentesAnalisis.length || cfg.fuentesAnalisis.includes(p.fuente))
+    const pendientesAnalisis = (await llamarRpc('vigilancia_ia_pendientes', conLease({ p_etapa: 'analisis', p_limite: 200 }))) as Pendiente[]
+    // Reevaluación determinista (sin IA) con el criterio vigente: lo que ya no
+    // justifica el análisis pasa a sin_analisis; el triaje original se
+    // conserva y la transición queda registrada con su motivo.
+    const cola: Pendiente[] = []
+    for (const p of pendientesAnalisis) {
+      const t = p.triaje as Triaje | null
+      const e = t?.relevancia ? elegibilidadAnalisis(t, p, p.dentro_ventana) : null
+      if (e && !e.analizar) {
+        const estado = await llamarRpc('vigilancia_ia_reevaluar_elegibilidad', conLease({ p_novedad: p.novedad_id, p_criterio: e.criterio, p_motivo: e.motivo }))
+        if (estado === 'sin_analisis') r.reevaluadas++
+        continue
+      }
+      if (!cfg.fuentesAnalisis.length || cfg.fuentesAnalisis.includes(p.fuente)) cola.push(p)
+    }
     let reservadas = 0
     for (const p of cola) {
       if (r.presupuesto_agotado) break
