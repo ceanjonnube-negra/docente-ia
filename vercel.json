@@ -3,7 +3,8 @@
     { "path": "/api/documentos-academicos/limpieza", "schedule": "0 10 * * *" },
     { "path": "/api/vigilancia/ejecutar/dof-sumario", "schedule": "0 10 29 2 *" },
     { "path": "/api/vigilancia/ejecutar/triaje", "schedule": "0 10 29 2 *" },
-    { "path": "/api/vigilancia/ejecutar/sep-prensa", "schedule": "0 10 29 2 *" }
+    { "path": "/api/vigilancia/ejecutar/sep-prensa", "schedule": "0 10 29 2 *" },
+    { "path": "/api/vigilancia/ejecutar/analisis", "schedule": "0 10 29 2 *" }
   ],
   "functions": {
     "app/api/chat/voz/route.ts": { "supportsCancellation": true }

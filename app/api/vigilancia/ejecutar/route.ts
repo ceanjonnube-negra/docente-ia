@@ -68,9 +68,12 @@ export async function GET(request: Request): Promise<Response> {
     if (process.env.VIGILANCIA_IA_ACTIVA !== '1' || !clave) return json({ error: 'Inteligencia no disponible en este entorno.' }, 404)
     // solo_triaje=1 (ruta fija ./triaje): un solo lote de triaje y ningún
     // análisis (sin descargas, sin reservas ni llamadas del modelo de
-    // análisis). Solo reduce el trabajo, en cualquier entorno.
+    // análisis). un_analisis=1 (ruta fija ./analisis): ningún triaje y como
+    // máximo un análisis, con las mismas reservas de presupuesto. Solo
+    // reducen el trabajo, en cualquier entorno; solo_triaje prevalece.
     const soloTriaje = parametros.get('solo_triaje') === '1'
-    const limites: Partial<ConfigIA> = { ...(process.env.VERCEL_ENV === 'preview' ? limitesDePrueba(parametros) : {}), ...(soloTriaje ? { maxAnalisisPorEjecucion: 0, maxLotesTriaje: 1 } : {}) }
+    const unAnalisis = !soloTriaje && parametros.get('un_analisis') === '1'
+    const limites: Partial<ConfigIA> = { ...(process.env.VERCEL_ENV === 'preview' ? limitesDePrueba(parametros) : {}), ...(soloTriaje ? { maxAnalisisPorEjecucion: 0, maxLotesTriaje: 1 } : unAnalisis ? { maxAnalisisPorEjecucion: 1, maxLotesTriaje: 0 } : {}) }
     // Una corrida controlada exige su identificador: la base la registra al
     // tomar el lease y nunca la ejecuta dos veces (el navegador puede repetir
     // la petición cuando la respuesta tarda).

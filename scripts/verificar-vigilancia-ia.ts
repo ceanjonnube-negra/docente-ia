@@ -431,6 +431,18 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
       'F5b. Solo triaje: un lote (50 de 60), sin descargas, sin reservas de análisis ni llamadas al modelo de análisis; la única reserva (triaje) queda cerrada con su consumo real')
   }
   {
+    // Un análisis por corrida (ruta fija ./analisis: maxAnalisisPorEjecucion 1,
+    // sin triaje): aunque haya pendientes de triaje y varias de análisis, solo
+    // el primero de la cola se analiza, con su reserva cerrada.
+    const srv = crear([nov('u1', 'Aviso pendiente de triaje'), { ...nov('u2', 'Acuerdo de calendario escolar de educación primaria'), estado: 'pendiente_analisis', relevancia: 'alta' }, { ...nov('u3', 'Acuerdo de planes de estudio de primaria'), estado: 'pendiente_analisis', relevancia: 'alta' }])
+    const c = claudeSimulado()
+    const r = await procesarInteligencia(depsDe(srv, c.llamar, { config: { maxAnalisisPorEjecucion: 1, maxLotesTriaje: 0 } }))
+    verificar(r.triadas === 0 && !c.peticiones.some((p) => p.modelo === MODELOS_VIGILANCIA.triaje && /<publicaciones>/.test(p.contenido)) && c.peticiones.filter((p) => p.modelo === MODELOS_VIGILANCIA.analisis).length === 1
+      && srv.novs[0].estado === 'pendiente_triaje' && srv.novs.filter((x) => x.estado === 'pendiente_analisis').length === 1 && srv.s.reservado.size === 0
+      && srv.s.llamadas.filter((x) => x === 'vigilancia_ia_reservar_analisis').length === 1,
+      'F5d. Un análisis por corrida: sin triaje, solo el primero de la cola (una reserva de análisis, cerrada); el resto queda pendiente')
+  }
+  {
     // Elegibilidad con publicaciones reales (triaje real de Production y E2E):
     // la coincidencia temática no basta; se exige vínculo por autoridad,
     // población o ámbito laboral. Las pendientes que el criterio vigente ya no
