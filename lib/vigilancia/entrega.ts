@@ -76,7 +76,7 @@ export function construirPerfil(d: DatosDocente): PerfilEntrega {
 export type PublicacionCentral = {
   novedad_id: string; documento_id: string; version_id: string; identidad: string; fuente: string
   titulo: string; dependencia: string | null; url: string; fecha_publicacion: string | null; entidad_fuente: string | null
-  estado_central: string; triaje: { relevancia?: string } | null
+  estado_central: string; triaje: { relevancia?: string; niveles?: string[]; materias?: string[]; ambito?: string } | null
   analisis: {
     naturaleza?: string; resumen?: string; alcance?: string
     fechas?: { tipo: string; fecha: string; descripcion: string; figura?: string }[]
@@ -134,6 +134,8 @@ export function vinculoConDocente(p: PublicacionCentral): { vinculo: Vinculo; di
 }
 
 const ESPECIFICO = (xs: string[] | undefined, excluir: string[]) => (xs ?? []).filter((x) => !excluir.includes(x))
+// Materias laborales transversales del triaje: su aplicabilidad no se acota por nivel.
+const MATERIAS_TRANSVERSALES_ENTREGA = ['condiciones_laborales', 'seguridad_social_pensiones', 'vivienda']
 
 export function evaluarAplicabilidad(p: PublicacionCentral, perfil: PerfilEntrega): Aplicabilidad {
   const ap = p.analisis?.aplicabilidad ?? {}
@@ -147,21 +149,31 @@ export function evaluarAplicabilidad(p: PublicacionCentral, perfil: PerfilEntreg
   let noAplica = false
   let condicional = false
 
+  // Respaldo explícito del triaje (sin IA) cuando el análisis no precisa:
+  // sus niveles BÁSICOS concretos y su ámbito estatal (con la entidad de la
+  // fuente). Lo indeterminado nunca se convierte en restricción, y lo
+  // laboral transversal conserva su aplicabilidad.
+  const transversal = (p.triaje?.materias ?? []).some((m) => MATERIAS_TRANSVERSALES_ENTREGA.includes(m))
+  const ambito = ap.ambito && ap.ambito !== 'indeterminado' ? ap.ambito : p.triaje?.ambito === 'estatal' && p.entidad_fuente ? 'estatal' : ap.ambito
+  const deTriaje = (x: string) => `${x} (según el triaje)`
+
   // Entidad: lo estatal solo aplica en su entidad.
-  const entidadesPub = [...new Set([...(ap.entidades ?? []).map(claveEntidad), ap.ambito === 'estatal' ? claveEntidad(p.entidad_fuente) ?? p.entidad_fuente : null].filter((x): x is string => !!x))]
-  if (ap.ambito === 'estatal' || entidadesPub.length) {
+  const entidadesPub = [...new Set([...(ap.entidades ?? []).map(claveEntidad), ambito === 'estatal' ? claveEntidad(p.entidad_fuente) ?? p.entidad_fuente : null].filter((x): x is string => !!x))]
+  if (ambito === 'estatal' || entidadesPub.length) {
     if (!perfil.entidades.length) { condicional = true; faltantes.push('entidad') }
-    else if (entidadesPub.length && !entidadesPub.some((e) => perfil.entidades.includes(e))) { noAplica = true; motivos.push(`dirigida a ${entidadesPub.join(', ')}`) }
+    else if (entidadesPub.length && !entidadesPub.some((e) => perfil.entidades.includes(e))) { noAplica = true; motivos.push(ap.ambito === ambito || ap.entidades?.length ? `dirigida a ${entidadesPub.join(', ')}` : deTriaje(`dirigida a ${entidadesPub.join(', ')}`)) }
     else motivos.push('misma entidad')
   }
   // Nivel: si la publicación precisa niveles, deben coincidir con los de sus grupos.
-  const nivelesPub = ESPECIFICO(ap.niveles, ['indeterminado'])
+  const nivelesAnalisis = ESPECIFICO(ap.niveles, ['indeterminado'])
+  const nivelesTriaje = nivelesAnalisis.length || transversal ? [] : (p.triaje?.niveles ?? []).filter((n) => [...NIVELES_BASICOS, 'educacion_basica_general'].includes(n))
+  const nivelesPub = nivelesAnalisis.length ? nivelesAnalisis : nivelesTriaje
   if (nivelesPub.length) {
     const basicos = nivelesPub.includes('educacion_basica_general') ? [...NIVELES_BASICOS] : nivelesPub.filter((n) => (NIVELES_BASICOS as readonly string[]).includes(n))
     if (!basicos.length) { noAplica = true; motivos.push('solo otros niveles educativos') }
     else if (!perfil.niveles.length) { condicional = true; faltantes.push('nivel educativo') }
-    else if (!basicos.some((n) => perfil.niveles.includes(n))) { noAplica = true; motivos.push(`dirigida a ${basicos.join(', ')}`) }
-    else motivos.push('coincide con el nivel de sus grupos')
+    else if (!basicos.some((n) => perfil.niveles.includes(n))) { noAplica = true; motivos.push(nivelesAnalisis.length ? `dirigida a ${basicos.join(', ')}` : deTriaje(`dirigida a ${basicos.join(', ')}`)) }
+    else motivos.push(nivelesAnalisis.length ? 'coincide con el nivel de sus grupos' : deTriaje('coincide con el nivel de sus grupos'))
   } else condicional = true
   // Función: dirigida a otra población (p. ej. personal de apoyo) no
   // aplica a un docente, aunque su perfil no tenga la función.

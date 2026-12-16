@@ -126,5 +126,32 @@ verificar(m.id === snapshot.id && m.texto === snapshot.texto && m.rol === 'asist
   && m.novedadesOficiales.estado === 'vista' && m.acciones?.[0]?.id === 'descartar_novedades' && !!textoParaCopiar(m),
   'E18. El mensaje de la pantalla inicial es exactamente el snapshot entregado (texto, identidad, versiones), con Descartar y Copiar; «vista» no lo oculta')
 
+// ============================ Respaldo del triaje ============================
+// Cuando el análisis no precisa niveles ni ámbito, se usan los explícitos del
+// triaje (niveles básicos; ámbito estatal con la entidad de la fuente); lo
+// indeterminado no restringe y lo laboral transversal conserva su aplicabilidad.
+const primaria = construirPerfil({ perfil: { estado: 'Nayarit', nivel: 'primaria', rol: 'docente' }, instituciones: [], gruposActivos: [{ nivel_educativo: 'Primaria' }] })
+const secundaria = construirPerfil({ perfil: { estado: 'Nayarit', nivel: 'secundaria', rol: 'docente' }, instituciones: [], gruposActivos: [{ nivel_educativo: 'Secundaria' }] })
+const sinPrecisar = { ambito: 'indeterminado', niveles: ['indeterminado'], funciones: ['indeterminado'], regimen_laboral: ['indeterminado'], entidades: [], condiciones: [] }
+const conTriaje = (triaje: PublicacionCentral['triaje'], extra: Partial<PublicacionCentral> = {}, aplic = sinPrecisar) => pub({ triaje, aplic, ...extra })
+const beca = conTriaje({ relevancia: 'media', niveles: ['secundaria'], materias: ['administracion_escolar'], ambito: 'federal' })
+const becaP = evaluarAplicabilidad(beca, primaria)
+const becaS = evaluarAplicabilidad(beca, secundaria)
+const indet = evaluarAplicabilidad(conTriaje({ relevancia: 'media', niveles: ['indeterminado'], materias: ['educacion_basica'] }), primaria)
+const otros = evaluarAplicabilidad(conTriaje({ relevancia: 'media', niveles: ['otros_niveles'], materias: ['educacion_basica'] }), primaria)
+const pension = evaluarAplicabilidad(conTriaje({ relevancia: 'alta', niveles: ['secundaria'], materias: ['seguridad_social_pensiones'] }), primaria)
+const manda = evaluarAplicabilidad(conTriaje({ relevancia: 'media', niveles: ['secundaria'], materias: ['educacion_basica'] }, {}, { ...sinPrecisar, niveles: ['primaria'] }), primaria)
+const general = evaluarAplicabilidad(conTriaje({ relevancia: 'media', niveles: ['educacion_basica_general'], materias: ['educacion_basica'] }), primaria)
+const otraEntidad = evaluarAplicabilidad(conTriaje({ relevancia: 'media', niveles: ['primaria'], materias: ['educacion_basica'], ambito: 'estatal' }, { fuente: 'nay-periodico-oficial', entidad_fuente: 'JC' }), primaria)
+const mismaEntidad = evaluarAplicabilidad(conTriaje({ relevancia: 'media', niveles: ['primaria'], materias: ['educacion_basica'], ambito: 'estatal' }, { fuente: 'nay-periodico-oficial', entidad_fuente: 'NT' }), primaria)
+const estatalSinEntidad = evaluarAplicabilidad(conTriaje({ relevancia: 'media', niveles: ['primaria'], materias: ['educacion_basica'], ambito: 'estatal' }), primaria)
+const federalTriaje = evaluarAplicabilidad(conTriaje({ relevancia: 'media', niveles: ['primaria'], materias: ['educacion_basica'], ambito: 'federal' }, { entidad_fuente: 'JC' }), primaria)
+verificar(becaP.resultado === 'no_aplica' && becaP.motivos.includes('dirigida a secundaria (según el triaje)') && becaS.resultado !== 'no_aplica' && becaS.motivos.includes('coincide con el nivel de sus grupos (según el triaje)')
+  && indet.resultado === 'puede_aplicar' && otros.resultado === 'puede_aplicar' && pension.resultado !== 'no_aplica'
+  && manda.resultado !== 'no_aplica' && manda.motivos.includes('coincide con el nivel de sus grupos') && general.resultado !== 'no_aplica'
+  && otraEntidad.resultado === 'no_aplica' && otraEntidad.motivos.includes('dirigida a JC (según el triaje)') && mismaEntidad.resultado !== 'no_aplica'
+  && estatalSinEntidad.resultado !== 'no_aplica' && federalTriaje.resultado !== 'no_aplica',
+  'E13. Respaldo del triaje: sin niveles del análisis, «secundaria» del triaje no se presenta a primaria (motivo marcado «según el triaje») y sí a secundaria; «indeterminado» u «otros niveles» no restringen; lo laboral transversal (pensiones) conserva su aplicabilidad; el análisis manda cuando precisa; ámbito estatal del triaje con la entidad de la fuente acota, sin entidad o federal no')
+
 console.log(`\n${total - fallos}/${total} verificaciones correctas`)
 process.exit(fallos ? 1 : 0)
