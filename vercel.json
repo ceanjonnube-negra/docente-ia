@@ -1,6 +1,7 @@
 {
   "crons": [
-    { "path": "/api/documentos-academicos/limpieza", "schedule": "0 10 * * *" }
+    { "path": "/api/documentos-academicos/limpieza", "schedule": "0 10 * * *" },
+    { "path": "/api/vigilancia/ejecutar/dof-sumario", "schedule": "0 10 29 2 *" }
   ],
   "functions": {
     "app/api/chat/voz/route.ts": { "supportsCancellation": true }
