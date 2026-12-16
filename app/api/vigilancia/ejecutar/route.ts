@@ -66,13 +66,18 @@ export async function GET(request: Request): Promise<Response> {
   if (parametros.get('etapa') === 'inteligencia') {
     const clave = process.env.VIGILANCIA_ANTHROPIC_API_KEY
     if (process.env.VIGILANCIA_IA_ACTIVA !== '1' || !clave) return json({ error: 'Inteligencia no disponible en este entorno.' }, 404)
-    const limites = process.env.VERCEL_ENV === 'preview' ? limitesDePrueba(parametros) : {}
+    // solo_triaje=1 (ruta fija ./triaje): un solo lote de triaje y ningún
+    // análisis (sin descargas, sin reservas ni llamadas del modelo de
+    // análisis). Solo reduce el trabajo, en cualquier entorno.
+    const soloTriaje = parametros.get('solo_triaje') === '1'
+    const limites: Partial<ConfigIA> = { ...(process.env.VERCEL_ENV === 'preview' ? limitesDePrueba(parametros) : {}), ...(soloTriaje ? { maxAnalisisPorEjecucion: 0, maxLotesTriaje: 1 } : {}) }
     // Una corrida controlada exige su identificador: la base la registra al
     // tomar el lease y nunca la ejecuta dos veces (el navegador puede repetir
     // la petición cuando la respuesta tarda).
     if (process.env.VERCEL_ENV === 'preview' && !limites.corrida) return json({ error: 'Falta el parámetro corrida.' }, 400)
     const r = await procesarInteligencia({ ...deps, llamar: crearLlamadaClaude(clave), contarTokens: crearContadorTokens(clave), descargar: (url, f) => descargaReal(url, f), config: limites })
     console.log(`[VIGILANCIA_IA] ${r.resultado} limites=${JSON.stringify(limites)} ${JSON.stringify({ ...r, errores: r.errores.slice(0, 5) })}`)
+    if (soloTriaje) return json({ limites, ...r })
     // Texto canónico de lo recién analizado (sin IA; idempotente). Un fallo
     // aquí no afecta el análisis: la primera consulta lo crea igual.
     const canonico = await rellenarCanonicos(sb, 10).catch((e) => ({ error: (e as Error).message.slice(0, 200) }))

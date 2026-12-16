@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import type { PeticionClaude, RespuestaClaude } from '../lib/vigilancia/claude'
 import { ErrorClaude } from '../lib/vigilancia/claude'
 import { citasValidas, datosSinRespaldo, debeAnalizarse, escaparDatos, fechaSustentada, fechasDeCita, figuraExtincion, recuperarFechas, revalidarGuardado, SISTEMA_ANALISIS, solicitudAnalisis, validarAnalisis, type SalidaAnalisis, type Veredicto } from '../lib/vigilancia/inteligencia'
-import { costoUsd } from '../lib/vigilancia/modelos'
+import { costoUsd, MODELOS_VIGILANCIA } from '../lib/vigilancia/modelos'
 import { procesarInteligencia, type DependenciasIA } from '../lib/vigilancia/procesadorIA'
 import { adjuntosDelCuerpo, cuerpoPrincipal, extraerPaginas, htmlATexto, segmentar, seleccionar, type Unidad } from '../lib/vigilancia/textoOficial'
 
@@ -408,6 +408,19 @@ const URL_PO = 'https://periodicooficial.nayarit.gob.mx/descargar_pdf.php?archiv
     const r = await procesarInteligencia(depsDe(srv, c.llamar, { config: { maxAnalisisPorEjecucion: 0 } }))
     verificar(srv.novs[0].estado === 'sin_analisis' && srv.novs[1].estado === 'pendiente_analisis' && srv.novs[2].estado === 'pendiente_analisis' && r.sin_analisis === 1 && !!srv.novs[0].triaje,
       'F5. Media sin justificación (media superior) queda clasificada sin análisis, conservando su triaje; pensiones (transversal) sí se analiza')
+  }
+  {
+    // Solo triaje (ruta fija ./triaje: maxAnalisisPorEjecucion 0, un lote):
+    // ninguna descarga, ninguna reserva de análisis, ningún modelo de
+    // análisis; las reservas de triaje quedan cerradas.
+    const srv = crear(Array.from({ length: 60 }, (_, i) => nov(`t${i}`, i % 2 ? 'Programa escolar de primaria' : 'Aviso de deslinde de terrenos')))
+    const c = claudeSimulado()
+    let descargas = 0
+    const r = await procesarInteligencia(depsDe(srv, c.llamar, { config: { maxAnalisisPorEjecucion: 0, maxLotesTriaje: 1 }, descargar: async () => { descargas++; throw new Error('no debe descargar') } }))
+    verificar(c.peticiones.length === 1 && c.peticiones[0].modelo === MODELOS_VIGILANCIA.triaje && descargas === 0 && r.analizadas === 0 && r.triadas === 50
+      && srv.novs.filter((x) => x.estado === 'pendiente_triaje').length === 10 && srv.novs.some((x) => x.estado === 'pendiente_analisis')
+      && !srv.s.llamadas.includes('vigilancia_ia_reservar_analisis') && srv.s.reservado.size === 0 && srv.s.consumo.length === 1 && srv.s.consumo[0].proceso === 'triaje',
+      'F5b. Solo triaje: un lote (50 de 60), sin descargas, sin reservas de análisis ni llamadas al modelo de análisis; la única reserva (triaje) queda cerrada con su consumo real')
   }
   {
     // Conteo real: la primera selección excede; se ajusta con unidades completas.

@@ -38,9 +38,25 @@ function verificar(ok: boolean, nombre: string) {
   const fuente = readFileSync('app/api/vigilancia/ejecutar/dof-sumario/route.ts', 'utf-8')
   const cron = JSON.parse(readFileSync('vercel.json', 'utf-8')).crons as { path: string; schedule: string }[]
   verificar(/url\.search = '\?fuente=dof-sumario'/.test(fuente) && /url\.pathname = '\/api\/vigilancia\/ejecutar'/.test(fuente) && !/etapa/.test(fuente.split('\n').filter((l) => !l.startsWith('//')).join('\n'))
-    && cron.length === 2 && cron[0].path === '/api/documentos-academicos/limpieza' && cron[0].schedule === '0 10 * * *'
+    && cron.length === 3 && cron[0].path === '/api/documentos-academicos/limpieza' && cron[0].schedule === '0 10 * * *'
     && cron[1].path === '/api/vigilancia/ejecutar/dof-sumario' && cron[1].schedule === '0 10 29 2 *',
     'D2. La ruta fija reemplaza todos los parámetros por ?fuente=dof-sumario (nunca la etapa de inteligencia ni otra fuente); el cron de limpieza queda igual y el de vigilancia solo coincide el 29 de febrero')
+
+  // Ruta fija de solo triaje: mismas protecciones (también VIGILANCIA_IA_ACTIVA).
+  const { GET: triaje } = await import('../app/api/vigilancia/ejecutar/triaje/route')
+  const pedirTriaje = (sufijo = '', auth?: string) => triaje(new Request(`https://ejemplo.vercel.app/api/vigilancia/ejecutar/triaje${sufijo}`, auth ? { headers: { authorization: auth } } : {}))
+  delete process.env.VIGILANCIA_IA_ACTIVA
+  const tSinSecreto = await pedirTriaje('?max_analisis=15&fuente=sep-prensa')
+  delete process.env.VIGILANCIA_ACTIVA
+  const tApagada = await pedirTriaje()
+  process.env.VIGILANCIA_ACTIVA = '1'
+  const tSinIA = await pedirTriaje('', 'Bearer secreto-de-prueba-0123456789')
+  const fuenteT = readFileSync('app/api/vigilancia/ejecutar/triaje/route.ts', 'utf-8')
+  const rutaBase = readFileSync('app/api/vigilancia/ejecutar/route.ts', 'utf-8')
+  verificar(tSinSecreto.status === 401 && tApagada.status === 404 && tSinIA.status === 404
+    && /url\.search = '\?etapa=inteligencia&solo_triaje=1'/.test(fuenteT) && /soloTriaje \? \{ maxAnalisisPorEjecucion: 0, maxLotesTriaje: 1 \}/.test(rutaBase)
+    && cron.some((x) => x.path === '/api/vigilancia/ejecutar/triaje' && x.schedule === '0 10 29 2 *'),
+    'D3. Ruta fija de solo triaje: sin VIGILANCIA_ACTIVA 404, sin secreto 401, sin VIGILANCIA_IA_ACTIVA 404; descarta parámetros externos y fija análisis 0 y un lote; cron de uso manual')
 
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   if (fallos) process.exit(1)
