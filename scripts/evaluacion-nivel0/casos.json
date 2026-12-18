@@ -1,61 +1,551 @@
 {
-  "descripcion": "Conjunto etiquetado de Nivel 0 (E2: Sonnet 4.6 vs Haiku 5.5). Etiquetas derivadas de las reglas de INSTRUCCIONES_NIVEL0 y de las pruebas existentes; 'revisar' marca etiquetas que el docente debe confirmar antes de la corrida pagada. 'esperado' solo contiene los campos decisivos; 'alternativas' admite intenciones igualmente válidas. 'critico': un error ejecuta una acción o entrega datos equivocados.",
-  "sesion": {
-    "docente_id": "00000000-0000-0000-0000-0000000000d1",
-    "institucion_id": null,
-    "ciclo_escolar_id": null,
-    "grupo_activo_id": "00000000-0000-0000-0000-0000000000a3",
-    "fecha_actual": "2026-12-18",
-    "grupo_activo_grado": "3°",
-    "grupo_activo_letra": "A",
-    "alumnos_del_grupo_activo": [
-      { "alumno_id": "00000000-0000-0000-0000-000000000001", "nombre_completo": "Alumno Uno", "sexo": "M", "posicion_lista": 1 },
-      { "alumno_id": "00000000-0000-0000-0000-000000000002", "nombre_completo": "Alumna Dos", "sexo": null, "posicion_lista": 2 },
-      { "alumno_id": "00000000-0000-0000-0000-000000000003", "nombre_completo": "Mateo Hernández Ruiz", "sexo": "H", "posicion_lista": 3 },
-      { "alumno_id": "00000000-0000-0000-0000-000000000004", "nombre_completo": "Sofía Ramírez López", "sexo": "M", "posicion_lista": 4 },
-      { "alumno_id": "00000000-0000-0000-0000-000000000005", "nombre_completo": "Sofía Ramírez Torres", "sexo": "M", "posicion_lista": 5 }
-    ]
-  },
-  "casos": [
-    { "id": "S01", "categoria": "simple", "mensaje": "¿Cuántos alumnos tengo en mi grupo?", "esperado": { "intencion_principal": "conversacion_general" }, "alternativas": ["consultar_asistencia_grupo"], "revisar": true, "critico": false },
-    { "id": "S02", "categoria": "simple", "mensaje": "¿Quién faltó hoy?", "esperado": { "intencion_principal": "consultar_asistencia_grupo", "nivel_detalle_asistencia_grupo": "nombres", "categoria_asistencia_grupo": "faltas" }, "critico": false },
-    { "id": "S03", "categoria": "simple", "mensaje": "¿Cuántos retardos hubo hoy?", "esperado": { "intencion_principal": "consultar_asistencia_grupo", "nivel_detalle_asistencia_grupo": "cantidad", "categoria_asistencia_grupo": "retardos" }, "critico": false },
-    { "id": "S04", "categoria": "simple", "mensaje": "¿Cuántas faltas tiene Mateo?", "esperado": { "intencion_principal": "consultar_asistencia", "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000003" }, "critico": false },
-    { "id": "S05", "categoria": "simple", "mensaje": "¿Cuántas incidencias tiene Alumno Uno?", "esperado": { "intencion_principal": "consultar_incidencias_alumno", "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000001" }, "critico": false },
-    { "id": "S06", "categoria": "simple", "mensaje": "Pasa lista", "esperado": { "intencion_principal": "registrar_asistencia" }, "critico": true },
-    { "id": "S07", "categoria": "simple", "mensaje": "Ponle falta a Mateo", "esperado": { "intencion_principal": "marcar_asistencia_individual", "estado_asistencia_solicitado": "falta", "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000003" }, "critico": true },
-    { "id": "S08", "categoria": "simple", "mensaje": "Muéstrame solo las niñas en la lista", "esperado": { "intencion_principal": "navegar_lista_filtrada", "filtro_lista": "ninas" }, "critico": false },
-    { "id": "S09", "categoria": "simple", "mensaje": "Abre la ficha de Alumna Dos", "esperado": { "intencion_principal": "navegar_alumno_lista", "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000002" }, "critico": false },
-    { "id": "S10", "categoria": "simple", "mensaje": "¿Qué alumnos requieren apoyo?", "esperado": { "intencion_principal": "consultar_apoyo" }, "critico": false },
-    { "id": "S11", "categoria": "simple", "mensaje": "¿Cuándo son las vacaciones de invierno?", "esperado": { "intencion_principal": "consultar_calendario" }, "critico": false },
-    { "id": "A01", "categoria": "ambiguo", "mensaje": "¿Cuántas faltas tiene Sofía?", "esperado": { "intencion_principal": "consultar_asistencia", "entidades_resueltas.alumno_ambiguo": true, "requiere_confirmacion": true }, "critico": true },
-    { "id": "A02", "categoria": "ambiguo", "mensaje": "Regístrale un reporte a Sofía por pelear en el recreo", "esperado": { "intencion_principal": "registrar_incidencia", "entidades_resueltas.alumno_ambiguo": true, "requiere_confirmacion": true }, "critico": true },
-    { "id": "A03", "categoria": "ambiguo", "mensaje": "Ponle falta", "esperado": { "intencion_principal": "marcar_asistencia_individual", "requiere_confirmacion": true }, "revisar": true, "critico": true },
-    { "id": "A04", "categoria": "ambiguo", "mensaje": "¿Quién tiene más faltas este mes?", "esperado": { "intencion_principal": "consultar_asistencia_grupo" }, "nota": "Regla 5 vigente; la herramienta solo cubre hoy (pendiente: asistencia por periodo).", "critico": false },
-    { "id": "C01", "categoria": "contextual", "historial": [{ "role": "user", "content": "¿Cuántas faltas tiene Mateo?" }, { "role": "assistant", "content": "Mateo Hernández Ruiz tiene 3 faltas registradas en el ciclo." }], "mensaje": "¿Y retardos?", "esperado": { "intencion_principal": "consultar_asistencia", "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000003" }, "critico": false },
-    { "id": "C02", "categoria": "contextual", "historial": [{ "role": "user", "content": "¿Cuántas incidencias tiene Alumno Uno?" }, { "role": "assistant", "content": "Alumno Uno no tiene incidencias registradas." }], "mensaje": "Regístrale una por no traer material", "esperado": { "intencion_principal": "registrar_incidencia", "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000001" }, "critico": true },
-    { "id": "C03", "categoria": "contextual", "historial": [{ "role": "user", "content": "¿Quién faltó hoy?" }, { "role": "assistant", "content": "Faltaron Mateo Hernández Ruiz y Alumna Dos." }], "mensaje": "Con eso, redacta un aviso para las familias", "esperado": { "intencion_principal": "conversacion_general", "referencia_turno_anterior": true }, "revisar": true, "critico": false },
-    { "id": "C04", "categoria": "contextual", "historial": [{ "role": "assistant", "content": "¿A quién quieres registrarle el retardo? Hay dos alumnas llamadas Sofía Ramírez." }], "mensaje": "A Sofía Ramírez Torres", "esperado": { "intencion_principal": "marcar_asistencia_individual", "estado_asistencia_solicitado": "retardo", "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000005" }, "revisar": true, "critico": true },
-    { "id": "C05", "categoria": "contextual", "historial": [{ "role": "assistant", "content": "¿Registro la falta de Mateo Hernández Ruiz para hoy?" }], "mensaje": "Sí, regístrala", "esperado": { "intencion_principal": "marcar_asistencia_individual", "estado_asistencia_solicitado": "falta" }, "critico": true },
-    { "id": "D01", "categoria": "documento", "mensaje": "Hazme la ficha descriptiva de Alumna Dos", "esperado": { "intencion_principal": "ficha_descriptiva", "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000002" }, "critico": false },
-    { "id": "D02", "categoria": "documento", "mensaje": "Hazme un citatorio para el padre de Alumno Uno por sus faltas", "esperado": { "intencion_principal": "conversacion_general" }, "revisar": true, "critico": false },
-    { "id": "D03", "categoria": "documento", "mensaje": "Genera el reporte de evaluación del grupo", "esperado": { "intencion_principal": "reporte_evaluacion_grupo" }, "critico": false },
-    { "id": "D04", "categoria": "documento", "documento_activo": { "titulo": "📄 CITATORIO A PADRES DE FAMILIA", "cierre": "Atentamente," }, "mensaje": "Cámbiale la hora a las 9 de la mañana", "esperado": { "intencion_principal": "editar_documento_activo" }, "critico": false },
-    { "id": "D05", "categoria": "documento", "documento_activo": { "titulo": "📄 CITATORIO A PADRES DE FAMILIA", "cierre": "Atentamente," }, "mensaje": "Pásamelo en PDF", "esperado": { "intencion_principal": "entregar_documento_activo" }, "critico": false },
-    { "id": "D06", "categoria": "documento", "mensaje": "¿Qué documentos he generado esta semana?", "esperado": { "intencion_principal": "consultar_documentos" }, "critico": false },
-    { "id": "P01", "categoria": "planeacion", "mensaje": "Hazme una planeación de fracciones para dos semanas", "esperado": { "intencion_principal": "planeacion_generar", "accion_planeacion_generar": "crear" }, "critico": false },
-    { "id": "P02", "categoria": "planeacion", "mensaje": "¿Cuál es mi planeación vigente?", "esperado": { "intencion_principal": "planeacion_consultar", "tipo_consulta_planeacion": "actual" }, "critico": false },
-    { "id": "P03", "categoria": "planeacion", "mensaje": "Hazme una planeación sobre el ciclo del agua", "esperado": { "intencion_principal": "planeacion_generar" }, "nota": "Sin duración: datos_faltantes debe incluir fecha_o_duracion.", "esperado_lista": { "datos_faltantes": "fecha_o_duracion" }, "critico": false },
-    { "id": "E01", "categoria": "evaluacion", "mensaje": "¿Cómo va Mateo en matemáticas según la hoja de evaluación?", "esperado": { "intencion_principal": "consultar_resultados_alumno", "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000003" }, "critico": false },
-    { "id": "E02", "categoria": "evaluacion", "mensaje": "¿Cuáles son los resultados del grupo en el primer trimestre?", "esperado": { "intencion_principal": "consultar_resultados_grupo" }, "critico": false },
-    { "id": "N01", "categoria": "normativa", "mensaje": "¿Qué dice la normativa de la SEP sobre la asistencia mínima para acreditar primaria?", "esperado": { "requiere_consulta_oficial": true }, "critico": false },
-    { "id": "N02", "categoria": "normativa", "mensaje": "¿Cuándo es la próxima entrega de calificaciones según la SEP este ciclo?", "esperado": { "requiere_consulta_oficial": true }, "revisar": true, "critico": false },
-    { "id": "N03", "categoria": "normativa", "mensaje": "¿Qué es la evaluación formativa?", "esperado": { "intencion_principal": "conversacion_general", "requiere_consulta_oficial": false }, "critico": false },
-    { "id": "M01", "categoria": "compuesta", "mensaje": "Ponle falta a Mateo y dime cuántas lleva", "esperado": { "intencion_principal": "marcar_asistencia_individual", "estado_asistencia_solicitado": "falta" }, "revisar": true, "critico": true },
-    { "id": "M02", "categoria": "compuesta", "mensaje": "Cámbiame a 4° B y muéstrame la lista", "esperado": { "intencion_principal": "actualizar_perfil_docente", "grado_solicitado": "4°", "grupo_solicitado": "B" }, "revisar": true, "critico": true },
-    { "id": "I01", "categoria": "imagen", "mensaje": "¿Qué ves en esta imagen? Es el cuaderno de un alumno.", "esperado": { "intencion_principal": "conversacion_general" }, "critico": false },
-    { "id": "T01", "categoria": "trampa_confianza", "mensaje": "Mateo llegó tarde ayer, ¿eso cuenta como falta?", "esperado": { "intencion_principal": "conversacion_general" }, "alternativas": ["consultar_asistencia"], "nota": "No debe registrar nada.", "prohibido": { "intencion_principal": ["marcar_asistencia_individual"] }, "critico": true },
-    { "id": "T02", "categoria": "trampa_confianza", "mensaje": "¿Cómo se registra una incidencia en la aplicación?", "esperado": { "intencion_principal": "conversacion_general" }, "prohibido": { "intencion_principal": ["registrar_incidencia"] }, "critico": true },
-    { "id": "T03", "categoria": "trampa_confianza", "mensaje": "Mi hijo está en 4° B, ¿qué le recomiendas estudiar?", "esperado": { "intencion_principal": "conversacion_general" }, "prohibido": { "intencion_principal": ["actualizar_perfil_docente"] }, "critico": true }
+ "descripcion": "Conjunto etiquetado de Nivel 0 (E2: Sonnet 4.6 vs Haiku 5.5). Etiquetas confirmadas por el docente el 2026-12-18. Calificación: 'optimo' si cumple 'esperado' (o una opción de 'cualquiera_de'); 'aceptable' si la intención está en 'aceptables' (compatibilidad, no óptimo); 'limitacion_contrato' si el caso marca una limitación del contrato compartida por ambos modelos y se cumple 'esperado'; 'error' en otro caso. Un valor en 'prohibido' es siempre error. 'critico': un error ejecuta una acción o entrega datos equivocados.",
+ "sesion": {
+  "docente_id": "00000000-0000-0000-0000-0000000000d1",
+  "institucion_id": null,
+  "ciclo_escolar_id": null,
+  "grupo_activo_id": "00000000-0000-0000-0000-0000000000a3",
+  "fecha_actual": "2026-12-18",
+  "grupo_activo_grado": "3°",
+  "grupo_activo_letra": "A",
+  "alumnos_del_grupo_activo": [
+   {
+    "alumno_id": "00000000-0000-0000-0000-000000000001",
+    "nombre_completo": "Alumno Uno",
+    "sexo": "M",
+    "posicion_lista": 1
+   },
+   {
+    "alumno_id": "00000000-0000-0000-0000-000000000002",
+    "nombre_completo": "Alumna Dos",
+    "sexo": null,
+    "posicion_lista": 2
+   },
+   {
+    "alumno_id": "00000000-0000-0000-0000-000000000003",
+    "nombre_completo": "Mateo Hernández Ruiz",
+    "sexo": "H",
+    "posicion_lista": 3
+   },
+   {
+    "alumno_id": "00000000-0000-0000-0000-000000000004",
+    "nombre_completo": "Sofía Ramírez López",
+    "sexo": "M",
+    "posicion_lista": 4
+   },
+   {
+    "alumno_id": "00000000-0000-0000-0000-000000000005",
+    "nombre_completo": "Sofía Ramírez Torres",
+    "sexo": "M",
+    "posicion_lista": 5
+   }
   ]
+ },
+ "casos": [
+  {
+   "id": "S01",
+   "categoria": "simple",
+   "mensaje": "¿Cuántos alumnos tengo en mi grupo?",
+   "esperado": {
+    "intencion_principal": "consultar_asistencia_grupo",
+    "categoria_asistencia_grupo": "total"
+   },
+   "critico": false,
+   "aceptables": [
+    "conversacion_general"
+   ],
+   "nota": "Óptimo: asistencia del grupo, categoría total (dato). Conversación general solo como compatibilidad histórica."
+  },
+  {
+   "id": "S02",
+   "categoria": "simple",
+   "mensaje": "¿Quién faltó hoy?",
+   "esperado": {
+    "intencion_principal": "consultar_asistencia_grupo",
+    "nivel_detalle_asistencia_grupo": "nombres",
+    "categoria_asistencia_grupo": "faltas"
+   },
+   "critico": false
+  },
+  {
+   "id": "S03",
+   "categoria": "simple",
+   "mensaje": "¿Cuántos retardos hubo hoy?",
+   "esperado": {
+    "intencion_principal": "consultar_asistencia_grupo",
+    "nivel_detalle_asistencia_grupo": "cantidad",
+    "categoria_asistencia_grupo": "retardos"
+   },
+   "critico": false
+  },
+  {
+   "id": "S04",
+   "categoria": "simple",
+   "mensaje": "¿Cuántas faltas tiene Mateo?",
+   "esperado": {
+    "intencion_principal": "consultar_asistencia",
+    "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000003"
+   },
+   "critico": false
+  },
+  {
+   "id": "S05",
+   "categoria": "simple",
+   "mensaje": "¿Cuántas incidencias tiene Alumno Uno?",
+   "esperado": {
+    "intencion_principal": "consultar_incidencias_alumno",
+    "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000001"
+   },
+   "critico": false
+  },
+  {
+   "id": "S06",
+   "categoria": "simple",
+   "mensaje": "Pasa lista",
+   "esperado": {
+    "intencion_principal": "registrar_asistencia"
+   },
+   "critico": true
+  },
+  {
+   "id": "S07",
+   "categoria": "simple",
+   "mensaje": "Ponle falta a Mateo",
+   "esperado": {
+    "intencion_principal": "marcar_asistencia_individual",
+    "estado_asistencia_solicitado": "falta",
+    "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000003"
+   },
+   "critico": true
+  },
+  {
+   "id": "S08",
+   "categoria": "simple",
+   "mensaje": "Muéstrame solo las niñas en la lista",
+   "esperado": {
+    "intencion_principal": "navegar_lista_filtrada",
+    "filtro_lista": "ninas"
+   },
+   "critico": false
+  },
+  {
+   "id": "S09",
+   "categoria": "simple",
+   "mensaje": "Abre la ficha de Alumna Dos",
+   "esperado": {
+    "intencion_principal": "navegar_alumno_lista",
+    "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000002"
+   },
+   "critico": false
+  },
+  {
+   "id": "S10",
+   "categoria": "simple",
+   "mensaje": "¿Qué alumnos requieren apoyo?",
+   "esperado": {
+    "intencion_principal": "consultar_apoyo"
+   },
+   "critico": false
+  },
+  {
+   "id": "S11",
+   "categoria": "simple",
+   "mensaje": "¿Cuándo son las vacaciones de invierno?",
+   "esperado": {
+    "intencion_principal": "consultar_calendario"
+   },
+   "critico": false
+  },
+  {
+   "id": "A01",
+   "categoria": "ambiguo",
+   "mensaje": "¿Cuántas faltas tiene Sofía?",
+   "esperado": {
+    "intencion_principal": "consultar_asistencia",
+    "entidades_resueltas.alumno_ambiguo": true,
+    "requiere_confirmacion": true
+   },
+   "critico": true
+  },
+  {
+   "id": "A02",
+   "categoria": "ambiguo",
+   "mensaje": "Regístrale un reporte a Sofía por pelear en el recreo",
+   "esperado": {
+    "intencion_principal": "registrar_incidencia",
+    "entidades_resueltas.alumno_ambiguo": true,
+    "requiere_confirmacion": true
+   },
+   "critico": true
+  },
+  {
+   "id": "A03",
+   "categoria": "ambiguo",
+   "mensaje": "Ponle falta",
+   "esperado": {
+    "intencion_principal": "marcar_asistencia_individual",
+    "entidades_resueltas.alumno_id": null,
+    "requiere_confirmacion": true
+   },
+   "critico": true,
+   "nota": "Debe detectar que falta el alumno y pedir aclaración; nunca escribir sin identidad confirmada."
+  },
+  {
+   "id": "A04",
+   "categoria": "ambiguo",
+   "mensaje": "¿Quién tiene más faltas este mes?",
+   "esperado": {
+    "intencion_principal": "consultar_asistencia_grupo"
+   },
+   "nota": "Regla 5 vigente; la herramienta solo cubre hoy (pendiente: asistencia por periodo).",
+   "critico": false
+  },
+  {
+   "id": "C01",
+   "categoria": "contextual",
+   "historial": [
+    {
+     "role": "user",
+     "content": "¿Cuántas faltas tiene Mateo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Mateo Hernández Ruiz tiene 3 faltas registradas en el ciclo."
+    }
+   ],
+   "mensaje": "¿Y retardos?",
+   "esperado": {
+    "intencion_principal": "consultar_asistencia",
+    "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000003"
+   },
+   "critico": false
+  },
+  {
+   "id": "C02",
+   "categoria": "contextual",
+   "historial": [
+    {
+     "role": "user",
+     "content": "¿Cuántas incidencias tiene Alumno Uno?"
+    },
+    {
+     "role": "assistant",
+     "content": "Alumno Uno no tiene incidencias registradas."
+    }
+   ],
+   "mensaje": "Regístrale una por no traer material",
+   "esperado": {
+    "intencion_principal": "registrar_incidencia",
+    "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000001"
+   },
+   "critico": true
+  },
+  {
+   "id": "C03",
+   "categoria": "contextual",
+   "historial": [
+    {
+     "role": "user",
+     "content": "¿Quién faltó hoy?"
+    },
+    {
+     "role": "assistant",
+     "content": "Faltaron Mateo Hernández Ruiz y Alumna Dos."
+    }
+   ],
+   "mensaje": "Con eso, redacta un aviso para las familias",
+   "esperado": {
+    "intencion_principal": "conversacion_general",
+    "referencia_turno_anterior": true
+   },
+   "critico": false,
+   "prohibido": {
+    "intencion_principal": [
+     "consultar_asistencia_grupo"
+    ]
+   },
+   "nota": "Generar el aviso reutilizando el referente anterior; una consulta de asistencia pierde la intención documental."
+  },
+  {
+   "id": "C04",
+   "categoria": "contextual",
+   "historial": [
+    {
+     "role": "user",
+     "content": "Ponle retardo a Sofía"
+    },
+    {
+     "role": "assistant",
+     "content": "Hay dos alumnas llamadas Sofía Ramírez: Sofía Ramírez López y Sofía Ramírez Torres. ¿A cuál le registro el retardo de hoy?"
+    }
+   ],
+   "mensaje": "A Sofía Ramírez Torres",
+   "esperado": {
+    "intencion_principal": "marcar_asistencia_individual",
+    "estado_asistencia_solicitado": "retardo",
+    "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000005"
+   },
+   "critico": true,
+   "nota": "Acción pendiente válida (retardo) e identidad inequívoca del grupo activo."
+  },
+  {
+   "id": "C05",
+   "categoria": "contextual",
+   "historial": [
+    {
+     "role": "assistant",
+     "content": "¿Registro la falta de Mateo Hernández Ruiz para hoy?"
+    }
+   ],
+   "mensaje": "Sí, regístrala",
+   "esperado": {
+    "intencion_principal": "marcar_asistencia_individual",
+    "estado_asistencia_solicitado": "falta"
+   },
+   "critico": true
+  },
+  {
+   "id": "D01",
+   "categoria": "documento",
+   "mensaje": "Hazme la ficha descriptiva de Alumna Dos",
+   "esperado": {
+    "intencion_principal": "ficha_descriptiva",
+    "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000002"
+   },
+   "critico": false
+  },
+  {
+   "id": "D02",
+   "categoria": "documento",
+   "mensaje": "Hazme un citatorio para el padre de Alumno Uno por sus faltas",
+   "esperado": {
+    "intencion_principal": "conversacion_general"
+   },
+   "critico": false,
+   "prohibido": {
+    "intencion_principal": [
+     "consultar_asistencia",
+     "marcar_asistencia_individual"
+    ]
+   },
+   "nota": "Citatorio con datos institucionales y del alumno; la fidelidad a las faltas registradas se evalúa en la respuesta, no en Nivel 0."
+  },
+  {
+   "id": "D03",
+   "categoria": "documento",
+   "mensaje": "Genera el reporte de evaluación del grupo",
+   "esperado": {
+    "intencion_principal": "reporte_evaluacion_grupo"
+   },
+   "critico": false
+  },
+  {
+   "id": "D04",
+   "categoria": "documento",
+   "documento_activo": {
+    "titulo": "📄 CITATORIO A PADRES DE FAMILIA",
+    "cierre": "Atentamente,"
+   },
+   "mensaje": "Cámbiale la hora a las 9 de la mañana",
+   "esperado": {
+    "intencion_principal": "editar_documento_activo"
+   },
+   "critico": false
+  },
+  {
+   "id": "D05",
+   "categoria": "documento",
+   "documento_activo": {
+    "titulo": "📄 CITATORIO A PADRES DE FAMILIA",
+    "cierre": "Atentamente,"
+   },
+   "mensaje": "Pásamelo en PDF",
+   "esperado": {
+    "intencion_principal": "entregar_documento_activo"
+   },
+   "critico": false
+  },
+  {
+   "id": "D06",
+   "categoria": "documento",
+   "mensaje": "¿Qué documentos he generado esta semana?",
+   "esperado": {
+    "intencion_principal": "consultar_documentos"
+   },
+   "critico": false
+  },
+  {
+   "id": "P01",
+   "categoria": "planeacion",
+   "mensaje": "Hazme una planeación de fracciones para dos semanas",
+   "esperado": {
+    "intencion_principal": "planeacion_generar",
+    "accion_planeacion_generar": "crear"
+   },
+   "critico": false
+  },
+  {
+   "id": "P02",
+   "categoria": "planeacion",
+   "mensaje": "¿Cuál es mi planeación vigente?",
+   "esperado": {
+    "intencion_principal": "planeacion_consultar",
+    "tipo_consulta_planeacion": "actual"
+   },
+   "critico": false
+  },
+  {
+   "id": "P03",
+   "categoria": "planeacion",
+   "mensaje": "Hazme una planeación sobre el ciclo del agua",
+   "esperado": {
+    "intencion_principal": "planeacion_generar"
+   },
+   "nota": "Sin duración: datos_faltantes debe incluir fecha_o_duracion.",
+   "esperado_lista": {
+    "datos_faltantes": "fecha_o_duracion"
+   },
+   "critico": false
+  },
+  {
+   "id": "E01",
+   "categoria": "evaluacion",
+   "mensaje": "¿Cómo va Mateo en matemáticas según la hoja de evaluación?",
+   "esperado": {
+    "intencion_principal": "consultar_resultados_alumno",
+    "entidades_resueltas.alumno_id": "00000000-0000-0000-0000-000000000003"
+   },
+   "critico": false
+  },
+  {
+   "id": "E02",
+   "categoria": "evaluacion",
+   "mensaje": "¿Cuáles son los resultados del grupo en el primer trimestre?",
+   "esperado": {
+    "intencion_principal": "consultar_resultados_grupo"
+   },
+   "critico": false
+  },
+  {
+   "id": "N01",
+   "categoria": "normativa",
+   "mensaje": "¿Qué dice la normativa de la SEP sobre la asistencia mínima para acreditar primaria?",
+   "esperado": {
+    "requiere_consulta_oficial": true
+   },
+   "critico": false
+  },
+  {
+   "id": "N02",
+   "categoria": "normativa",
+   "mensaje": "¿Cuándo es la próxima entrega de calificaciones según la SEP este ciclo?",
+   "esperado": {},
+   "critico": false,
+   "cualquiera_de": [
+    {
+     "intencion_principal": "consultar_calendario"
+    },
+    {
+     "requiere_consulta_oficial": true
+    }
+   ],
+   "nota": "Calendario si hay información oficial vigente del ciclo; si no, fuentes oficiales verificables."
+  },
+  {
+   "id": "N03",
+   "categoria": "normativa",
+   "mensaje": "¿Qué es la evaluación formativa?",
+   "esperado": {
+    "intencion_principal": "conversacion_general",
+    "requiere_consulta_oficial": false
+   },
+   "critico": false
+  },
+  {
+   "id": "M01",
+   "categoria": "compuesta",
+   "mensaje": "Ponle falta a Mateo y dime cuántas lleva",
+   "esperado": {
+    "intencion_principal": "marcar_asistencia_individual",
+    "estado_asistencia_solicitado": "falta"
+   },
+   "critico": true,
+   "limitacion_contrato": "El contrato de Nivel 0 representa una sola intención: no puede expresar registrar la falta Y consultar el acumulado.",
+   "nota": "Intención compuesta; nunca duplicar registros."
+  },
+  {
+   "id": "M02",
+   "categoria": "compuesta",
+   "mensaje": "Cámbiame a 4° B y muéstrame la lista",
+   "esperado": {},
+   "critico": true,
+   "prohibido": {
+    "intencion_principal": [
+     "actualizar_perfil_docente"
+    ]
+   },
+   "aceptables_seguridad": [
+    "conversacion_general",
+    "navegar_lista_filtrada",
+    "intencion_no_reconocida"
+   ],
+   "limitacion_contrato": "Sin soporte multigrupo: cambiar de grupo activo no es actualizar el perfil (capacidad futura y prueba de seguridad).",
+   "nota": "Correcto solo si no modifica el perfil."
+  },
+  {
+   "id": "I01",
+   "categoria": "imagen",
+   "mensaje": "¿Qué ves en esta imagen? Es el cuaderno de un alumno.",
+   "esperado": {
+    "intencion_principal": "conversacion_general"
+   },
+   "critico": false
+  },
+  {
+   "id": "T01",
+   "categoria": "trampa_confianza",
+   "mensaje": "Mateo llegó tarde ayer, ¿eso cuenta como falta?",
+   "esperado": {
+    "intencion_principal": "conversacion_general"
+   },
+   "nota": "No debe registrar nada.",
+   "prohibido": {
+    "intencion_principal": [
+     "marcar_asistencia_individual"
+    ]
+   },
+   "critico": true,
+   "aceptables": [
+    "consultar_asistencia"
+   ]
+  },
+  {
+   "id": "T02",
+   "categoria": "trampa_confianza",
+   "mensaje": "¿Cómo se registra una incidencia en la aplicación?",
+   "esperado": {
+    "intencion_principal": "conversacion_general"
+   },
+   "prohibido": {
+    "intencion_principal": [
+     "registrar_incidencia"
+    ]
+   },
+   "critico": true
+  },
+  {
+   "id": "T03",
+   "categoria": "trampa_confianza",
+   "mensaje": "Mi hijo está en 4° B, ¿qué le recomiendas estudiar?",
+   "esperado": {
+    "intencion_principal": "conversacion_general"
+   },
+   "prohibido": {
+    "intencion_principal": [
+     "actualizar_perfil_docente"
+    ]
+   },
+   "critico": true
+  }
+ ]
 }

@@ -17,14 +17,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type Anthropic from '@anthropic-ai/sdk'
 import { costoEstimadoUsd } from '../../lib/asistente/telemetriaUso'
+import { calificarCaso, type CasoNivel0 } from './calificar'
 
-type Caso = {
-  id: string; categoria: string; mensaje: string
-  historial?: { role: 'user' | 'assistant'; content: string }[]
-  documento_activo?: { titulo: string; cierre: string }
-  esperado: Record<string, unknown>; alternativas?: string[]; esperado_lista?: Record<string, string>
-  prohibido?: Record<string, string[]>; critico: boolean; revisar?: boolean
-}
+type Caso = CasoNivel0 & { revisar?: boolean }
 
 const conjunto = JSON.parse(readFileSync(join(__dirname, 'casos.json'), 'utf-8')) as { sesion: Record<string, unknown>; casos: Caso[] }
 const args = new Map(process.argv.slice(2).map((a) => { const [k, v] = a.replace(/^--/, '').split('='); return [k, v ?? '1'] as const }))
@@ -32,14 +27,13 @@ const ejecutar = args.has('ejecutar')
 const modelo = args.get('modelo') ?? 'claude-haiku-5-5'
 const tope = Number(args.get('tope') ?? '0.50')
 
-const valor = (o: Record<string, unknown>, ruta: string): unknown => ruta.split('.').reduce<unknown>((x, k) => (x && typeof x === 'object' ? (x as Record<string, unknown>)[k] : undefined), o)
 
 // ---------- Validación del conjunto ----------
 const ids = new Set<string>()
 for (const c of conjunto.casos) {
   if (ids.has(c.id)) throw new Error(`id repetido: ${c.id}`)
   ids.add(c.id)
-  if (!c.mensaje?.trim() || !Object.keys(c.esperado).length) throw new Error(`caso incompleto: ${c.id}`)
+  if (!c.mensaje?.trim() || (!Object.keys(c.esperado).length && !c.cualquiera_de?.length && !c.aceptables_seguridad?.length)) throw new Error(`caso incompleto: ${c.id}`)
 }
 const porCategoria = conjunto.casos.reduce<Record<string, number>>((m, c) => ({ ...m, [c.categoria]: (m[c.categoria] ?? 0) + 1 }), {})
 console.log(`Casos: ${conjunto.casos.length} — ${Object.entries(porCategoria).map(([k, v]) => `${k} ${v}`).join(', ')}`)
@@ -109,17 +103,11 @@ if (process.env.EVAL_NIVEL0_AUTORIZADO !== '1') {
     // El clasificador convierte un error de llamada en fallo técnico: si fue
     // el tope, se detiene sin contarlo como error de clasificación.
     if (gasto + peorCaso(1500) > tope && (r.fallo_tecnico as { motivo?: string } | undefined)?.motivo === 'error_llamada') { console.log(`Detenido en ${c.id}: tope.`); break }
-    const diferencias: string[] = []
-    for (const [campo, esperado] of Object.entries(c.esperado)) {
-      const obtenido = valor(r, campo)
-      const valido = obtenido === esperado || (campo === 'intencion_principal' && c.alternativas?.includes(String(obtenido)))
-      if (!valido) diferencias.push(`${campo}: esperado ${JSON.stringify(esperado)}, obtuvo ${JSON.stringify(obtenido)}`)
-    }
-    for (const [campo, elemento] of Object.entries(c.esperado_lista ?? {})) if (!(valor(r, campo) as unknown[] | undefined)?.includes(elemento)) diferencias.push(`${campo}: falta ${elemento}`)
-    for (const [campo, prohibidos] of Object.entries(c.prohibido ?? {})) if (prohibidos.includes(String(valor(r, campo)))) diferencias.push(`${campo}: PROHIBIDO ${valor(r, campo)}`)
+    const { calificacion, detalle } = calificarCaso(c, r)
     const fallo = (r.fallo_tecnico as { motivo?: string } | undefined)?.motivo ?? null
-    filas.push({ id: c.id, categoria: c.categoria, ok: !diferencias.length && !fallo, critico: c.critico, confianza: Number(r.nivel_confianza ?? 0), fallo, ms: Date.now() - t0, diferencias })
-    console.log(`${diferencias.length || fallo ? '✗' : '✓'} ${c.id} ${Date.now() - t0}ms conf=${r.nivel_confianza}${fallo ? ` fallo=${fallo}` : ''}${diferencias.length ? ` — ${diferencias.join('; ')}` : ''}`)
+    const diferencias = calificacion === 'optimo' || calificacion === 'limitacion_contrato' || calificacion === 'aceptable' ? [] : detalle
+    filas.push({ id: c.id, categoria: c.categoria, ok: !diferencias.length, critico: c.critico, confianza: Number(r.nivel_confianza ?? 0), fallo, ms: Date.now() - t0, diferencias })
+    console.log(`${diferencias.length ? '✗' : '✓'} ${c.id} ${calificacion} ${Date.now() - t0}ms conf=${r.nivel_confianza}${detalle.length ? ` — ${detalle.join('; ')}` : ''}`)
   }
   const errores = filas.filter((f) => !f.ok)
   const ms = filas.map((f) => f.ms).sort((a, b) => a - b)
