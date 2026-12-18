@@ -14,6 +14,7 @@
 // la respuesta (after) y un fallo nunca afecta al docente.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { ClasificacionNivel0 } from '@/lib/clasificadorNivel0'
 
 export type TipoLlamada = 'clasificacion' | 'respuesta' | 'continuacion' | 'herramienta'
 type EstadoLlamada = 'ok' | 'error' | 'cancelada'
@@ -49,6 +50,25 @@ export function costoEstimadoUsd(modelo: string | null, u: UsoLlamada): number {
 }
 
 type Llamada = { secuencia: number; tipo: TipoLlamada; intento: number; modelo: string | null; estado: EstadoLlamada; uso: UsoLlamada; ms: number; msPrimerToken: number | null }
+// Intención clasificada del turno: catálogo CERRADO, idéntico a las
+// intenciones de Nivel 0 (la comprobación de tipos de abajo falla si falta
+// o sobra alguna) y a la restricción de la tabla (migración
+// 20261218000000). Origen: el modelo, un detector determinista de la
+// cadena previa o el respaldo ante un fallo técnico del clasificador.
+type Intencion = ClasificacionNivel0['intencion_principal']
+export const INTENCIONES_TELEMETRIA = [
+  'consultar_asistencia', 'registrar_asistencia', 'marcar_asistencia_individual', 'consultar_asistencia_grupo',
+  'consultar_apoyo', 'consultar_documentos', 'consultar_calendario', 'ficha_descriptiva',
+  'reporte_evaluacion_alumno', 'reporte_evaluacion_grupo', 'ajustar_documento_academico',
+  'planeacion_generar', 'planeacion_consultar', 'consultar_alumno_lista', 'navegar_alumno_lista',
+  'consultar_incidencias_alumno', 'navegar_lista_filtrada', 'actualizar_perfil_docente', 'registrar_incidencia',
+  'consultar_resultados_alumno', 'consultar_resultados_grupo', 'conversacion_general',
+  'editar_documento_activo', 'entregar_documento_activo', 'intencion_no_reconocida',
+] as const satisfies readonly Intencion[]
+const catalogoCompleto: [Exclude<Intencion, (typeof INTENCIONES_TELEMETRIA)[number]>] extends [never] ? true : false = true
+void catalogoCompleto
+export type OrigenClasificacion = 'modelo' | 'determinista' | 'fallback'
+
 export type MetaTurno = { requestId: string; ejecucion: string; turnoId: string | null; docenteId: string; canal: 'texto' | 'voz' }
 
 export class TelemetriaTurno {
@@ -56,11 +76,15 @@ export class TelemetriaTurno {
   private intentos = new Map<TipoLlamada, number>()
   private marcas = new Map<string, number>()
   private ruta = 'general'
+  private clasificacion: { intencion: Intencion; origen: OrigenClasificacion } | null = null
   private fin: number | null = null
   constructor(readonly meta: MetaTurno, private readonly inicio = Date.now(), private readonly ahora: () => number = Date.now) {}
   // Reloj de la telemetría (las duraciones de las llamadas usan el mismo).
   reloj(): number { return this.ahora() }
   fijarRuta(ruta: string) { if (/^[a-z0-9_]{1,40}$/.test(ruta)) this.ruta = ruta }
+  fijarClasificacion(intencion: string, origen: OrigenClasificacion) {
+    if ((INTENCIONES_TELEMETRIA as readonly string[]).includes(intencion)) this.clasificacion = { intencion: intencion as Intencion, origen }
+  }
   // Etapas del turno (primera vez que ocurre cada una).
   marcar(etapa: string) { if (!this.marcas.has(etapa)) this.marcas.set(etapa, this.ahora() - this.inicio) }
   terminar() { if (this.fin === null) this.fin = this.ahora() - this.inicio }
@@ -85,7 +109,7 @@ export class TelemetriaTurno {
     const costoTotal = Math.round(this.llamadas.reduce((n, l) => n + costoEstimadoUsd(l.modelo, l.uso), 0) * 1e6) / 1e6
     const estadoTurno: EstadoLlamada = this.llamadas.some((l) => l.estado === 'cancelada') ? 'cancelada' : this.llamadas.some((l) => l.estado === 'error') && !this.llamadas.some((l) => l.tipo === 'respuesta' && l.estado === 'ok') ? 'error' : 'ok'
     return [
-      fila({ secuencia: 0, tipo: 'turno' as TipoLlamada, intento: 1, modelo: null, estado: estadoTurno, uso: total, ms: this.fin ?? this.ahora() - this.inicio, msPrimerToken: this.marcas.get('claude:first_text_received') ?? null }, costoTotal, { etapas: { ...etapas, llamadas: this.llamadas.length } }),
+      fila({ secuencia: 0, tipo: 'turno' as TipoLlamada, intento: 1, modelo: null, estado: estadoTurno, uso: total, ms: this.fin ?? this.ahora() - this.inicio, msPrimerToken: this.marcas.get('claude:first_text_received') ?? null }, costoTotal, { etapas: { ...etapas, llamadas: this.llamadas.length }, intencion: this.clasificacion?.intencion ?? null, origen_clasificacion: this.clasificacion?.origen ?? null }),
       ...this.llamadas.map((l) => fila(l, costoEstimadoUsd(l.modelo, l.uso))),
     ]
   }

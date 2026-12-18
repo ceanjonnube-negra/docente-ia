@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import Anthropic from '@anthropic-ai/sdk'
 import { createClient } from '@supabase/supabase-js'
-import { clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico } from '@/lib/clasificadorNivel0'
+import { clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaCanonica, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico } from '@/lib/clasificadorNivel0'
 import { aprobarAjusteSiCorresponde, avisoAjustePublicado, cicloDelAjuste, mensajeAjusteObsoleto, ordenAprobarDesdeEdicion } from '@/lib/planeacion/aprobarAjuste'
 import { ajusteDesdeConsultada, anotarFormatoPendiente, decidirEdicionGuardada, guardarReferenciaPlaneacion, resolverAjustePendiente, resolverVersionPedida, type ResolucionAjuste } from '@/lib/planeacion/consultaPlaneaciones'
 import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesdeResumen, sinPeticionDeFormato, soloPideFormato, type AjusteRegistrado, type FormatoAjuste, type ReferenciaAjuste } from '@/lib/planeacion/modificarPlaneacion'
@@ -15,6 +15,7 @@ import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
 import { cantidadConfirmada, confirmacionFinalOperacion, tipoDelDocumento } from '@/lib/asistente/confirmacionOperacion'
+import { detectarConsultaCanonica } from '@/lib/chat/consultaCanonica'
 import { diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -1207,6 +1208,20 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       const identidadContinuacion = continuacionAcademica?.operacion && !ajusteDelTurno && !ordenAprobarPlaneacion && !consultaPlaneacion && !preguntaContenido
         ? identidadDeAclaracion(historialMensajes[historialMensajes.length - 1]?.content ?? '', sesion.alumnos_del_grupo_activo)
         : null
+      // Consulta canónica inequívoca (total de alumnos, incidencias de un
+      // alumno identificado): sin clasificador ni llamada conversacional; la
+      // responde la herramienta de módulo de siempre (lib/chat/consultaCanonica.ts).
+      const ultimoTurno = historialMensajes[historialMensajes.length - 1]
+      const consultaCanonica = !ajusteDelTurno && !ordenAprobarPlaneacion && !consultaPlaneacion && !preguntaContenido && !identidadContinuacion
+        ? detectarConsultaCanonica(String(mensaje ?? ''), {
+            alumnos: sesion.alumnos_del_grupo_activo,
+            grupoActivo: Boolean(sesion.grupo_activo_id) && !sesion.grupo_no_disponible,
+            hayAdjuntos: tieneImagenAdjunta || Boolean(tipoDocumentoAdjunto),
+            hayDocumentoActivo: Boolean(referente || finalizarArchivo || formatoEntrega),
+            esEdicion: Boolean(esEdicionDocumento),
+            ultimoMensajeAsistente: ultimoTurno?.role === 'assistant' ? String(ultimoTurno.content ?? '') : null,
+          })
+        : null
       cancelacion.etapa('clasificacion')
       // Nivel0 clasifica lo que dijo el docente, nunca el prompt de
       // generación: en una edición, el mensaje es el prompt de edición
@@ -1224,10 +1239,15 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
             ? clasificacionPreguntaPlaneacion()
             : identidadContinuacion
               ? clasificacionContinuacionAcademica(identidadContinuacion)
-              : await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), medirCliente(client, telemetriaUso, 'clasificacion'), cancelacion.señal, referente ? describirDocumento(referente.texto) : undefined)
+              : consultaCanonica
+                ? clasificacionConsultaCanonica(consultaCanonica)
+                : await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), medirCliente(client, telemetriaUso, 'clasificacion'), cancelacion.señal, referente ? describirDocumento(referente.texto) : undefined)
       if (consultaPlaneacion) console.log(`[PLANEACION_CONSULTA] determinista tipo=${consultaPlaneacion.tipo} — sin clasificador`)
       if (identidadContinuacion) console.log('[NIVEL0] continuación de aclaración de cantidad — sin clasificador')
+      if (consultaCanonica) console.log(`[CONSULTA_CANONICA] ${consultaCanonica.tipo} — sin clasificador`)
       marcarTelemetria('intent:classification_finished')
+      telemetriaUso.fijarClasificacion(clasificacion.intencion_principal,
+        clasificacion.fallo_tecnico ? 'fallback' : ajusteDelTurno || ordenAprobarPlaneacion || consultaPlaneacion || preguntaContenido || identidadContinuacion || consultaCanonica ? 'determinista' : 'modelo')
       // Fallo técnico del clasificador (no una conversación general válida):
       // el respaldo nunca genera ni guarda documentos, valoraciones ni
       // acciones; respuesta breve de recuperación, sin el modelo grande.

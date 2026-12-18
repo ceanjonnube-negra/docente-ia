@@ -90,7 +90,7 @@ function verificar(ok: boolean, nombre: string) {
   tel.marcar('claude:first_text_received'); tel.fijarRuta('normativa'); tel.terminar()
   const filas = tel.filas()
   const turno = filas[0], cla = filas[1], res = filas[2], err = filas[3]
-  const permitidas = new Set(['request_id', 'ejecucion', 'turno_id', 'docente_id', 'canal', 'ruta', 'secuencia', 'tipo', 'intento', 'modelo', 'estado', 'tokens_entrada', 'tokens_salida', 'tokens_cache_escritura', 'tokens_cache_lectura', 'busquedas', 'costo_estimado_usd', 'ms', 'ms_primer_token', 'etapas'])
+  const permitidas = new Set(['request_id', 'ejecucion', 'turno_id', 'docente_id', 'canal', 'ruta', 'secuencia', 'tipo', 'intento', 'modelo', 'estado', 'tokens_entrada', 'tokens_salida', 'tokens_cache_escritura', 'tokens_cache_lectura', 'busquedas', 'costo_estimado_usd', 'ms', 'ms_primer_token', 'etapas', 'intencion', 'origen_clasificacion'])
   verificar(vistos.join() === 'message_start,content_block_delta,message_delta,message_stop' && flujo.controller === 'ctl' && fallo
     && cla.tipo === 'clasificacion' && cla.tokens_entrada === 900 && cla.tokens_cache_lectura === 14000 && cla.estado === 'ok'
     && res.tipo === 'respuesta' && res.tokens_entrada === 5000 && res.tokens_salida === 350 && res.tokens_cache_escritura === 2000 && res.busquedas === 1 && res.estado === 'ok' && (res.ms_primer_token as number) > 0

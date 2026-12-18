@@ -16,6 +16,7 @@ import type { ConsultaPlaneacion, RangoFechas, VersionSolicitada } from './plane
 import type { SesionContexto } from './sesionContexto';
 import { CancelacionChat } from './chat/cancelacionChat';
 import type { DescriptorDocumento } from './chat/referenteDocumento';
+import type { ConsultaCanonica } from './chat/consultaCanonica';
 import { debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError } from './ia/erroresProveedor';
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -305,6 +306,19 @@ export function clasificacionConsultaPlaneacion(c: ConsultaPlaneacion): Clasific
 // (forma fija de la aclaración + respuesta que solo indica la cantidad):
 // sin clasificador. El documento sale de la aclaración; la operación, de
 // continuacionDeAclaracion (ver resolverAjusteAcademico).
+// Consulta canónica inequívoca (lib/chat/consultaCanonica.ts), sin llamada
+// al modelo: la responde la herramienta de módulo de siempre con datos
+// reales. Total de alumnos = categoría «total» de la asistencia del grupo.
+export function clasificacionConsultaCanonica(c: ConsultaCanonica): ClasificacionNivel0 {
+  const base: ClasificacionNivel0 = { ...FALLBACK, nivel_ejecucion: 1, requiere_ia: false, nivel_confianza: 1, proposito_respuesta: 'dato' };
+  if (c.tipo === 'total_alumnos') return { ...base, intencion_principal: 'consultar_asistencia_grupo', nivel_detalle_asistencia_grupo: 'cantidad', categoria_asistencia_grupo: 'total' };
+  return {
+    ...base,
+    intencion_principal: 'consultar_incidencias_alumno',
+    entidades_resueltas: { alumno_id: c.alumnoId, alumno_nombre_detectado: c.nombre, alumno_ambiguo: false, opciones_alumno_ambiguo: [] },
+  };
+}
+
 export function clasificacionContinuacionAcademica(d: { documentoObjetivo: 'ficha_descriptiva' | 'reporte_evaluacion_alumno' | 'reporte_evaluacion_grupo'; alumnoId: string | null; alumnoNombre: string | null; periodo: string }): ClasificacionNivel0 {
   return {
     ...FALLBACK, intencion_principal: 'ajustar_documento_academico', nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, datos_faltantes: [], nivel_confianza: 1,
