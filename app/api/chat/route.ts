@@ -73,6 +73,9 @@ import { prepararPropuestaParaCliente } from '@/lib/listaOficial/sobreCifrado'
 import { nombreArchivoWordServidor } from '@/lib/documentGen/generarWordServidor'
 import { extraerTitulo } from '@/lib/documentGen/parseContenido'
 
+// Intenciones de asistencia (lib/asistencia): se consultan siempre con su periodo.
+const esConsultaAsistencia = (i: string) => i === 'consultar_asistencia' || i === 'consultar_asistencia_grupo'
+
 // Límite explícito de duración de la función — sin esto, Vercel aplica
 // el límite implícito del plan/proyecto, que puede ser más corto que
 // el nuevo TIMEOUT_ANTHROPIC_MS (120s) más el resto del trabajo de la
@@ -1213,6 +1216,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       // alumno identificado): sin clasificador ni llamada conversacional; la
       // responde la herramienta de módulo de siempre (lib/chat/consultaCanonica.ts).
       const ultimoTurno = historialMensajes[historialMensajes.length - 1]
+      // Asistencia de la respuesta anterior (procedencia confirmada), solo si
+      // es del grupo activo: base de las continuaciones («¿y el mes pasado?»).
+      const referenteAsistencia = referenteAnterior?.tipo === 'asistencia' && referenteAnterior.grupoId === sesion.grupo_activo_id ? referenteAnterior : null
       const consultaCanonica = !ajusteDelTurno && !ordenAprobarPlaneacion && !consultaPlaneacion && !preguntaContenido && !identidadContinuacion
         ? detectarConsultaCanonica(String(mensaje ?? ''), {
             alumnos: sesion.alumnos_del_grupo_activo,
@@ -1221,6 +1227,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
             hayDocumentoActivo: Boolean(referente || finalizarArchivo || formatoEntrega),
             esEdicion: Boolean(esEdicionDocumento),
             ultimoMensajeAsistente: ultimoTurno?.role === 'assistant' ? String(ultimoTurno.content ?? '') : null,
+            hoy: sesion.fecha_actual,
+            referenteAsistencia,
           })
         : null
       // Perfil docente (lib/chat/perfilDocenteChat.ts), sin IA: la respuesta
@@ -1481,6 +1489,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         // = el abierto en pantalla, solo si es del grupo activo.
         mensaje: String(mensaje ?? ''),
         alumnoEnPantalla: alumnoEnPantallaDelGrupo(contexto, sesion.alumnos_del_grupo_activo),
+        // Asistencia: una continuación sin periodo propio hereda el de la
+        // respuesta anterior (mismo grupo); una consulta nueva, nunca.
+        periodoReferido: referenteAsistencia && esConsultaAsistencia(clasificacion.intencion_principal)
+          && ((consultaCanonica && 'heredaPeriodo' in consultaCanonica && consultaCanonica.heredaPeriodo) || (!consultaCanonica && (clasificacion.referencia_turno_anterior === true || /^\s*[¿¡]?\s*y\b/i.test(String(mensaje ?? '')))))
+          ? referenteAsistencia.periodo : null,
       }
       // Continuidad: el mensaje se refiere a lo que se respondió antes con
       // datos confirmados («con esos resultados», «¿por qué?», «dímelo»). La
@@ -1526,7 +1539,10 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           console.log(`[CONSULTA_NORMATIVA] evidencia via=${preparacion.via} canonico=${preparacion.canonico.origen} cobertura=${preparacion.canonico.cobertura} caracteres=${preparacion.canonico.caracteres} analisis=${pq.metadatos.estadoAnalisis} version_vigente=${pq.version.esVigente} afirmaciones=${pq.afirmaciones.length} fragmentos=${pq.fragmentos.length} tokens_estimados=${pq.presupuesto.tokensEstimados} ampliado=${pq.presupuesto.ampliado} instrumentos=${pq.estructura.length || 1} roles=${[...new Set([...pq.fragmentos, ...pq.afirmaciones].map((x) => x.rol))].join(',') || '-'} listas=${pq.listas.length} ausencias=${pq.ausencias.enDocumento.length}/${pq.ausencias.relacionados.length} recuperacion_ms=${preparacion.recuperacionMs}`)
         }
       }
+      // La asistencia siempre se vuelve a consultar con su periodo (nuevo o
+      // heredado): nunca se responde con la evidencia del periodo anterior.
       const continuaTurnoAnterior = !normativaDelTurno && !!referenteAnterior && !accionDocumental && !tieneImagenAdjunta
+        && !esConsultaAsistencia(clasificacion.intencion_principal)
         && (esIntencionDeModulo(clasificacion.intencion_principal) || clasificacion.intencion_principal === 'conversacion_general')
         && (clasificacion.referencia_turno_anterior === true
           || (clasificacion.intencion_principal === 'conversacion_general' && seRefiereAlTurnoAnterior(String(mensaje ?? ''))))

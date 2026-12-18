@@ -47,6 +47,9 @@ import {
   type PeriodoEvaluacion,
 } from '../motorContexto'
 import { formatearFecha } from '../tiempo/TimeService'
+import { normalizarPeriodo, periodoAsistenciaEnTexto, type PeriodoAsistencia, type ResolucionPeriodo } from '../asistencia/periodoAsistencia'
+import { asistenciaDelPeriodo, type AsistenciaPeriodo } from '../asistencia/asistenciaPeriodo'
+import { textoAsistenciaAlumno, textoAsistenciaGrupo, type ConsultaAsistenciaGrupo } from '../asistencia/textoAsistencia'
 import { datosConcentradoGrupo, historialAlumnoCompleto } from '../seguimiento/historialAcademico'
 import { construirConcentradoGrupo, cumpleFiltro, type ConcentradoGrupo, type FiltroHistorial, type InscripcionEnHistorialAlumno } from '../seguimiento/historialGrupo'
 import { campoEnTexto, contextoOrientacionGrupo, inscripcionActiva, lineasEvidenciaPorAlumno, periodoEnTexto, proyectoEnTexto, textoFiltro, textoResultadosAlumno, textoResultadosGrupo } from '../seguimiento/consultaHistorial'
@@ -93,6 +96,9 @@ export type ContextoEjecucionHerramienta = {
   // ya validado contra el grupo activo por quien llama.
   mensaje?: string
   alumnoEnPantalla?: { alumno_id: string; nombre: string } | null
+  // Periodo de la respuesta de asistencia anterior, para una continuación
+  // sin periodo propio («¿y quién tiene más?»); validado por la ruta.
+  periodoReferido?: PeriodoAsistencia | null
 }
 
 type DisponibilidadHerramienta = { listo: true } | { listo: false; mensaje: string }
@@ -118,7 +124,22 @@ function definir<T>(def: DefinicionHerramientaModulo<T>): DefinicionHerramientaM
   return def as DefinicionHerramientaModulo<unknown>
 }
 
-// --- Asistencia de un alumno (ciclo completo) ---
+// --- Periodo de una consulta de asistencia (lib/asistencia) ---
+// El periodo se lee del texto del docente con reglas fijas y su fecha local;
+// en una continuación («¿y quién tiene más?») se hereda el de la respuesta
+// anterior (ctx.periodoReferido, validado por la ruta).
+const RANKING_ASISTENCIA = /\b(?:mas|mayor numero de) (?:faltas|retardos|inasistencias)\b|\b(?:falto|faltado|faltaron) mas\b|\bquien(?:es)? (?:tiene|tienen|lleva|llevan) mas\b/
+async function periodoDeConsultaAsistencia(ctx: ContextoEjecucionHerramienta): Promise<ResolucionPeriodo> {
+  const texto = ctx.mensaje ?? ''
+  const periodos = /\b(trimestre|periodo|bimestre)\b/.test(normalizarPeriodo(texto)) && ctx.sesion.ciclo_escolar_id ? await periodosEvaluacionDelCiclo(ctx.sb, ctx.sesion.ciclo_escolar_id) : []
+  const r = periodoAsistenciaEnTexto(texto, ctx.sesion.fecha_actual, periodos)
+  if (r.tipo === 'ninguno' && ctx.periodoReferido) return { tipo: 'periodo', periodo: ctx.periodoReferido, frase: '' }
+  return r
+}
+const periodoDeHoy = (hoy: string): PeriodoAsistencia => (periodoAsistenciaEnTexto('hoy', hoy) as { periodo: PeriodoAsistencia }).periodo
+
+// --- Asistencia de un alumno (ciclo completo, o el periodo pedido) ---
+type DatosAsistenciaAlumno = { aclaracion: string } | { periodo: AsistenciaPeriodo } | { ciclo: { faltas: number; retardos: number; justificadas: number; dias_registrados: number } }
 const herramientaConsultarAsistencia = definir({
   intent: 'consultar_asistencia',
   puedeEjecutar: (clasificacion, ctx) => {
@@ -128,40 +149,71 @@ const herramientaConsultarAsistencia = definir({
   },
   ejecutar: async (clasificacion, ctx) => {
     try {
+      const r = await periodoDeConsultaAsistencia(ctx)
+      if (r.tipo === 'aclaracion') return { exito: true, datos: { aclaracion: r.mensaje } as DatosAsistenciaAlumno }
+      if (r.tipo === 'periodo' && ctx.sesion.grupo_activo_id) {
+        const periodo = await asistenciaDelPeriodo(ctx.sb, { grupoId: ctx.sesion.grupo_activo_id, cicloEscolarId: ctx.sesion.ciclo_escolar_id, periodo: r.periodo })
+        return { exito: true, datos: { periodo } as DatosAsistenciaAlumno }
+      }
       const datos = await consultarAsistenciaAlumno(ctx.sb, clasificacion.entidades_resueltas.alumno_id!, ctx.sesion.ciclo_escolar_id!)
-      return { exito: true, datos }
+      return { exito: true, datos: { ciclo: datos } as DatosAsistenciaAlumno }
     } catch (e) {
       console.error('[HERRAMIENTA] consultar_asistencia — fallo consultando:', e)
       return { exito: false, error: 'No fue posible consultar la asistencia registrada' }
     }
   },
-  formatearRespuesta: (datos: { faltas: number; retardos: number; justificadas: number; dias_registrados: number }, clasificacion) => {
+  formatearRespuesta: (datos: DatosAsistenciaAlumno, clasificacion) => {
     const nombre = clasificacion.entidades_resueltas.alumno_nombre_detectado || 'ese alumno'
-    return `${nombre} lleva ${datos.faltas} falta(s), ${datos.retardos} retardo(s) y ${datos.justificadas} justificada(s) de ${datos.dias_registrados} días registrados este ciclo escolar.`
+    if ('aclaracion' in datos) return datos.aclaracion
+    if ('periodo' in datos) return textoAsistenciaAlumno(datos.periodo, clasificacion.entidades_resueltas.alumno_id!, clasificacion.entidades_resueltas.alumno_nombre_detectado)
+    const d = datos.ciclo
+    if (!d.dias_registrados) return `${nombre} no tiene registros de asistencia en el ciclo escolar.`
+    return `${nombre} lleva ${d.faltas} falta(s), ${d.retardos} retardo(s) y ${d.justificadas} justificada(s) de ${d.dias_registrados} días registrados en el ciclo escolar.`
   },
+  fuente: (datos: DatosAsistenciaAlumno, clasificacion, ctx) => 'periodo' in datos && ctx.sesion.grupo_activo_id && clasificacion.entidades_resueltas.alumno_id
+    ? { tipo: 'asistencia', grupoId: ctx.sesion.grupo_activo_id, alumnoId: clasificacion.entidades_resueltas.alumno_id, nombre: clasificacion.entidades_resueltas.alumno_nombre_detectado, periodo: datos.periodo.periodo, consulta: { categoria: null, nivel: null, ranking: false }, consultadoEn: new Date().toISOString() }
+    : null,
 })
 
-// --- Asistencia del grupo completo, hoy ---
+// --- Asistencia del grupo: hoy (reporte de siempre) o el periodo pedido ---
+type ResumenHoy = { fecha: string; presentes: string[]; faltas: string[]; retardos: string[]; sinRegistrarHoy: string[]; ultimaFechaRegistrada: string | null }
+type DatosAsistenciaGrupo = { aclaracion: string } | { hoy: ResumenHoy } | { periodo: AsistenciaPeriodo; consulta: ConsultaAsistenciaGrupo }
+const consultaDeClasificacion = (clasificacion: ClasificacionNivel0, ctx: ContextoEjecucionHerramienta): ConsultaAsistenciaGrupo => ({
+  categoria: clasificacion.categoria_asistencia_grupo ?? null,
+  nivel: clasificacion.nivel_detalle_asistencia_grupo ?? null,
+  ranking: RANKING_ASISTENCIA.test(normalizarPeriodo(ctx.mensaje ?? '')),
+})
 const herramientaConsultarAsistenciaGrupo = definir({
   intent: 'consultar_asistencia_grupo',
   puedeEjecutar: (_clasificacion, ctx) => {
-    if (!ctx.sesion.grupo_activo_id) return { listo: false, mensaje: 'No tengo un grupo activo configurado para consultar la asistencia de hoy.' }
+    if (!ctx.sesion.grupo_activo_id) return { listo: false, mensaje: 'No tengo un grupo activo configurado para consultar la asistencia.' }
     return { listo: true }
   },
-  ejecutar: async (_clasificacion, ctx) => {
+  ejecutar: async (clasificacion, ctx) => {
     try {
-      const resumen = await asistenciaGrupoResumen(ctx.sb, ctx.sesion.grupo_activo_id!, ctx.sesion.fecha_actual)
-      return { exito: true, datos: resumen }
+      const consulta = consultaDeClasificacion(clasificacion, ctx)
+      const r = await periodoDeConsultaAsistencia(ctx)
+      if (r.tipo === 'aclaracion') return { exito: true, datos: { aclaracion: r.mensaje } as DatosAsistenciaGrupo }
+      const hoy = ctx.sesion.fecha_actual
+      // Sin periodo o «hoy» sin ranking: el reporte de siempre del día. Un
+      // ranking sin periodo cubre lo que va del ciclo (y lo dice).
+      const esHoy = r.tipo === 'ninguno' || (r.periodo.tipo === 'dia' && r.periodo.desde === hoy)
+      if (esHoy && !consulta.ranking) {
+        const resumen = await asistenciaGrupoResumen(ctx.sb, ctx.sesion.grupo_activo_id!, hoy, ctx.sesion.ciclo_escolar_id)
+        return { exito: true, datos: { hoy: resumen } as DatosAsistenciaGrupo }
+      }
+      const periodo = r.tipo === 'periodo' ? r.periodo : (periodoAsistenciaEnTexto('en lo que va del ciclo', hoy) as { periodo: PeriodoAsistencia }).periodo
+      const d = await asistenciaDelPeriodo(ctx.sb, { grupoId: ctx.sesion.grupo_activo_id!, cicloEscolarId: ctx.sesion.ciclo_escolar_id, periodo })
+      return { exito: true, datos: { periodo: d, consulta } as DatosAsistenciaGrupo }
     } catch (e) {
       console.error('[HERRAMIENTA] consultar_asistencia_grupo — fallo consultando:', e)
       return { exito: false, error: 'No fue posible consultar la asistencia del grupo' }
     }
   },
-  formatearRespuesta: (
-    datos: { fecha: string; presentes: string[]; faltas: string[]; retardos: string[]; sinRegistrarHoy: string[] },
-    clasificacion,
-    ctx
-  ) => {
+  formatearRespuesta: (datosConsulta: DatosAsistenciaGrupo, clasificacion, ctx) => {
+    if ('aclaracion' in datosConsulta) return datosConsulta.aclaracion
+    if ('periodo' in datosConsulta) return textoAsistenciaGrupo(datosConsulta.periodo, datosConsulta.consulta, datosConsulta.periodo.alumnos.length)
+    const datos = datosConsulta.hoy
     // Total = los 4 estados oficiales (ver clasificarEstadoAsistencia
     // en lib/motorContexto.ts) — "sin registrar" cuenta para el total
     // de alumnos, nunca para el % de asistencia. calcularPorcentajeAsistencia
@@ -187,34 +239,41 @@ const herramientaConsultarAsistenciaGrupo = definir({
     // cubierto por las reglas.
     const nivel = clasificacion.nivel_detalle_asistencia_grupo ?? 'completo'
     const categoria = clasificacion.categoria_asistencia_grupo
+    if (nivel === 'cantidad' && categoria === 'total') return `El grupo tiene ${total} alumnos en total.`
+
+    // Sin ningún registro hoy no se afirma nada de faltas ni presentes:
+    // «sin registros» no es «cero faltas».
+    if (total > 0 && conteo.sinRegistrar === total) {
+      const ultima = datos.ultimaFechaRegistrada
+      return `Hoy todavía no hay registros de asistencia del grupo.${ultima ? ` El último registro es del ${formatearFecha(ultima, ctx.zonaHoraria, { day: 'numeric', month: 'long' })}.` : ''}`
+    }
+    const pendientes = conteo.sinRegistrar ? ` (${conteo.sinRegistrar} alumno(s) sin registro hoy)` : ''
 
     if (nivel === 'cantidad') {
       switch (categoria) {
         case 'faltas':
-          return datos.faltas.length === 0 ? 'Nadie faltó hoy.' : datos.faltas.length === 1 ? 'Faltó 1 alumno.' : `Faltaron ${datos.faltas.length} alumnos.`
+          return `${datos.faltas.length === 0 ? 'No hay faltas registradas hoy' : datos.faltas.length === 1 ? 'Faltó 1 alumno' : `Faltaron ${datos.faltas.length} alumnos`}${pendientes}.`
         case 'presentes':
-          return `Hay ${datos.presentes.length} presentes hoy.`
+          return `Hay ${datos.presentes.length} presentes hoy${pendientes}.`
         case 'retardos':
-          return datos.retardos.length === 0 ? 'No hubo retardos hoy.' : datos.retardos.length === 1 ? 'Hubo 1 retardo.' : `Hubo ${datos.retardos.length} retardos.`
-        case 'total':
-          return `El grupo tiene ${total} alumnos en total.`
+          return `${datos.retardos.length === 0 ? 'No hay retardos registrados hoy' : datos.retardos.length === 1 ? 'Hubo 1 retardo' : `Hubo ${datos.retardos.length} retardos`}${pendientes}.`
       }
     }
 
     if (nivel === 'nombres') {
       switch (categoria) {
         case 'faltas':
-          return datos.faltas.length === 0 ? 'Nadie faltó hoy.' : datos.faltas.join(', ')
+          return `${datos.faltas.length === 0 ? 'No hay faltas registradas hoy' : datos.faltas.join(', ')}${pendientes}.`
         case 'presentes':
-          return datos.presentes.length === 0 ? 'Nadie ha sido registrado como presente hoy.' : datos.presentes.join(', ')
+          return `${datos.presentes.length === 0 ? 'Nadie ha sido registrado como presente hoy' : datos.presentes.join(', ')}${pendientes}.`
         case 'retardos':
-          return datos.retardos.length === 0 ? 'No hubo retardos hoy.' : datos.retardos.join(', ')
+          return `${datos.retardos.length === 0 ? 'No hay retardos registrados hoy' : datos.retardos.join(', ')}${pendientes}.`
       }
     }
 
     if (nivel === 'resumen') {
       const porcentajeAsistencia = calcularPorcentajeAsistencia(conteo).toFixed(1)
-      return `Total: ${total}. Presentes: ${datos.presentes.length}, ausentes: ${datos.faltas.length}, retardos: ${datos.retardos.length}. Asistencia: ${porcentajeAsistencia}%.`
+      return `Total: ${total}. Presentes: ${datos.presentes.length}, ausentes: ${datos.faltas.length}, retardos: ${datos.retardos.length}${conteo.sinRegistrar ? `, sin registro: ${conteo.sinRegistrar}` : ''}. Asistencia: ${porcentajeAsistencia}%.`
     }
 
     // "completo" (o cualquier combinación nivel/categoria no cubierta
@@ -242,6 +301,12 @@ const herramientaConsultarAsistenciaGrupo = definir({
       datos.retardos.forEach((n) => lineas.push(`• ${n}`))
     }
     return lineas.join('\n')
+  },
+  fuente: (datos: DatosAsistenciaGrupo, clasificacion, ctx) => {
+    if ('aclaracion' in datos || !ctx.sesion.grupo_activo_id) return null
+    const periodo = 'periodo' in datos ? datos.periodo.periodo : periodoDeHoy(ctx.sesion.fecha_actual)
+    const consulta = 'periodo' in datos ? datos.consulta : consultaDeClasificacion(clasificacion, ctx)
+    return { tipo: 'asistencia', grupoId: ctx.sesion.grupo_activo_id, alumnoId: null, nombre: null, periodo, consulta, consultadoEn: new Date().toISOString() }
   },
 })
 
@@ -772,6 +837,11 @@ export async function reconstruirFuenteConfirmada(fuente: FuenteDeModulo, ctx: C
         necesidades = filas.map((n) => ({ id: n.id, nombre: alumnoDelGrupo(n.alumno_id)!.nombre_completo, tipo: n.tipo, descripcion: n.descripcion }))
       }
       return { ok: true, texto: contextoApoyo({ necesidades, academico }), fuente }
+    }
+    if (fuente.tipo === 'asistencia') {
+      if (fuente.alumnoId && !alumnoDelGrupo(fuente.alumnoId)) return { ok: false, motivo: 'otro_alumno' }
+      const d = await asistenciaDelPeriodo(ctx.sb, { grupoId, cicloEscolarId: ctx.sesion.ciclo_escolar_id, periodo: fuente.periodo })
+      return { ok: true, texto: fuente.alumnoId ? textoAsistenciaAlumno(d, fuente.alumnoId, fuente.nombre) : textoAsistenciaGrupo(d, fuente.consulta, d.alumnos.length), fuente }
     }
     const alumno = alumnoDelGrupo(fuente.alumnoId)
     if (!alumno) return { ok: false, motivo: 'otro_alumno' }

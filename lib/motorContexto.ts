@@ -91,10 +91,32 @@ export type AsistenciaGrupoResumen = {
   ultimaFechaRegistrada: string | null;
 };
 
+// Inscripciones activas del grupo con alumno existente (mismo criterio que
+// obtenerRosterConPosicion de Lista: una inscripción huérfana nunca se
+// cuenta). Única lectura del roster para la asistencia del Chat (resumen de
+// hoy y consultas por periodo). Con cicloEscolarId, además, solo ese ciclo.
+export type InscripcionActiva = { alumnoId: string; nombre: string }
+export async function inscripcionesActivasConNombre(sb: SupabaseClient, grupoId: string, cicloEscolarId?: string | null): Promise<{ porInscripcion: Map<string, InscripcionActiva>; huerfanas: number }> {
+  let consulta = sb.from('inscripciones').select('id, alumno_id, alumnos(nombre)').eq('grupo_id', grupoId).eq('estatus', 'activo');
+  if (cicloEscolarId) consulta = consulta.eq('ciclo_escolar_id', cicloEscolarId);
+  const { data } = await consulta;
+  type FilaInscripcion = { id: string; alumno_id: string; alumnos: { nombre: string | null } | { nombre: string | null }[] | null };
+  const porInscripcion = new Map<string, InscripcionActiva>();
+  let huerfanas = 0;
+  for (const i of (data || []) as FilaInscripcion[]) {
+    const rel = Array.isArray(i.alumnos) ? i.alumnos[0] : i.alumnos;
+    if (!rel?.nombre) { huerfanas++; continue; }
+    porInscripcion.set(i.id, { alumnoId: i.alumno_id, nombre: rel.nombre });
+  }
+  return { porInscripcion, huerfanas };
+}
+
 export async function asistenciaGrupoResumen(
   sb: SupabaseClient,
   grupoId: string,
-  fecha: string
+  fecha: string,
+  // Solo inscripciones de este ciclo (separación estricta por ciclo escolar).
+  cicloEscolarId?: string | null
 ): Promise<AsistenciaGrupoResumen> {
   // Marca temporal de ESTA consulta (no del renglón guardado en la
   // base — asistencia_registro no tiene columna de auditoría propia).
@@ -113,33 +135,11 @@ export async function asistenciaGrupoResumen(
     ultimaFechaRegistrada: null,
   };
 
-  const { data: inscripciones } = await sb
-    .from('inscripciones')
-    .select('id, alumno_id, alumnos(nombre)')
-    .eq('grupo_id', grupoId)
-    .eq('estatus', 'activo');
-  if (!inscripciones || inscripciones.length === 0) {
-    console.log(`[ASISTENCIA][chat] ts=${timestampConsulta} fecha=${fecha} grupo=${grupoId} presentes=0 faltas=0 retardos=0 sinRegistrar=0 origen=asistenciaGrupoResumen — sin inscripciones activas`);
-    return vacio;
-  }
-
-  type FilaInscripcion = { id: string; alumno_id: string; alumnos: { nombre: string | null } | { nombre: string | null }[] | null };
-  // Mismo criterio que obtenerRosterConPosicion (lib/rosterGrupo.ts —
-  // lo que usa Lista para su roster): una inscripción activa cuyo
-  // alumno ya no existe (fila huérfana) se descarta por completo,
-  // nunca se cuenta con un nombre de repuesto ("Alumno"). Antes esta
-  // función SÍ la contaba — causa real confirmada de que el Chat IA
-  // reportara más alumnos en total que Lista para el mismo grupo y la
-  // misma fecha.
-  const nombrePorInscripcion = new Map<string, string>();
-  let huerfanas = 0;
-  for (const i of inscripciones as FilaInscripcion[]) {
-    const rel = Array.isArray(i.alumnos) ? i.alumnos[0] : i.alumnos;
-    if (!rel?.nombre) { huerfanas++; continue; }
-    nombrePorInscripcion.set(i.id, rel.nombre);
-  }
-  if (huerfanas > 0) {
-    console.warn(`[ASISTENCIA] asistenciaGrupoResumen: ${huerfanas} inscripción(es) activa(s) sin alumno enlazado, excluida(s) del conteo (grupo ${grupoId})`);
+  // Roster: misma lectura compartida (inscripcionesActivasConNombre).
+  const roster = await inscripcionesActivasConNombre(sb, grupoId, cicloEscolarId);
+  const nombrePorInscripcion = new Map(Array.from(roster.porInscripcion, ([id, a]) => [id, a.nombre] as const));
+  if (roster.huerfanas > 0) {
+    console.warn(`[ASISTENCIA] asistenciaGrupoResumen: ${roster.huerfanas} inscripción(es) activa(s) sin alumno enlazado, excluida(s) del conteo (grupo ${grupoId})`);
   }
   const inscripcionIds = Array.from(nombrePorInscripcion.keys());
   if (inscripcionIds.length === 0) {

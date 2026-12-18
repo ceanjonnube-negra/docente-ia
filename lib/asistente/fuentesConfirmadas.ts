@@ -26,6 +26,9 @@ export type FuenteConfirmada =
   | { tipo: 'resultados_alumno'; grupoId: string; cicloId: string; alumnoId: string; nombre: string; filtro: FiltroReferido; proyectos: RefProyecto[]; consultadoEn: string }
   | { tipo: 'apoyo'; grupoId: string; cicloId: string | null; necesidades: string[]; proyectos: RefProyecto[]; consultadoEn: string }
   | { tipo: 'incidencias_alumno'; grupoId: string; alumnoId: string; nombre: string; incidencias: string[]; consultadoEn: string }
+  // Asistencia de un periodo (lib/asistencia): referencia del periodo y de lo
+  // consultado, para continuar la conversación («¿y el mes pasado?»).
+  | { tipo: 'asistencia'; grupoId: string; alumnoId: string | null; nombre: string | null; periodo: PeriodoReferido; consulta: ConsultaReferida; consultadoEn: string }
   | FuenteNormativa
   | FuenteOficialExterna
   | FuenteOpcionesNormativas
@@ -35,6 +38,8 @@ export type FuenteConfirmada =
 // EXACTA referida, la vigente al consultar, la entrega de origen y las
 // unidades usadas. El servidor la vuelve a verificar contra la base.
 // titulo y url: metadata verificada del servidor (nunca del modelo).
+export type PeriodoReferido = { tipo: 'dia' | 'semana' | 'mes' | 'trimestre' | 'ciclo' | 'rango'; desde: string | null; hasta: string; etiqueta: string }
+export type ConsultaReferida = { categoria: 'faltas' | 'retardos' | 'presentes' | 'total' | null; nivel: 'cantidad' | 'nombres' | 'resumen' | 'completo' | null; ranking: boolean }
 export type FuenteNormativa = { tipo: 'normativa'; novedadId: string | null; documentoId: string | null; versionId: string; versionVigenteId: string | null; entregaId: string | null; claves: string[]; consultadoEn: string; titulo?: string; url?: string }
 // Fuente oficial externa confirmada por la búsqueda oficial del turno
 // (resultado real de la herramienta, dominio oficial), nunca escrita por el modelo.
@@ -254,6 +259,17 @@ export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
     const necesidades = listaIds(f.necesidades)
     if (!proyectos || !necesidades || !(f.cicloId === null || esId(f.cicloId))) return null
     return { tipo: 'apoyo', ...base, cicloId: f.cicloId as string | null, necesidades, proyectos }
+  }
+  if (f.tipo === 'asistencia') {
+    const p = f.periodo as Record<string, unknown> | null
+    const c = f.consulta as Record<string, unknown> | null
+    const fechaCorta = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+    if (!p || typeof p !== 'object' || !['dia', 'semana', 'mes', 'trimestre', 'ciclo', 'rango'].includes(p.tipo as string) || !(p.desde === null || fechaCorta(p.desde)) || !fechaCorta(p.hasta) || !esTextoCorto(p.etiqueta)) return null
+    if (!c || typeof c !== 'object' || ![null, 'faltas', 'retardos', 'presentes', 'total'].includes(c.categoria as string | null) || ![null, 'cantidad', 'nombres', 'resumen', 'completo'].includes(c.nivel as string | null) || typeof c.ranking !== 'boolean') return null
+    if (!(f.alumnoId === null || esId(f.alumnoId)) || !(f.nombre === null || esTextoCorto(f.nombre))) return null
+    return { tipo: 'asistencia', ...base, alumnoId: f.alumnoId as string | null, nombre: f.nombre as string | null,
+      periodo: { tipo: p.tipo as PeriodoReferido['tipo'], desde: p.desde as string | null, hasta: p.hasta as string, etiqueta: p.etiqueta as string },
+      consulta: { categoria: c.categoria as ConsultaReferida['categoria'], nivel: c.nivel as ConsultaReferida['nivel'], ranking: c.ranking } }
   }
   if (f.tipo === 'incidencias_alumno') {
     const incidencias = listaIds(f.incidencias)

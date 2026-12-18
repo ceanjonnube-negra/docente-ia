@@ -166,7 +166,7 @@ const consultasDe = (tabla: string) => llamadas.filter((l) => l.url.includes(`/r
   verificar(d1.texto.includes('Resultados confirmados de 3° A') && d1.ia === 1 && d1.conv === 0 && consultasDe('seguimiento_resultados') === 1,
     `3a. «¿Cómo va mi grupo?» (dato): short-circuit intacto — concentrado determinista, 1 llamada IA (Nivel0), 0 conversacional, herramienta 1 vez (IA ${d1.ia})`)
   const d2 = await enviar('¿Cuántas faltas tiene Alumno Uno?', asistencia)
-  verificar(d2.texto.includes('Alumno Uno lleva 4 falta(s)') && d2.ia === 1 && d2.conv === 0, `3b. «¿Cuántas faltas tiene…?» (dato): respuesta directa, 0 conversacional (IA ${d2.ia})`)
+  verificar(d2.texto.includes('Alumno Uno lleva 4 falta(s)') && d2.ia === 0 && d2.conv === 0, `3b. «¿Cuántas faltas tiene…?» (dato): respuesta directa sin IA (consulta canónica de asistencia, lib/chat/consultaCanonica.ts), 0 conversacional (IA ${d2.ia})`)
 
   const o1 = await enviar('¿Qué me recomiendas trabajar con mi grupo?', { ...grupo, proposito_respuesta: 'orientacion' })
   verificar(o1.conv === 1 && o1.ia === 2 && consultasDe('seguimiento_resultados') === 1 && o1.texto.includes(RESPUESTA_CONVERSACIONAL) && !o1.texto.includes('Resultados confirmados de 3° A —\n'),
