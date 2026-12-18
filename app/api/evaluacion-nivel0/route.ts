@@ -28,7 +28,9 @@ const RAMA = 'feat/chat-optimizacion-costos'
 const REF_E2E = 'wxmnnielzngutntdpect'
 const DOCENTE_EVALUACION = '00000000-0000-0000-0000-000000000000'
 const CORRIDAS: Record<string, { modelo: string; tope: number }> = {
-  'n0-20261218-haiku': { modelo: 'claude-haiku-5-5', tope: 0.05 },
+  // 'n0-20261218-haiku' quedó reservada por la primera corrida (detenida por
+  // un error de contabilidad ya corregido): no se reutiliza.
+  'n0-20261218-haiku-b': { modelo: 'claude-haiku-5-5', tope: 0.05 },
   'n0-20261218-sonnet': { modelo: 'claude-sonnet-4-6', tope: 0.45 },
 }
 
@@ -57,17 +59,20 @@ export async function POST(request: Request): Promise<Response> {
   for (const c of conjunto.casos as unknown as CasoNivel0[]) {
     const tel = new TelemetriaTurno({ requestId: `eval-${id}-${c.id}`, ejecucion: 'e1', turnoId: null, docenteId: DOCENTE_EVALUACION, canal: 'texto' })
     tel.fijarRuta('evaluacion_nivel0')
-    // Mismo clasificador y prompt de producción; solo cambia el modelo.
-    const conModelo = {
+    // Mismo clasificador y prompt de producción; solo cambia el modelo, ANTES
+    // de medir (la telemetría registra y cotiza el modelo que realmente se llamó).
+    const conTope = {
       messages: {
         create: (p: Anthropic.MessageCreateParamsNonStreaming, o?: Anthropic.RequestOptions) => {
           if (gasto + peorCaso(p.max_tokens) > tope) throw new TopeAlcanzado('tope')
-          return base.messages.create({ ...p, model: modelo }, o)
+          return base.messages.create(p, o)
         },
       },
     }
+    const medido = medirCliente(conTope as never, tel, 'clasificacion')
+    const conModelo = { messages: { create: (p: Anthropic.MessageCreateParamsNonStreaming, o?: Anthropic.RequestOptions) => medido.messages.create({ ...p, model: modelo }, o) } }
     const t0 = Date.now()
-    const r = await clasificarNivel0(c.mensaje, conjunto.sesion as never, c.historial ?? [], medirCliente(conModelo as never, tel, 'clasificacion'), undefined, c.documento_activo) as unknown as Record<string, unknown>
+    const r = await clasificarNivel0(c.mensaje, conjunto.sesion as never, c.historial ?? [], conModelo as never, undefined, c.documento_activo) as unknown as Record<string, unknown>
     const ms = Date.now() - t0
     tel.terminar()
     const filas = tel.filas()
