@@ -99,12 +99,23 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     { alumno_id: 'a-s1', nombre_completo: 'Sofía Ramírez López', sexo: 'M', posicion_lista: 4 },
     { alumno_id: 'a-s2', nombre_completo: 'Sofía Ramírez Torres', sexo: 'M', posicion_lista: 5 },
   ]
+  // Nombres reales de E2E (con prefijo) y partículas.
+  const alumnosE2E = [
+    { alumno_id: 'e-uno', nombre_completo: 'E2E colibrí-turquesa Alumno Uno', sexo: 'M', posicion_lista: 1 },
+    { alumno_id: 'e-dos', nombre_completo: 'E2E colibrí-turquesa Alumna Dos', sexo: null, posicion_lista: 2 },
+    { alumno_id: 'e-luz', nombre_completo: 'María de la Luz Pérez', sexo: 'M', posicion_lista: 3 },
+  ]
   const base = { alumnos, grupoActivo: true, hayAdjuntos: false, hayDocumentoActivo: false, esEdicion: false, ultimoMensajeAsistente: null as string | null }
   const det = (m: string, extra: Partial<typeof base> = {}) => detectarConsultaCanonica(m, { ...base, ...extra } as never)
   const totales = ['¿Cuántos alumnos tengo en mi grupo?', 'cuantos alumnos tengo', '¿Cuántos estudiantes hay en mi salón?', '¿Cuántos alumnos son en total?', '¿De cuántos alumnos es mi grupo?', 'CUÁNTOS ALUMNOS TIENE MI GRUPO', '¿Cuántos alumnos hay en la lista?']
   verificar(totales.every((m) => det(m)?.tipo === 'total_alumnos'), `1a. Total de alumnos: ${totales.length} formas naturales reconocidas`)
   const inc = ['¿Cuántas incidencias tiene Mateo?', '¿Cuántas incidencias tiene registradas Mateo Hernández Ruiz?', 'cuantos reportes lleva mateo hernandez', '¿Alumno Uno tiene incidencias?', '¿Mateo tiene reportes registrados?']
   verificar(inc.every((m) => { const r = det(m); return r?.tipo === 'incidencias_alumno' && (r.alumnoId === 'a-tres' || (m.includes('Uno') && r.alumnoId === 'a-uno')) }), `1b. Incidencias de un alumno identificado: ${inc.length} formas, alumno resuelto sin ambigüedad`)
+  const detE2E = (m: string) => detectarConsultaCanonica(m, { ...base, alumnos: alumnosE2E } as never)
+  const parciales: [string, string][] = [['¿Cuántas incidencias tiene Alumno Uno?', 'e-uno'], ['¿Cuántas incidencias tiene Uno?', 'e-uno'], ['¿Alumna Dos tiene incidencias?', 'e-dos'], ['¿Cuántas incidencias tiene Luz Pérez?', 'e-luz'], ['¿Cuántas incidencias tiene María de la Luz?', 'e-luz']]
+  const ambiguosE2E = ['¿Cuántas incidencias tiene E2E?', '¿Cuántas incidencias tiene colibrí-turquesa?', '¿Cuántas incidencias tiene de la Luz?', '¿Cuántas incidencias tiene Uno Alumno?', '¿Cuántas incidencias tiene Alumn?']
+  verificar(parciales.every(([m, id]) => { const r = detE2E(m); return r?.tipo === 'incidencias_alumno' && r.alumnoId === id }) && ambiguosE2E.every((m) => detE2E(m) === null),
+    '1b2. Nombre parcial por secuencia completa y contigua de palabras (nombres reales con prefijo): identificado si es único; si se repite, va en otro orden, es incompleto o empieza/termina en partícula, a Nivel 0')
   const negativos: [string, string][] = [
     ['¿Cuántos alumnos faltaron hoy?', 'asistencia'], ['¿Cuántas alumnas tengo?', 'subconjunto'], ['¿Cuántos niños tengo?', 'ambiguo'], ['¿Cuántos alumnos tengo en 4° B?', 'otro grupo'],
     ['¿Cuántos alumnos tenía el ciclo pasado?', 'periodo'], ['¿Cuántos alumnos tengo y cuántas niñas?', 'compuesta'], ['¿Cuántos alumnos tengo? Y hazme la lista', 'dos oraciones'],

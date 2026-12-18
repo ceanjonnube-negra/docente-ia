@@ -48,15 +48,21 @@ const INCIDENCIAS = [
   /^(.+) tiene (?:incidencias|reportes)(?: registrad[oa]s)?$/,
 ]
 
-// Alumno identificado de forma única: nombre completo exacto o un prefijo
-// de palabras completas que solo corresponde a un alumno del grupo activo.
+// Alumno identificado de forma única: nombre completo exacto o una secuencia
+// de palabras COMPLETAS y contiguas de su nombre («Alumno Uno», «Mateo»,
+// «Torres») que solo aparece en un alumno del grupo activo. Si la secuencia
+// aparece en más de uno, no hay identidad: sigue el flujo seguro (Nivel 0).
+// Una secuencia no puede empezar ni terminar en una partícula («de», «la»…).
+const PARTICULAS = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y', 'e', 'da', 'van', 'von'])
+const contieneSecuencia = (nombre: string[], q: string[]) => nombre.some((_, i) => q.every((w, j) => nombre[i + j] === w))
 export function alumnoInequivoco(nombre: string, alumnos: AlumnoLigero[]): AlumnoLigero | null {
   const q = normalizarConsulta(nombre)
-  if (!q || q.split(' ').length > 6) return null
+  const palabras = q.split(' ').filter(Boolean)
+  if (!palabras.length || palabras.length > 6 || PARTICULAS.has(palabras[0]) || PARTICULAS.has(palabras[palabras.length - 1])) return null
   const exactos = alumnos.filter((a) => normalizarConsulta(a.nombre_completo) === q)
   if (exactos.length) return exactos.length === 1 ? exactos[0] : null
-  const prefijo = alumnos.filter((a) => normalizarConsulta(a.nombre_completo).startsWith(`${q} `))
-  return prefijo.length === 1 ? prefijo[0] : null
+  const coincidentes = alumnos.filter((a) => contieneSecuencia(normalizarConsulta(a.nombre_completo).split(' '), palabras))
+  return coincidentes.length === 1 ? coincidentes[0] : null
 }
 
 export function detectarConsultaCanonica(mensaje: string, c: CondicionesConsultaCanonica): ConsultaCanonica | null {
