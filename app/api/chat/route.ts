@@ -16,6 +16,7 @@ import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
 import { cantidadConfirmada, confirmacionFinalOperacion, tipoDelDocumento } from '@/lib/asistente/confirmacionOperacion'
 import { detectarConsultaCanonica } from '@/lib/chat/consultaCanonica'
+import { guardarPropuestaPerfil, leerPropuestaPerfil, limpiarPropuestaPerfil, pideCambiarGrupoActivo, respuestaAPropuesta, TEXTO_PERFIL_CANCELADO, TEXTO_PERFIL_ERROR, TEXTO_PERFIL_SIN_CONVERSACION, TEXTO_PROPUESTA_VENCIDA, textoLimitacionGrupoActivo, textoPerfilActualizado, textoPropuestaPerfil, validarConfirmacion } from '@/lib/chat/perfilDocenteChat'
 import { diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -1222,6 +1223,38 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
             ultimoMensajeAsistente: ultimoTurno?.role === 'assistant' ? String(ultimoTurno.content ?? '') : null,
           })
         : null
+      // Perfil docente (lib/chat/perfilDocenteChat.ts), sin IA: la respuesta
+      // inmediata a una propuesta de cambio de perfil se valida en el
+      // servidor (acción pendiente de ESTA conversación, misma propuesta,
+      // vigente); pedir otro grupo activo recibe la limitación sin cambiar datos.
+      const otroFlujo = ajusteDelTurno || ordenAprobarPlaneacion || consultaPlaneacion || preguntaContenido || identidadContinuacion || consultaCanonica || esEdicionDocumento
+      const respuestaPropuesta = !otroFlujo && ultimoTurno?.role === 'assistant' ? respuestaAPropuesta(String(mensaje ?? '')) : null
+      if (respuestaPropuesta) {
+        const conversacion = await conversacionPropia()
+        const pendiente = conversacion ? await leerPropuestaPerfil(supabaseRAG, conversacion, userId) : null
+        const estado = validarConfirmacion(pendiente, String(ultimoTurno?.content ?? ''))
+        if (conversacion && pendiente && estado !== 'sin_propuesta') {
+          telemetriaUso.fijarClasificacion('actualizar_perfil_docente', 'determinista')
+          await limpiarPropuestaPerfil(supabaseRAG, conversacion, userId)
+          if (estado === 'vencida') return respuestaTexto(TEXTO_PROPUESTA_VENCIDA)
+          if (respuestaPropuesta === 'cancelar') return respuestaTexto(TEXTO_PERFIL_CANCELADO)
+          const perfilNuevo = { grado: pendiente.grado, grupo: pendiente.grupo }
+          const resultado = await actualizarPerfilDocente(supabaseUser, userId, { grado: perfilNuevo.grado ?? undefined, grupo: perfilNuevo.grupo ?? undefined })
+          if (!resultado.exito) {
+            console.error('[PERFIL] confirmado, pero Supabase rechazó la escritura:', resultado.error)
+            return respuestaTexto('No fue posible actualizar tu perfil en este momento. No se guardó ningún cambio; intenta de nuevo en unos segundos.')
+          }
+          console.log(`[PERFIL] actualizado tras confirmación explícita — grado=${perfilNuevo.grado ?? '(sin cambio)'} grupo=${perfilNuevo.grupo ?? '(sin cambio)'}`)
+          // [[PERFIL_ACTUALIZADO]]: el cliente vuelve a leer perfiles_docentes.
+          return respuestaTexto(`${textoPerfilActualizado(perfilNuevo)}\n[[PERFIL_ACTUALIZADO]]`)
+        }
+      }
+      if (!otroFlujo && !tieneImagenAdjunta && !tipoDocumentoAdjunto && pideCambiarGrupoActivo(String(mensaje ?? ''))) {
+        telemetriaUso.fijarClasificacion('conversacion_general', 'determinista')
+        console.log('[PERFIL] petición de cambiar el grupo activo — limitación informada, sin cambios')
+        const grupoActivo = [sesion.grupo_activo_grado, sesion.grupo_activo_letra].filter(Boolean).join(' ') || null
+        return respuestaTexto(textoLimitacionGrupoActivo(grupoActivo))
+      }
       cancelacion.etapa('clasificacion')
       // Nivel0 clasifica lo que dijo el docente, nunca el prompt de
       // generación: en una edición, el mensaje es el prompt de edición
@@ -1721,53 +1754,27 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         }
       }
 
-      // Nivel 1: actualizar_perfil_docente — "Ya somos cuarto.", "Cambia
-      // el grado.", "Ahora es 4° B." Escribe DIRECTO en
-      // perfiles_docentes.grado/grupo (ver actualizarPerfilDocente en
-      // lib/motorContexto.ts): es la ÚNICA fuente que usa TODO el
-      // pipeline de documentos (encabezados, PDA/contenidos vía
-      // MARCO_CURRICULAR_VIGENTE, planeaciones), así que este cambio
-      // por sí solo hace que Word/PDF, el contenido pedagógico y el
-      // resto de la conversación (no hay caché — cada llamada a
-      // /api/chat vuelve a leer perfiles_docentes) usen el grado/grupo
-      // nuevo sin ningún paso adicional. Deliberadamente NO toca la
-      // tabla `grupos` (grupo activo de Lista/asistencia) — un docente
-      // puede tener varias filas ahí (una por grado/grupo distinto en
-      // el mismo ciclo), y no hay forma segura de adivinar cuál
-      // "actualizar" desde una frase de chat sin arriesgar corromper el
-      // roster/asistencia de un grupo equivocado.
+      // Nivel 1: actualizar_perfil_docente — el grado y grupo que IMPARTE el
+      // docente (perfiles_docentes: base de encabezados, PDA y planeaciones),
+      // no el grupo activo de Lista. Nunca se escribe aquí: se propone y se
+      // guarda la acción pendiente (solo servidor); el cambio se aplica
+      // únicamente con la confirmación explícita del turno siguiente (ver
+      // respuestaAPropuesta arriba y lib/chat/perfilDocenteChat.ts).
       if (clasificacion.intencion_principal === 'actualizar_perfil_docente' && clasificacion.nivel_ejecucion === 1) {
-        const gradoSolicitado = clasificacion.grado_solicitado
-        const grupoSolicitado = clasificacion.grupo_solicitado
-
-        if (!gradoSolicitado && !grupoSolicitado) {
+        const perfilSolicitado = { grado: clasificacion.grado_solicitado, grupo: clasificacion.grupo_solicitado }
+        if (!perfilSolicitado.grado && !perfilSolicitado.grupo) {
           console.log('[NIVEL0] actualizar_perfil_docente sin grado ni grupo resuelto — cae al flujo normal')
         } else {
-          try {
-            const resultado = await actualizarPerfilDocente(supabaseUser, userId, {
-              grado: gradoSolicitado ?? undefined,
-              grupo: grupoSolicitado ?? undefined,
-            })
-            if (!resultado.exito) {
-              console.error('[NIVEL0] actualizar_perfil_docente — Supabase rechazó la escritura:', resultado.error)
-              return respuestaTexto('No fue posible actualizar tu grado o grupo en este momento. Intenta de nuevo en unos segundos.')
-            }
-            const gradoFinal = gradoSolicitado ?? resultado.anterior.grado
-            const grupoFinal = grupoSolicitado ?? resultado.anterior.grupo
-            const etiqueta = gradoFinal && grupoFinal ? `${gradoFinal} ${grupoFinal}` : gradoFinal || grupoFinal || 'actualizado'
-            console.log(`[NIVEL0] actualizar_perfil_docente OK — grado=${gradoFinal ?? '(sin cambio)'} grupo=${grupoFinal ?? '(sin cambio)'} (anterior: grado=${resultado.anterior.grado ?? 'ninguno'} grupo=${resultado.anterior.grupo ?? 'ninguno'})`)
-            // [[PERFIL_ACTUALIZADO]]: señal (sin datos propios) para que
-            // el cliente vuelva a leer perfiles_docentes — ver
-            // procesarMarcadorDePerfilActualizado en motorTextoClaude.ts
-            // y EstadoAsistente.perfil en AsistenteService.ts. Así el
-            // menú lateral, /dashboard/inicio y cualquier otra pantalla
-            // dejan de mostrar el grado/grupo anterior sin recargar la
-            // página.
-            return respuestaTexto(`Listo. El grupo activo ahora es ${etiqueta}. A partir de este momento toda la información y los documentos se generarán utilizando ese grado.\n[[PERFIL_ACTUALIZADO]]`)
-          } catch (e) {
-            console.error('[NIVEL0] actualizar_perfil_docente — excepción escribiendo:', e)
-            return respuestaTexto('No fue posible actualizar tu grado o grupo en este momento. Intenta de nuevo en unos segundos.')
+          const conversacion = await conversacionPropia()
+          if (!conversacion) return respuestaTexto(TEXTO_PERFIL_SIN_CONVERSACION)
+          const propuesta = textoPropuestaPerfil(perfilSolicitado)
+          const guardada = await guardarPropuestaPerfil(supabaseRAG, conversacion, userId, perfilSolicitado, propuesta).catch(() => false)
+          if (!guardada) {
+            console.error('[PERFIL] no se pudo guardar la propuesta pendiente — sin cambios')
+            return respuestaTexto(TEXTO_PERFIL_ERROR)
           }
+          console.log(`[PERFIL] propuesta pendiente de confirmación — grado=${perfilSolicitado.grado ?? '(sin cambio)'} grupo=${perfilSolicitado.grupo ?? '(sin cambio)'}`)
+          return respuestaTexto(propuesta)
         }
       }
 
