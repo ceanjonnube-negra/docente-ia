@@ -480,9 +480,17 @@ ${historialReciente.length > 0 ? historialReciente.map((t) => `${t.role === 'use
 // Bloque fijo cacheable → contexto variable; el mensaje del docente va en
 // messages. Mismo contenido que antes, solo reordenado para que el prefijo
 // fijo pueda leerse de la caché.
+// Duración de la caché de las instrucciones (iguales para todos los
+// docentes). 5 min por omisión; NIVEL0_CACHE_TTL=1h la extiende (escritura
+// 2× en lugar de 1.25×): conviene solo si entre llamadas hay más pausas de
+// 5–60 min que de más de 60 (ver scripts/indicadores-cache-nivel0.sql).
+// Reversible: quitar la variable y redesplegar.
+export const cacheInstruccionesNivel0 = (env: Record<string, string | undefined> = process.env): Anthropic.CacheControlEphemeral =>
+  env.NIVEL0_CACHE_TTL === '1h' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
+
 function construirSistema(sesion: SesionContexto, historialReciente: TurnoReciente[], documentoActivo?: DescriptorDocumento): Anthropic.TextBlockParam[] {
   return [
-    { type: 'text', text: INSTRUCCIONES_NIVEL0, cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: INSTRUCCIONES_NIVEL0, cache_control: cacheInstruccionesNivel0() },
     { type: 'text', text: contextoNivel0(sesion, historialReciente, documentoActivo) },
   ];
 }

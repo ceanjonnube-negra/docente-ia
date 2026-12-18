@@ -9,6 +9,7 @@ import { ENCABEZADO_DATOS_DOCENTE, SISTEMA_CHAT_ESTATICO, separarDatosDocente, s
 import { costoEstimadoUsd, medirCliente, TelemetriaTurno } from '../lib/asistente/telemetriaUso'
 import { construirHerramientaConsultaOficial } from '../lib/fuentesOficiales'
 import { MARCO_CURRICULAR_VIGENTE } from '../lib/asistente/marcoCurricular'
+import { cacheInstruccionesNivel0 } from '../lib/clasificadorNivel0'
 
 let fallos = 0
 let total = 0
@@ -47,6 +48,10 @@ function verificar(ok: boolean, nombre: string) {
   verificar(h1 === h2 && /system: sistemaChat,/.test(fuente) && /\[\.\.\.parametrosClaude\.system, \{ type: 'text' as const, text: instruccionesPresentacion/.test(fuente)
     && /textoFechaHora\(infoFechaHora\)/.test(fuente) && /datosDocente\.delTurno, contextoRAG, contextoProceso, bloqueVoz, bloqueConsultaOficial/.test(fuente) && !/system: `Eres Docente IA/.test(fuente),
     'E1-4. Herramientas deterministas (misma definición en cada solicitud); la ruta usa el sistema por capas, el caso de archivo final agrega su bloque sin romperlo y conserva todas las piezas dinámicas del turno')
+
+  verificar(JSON.stringify(cacheInstruccionesNivel0({})) === '{"type":"ephemeral"}' && JSON.stringify(cacheInstruccionesNivel0({ NIVEL0_CACHE_TTL: 'otro' })) === '{"type":"ephemeral"}'
+    && JSON.stringify(cacheInstruccionesNivel0({ NIVEL0_CACHE_TTL: '1h' })) === '{"type":"ephemeral","ttl":"1h"}' && /cache_control: cacheInstruccionesNivel0\(\)/.test(readFileSync('lib/clasificadorNivel0.ts', 'utf-8')),
+    'E1-5. Caché de las instrucciones de Nivel 0: 5 min por omisión (sin cambio); 1 h solo con NIVEL0_CACHE_TTL=1h; cualquier otro valor vuelve a 5 min')
 
   // ============ E0. Telemetría de uso ============
   verificar(costoEstimadoUsd('claude-sonnet-4-6', { entrada: 1000, salida: 100, cacheEscritura: 10_000, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) === 0.042
