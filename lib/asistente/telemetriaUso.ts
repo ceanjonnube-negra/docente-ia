@@ -191,7 +191,9 @@ export async function enviarTelemetria(sb: SupabaseClient, telemetria: Telemetri
   try {
     telemetria.terminar()
     const filas = telemetria.filas()
-    if (filas.length <= 1 && !(filas[0]?.etapas as { llamadas?: number } | undefined)?.llamadas) return
+    // Sin llamadas de IA solo se guarda un turno ya clasificado (p. ej. una
+    // consulta determinista); los descartes tempranos no se registran.
+    if (filas.length <= 1 && !(filas[0]?.etapas as { llamadas?: number } | undefined)?.llamadas && !filas[0]?.intencion) return
     const { error } = await sb.from('uso_ia_chat').upsert(filas, { onConflict: 'request_id,ejecucion,secuencia', ignoreDuplicates: true })
     if (error) { console.error(`[USO_IA] no se guardó la telemetría: ${error.message.slice(0, 160)}`); return }
     if (azar() < 0.01) await sb.rpc('uso_ia_chat_purgar', { p_dias: RETENCION_DIAS })

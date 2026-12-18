@@ -163,6 +163,18 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     && /clasificacion\.fallo_tecnico \? 'fallback' : ajusteDelTurno \|\| ordenAprobarPlaneacion \|\| consultaPlaneacion \|\| preguntaContenido \|\| identidadContinuacion \|\| consultaCanonica \? 'determinista' : 'modelo'/.test(ruta),
     '3a. Intención de catálogo cerrado (texto libre rechazado), idéntico en código y migración; solo en la fila del turno; origen modelo / determinista / fallback')
 
+  // Persistencia de un turno determinista (sin llamadas de IA).
+  const { enviarTelemetria } = await import('../lib/asistente/telemetriaUso')
+  const guardadas: Record<string, unknown>[][] = []
+  const sbFalso = { from: () => ({ upsert: async (f: Record<string, unknown>[]) => { guardadas.push(f); return { error: null } } }), rpc: async () => ({ error: null }) }
+  const det0 = new TelemetriaTurno({ requestId: 'r0', ejecucion: 'e', turnoId: null, docenteId: D, canal: 'texto' }, 0, () => 5)
+  det0.fijarClasificacion('consultar_asistencia_grupo', 'determinista')
+  await enviarTelemetria(sbFalso as never, det0, () => 1)
+  const descarte = new TelemetriaTurno({ requestId: 'r1', ejecucion: 'e', turnoId: null, docenteId: D, canal: 'texto' }, 0, () => 5)
+  await enviarTelemetria(sbFalso as never, descarte, () => 1)
+  verificar(guardadas.length === 1 && guardadas[0].length === 1 && guardadas[0][0].origen_clasificacion === 'determinista' && guardadas[0][0].costo_estimado_usd === 0 && (guardadas[0][0].etapas as { llamadas: number }).llamadas === 0,
+    '3b. Un turno determinista sin llamadas de IA se guarda (costo 0, 0 llamadas); un descarte temprano sin clasificación no')
+
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   if (fallos) process.exit(1)
 })().catch((e) => { console.error(e); process.exit(1) })

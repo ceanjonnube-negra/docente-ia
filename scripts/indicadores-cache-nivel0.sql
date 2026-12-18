@@ -10,6 +10,14 @@
 --   pausa > 60 min     → ambas escriben (5 min 1.25×; 1 h 2×)
 -- 1 h conviene si (pausas de 5–60) / (pausas > 60) > 0.652
 -- (ahorro 1.15× por cada una frente a recargo 0.75× por cada otra).
+--
+-- Excluidas de todo indicador económico (se conservan como evidencia):
+-- las filas de la evaluación de Nivel 0 (ruta 'evaluacion_nivel0', docente
+-- 00000000-…-000000000000; no son tráfico real). Entre ellas, la corrida
+-- 'eval-n0-20261218-haiku' (filas 'eval-n0-20261218-haiku',
+-- '…-haiku-S01' y '…-haiku-S02') quedó con modelo claude-sonnet-4-6 y costo
+-- de Sonnet aunque la llamada fue a Haiku 5.5 (error de contabilidad ya
+-- corregido): su costo registrado NO es real.
 
 with llamadas as (
   select creado_en, docente_id, tokens_cache_escritura, tokens_cache_lectura,
@@ -17,7 +25,7 @@ with llamadas as (
          extract(epoch from creado_en - lag(creado_en) over (order by creado_en)) / 60 as pausa_min,
          lag(docente_id) over (order by creado_en) as docente_anterior
     from public.uso_ia_chat
-   where tipo = 'clasificacion' and estado = 'ok'
+   where tipo = 'clasificacion' and estado = 'ok' and ruta <> 'evaluacion_nivel0'
      and creado_en > now() - make_interval(days => coalesce(nullif(current_setting('indicadores.dias', true), '')::int, 14))
 ),
 simulado as (
