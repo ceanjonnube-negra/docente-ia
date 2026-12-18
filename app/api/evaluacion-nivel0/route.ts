@@ -69,7 +69,7 @@ export async function POST(request: Request): Promise<Response> {
         },
       },
     }
-    const medido = medirCliente(conTope as never, tel, 'clasificacion')
+    const medido = medirCliente(conTope, tel, 'clasificacion')
     const conModelo = { messages: { create: (p: Anthropic.MessageCreateParamsNonStreaming, o?: Anthropic.RequestOptions) => medido.messages.create({ ...p, model: modelo }, o) } }
     const t0 = Date.now()
     const r = await clasificarNivel0(c.mensaje, conjunto.sesion as never, c.historial ?? [], conModelo as never, undefined, c.documento_activo) as unknown as Record<string, unknown>
