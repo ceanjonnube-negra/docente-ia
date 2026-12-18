@@ -72,22 +72,43 @@ if (process.env.EVAL_NIVEL0_AUTORIZADO !== '1') {
   const { default: Anthropic } = await import('@anthropic-ai/sdk')
   const base = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
   let gasto = 0
+  const cuenta = { llamadas: 0, escrituras: 0, lecturas: 0, tokensEscritura: 0, tokensLectura: 0, tokensEntrada: 0, tokensSalida: 0 }
+  // Peor caso de UNA llamada, comprobado ANTES de hacerla (incluye cada
+  // reintento del clasificador): todo el prefijo como escritura en frío,
+  // contexto sin caché y la salida máxima permitida. Prompt < 100K tokens:
+  // Haiku 5.5 cobra más por encima (se detiene si se acercara).
+  const factor = modelo === 'claude-sonnet-4-6' ? 1 : 1.3
+  const peorCaso = (maxTokens: number) => costoEstimadoUsd(modelo, { entrada: 2000 * factor, salida: maxTokens, cacheEscritura: 16000 * factor, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 })
+  class TopeAlcanzado extends Error {}
   // Mismo clasificador y prompt; solo cambia el modelo. Acumula el costo real.
   const cliente = {
     messages: {
       create: async (p: Anthropic.MessageCreateParamsNonStreaming, o?: Anthropic.RequestOptions) => {
+        if (gasto + peorCaso(p.max_tokens) > tope) throw new TopeAlcanzado(`la siguiente llamada podría superar el tope (gastado US$${gasto.toFixed(4)})`)
         const r = await base.messages.create({ ...p, model: modelo }, o)
         const u = r.usage as Anthropic.Usage & { cache_creation?: { ephemeral_1h_input_tokens?: number } | null }
-        gasto += costoEstimadoUsd(modelo, { entrada: u.input_tokens, salida: u.output_tokens, cacheEscritura: (u.cache_creation_input_tokens ?? 0) - (u.cache_creation?.ephemeral_1h_input_tokens ?? 0), cacheEscritura1h: u.cache_creation?.ephemeral_1h_input_tokens ?? 0, cacheLectura: u.cache_read_input_tokens ?? 0, busquedas: 0 })
+        const escritura = u.cache_creation_input_tokens ?? 0, lectura = u.cache_read_input_tokens ?? 0
+        if (u.input_tokens + escritura + lectura > 100_000) throw new TopeAlcanzado('prompt mayor de 100K tokens (tarifa de contexto largo de Haiku 5.5)')
+        cuenta.llamadas++; if (escritura) cuenta.escrituras++; if (lectura) cuenta.lecturas++
+        cuenta.tokensEscritura += escritura; cuenta.tokensLectura += lectura; cuenta.tokensEntrada += u.input_tokens; cuenta.tokensSalida += u.output_tokens
+        gasto += costoEstimadoUsd(modelo, { entrada: u.input_tokens, salida: u.output_tokens, cacheEscritura: escritura - (u.cache_creation?.ephemeral_1h_input_tokens ?? 0), cacheEscritura1h: u.cache_creation?.ephemeral_1h_input_tokens ?? 0, cacheLectura: lectura, busquedas: 0 })
         return r
       },
     },
   }
   const filas: { id: string; categoria: string; ok: boolean; critico: boolean; confianza: number; fallo: string | null; ms: number; diferencias: string[] }[] = []
   for (const c of conjunto.casos) {
-    if (gasto >= tope) { console.log(`Tope US$${tope} alcanzado: detenido en ${c.id}.`); break }
     const t0 = Date.now()
-    const r = await clasificarNivel0(c.mensaje, conjunto.sesion as never, c.historial ?? [], cliente as never, undefined, c.documento_activo) as unknown as Record<string, unknown>
+    let r: Record<string, unknown>
+    try {
+      r = await clasificarNivel0(c.mensaje, conjunto.sesion as never, c.historial ?? [], cliente as never, undefined, c.documento_activo) as unknown as Record<string, unknown>
+    } catch (e) {
+      if (e instanceof TopeAlcanzado) { console.log(`Detenido en ${c.id}: ${e.message}.`); break }
+      throw e
+    }
+    // El clasificador convierte un error de llamada en fallo técnico: si fue
+    // el tope, se detiene sin contarlo como error de clasificación.
+    if (gasto + peorCaso(1500) > tope && (r.fallo_tecnico as { motivo?: string } | undefined)?.motivo === 'error_llamada') { console.log(`Detenido en ${c.id}: tope.`); break }
     const diferencias: string[] = []
     for (const [campo, esperado] of Object.entries(c.esperado)) {
       const obtenido = valor(r, campo)
@@ -103,5 +124,6 @@ if (process.env.EVAL_NIVEL0_AUTORIZADO !== '1') {
   const errores = filas.filter((f) => !f.ok)
   const ms = filas.map((f) => f.ms).sort((a, b) => a - b)
   console.log(`\nModelo ${modelo}: ${filas.length - errores.length}/${filas.length} correctos; críticos con error: ${errores.filter((f) => f.critico).length}; con confianza ≥ 0.8: ${errores.filter((f) => f.confianza >= 0.8).length}; fallos técnicos: ${filas.filter((f) => f.fallo).length}`)
+  console.log(`Llamadas ${cuenta.llamadas} (reintentos ${cuenta.llamadas - filas.length}); escrituras de caché ${cuenta.escrituras} (${cuenta.tokensEscritura} tokens), lecturas ${cuenta.lecturas} (${cuenta.tokensLectura} tokens); entrada sin caché ${cuenta.tokensEntrada}; salida ${cuenta.tokensSalida}.`)
   console.log(`Latencia mediana ${ms[Math.floor(ms.length / 2)] ?? 0} ms, p90 ${ms[Math.floor(ms.length * 0.9)] ?? 0} ms. Gasto estimado US$${gasto.toFixed(4)}.`)
 })().catch((e) => { console.error(e); process.exit(1) })
