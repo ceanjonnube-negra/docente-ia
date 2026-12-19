@@ -21,7 +21,7 @@ import { evaluarAplicabilidad, type PerfilEntrega, type PublicacionCentral } fro
 import { normalizarCita, referenciaUnidad, tituloDeInstrumento, type Cobertura, type EstadoInstrumento, type Unidad } from './textoOficial'
 import { sinAcentos } from './prefiltro'
 import { FUENTES_OFICIALES } from './fuentes'
-import { desenlazarNoVerificadas, leerFuenteNormativa, type FuenteNormativa } from '../asistente/fuentesConfirmadas'
+import { desenlazarNoVerificadas, leerFuenteNormativa, type FuenteNormativa, type FuenteReferenciaOficial } from '../asistente/fuentesConfirmadas'
 export { leerFuenteNormativa, type FuenteNormativa }
 
 // ============================ Resolución ============================
@@ -41,6 +41,9 @@ export type MensajeReferente = {
   rol: string
   novedadesOficiales?: { entrega?: string; novedades: string[]; versiones?: string[] }
   fuenteNormativa?: FuenteNormativa
+  // Documento oficial de referencia usado en una consulta ordinaria (no de
+  // vigilancia): también es un referente de la anáfora.
+  referenciaOficial?: FuenteReferenciaOficial
   opciones?: Objetivo[]
   // Pregunta que originó las alternativas (para «el segundo»).
   consulta?: string
@@ -53,6 +56,9 @@ export type Resolucion =
   | { estado: 'resuelta'; objetivo: Objetivo; via: 'ordinal' | 'anafora' | 'nombre' | 'identificador' }
   | { estado: 'ambigua'; candidatos: Objetivo[]; motivo: string }
   | { estado: 'no_encontrada'; motivo: string }
+  // La anáfora se refiere a un documento oficial de referencia (consulta
+  // ordinaria): su evidencia la reconstruye la recuperación de referencias.
+  | { estado: 'referencia'; referencia: FuenteReferenciaOficial; via: 'anafora' }
 
 const desdeEntrega = (m: MensajeReferente, i: number): Objetivo | null => {
   const e = m.novedadesOficiales
@@ -194,11 +200,16 @@ export function resolverReferencia(mensajes: MensajeReferente[], ref: Referencia
     // último fue una lista, la referencia sigue siendo ambigua.
     const idxFuente = recientes.findIndex((m) => m.fuenteNormativa)
     const idxLista = recientes.findIndex((m) => m.novedadesOficiales?.entrega || m.opciones?.length)
+    // La fuente oficial más reciente, sea de vigilancia o de una consulta ordinaria.
+    const idxReferencia = recientes.findIndex((m) => m.referenciaOficial)
+    if (idxReferencia >= 0 && (idxFuente < 0 || idxReferencia < idxFuente) && (idxLista < 0 || idxReferencia < idxLista)) {
+      return { estado: 'referencia', referencia: recientes[idxReferencia].referenciaOficial!, via: 'anafora' }
+    }
     if (idxFuente >= 0 && (idxLista < 0 || idxFuente <= idxLista)) {
       const f = recientes[idxFuente].fuenteNormativa!
       return { estado: 'resuelta', objetivo: { novedadId: f.novedadId, documentoId: f.documentoId, versionId: f.versionId, entregaId: f.entregaId }, via: 'anafora' }
     }
-    if (!ultimaLista) return { estado: 'no_encontrada', motivo: 'No hay una publicación previa en esta conversación a la cual referirse.' }
+    if (!ultimaLista) return { estado: 'no_encontrada', motivo: 'No hay una publicación oficial previa en esta conversación a la cual referirse.' }
     const todas = ultimaLista.opciones?.length ? ultimaLista.opciones : ultimaLista.novedadesOficiales!.novedades.map((_, i) => desdeEntrega(ultimaLista, i)).filter((x): x is Objetivo => !!x)
     return todas.length === 1
       ? { estado: 'resuelta', objetivo: todas[0], via: 'anafora' }
@@ -1329,7 +1340,7 @@ export function referenciaDeMensaje(texto: string): ReferenciaNormativa {
 }
 
 // Respuestas deterministas cuando la referencia no se resuelve (sin IA).
-export function textoResolucion(r: Exclude<Resolucion, { estado: 'resuelta' }>, titulos: Map<string, string> = new Map()): string {
+export function textoResolucion(r: Exclude<Resolucion, { estado: 'resuelta' } | { estado: 'referencia' }>, titulos: Map<string, string> = new Map()): string {
   if (r.estado === 'no_encontrada') return `${r.motivo} Si me dices el nombre de la publicación o de la dependencia, la busco en la memoria normativa.`
   const lista = r.candidatos.map((c, i) => `${i + 1}. ${titulos.get(c.versionId) ?? 'Publicación sin título disponible'}`).join('\n')
   return `${r.motivo}\n\n${lista}`

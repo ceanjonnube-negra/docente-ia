@@ -9,7 +9,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { construirPerfil, type PerfilEntrega, type PublicacionCentral } from './entrega'
 import { construirPaquete, intencionDocumentalNueva, referenciaDeMensaje, resolverPorNombre, resolverReferencia, sinTerminosPropios, textoResolucion, type Candidato, type DatosPublicacion, type FuenteNormativa, type MensajeReferente, type Objetivo, type Paquete, type ReferenciaNormativa } from './consultaNormativa'
-import { leerFuenteNormativa, leerFuenteOpciones, type FuenteConfirmada, type FuenteOpcionesNormativas } from '../asistente/fuentesConfirmadas'
+import { leerFuenteConfirmada, leerFuenteNormativa, leerFuenteOpciones, type FuenteConfirmada, type FuenteOpcionesNormativas, type FuenteReferenciaOficial } from '../asistente/fuentesConfirmadas'
 import { obtenerTextoCanonico, type AlmacenCanonico, type OrigenCanonico } from './textoCanonico'
 import { fuentesDeNovedad } from './canonicoServidor'
 import type { Unidad } from './textoOficial'
@@ -102,6 +102,9 @@ export type PreparacionNormativa =
   // Sin la publicación en la memoria: el turno sigue con la consulta oficial
   // externa (misma llamada conversacional), nunca con una sustituta.
   | { tipo: 'sin_memoria'; motivo: string }
+  // La anáfora se refiere a un documento oficial de referencia (consulta
+  // ordinaria): la ruta reconstruye su evidencia (validada en el servidor).
+  | { tipo: 'referencia'; referencia: FuenteReferenciaOficial; motivo: string }
 
 // Alternativas de una aclaración, verificadas en la memoria central.
 async function opcionesVerificadas(sb: SupabaseClient, o: FuenteOpcionesNormativas): Promise<Objetivo[]> {
@@ -141,6 +144,10 @@ export async function prepararConsultaNormativa(p: {
     }
     const o = leerFuenteOpciones((x as { opciones?: unknown })?.opciones)
     if (o) { const v = await opcionesVerificadas(p.sb, o); if (v.length) { mensajes.push({ rol: 'asistente', opciones: v, consulta: o.consulta }); consultaPrevia = o.consulta ?? null }; continue }
+    // Referencia oficial de una consulta ordinaria: solo su lugar en el orden;
+    // la identidad, la versión y las unidades se validan al reconstruirla.
+    const r = leerFuenteConfirmada((x as { referencia?: unknown })?.referencia)
+    if (r?.tipo === 'referencia_oficial') { mensajes.push({ rol: 'asistente', referenciaOficial: r }); continue }
     const f = leerFuenteNormativa((x as { fuente?: unknown })?.fuente)
     const verificada = f ? await fuenteVerificada(p.sb, f) : null
     if (verificada) mensajes.push({ rol: 'asistente', fuenteNormativa: verificada })
@@ -163,6 +170,7 @@ export async function prepararConsultaNormativa(p: {
   // «El segundo»: la intención es la de la pregunta que originó las alternativas.
   const pregunta = consultaPrevia && (resolucion.estado === 'resuelta' && (resolucion.via === 'ordinal' || resolucion.via === 'anafora')) && sinTerminosPropios(p.mensaje) ? `${consultaPrevia} ${p.mensaje}` : p.mensaje
   if (resolucion.estado === 'resuelta') return evidenciaDe({ ...p, mensaje: pregunta }, resolucion.objetivo, resolucion.via, inicio)
+  if (resolucion.estado === 'referencia') return { tipo: 'referencia', referencia: resolucion.referencia, motivo: 'anafora' }
   if (resolucion.estado === 'no_encontrada' && referencia.tipo === 'nombre') return { tipo: 'sin_memoria', motivo: 'no_encontrada' }
   const titulos = new Map<string, string>()
   if (resolucion.estado === 'ambigua') {

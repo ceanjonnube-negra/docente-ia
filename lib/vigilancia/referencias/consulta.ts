@@ -161,7 +161,7 @@ const MAX_CARACTERES_FRAGMENTO = 900
 export function bloqueEvidencia(fragmentos: Fragmento[]): string {
   if (!fragmentos.length) return ''
   const lineas = fragmentos.map((f, i) => `[${i + 1}] ${f.documento.titulo}${f.unidad.anexo ? ` — ${f.unidad.anexo.nombre}` : ''} — ${vigenciaLegible(f.documento)}${f.unidad.encabezado ? ` — ${f.unidad.encabezado}` : ''}\n«${f.unidad.texto.replace(/\s+/g, ' ').trim().slice(0, MAX_CARACTERES_FRAGMENTO)}»`)
-  return `EVIDENCIA DOCUMENTAL OFICIAL CONSULTADA (fragmentos del texto oficial verificado; lo que afirmes de estos documentos debe salir de aquí; si no alcanza, dilo; no cites artículos, fechas ni contenidos que no estén en los fragmentos; un documento derogado solo es referencia histórica):\n${lineas.join('\n\n')}`
+  return `EVIDENCIA DOCUMENTAL OFICIAL CONSULTADA (fragmentos del texto oficial verificado; lo que afirmes de estos documentos debe salir de aquí; si no alcanza, dilo; no cites artículos, fechas ni contenidos que no estén en los fragmentos; el apartado de cada fragmento es su encabezado, tal como aparece; no indiques páginas; un documento derogado solo es referencia histórica):\n${lineas.join('\n\n')}`
 }
 
 // ---------- Recuperación (servidor) ----------
@@ -248,6 +248,53 @@ export function evidenciaLocalSuficiente(mensaje: string, fragmentos: Fragmento[
     if (d.tipoActo === 'plan' || d.tipoActo === 'programa') return esPreguntaCurricular(mensaje) || nombrados.has(d.id)
     return nombrados.has(d.id)
   })
+}
+
+// ---------- Referente oficial de un turno anterior ----------
+// «¿En qué documento se establece lo que me acabas de explicar?»: la
+// continuación se refiere a la fuente oficial que la conversación ya usó.
+const CONTINUIDAD_FUENTE = /\b(acabas de|me (explicaste|dijiste|mencionaste|compartiste|respondiste)|lo que (me )?(explicaste|dijiste|mencionaste|respondiste)|lo anterior|(ese|esa|dicho|dicha|el mismo|la misma) (documento|fuente|acuerdo|plan|programa|ley|texto|publicacion))\b/
+export const refiereFuenteAnterior = (mensaje: string) => CONTINUIDAD_FUENTE.test(normalizarOficial(mensaje))
+
+// Palabras de la continuación que no son tema («en qué apartado puedo
+// consultar lo que me explicaste, compárteme el enlace»).
+const GENERICAS_CONTINUIDAD = new Set('documento documentos oficial oficiales establece establecen establecido explicar explica explicaste acabas enlace enlaces link liga directo directa apartado apartados seccion secciones consultar consultarlo consultarla puedo puede comparte comparteme compartir dime decir donde fuente fuentes dice menciona encuentro encontrar encuentra parte viene aparece leer leerlo publicacion texto mismo misma anterior respuesta respondiste dijiste mencionaste explicado'.split(' '))
+
+// Evidencia de una fuente oficial citada antes (puro): primero las unidades
+// EXACTAS que se usaron (solo las que pertenecen a esa versión); si la
+// pregunta trae temas propios, además los fragmentos de ese mismo documento
+// sobre esos temas. Suficiente solo si la evidencia cubre lo que se pregunta:
+// hay fragmentos, los temas nuevos (si los hay) están en ellos y, si se pide
+// la vigencia, está confirmada.
+export function evidenciaDeUnidades(mensaje: string, ref: FuenteReferenciaOficial, citado: DocumentoReferencia, unidades: UnidadReferencia[], versionActualId: string) {
+  const porId = new Map(unidades.map((u) => [u.id, u]))
+  const exactas = ref.unidades.map((id) => porId.get(id)).filter((u): u is UnidadReferencia => !!u)
+  const temas = terminosDeContenido(mensaje).filter((w) => !GENERICAS_CONTINUIDAD.has(w) && !GENERICAS_CONTINUIDAD.has(raiz(w)))
+  const nuevos = temas.length ? seleccionarFragmentos(temas.join(' '), [{ documento: citado, unidades }]).filter((f) => !exactas.some((u) => u.id === f.unidad.id)) : []
+  const fragmentos: Fragmento[] = [...exactas.map((unidad) => ({ documento: citado, unidad, puntaje: 1 })), ...nuevos].slice(0, 6)
+  const cubiertos = (w: string) => fragmentos.some((f) => tokensDe(`${f.unidad.encabezado ?? ''} ${f.unidad.texto}`).includes(raiz(w)))
+  const confirmada = citado.vigencia === 'vigente' || citado.vigencia === 'modificada' || citado.vigencia === 'en_uso'
+  const suficiente = fragmentos.length > 0 && temas.every(cubiertos) && (confirmada || !PIDE_VIGENCIA.test(normalizarOficial(mensaje)))
+  return { fragmentos, suficiente, exactas: exactas.length, descartadas: ref.unidades.length - exactas.length, versionPosterior: citado.versionId !== versionActualId }
+}
+
+// Versión CITADA de un documento del catálogo, validada en el servidor: el
+// documento es una referencia oficial del catálogo y la versión pertenece a
+// él. Nunca se sustituye por una versión posterior.
+async function documentoCitado(sbServicio: SupabaseClient, ref: FuenteReferenciaOficial, catalogo: DocumentoReferencia[]): Promise<{ citado: DocumentoReferencia; actual: DocumentoReferencia } | null> {
+  const actual = catalogo.find((d) => d.id === ref.documentoId)
+  if (!actual) return null
+  if (actual.versionId === ref.versionId) return { citado: actual, actual }
+  const v = await sbServicio.from('versiones_documento').select('id, storage_ruta, procedencia').eq('id', ref.versionId).eq('documento_id', actual.id).maybeSingle()
+  if (v.error || !v.data) return null
+  const anexos = ((v.data.procedencia as { anexos?: { nombre: string; url: string; ruta: string }[] } | null)?.anexos ?? []).map((a) => ({ nombre: a.nombre, url: a.url, ruta: a.ruta }))
+  return { citado: { ...actual, versionId: v.data.id as string, storageRuta: v.data.storage_ruta as string, anexos }, actual }
+}
+
+export async function evidenciaDeReferente(sbServicio: SupabaseClient, mensaje: string, ref: FuenteReferenciaOficial, catalogo: DocumentoReferencia[]) {
+  const doc = await documentoCitado(sbServicio, ref, catalogo)
+  if (!doc) return null
+  return { ...evidenciaDeUnidades(mensaje, ref, doc.citado, await unidadesDe(sbServicio, doc.citado), doc.actual.versionId), documento: doc.citado }
 }
 
 export async function recuperarEvidencia(sbServicio: SupabaseClient, mensaje: string, docs: DocumentoReferencia[], mencionados: DocumentoReferencia[], c: ContextoPertinencia): Promise<Fragmento[]> {

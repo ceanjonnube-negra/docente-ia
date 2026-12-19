@@ -711,6 +711,10 @@ export function finalizarArchivoExcedeLimite(valor: unknown): boolean {
 //   documento regula…?»), una pregunta de capacidad («¿puedes generar
 //   archivos PDF?») o un análisis de lo que ya existe («explícame este
 //   documento Word»). Solo decide si no hay evidencia de solicitud.
+//   Pedir el ENLACE de una fuente o documento oficial («compárteme el enlace
+//   directo», «dame el link oficial del plan») también es mención: se
+//   comparte la fuente, no se genera un archivo. Un enlace de DESCARGA
+//   («dame el link de descarga») sigue siendo solicitud.
 // - 'implicita': ninguna de las dos (p. ej. «solo el archivo»): se
 //   conserva el comportamiento de siempre; Nivel0 puede descartarla si
 //   clasificó el turno como consulta oficial (ver /api/chat).
@@ -719,13 +723,16 @@ const FORMATO_DESTINO = /\b(en|a|al|como|para)\s+(un\s+|una\s+)?(formato\s+(de\s
 const ENTREGA_CON_PRONOMBRE = /\b(pasa|guarda|convierte|exporta|descarga|manda|envia|imprime|comparte|entrega|baja|abre|genera|crea|ponmelo|pon)(me|nos)?(lo|la|los|las)\b|\b(dame|mandame|enviame|pasame|comparteme|entregame)\s+(el|la|los|las|un|una|solo)\b|\bsolo\s+el\s+(archivo|documento|link)\b/
 const INTERROGATIVO_INICIAL = /(^|[¿.!?]\s*)(y\s+)?(en|de|con|por|para|a|segun|desde)?\s*(que|cual|cuales|donde|quien|quienes|cuando|como|cuanto|cuantos|cuantas)\b/
 const CAPACIDAD = /\b(puedes|podrias|sabes|se\s+puede|es\s+posible|eres\s+capaz\s+de)\s+(tambien\s+)?(generar|crear|hacer|elaborar|leer|abrir|convertir|exportar|redactar|producir|editar|analizar|manejar|trabajar\s+con)\s+(archivos|documentos|pdfs?|words?|excels?|presentaciones|imagenes)\b/
+const ENLACE_DE_FUENTE = /\b(enlace|link|liga|url|vinculo)s?\s+(directo|oficial|original|de\s+(la\s+|las\s+)?fuentes?|del?\s+(documento|plan|programa|acuerdo|ley|dof|sep|diario|texto|calendario|lineamiento)|a\s+(la\s+)?fuente|para\s+consultar)|\b(enlace|link|liga|url|vinculo)s?\b[^.?!]{0,40}\b(fuente|oficial|consultar|consultarlo|consultarla|consulta)\b|\b(la|las)\s+fuentes?\s+(oficial|oficiales|consultad)/
+const ENLACE_DE_DESCARGA = /\b(descarga|descargar|bajar|del\s+archivo|de\s+mi\s+(documento|archivo)|del\s+(word|pdf|excel|power\s*point))\b/
 const ANALISIS = /(^|[¿.!?,]\s*)(explicame|explica|explicanos|analiza|analizame|interpreta|interpretame|revisa|revisame|lee|leeme|traduce|traduceme|comenta|comentame|evalua|de\s+que\s+trata|que\s+dice)\b/
 export function evidenciaSolicitudArchivo(texto: string): EvidenciaArchivo | null {
   if (!detectarHerramientaDocumento(texto)) return null
   const n = normalizar(texto).replace(/\s+/g, ' ').trim()
   const creacion = sustantivosCreados(n).length > 0 || GENERACION.test(n) || DOCUMENTO_NUEVO.test(n)
-  if (FORMATO_DESTINO.test(n) || ENTREGA_CON_PRONOMBRE.test(n) || creacion) return 'solicitud'
-  if (INTERROGATIVO_INICIAL.test(n) || CAPACIDAD.test(n) || ANALISIS.test(n)) return 'mencion'
+  const enlaceDeFuente = ENLACE_DE_FUENTE.test(n) && !ENLACE_DE_DESCARGA.test(n)
+  if (FORMATO_DESTINO.test(n) || creacion || (ENTREGA_CON_PRONOMBRE.test(n) && !enlaceDeFuente)) return 'solicitud'
+  if (enlaceDeFuente || INTERROGATIVO_INICIAL.test(n) || CAPACIDAD.test(n) || ANALISIS.test(n)) return 'mencion'
   return 'implicita'
 }
 

@@ -57,6 +57,12 @@ for (const [c, t] of solicitudes) verificar(tipo(c) === t && evidenciaSolicitudA
 for (const c of ['solo el archivo', 'De manera oficial para imprimir.', '¿Me mandas el documento?', '¿Puedes hacerme un Word con esto?'])
   verificar(tipo(c) === 'word', `3. Solicitud libre conservada (Word): «${c}»`)
 
+// 3b. Compartir el enlace de una fuente no es pedir un archivo; un enlace de descarga sí.
+for (const c of ['¿En qué documento oficial se establece lo que me acabas de explicar? Compárteme el enlace directo y dime en qué apartado puedo consultarlo.', 'Compárteme el enlace directo', 'Dame el link oficial del plan', 'Comparte la fuente oficial', 'Pásame el enlace de la fuente para consultarla'])
+  verificar(tipo(c) === null, `3b. Enlace de una fuente, sin archivo: «${c}»`)
+for (const [c, t] of [['dame el link de descarga', 'word'], ['Dame el enlace para descargar el Word', 'word'], ['Compártemelo en PDF', 'pdf'], ['mándame el archivo', 'word'], ['dame el link', 'word']] as const)
+  verificar(tipo(c) === t, `3b. Descarga o archivo real conservado → ${t}: «${c}»`)
+
 // 4. Consultas de documentos guardados y conversiones de lo existente, sin cambios.
 verificar(pideProducirDocumento('Hazme un PDF de este documento') === 'convertir' && pideProducirDocumento('¿Cuántos documentos de Word tengo?') === null
   && pideProducirDocumento('Redacta un aviso para padres en Word') === 'crear',

@@ -181,7 +181,7 @@ const texto = {
     && !evidenciaLocalSuficiente('¿Sigue vigente el Acuerdo 06/08/23?', [fr(acuerdoDesc)], [acuerdoDesc])
     && !evidenciaLocalSuficiente('¿Cuáles son los ejes?', [], []),
     '5j. Memoria oficial primero: basta con vigencia confirmada, con el Plan o Programa en pregunta curricular o con el documento nombrado (incluso histórico); no basta sin fragmentos, con un derogado no nombrado ni si se pregunta por la vigencia no confirmada')
-  verificar(/const suficiente = evidenciaLocalSuficiente\(String\(mensaje \?\? ''\), fragmentos, mencionadosEnMensaje\)\s+if \(suficiente\) requiereConsultaOficial = false/.test(readFileSync('app/api/chat/route.ts', 'utf-8')),
+  verificar(/suficiente = !referente && evidenciaLocalSuficiente\(String\(mensaje \?\? ''\), fragmentos, mencionadosEnMensaje\)[\s\S]{0,900}if \(suficiente\) requiereConsultaOficial = false/.test(readFileSync('app/api/chat/route.ts', 'utf-8')),
     '5k. Ruta: la búsqueda externa se omite cuando la memoria oficial basta (evidenciaLocalSuficiente), antes de construir las herramientas del modelo')
 
   // ---------- 6. Catálogo, prompt, ruta y migración ----------

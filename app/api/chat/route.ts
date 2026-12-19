@@ -37,12 +37,13 @@ import {
 } from '@/lib/motorContexto'
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
-import { desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloqueFuentes, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo } from '@/lib/asistente/fuentesConfirmadas'
+import { desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloqueFuentes, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo, type FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
+import { referenciaOficialMasReciente } from '@/lib/asistente/referentesNormativos'
 import { inspeccionarFuente, pideHistorico, rangoDeFuente, seleccionarFuentesExternas, type Inspeccion } from '@/lib/asistente/fuentesExternas'
 import { almacenServidor } from '@/lib/vigilancia/canonicoServidor'
 import { CONTRATO_FUNDAMENTACION, diagnosticoNormativoActivo, FiltroNormativo, fuenteNormativaDe, paqueteParaModelo, type Paquete } from '@/lib/vigilancia/consultaNormativa'
 import { cargarPerfilEntrega, prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
-import { bloqueEvidencia, catalogoReferencias, evidenciaLocalSuficiente, faseDelGrupo, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, recuperarEvidencia, resolverMenciones, type DocumentoReferencia } from '@/lib/vigilancia/referencias/consulta'
+import { bloqueEvidencia, catalogoReferencias, evidenciaDeReferente, evidenciaLocalSuficiente, faseDelGrupo, refiereFuenteAnterior, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, recuperarEvidencia, resolverMenciones, type DocumentoReferencia } from '@/lib/vigilancia/referencias/consulta'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
@@ -1132,6 +1133,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // catálogo cargado para resolver sus menciones al terminar.
   let turnoConReferencias = false
   let catalogoDelTurno: DocumentoReferencia[] | null = null
+  // Documento oficial de referencia al que se refiere una anáfora resuelta
+  // por la consulta normativa (fuente de una consulta ordinaria anterior).
+  let referenteOficialDelTurno: FuenteReferenciaOficial | null = null
   // Formato de archivo del turno: el pedido por la interfaz o, con referente,
   // el que decida Nivel0 para el resultado de una edición (CASO 3).
   let tipoHerramientaEfectivo = tipoHerramientaSolicitado
@@ -1572,7 +1576,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
             ? { tipo: 'respuesta' as const, texto: 'No pude consultar la memoria normativa en este momento. Intenta de nuevo en unos segundos.', motivo: 'error', fuentes: [] }
             : { tipo: 'sin_memoria' as const, motivo: 'error' }
         })
-        rutaDelTurno = preparacion.tipo === 'evidencia' ? 'normativa' : preparacion.tipo === 'respuesta' ? 'normativa_determinista' : 'consulta_oficial'
+        rutaDelTurno = preparacion.tipo === 'evidencia' ? 'normativa' : preparacion.tipo === 'respuesta' ? 'normativa_determinista' : preparacion.tipo === 'referencia' ? 'referencia_anterior' : 'consulta_oficial'
         telemetriaUso.fijarRuta(rutaDelTurno)
         console.log(`[RUTA_CHAT] ruta=${rutaDelTurno} modo=${modo} nivel0_referencia=${JSON.stringify(clasificacion.referencia_normativa ?? null)} resultado=${preparacion.tipo === 'evidencia' ? `resuelta via=${preparacion.via}` : preparacion.motivo}`)
         if (preparacion.tipo === 'respuesta') {
@@ -1580,7 +1584,10 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           // referente persistente (sin enlace: aún no hay documento elegido).
           return respuestaTexto(`${preparacion.texto}${preparacion.fuentes.length ? marcadorFuentesConfirmadas(preparacion.fuentes) : ''}`)
         }
-        if (preparacion.tipo === 'sin_memoria') requiereConsultaOficial = true
+        // Anáfora a un documento oficial de referencia: su evidencia la
+        // reconstruye la recuperación de referencias (más abajo).
+        if (preparacion.tipo === 'referencia') referenteOficialDelTurno = preparacion.referencia
+        else if (preparacion.tipo === 'sin_memoria') requiereConsultaOficial = true
         else {
           const pq = preparacion.paquete
           normativaDelTurno = { paquete: pq, filtro: new FiltroNormativo(pq), via: preparacion.via, recuperacionMs: preparacion.recuperacionMs }
@@ -1599,16 +1606,33 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           const catalogo = await catalogoReferencias(supabaseRAG)
           catalogoDelTurno = catalogo
           const mencionadosEnMensaje = resolverMenciones(String(mensaje ?? ''), catalogo)
-          if (turnoConReferencias && catalogo.length && necesitaFundamentacion(String(mensaje ?? ''), requiereConsultaOficial, mencionadosEnMensaje)) {
-            const perfilPertinencia = await cargarPerfilEntrega(supabaseUser, userId)
-            const fragmentos = await recuperarEvidencia(supabaseRAG, String(mensaje ?? ''), catalogo, mencionadosEnMensaje, { entidades: perfilPertinencia.entidades, fase: faseDelGrupo(perfilPertinencia.niveles, sesion.grupo_activo_grado) })
+          // Referente de una continuación: el que resolvió la anáfora o, si el
+          // mensaje continúa el turno anterior, la fuente oficial más reciente
+          // de la conversación. Un documento nombrado en el mensaje manda.
+          const continua = clasificacion.referencia_turno_anterior === true || clasificacion.referencia_normativa?.tipo === 'anafora' || refiereFuenteAnterior(String(mensaje ?? '')) || seRefiereAlTurnoAnterior(String(mensaje ?? ''))
+          const referente = mencionadosEnMensaje.length ? null : referenteOficialDelTurno ?? (continua ? referenciaOficialMasReciente(referentesNormativos) : null)
+          if (turnoConReferencias && catalogo.length && (referente || necesitaFundamentacion(String(mensaje ?? ''), requiereConsultaOficial, mencionadosEnMensaje))) {
+            // Evidencia exacta de la fuente citada (identidad, versión y unidades validadas en el servidor).
+            const delReferente = referente ? await evidenciaDeReferente(supabaseRAG, String(mensaje ?? ''), referente, catalogo) : null
+            if (referente) console.log(`[REFERENCIAS] referente anterior: ${delReferente ? `valido exactas=${delReferente.exactas} descartadas=${delReferente.descartadas} fragmentos=${delReferente.fragmentos.length} version_posterior=${delReferente.versionPosterior} suficiente=${delReferente.suficiente}` : 'no_valido'}`)
+            let fragmentos = delReferente?.fragmentos ?? []
+            let suficiente = !!delReferente?.suficiente
+            if (!suficiente) {
+              // Sin evidencia suficiente de la fuente citada: recuperación de siempre.
+              const perfilPertinencia = await cargarPerfilEntrega(supabaseUser, userId)
+              const recuperados = await recuperarEvidencia(supabaseRAG, String(mensaje ?? ''), catalogo, mencionadosEnMensaje, { entidades: perfilPertinencia.entidades, fase: faseDelGrupo(perfilPertinencia.niveles, sesion.grupo_activo_grado) })
+              fragmentos = [...fragmentos, ...recuperados.filter((r) => !fragmentos.some((f) => f.documento.id === r.documento.id && f.unidad.id === r.unidad.id))].slice(0, 6)
+              suficiente = !referente && evidenciaLocalSuficiente(String(mensaje ?? ''), fragmentos, mencionadosEnMensaje)
+            }
             if (fragmentos.length) {
-              contextoEnriquecido += `\n\n${bloqueEvidencia(fragmentos)}`
+              const nota = delReferente?.versionPosterior ? '\nNota: es la versión del documento citada en esta conversación; existe una versión posterior registrada del mismo documento (no se sustituyó). Dilo si es pertinente.' : ''
+              contextoEnriquecido += `\n\n${bloqueEvidencia(fragmentos)}${nota}`
               fuentesDelTurno = [...fuentesDelTurno, ...fuentesDeFragmentos(fragmentos, new Date().toISOString())]
             }
-            // Memoria oficial primero: si basta, no hace falta la búsqueda externa.
-            const suficiente = evidenciaLocalSuficiente(String(mensaje ?? ''), fragmentos, mencionadosEnMensaje)
+            // Memoria oficial primero: si basta, no hace falta la búsqueda
+            // externa; si una fuente citada no alcanza, se consulta la oficial.
             if (suficiente) requiereConsultaOficial = false
+            else if (referente) requiereConsultaOficial = true
             console.log(`[REFERENCIAS] fundamentación: documentos=${new Set(fragmentos.map((f) => f.documento.id)).size} fragmentos=${fragmentos.length} suficiente=${suficiente} busqueda_externa=${requiereConsultaOficial}`)
           }
         } catch (e) {
