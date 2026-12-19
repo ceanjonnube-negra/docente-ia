@@ -19,6 +19,10 @@
 //   que esperaba la sustituye en ese momento (corrección, como siempre); si
 //   es documental o termina antes, sale cuando la operación termina. Con una
 //   respuesta conversacional ya identificada, la intervención la sustituye.
+// - Intervención BREVE (una o dos palabras sin corrección explícita, ver
+//   lib/asistente/aceptacionVoz.ts): nunca sustituye; espera y sale como
+//   seguimiento cuando la operación termina. Así un «No.» ambiguo no descarta
+//   una respuesta válida; una corrección intencional sí la sustituye.
 // - Cancelación explícita («Alto»): cancela la operación y vacía la cola.
 // Sin red, sin IA y sin persistencia propia: quien lo usa decide qué hacer
 // en cada transición (lib/asistente/AsistenteService.ts).
@@ -45,7 +49,7 @@ export type Operacion = {
   avisada: boolean
   estado: EstadoOperacion
 }
-export type IntervencionEnCola = { texto: string; turnId?: string }
+export type IntervencionEnCola = { texto: string; turnId?: string; breve?: boolean }
 export type PoliticaIntervencion = 'enviar' | 'sustituir' | 'encolar'
 export type ProcesamientoOperacion = 'ninguno' | 'respondiendo' | 'documento'
 
@@ -60,9 +64,10 @@ export class CoordinadorOperaciones {
   }
 
   // Qué hacer con una intervención nueva, según la operación en curso.
-  politica(): PoliticaIntervencion {
+  politica(breve = false): PoliticaIntervencion {
     const activa = this.activa()
     if (!activa) return 'enviar'
+    if (breve) return 'encolar'
     return activa.naturaleza === 'respuesta' ? 'sustituir' : 'encolar'
   }
 
@@ -165,11 +170,18 @@ export class CoordinadorOperaciones {
     return this.cola.length
   }
 
+  // Hay en espera al menos una intervención que puede sustituir (no breve).
+  esperaSustitucion(): boolean {
+    return this.cola.some((i) => !i.breve)
+  }
+
   // Corrección de una respuesta conversacional: las intervenciones que
-  // esperaban se sustituyen entre sí; solo la más nueva sale.
+  // esperaban se sustituyen entre sí; solo sale la más nueva que puede
+  // sustituir (una breve posterior a ella no la desplaza).
   conservarUltima() {
     if (this.cola.length <= 1) return
-    this.cola = this.cola.slice(-1)
+    const ultimaSustancial = [...this.cola].reverse().find((i) => !i.breve)
+    this.cola = ultimaSustancial ? [ultimaSustancial] : this.cola.slice(-1)
     this.avisar()
   }
 

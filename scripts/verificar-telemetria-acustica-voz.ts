@@ -1,9 +1,10 @@
-// Telemetría acústica de voz (fase 1, solo medir) — sin red, sin WebRTC y
-// sin IA. Instancia el MotorOpenAIRealtime real con un DataChannel y un
-// getStats() simulados. Comprueba las métricas por segmento y, sobre todo,
-// que con la telemetría activa (?voiceDebug=1) el comportamiento es
-// IDÉNTICO al de sin telemetría: mismos envíos al Chat, mismos estados y
-// mismos eventos al servidor, aunque la energía sea 0 o getStats() falle.
+// Telemetría acústica de voz — sin red, sin WebRTC y sin IA. Instancia el
+// MotorOpenAIRealtime real con un DataChannel y un getStats() simulados.
+// Fase 2: la medición es siempre activa y SOLO decide la aceptación de
+// intervenciones breves (lib/asistente/aceptacionVoz.ts). Comprueba las
+// métricas por segmento y que ?voiceDebug=1 solo cambia lo que se registra:
+// mismos envíos al Chat, mismos estados y mismos eventos al servidor con y
+// sin él, aunque la energía sea 0 o getStats() falle (sin evidencia, se acepta).
 //   npx tsx scripts/verificar-telemetria-acustica-voz.ts
 
 export {}
@@ -194,8 +195,8 @@ const fuente = (o: Partial<{ audioLevel: number; totalAudioEnergy: number; total
     await correr(conStats)
     const roto = nuevo(true, 'lanza')
     await correr(roto)
-    verificar(base.conducta() === conStats.conducta() && base.conducta() === roto.conducta() && base.llamadasStats() === 0,
-      `Paridad «${nombre}»: Chat, estados y eventos al servidor idénticos con/sin telemetría (sin voiceDebug: 0 getStats)`)
+    verificar(base.conducta() === conStats.conducta() && base.conducta() === roto.conducta(),
+      `Paridad «${nombre}»: Chat, estados y eventos al servidor idénticos con/sin voiceDebug (energía 0 o getStats roto: sin evidencia, se acepta)`)
   }
 
   // F. Frase corta: además de la paridad, se registra.
@@ -254,11 +255,11 @@ const fuente = (o: Partial<{ audioLevel: number; totalAudioEnergy: number; total
     verificar(T.resumirFondo((v.m as unknown as { fondoAcustico: Parameters<typeof T.resumirFondo>[0] }).fondoAcustico).rms === null, 'Fondo: durante Hablando no se mide (no contamina con la voz del asistente)')
   }
 
-  // J. Ninguna métrica acústica participa en una decisión.
+  // J. Las métricas acústicas solo alimentan la aceptación de intervenciones.
   {
     const fs = await import('node:fs')
     const src = fs.readFileSync('lib/asistente/motores/motorOpenAIRealtime.ts', 'utf-8')
-    const ini = src.indexOf('// --- Telemetría acústica (solo ?voiceDebug=1; nunca decide nada) ---')
+    const ini = src.indexOf('// --- Telemetría acústica (siempre; decide solo la aceptación de breves) ---')
     const fin = src.indexOf('// Una sola conexión WebRTC completa')
     const fuera = src.slice(0, ini) + src.slice(fin)
     const ids = /segmentosAcusticos|fondoAcustico|muestraFondoPrevia|generacionSegmentoAcustico|SegmentoAcustico|contextoAcustico|finLecturaMs|ultimaParadaMs|silencioAlPedir|muestraMicrofono|metricas|rms\b/
@@ -268,23 +269,29 @@ const fuente = (o: Partial<{ audioLevel: number; totalAudioEnergy: number; total
       /^type SegmentoAcustico = \{$/,
       /^private (segmentosAcusticos|generacionSegmentoAcustico|fondoAcustico|muestraFondoPrevia|finLecturaMs|ultimaParadaMs)\b.* = /,
       /^this\.(segmentosAcusticos\.clear\(\)|fondoAcustico = fondoVacio\(\)|muestraFondoPrevia = null|finLecturaMs = (null|Date\.now\(\))|ultimaParadaMs = (null|Date\.now\(\)))$/,
-      /^const contextoAcustico = this\.voiceDebugActivo \? this\.contextoSegmentoAcustico\(\) : null$/,
-      /^if \(contextoAcustico\) this\.iniciarSegmentoAcustico\(evento, contextoAcustico\)$/,
-      /^const silencioAlPedir = this\.voiceDebugActivo && this\.enSilencioParaFondo\(\)$/,
+      /^const contextoAcustico = this\.contextoSegmentoAcustico\(\)$/,
+      /^this\.iniciarSegmentoAcustico\(evento, contextoAcustico\)$/,
+      /^const silencioAlPedir = this\.enSilencioParaFondo\(\)$/,
       /^const generacion = this\.generacionSegmentoAcustico$/,
-      /^if \(this\.voiceDebugActivo\) this\.(marcarFinSegmentoAcustico|cerrarSegmentoAcustico)\(evento(, .*)?\)$/,
-      /^if \(this\.voiceDebugActivo\) this\.medirFondoAcustico\(stats, silencioAlPedir && generacion === this\.generacionSegmentoAcustico\)$/,
+      /^this\.marcarFinSegmentoAcustico\(evento\)$/,
+      /^this\.medirFondoAcustico\(stats, silencioAlPedir && generacion === this\.generacionSegmentoAcustico\)$/,
+      // Única decisión: la evidencia del turno va a la aceptación de breves
+      // y las frases aceptadas actualizan la voz habitual del docente.
+      /^this\.evidenciaTurno\.push\(this\.cerrarSegmentoAcustico\(evento, .*\)\)$/,
+      /^void this\.cerrarSegmentoAcustico\(evento, .*\)$/,
+      /^const rms = todas\.filter\(.*\)$/,
+      /^if \(rms\.length\) this\.historialVoz = actualizarReferenciaVoz\(this\.historialVoz, Math\.max\(\.\.\.rms\)\)$/,
     ]
     const sospechosas = usos.filter((l) => !permitidas.some((p) => p.test(l)))
-    verificar(sospechosas.length === 0, `J1. Fuera del bloque de telemetría, las métricas solo aparecen en asignaciones y llamadas protegidas por voiceDebug${sospechosas.length ? ` — revisar: ${sospechosas.join(' | ')}` : ''}`)
+    verificar(sospechosas.length === 0, `J1. Fuera del bloque de telemetría, las métricas solo alimentan la aceptación de intervenciones y la voz habitual${sospechosas.length ? ` — revisar: ${sospechosas.join(' | ')}` : ''}`)
     const bloque = src.slice(ini, fin)
     verificar(!/enviarComoMensaje|finalizarTurno|programarEvaluacionFinTurno|transcripcionUsuarioAcumulada\s*=|emitir\(\{ tipo: 'estado|enviarEventoCliente|cortarLectura|interrumpirTexto/.test(bloque), 'J2. El bloque de telemetría no envía, no cierra turnos, no cambia estados ni toca la lectura')
     const llamadas = (src.match(/this\.(marcarFinSegmentoAcustico|cerrarSegmentoAcustico)\(/g) ?? []).length
-    const protegidas = (src.match(/if \(this\.voiceDebugActivo\) this\.(marcarFinSegmentoAcustico|cerrarSegmentoAcustico)\(/g) ?? []).length
-    verificar(llamadas === protegidas && llamadas === 3, 'J3. Toda llamada de telemetría en eventos del servidor está protegida por voiceDebug y no tiene valor de retorno usado')
+    const canalizadas = (src.match(/(this\.evidenciaTurno\.push\(|void |^\s*)this\.(marcarFinSegmentoAcustico|cerrarSegmentoAcustico)\(/gm) ?? []).length
+    verificar(llamadas === canalizadas && llamadas === 3, 'J3. Toda llamada de telemetría en eventos del servidor solo alimenta la evidencia del turno (o se descarta)')
     const importadores = ['lib', 'components', 'app'].flatMap((d) => fs.readdirSync(d, { recursive: true, withFileTypes: false }) as string[]).filter((f) => /\.(ts|tsx)$/.test(f))
     const conImport = importadores.filter((f) => !f.endsWith('telemetriaAcustica.ts')).filter((f) => ['lib', 'components', 'app'].some((d) => { try { return fs.readFileSync(`${d}/${f}`, 'utf-8').includes('telemetriaAcustica') } catch { return false } }))
-    verificar(conImport.length === 1 && conImport[0].endsWith('motorOpenAIRealtime.ts'), `J4. telemetriaAcustica solo la usa el motor (${conImport.join(', ')})`)
+    verificar(conImport.length === 2 && conImport.some((f) => f.endsWith('motorOpenAIRealtime.ts')) && conImport.some((f) => f.endsWith('aceptacionVoz.ts')), `J4. telemetriaAcustica solo la usan el motor y la aceptación de intervenciones (${conImport.join(', ')})`)
     verificar(original.silencioFraseCompletaMs === 1200 && original.silencioFraseIncompletaMs === 3500, 'J5. Esperas de fin de turno intactas (1200/3500 ms)')
   }
 

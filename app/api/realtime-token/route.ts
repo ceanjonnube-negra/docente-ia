@@ -24,7 +24,9 @@ export async function POST(req: NextRequest) {
   // el iPhone", sección LOGS DEL BACKEND).
   console.log(`[VOZ][token-endpoint] POST /api/realtime-token recibido · OPENAI_API_KEY configurada=${Boolean(process.env.OPENAI_API_KEY)}`)
   try {
-    const { accessToken, instrucciones, voz } = await req.json()
+    const { accessToken, instrucciones, voz, sesionVoz, intento } = await req.json()
+    // Ciclo de vida de la sesión de voz (solo correlación; nunca datos sensibles).
+    const ciclo = `sesion=${typeof sesionVoz === 'string' && /^[a-z0-9]{1,12}$/.test(sesionVoz) ? sesionVoz : 'n/d'} intento=${Number.isInteger(intento) && intento > 0 && intento < 10 ? intento : 'n/d'}`
 
     if (!accessToken) {
       console.log(`[VOZ][token-endpoint] 401 sin accessToken · ${Date.now() - inicio}ms`)
@@ -35,7 +37,7 @@ export async function POST(req: NextRequest) {
       console.log(`[VOZ][token-endpoint] 401 sesión inválida (${errorAuth?.message || 'sin usuario'}) · ${Date.now() - inicio}ms`)
       return NextResponse.json({ error: 'Sesión inválida.' }, { status: 401 })
     }
-    console.log(`[VOZ][token-endpoint] sesión válida (${user.email || user.id}) · modelo=${MODELO_REALTIME} voz=${typeof voz === 'string' ? voz : VOZ_DEFECTO} instrucciones=${typeof instrucciones === 'string' ? `${instrucciones.length} chars` : 'ninguna'}`)
+    console.log(`[VOZ][token-endpoint] sesión válida (${user.email || user.id}) · modelo=${MODELO_REALTIME} voz=${typeof voz === 'string' ? voz : VOZ_DEFECTO} instrucciones=${typeof instrucciones === 'string' ? `${instrucciones.length} chars` : 'ninguna'} · ${ciclo}`)
 
     // Garantía a nivel de arquitectura, no de convención (ver
     // "Rediseñar el modo voz como conversación continua"): Realtime

@@ -28,6 +28,7 @@ import { extraerArchivos, extraerContenidoDocumento, extraerDerivadoDe, extraerF
 import { leerProgresoOperacion } from '../progresoOperacion'
 import type { FuenteConfirmada } from '../fuentesConfirmadas'
 import { referenciaCompacta } from '../../presentacion/referencia'
+import type { ObservacionVoz } from '../aceptacionVoz'
 import type { ReferenteNormativo } from '../referentesNormativos'
 import { camposDeHistorial } from '../documentos'
 
@@ -133,6 +134,12 @@ export class MotorTextoClaude implements MotorConversacional {
       .map(m => ({ role: m.rol === 'usuario' ? 'user' as const : 'assistant' as const, content: m.rol === 'asistente' && m.presentaciones ? `${m.texto}${referenciaCompacta(m.presentaciones, m.fuentesConfirmadas ?? [])}` : m.texto }))
   }
 
+  private tomarObservacionVoz(): ObservacionVoz | undefined {
+    const o = this.observacionVoz ?? undefined
+    this.observacionVoz = null
+    return o
+  }
+
   establecerFuentesReferidas(fuentes: FuenteConfirmada[] | undefined) {
     this.fuentesReferidas = fuentes ?? []
   }
@@ -144,6 +151,14 @@ export class MotorTextoClaude implements MotorConversacional {
 
   establecerConversacion(conversacionLocalId: string | null) {
     this.conversacionLocalId = conversacionLocalId
+  }
+
+  // Observación compacta de la intervención de voz (aceptación, sustitución,
+  // recuperación, descartes previos; nunca audio ni texto descartado): viaja
+  // una sola vez con la siguiente solicitud de voz, solo para los logs.
+  private observacionVoz: ObservacionVoz | null = null
+  establecerObservacionVoz(o: ObservacionVoz | null) {
+    this.observacionVoz = o
   }
 
   async iniciar(contexto: ContextoAplicacion, herramientas: Herramienta[]) {
@@ -281,6 +296,7 @@ export class MotorTextoClaude implements MotorConversacional {
           // en el servidor; ambos undefined en el chat escrito.
           turnId: turnId || undefined,
           voiceDebug: voiceDebug === true ? true : undefined,
+          vozObservacion: canal === 'voz' ? this.tomarObservacionVoz() : undefined,
           documentoReferente: documentoReferente ?? undefined,
           // Turno duradero (ver lib/chat/turnosChat.ts): identidad del envío
           // y del mensaje del docente (ya guardado), y reintento explícito.

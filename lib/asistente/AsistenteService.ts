@@ -15,6 +15,7 @@ import { MENSAJE_CONVERSACION_ELIMINADA } from '@/lib/vinculoConversacion'
 import { MotorTextoClaude } from './motores/motorTextoClaude'
 import { textoParaLeerEnVoz, tipoArtefactoLectura } from './lecturaVoz'
 import { obtenerArtefactoParaLectura } from './artefactoLectura'
+import { esRecuperacionDePregunta, hayPreguntaPendiente, solicitudParaRecuperar } from './aceptacionVoz'
 import { ConexionCanceladaError, MENSAJE_ERROR_VOZ, MotorOpenAIRealtime, motivoFalloArranqueVoz } from './motores/motorOpenAIRealtime'
 import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, nombraDocumentoAcademico, esConsultaDocumentoActual, esDocumentoFormal, pideOperacionDocumento, respuestaAclaracionDocumento, respuestaAclaracionVersion, tituloNombraTipo, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, identificadorDeDocumento, documentoTieneIdentificador, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
 import { obtenerPerfilYSesion, type PerfilDocente } from './perfilDocente'
@@ -1507,10 +1508,30 @@ class AsistenteServiceImpl {
   private conectarMotorVoz(motor: MotorOpenAIRealtime) {
     // Sesión de voz nueva: nada de una sesión anterior espera turno.
     this.coordinador.vaciarCola()
-    motor.establecerCanalDeTexto(async (texto, turnId, voiceDebug) => {
+    motor.establecerCanalDeTexto(async (textoDicho, turnId, voiceDebug, observacionVoz) => {
+      // «Contéstame la pregunta»: con un referente inequívoco, la solicitud
+      // pendiente se recupera (lib/asistente/aceptacionVoz.ts). Respondida:
+      // se vuelve a leer su respuesta, sin servidor ni burbujas nuevas. Sin
+      // respuesta (cancelada o sustituida): sale otra vez tal como se dijo.
+      let texto = textoDicho
+      let observacion = observacionVoz
+      if (esRecuperacionDePregunta(textoDicho)) {
+        const pendiente = this.solicitudParaRecuperar()
+        if (pendiente?.tipo === 'respondida') {
+          console.log('[VOZ][recuperacion] reutilizada: se vuelve a leer la respuesta de la última solicitud, sin servidor')
+          motor.reproducirRespuestaEnVoz(textoParaLeerEnVoz(pendiente.respuesta.texto, pendiente.respuesta.archivos ?? (pendiente.respuesta.archivo ? [pendiente.respuesta.archivo] : [])))
+          return
+        }
+        if (pendiente?.tipo === 'sin_respuesta') {
+          console.log('[VOZ][recuperacion] reenviada: la última solicitud no recibió respuesta')
+          texto = pendiente.texto
+          observacion = { ...(observacion ?? { breve: false, aceptacion: 'frase' }), recuperacion: 'reenviada' }
+        }
+      }
+      this.motorTexto?.establecerObservacionVoz?.(observacion ?? null)
       const inicio = marcaTiempo()
       const operacion = this.coordinador.iniciar({ turnId, inicio })
-      const solicitud: NonNullable<typeof this.solicitudVoz> = { id: ++this.generacionSolicitudVoz, completa: false, cancelada: false, burbuja: null, turnId, voiceDebug, operacionId: operacion.id, inicio }
+      const solicitud: NonNullable<AsistenteServiceImpl['solicitudVoz']> = { id: ++this.generacionSolicitudVoz, completa: false, cancelada: false, burbuja: null, turnId, voiceDebug, operacionId: operacion.id, inicio }
       this.solicitudVoz = solicitud
       try {
         await this.enviarMensaje(texto, undefined, undefined, 'voz', turnId, voiceDebug)
@@ -1542,8 +1563,9 @@ class AsistenteServiceImpl {
     motor.establecerInterruptorTexto((motivo) => this.cancelarSolicitudVoz(motivo))
     // Intervención nueva con una operación en curso: sustituye o espera turno.
     motor.establecerCoordinacion({
-      politica: () => this.coordinador.politica(),
-      encolar: (texto, turnId) => { this.coordinador.encolar({ texto, turnId }); this.notificar() },
+      politica: (breve) => this.coordinador.politica(breve),
+      encolar: (texto, turnId, breve) => { this.coordinador.encolar({ texto, turnId, breve }); this.notificar() },
+      contexto: () => ({ preguntaPendiente: this.hayPreguntaPendiente() }),
     })
     // «Léemelo»: el último artefacto en pantalla de esta conversación. Una
     // respuesta todavía en curso no cuenta (no está completa).
@@ -1614,7 +1636,15 @@ class AsistenteServiceImpl {
       return
     }
     const siguiente = this.coordinador.extraerSiguiente()
-    if (siguiente) void motor.entregarEnEspera(siguiente.texto, siguiente.turnId)
+    if (siguiente) void motor.entregarEnEspera(siguiente.texto, siguiente.turnId, siguiente.breve)
+  }
+
+  // Contexto conversacional de la voz (lib/asistente/aceptacionVoz.ts).
+  private hayPreguntaPendiente(): boolean {
+    return hayPreguntaPendiente(this.mensajes, this.generando)
+  }
+  private solicitudParaRecuperar() {
+    return solicitudParaRecuperar(this.mensajes, Date.now())
   }
 
   // Origen de voz de la solicitud en curso (ver conectarMotorVoz): todo lo
@@ -1888,7 +1918,9 @@ class AsistenteServiceImpl {
           const s = this.solicitudVoz
           if (evento.texto.trim() && s && !s.cancelada && !s.completa && s.operacionId && this.coordinador.clasificarRespuesta(s.operacionId)) {
             this.notificar()
-            if (this.coordinador.enCola()) {
+            // Solo una intervención que puede sustituir (no breve): un «No.» suelto
+            // espera y sale después; nunca descarta esta respuesta.
+            if (this.coordinador.esperaSustitucion()) {
               // Como siempre en una corrección: sale solo la intervención más nueva.
               this.coordinador.conservarUltima()
               this.cancelarSolicitudVoz('sustituida')

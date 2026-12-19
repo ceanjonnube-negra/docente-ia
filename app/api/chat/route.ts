@@ -19,6 +19,7 @@ import { detectarConsultaCanonica } from '@/lib/chat/consultaCanonica'
 import { cancelarCambioPerfil, confirmarCambioPerfil, leerPropuestaPerfil, pideCambiarGrupoActivo, proponerCambioPerfil, respondeALaPropuesta, respuestaAPropuesta, TEXTO_PERFIL_CANCELADO, TEXTO_PERFIL_ERROR, TEXTO_PERFIL_SIN_CONVERSACION, TEXTO_PROPUESTA_NO_VIGENTE, TEXTO_PROPUESTA_VENCIDA, textoLimitacionGrupoActivo, textoPerfilActualizado, textoPropuestaPerfil } from '@/lib/chat/perfilDocenteChat'
 import { diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { FiltroMarcadorPresentacion, neutralizarMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
+import { textoObservacionVoz } from '@/lib/asistente/aceptacionVoz'
 import { marcadorPresentacionesDelTurno } from '@/lib/presentacion/emision'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -357,7 +358,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // closure del ReadableStream de más abajo.
   const inicioRequestMs = Date.now()
   console.log('[STREAM][chat] chatRequestIniciado=true')
-  const { mensaje, historial, contexto, imagenBase64, imagenTipo, nombreArchivo, imagenesBase64, userId: userIdCliente, accessToken, zonaHoraria, finalizarArchivo, esEdicionDocumento, formatoEntrega, channel, turnId, voiceDebug, conversacionId, fuentesReferidas, documentoReferente, referentesNormativos } = await req.json()
+  const { mensaje, historial, contexto, imagenBase64, imagenTipo, nombreArchivo, imagenesBase64, userId: userIdCliente, accessToken, zonaHoraria, finalizarArchivo, esEdicionDocumento, formatoEntrega, channel, turnId, voiceDebug, vozObservacion, conversacionId, fuentesReferidas, documentoReferente, referentesNormativos } = await req.json()
 
   // Cliente con la sesión real del docente (necesario para que
   // auth.uid() funcione dentro de las RPC del Motor de Contexto).
@@ -416,6 +417,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // registra API keys, tokens, ni contenido de mensajes/documentos —
   // solo nombres de etapa y milisegundos.
   const telemetriaVozActiva = channel === 'voice' && voiceDebug === true
+  // Intervención de voz (lib/asistente/aceptacionVoz.ts): aceptación,
+  // sustitución, recuperación y descartes previos, solo valores acotados.
+  if (channel === 'voice') console.log(`[VOZ_INTERVENCION] ${textoObservacionVoz(vozObservacion, turnId)}`)
   const marcasServidor: Record<string, number> = {}
   // Telemetría de uso de IA (lib/asistente/telemetriaUso.ts): tokens, caché,
   // costo y tiempos por etapa, sin contenido; se guarda DESPUÉS de la

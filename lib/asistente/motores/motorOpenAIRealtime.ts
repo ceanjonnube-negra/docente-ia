@@ -59,6 +59,7 @@ import type { PoliticaIntervencion } from '../coordinadorOperaciones'
 import { AVISO_SOLO_ARCHIVO, avisoSinArtefacto, limpiarTextoParaVoz, segmentarParaLectura, textoParaLecturaCompleta } from '../lecturaVoz'
 import type { ArtefactoParaLectura } from '../artefactoLectura'
 import { acumularFondo, calcularMetricasSegmento, fondoVacio, formatearEvidenciaAcustica, leerMuestraMicrofono, muestraNoDisponible, resumirFondo, type ContextoSegmento, type EstadoSegmento, type FondoRuido, type MuestraMicrofono, type ResumenFondo } from '../telemetriaAcustica'
+import { actualizarReferenciaVoz, decidirAceptacion, esIntervencionBreve, palabrasDe, referenciaVoz, resumirEvidencia, type DecisionIntervencion, type EvidenciaSegmento, type ObservacionVoz } from '../aceptacionVoz'
 import { analizarComplecionFrase, CONFIG_FIN_TURNO, detectarPeticionLectura, esComandoDeParada, type TipoArtefactoLectura } from '../deteccionFinTurno'
 
 // Error real del servidor de Realtime durante la sesión (no del Chat).
@@ -131,6 +132,9 @@ const ESPERA_MAXIMA_COMMIT_MS = 1200
 // completa (ver finalizarTurno) — corto a propósito, es solo un
 // reintento barato, nunca una espera perceptible por el docente.
 const REINTENTO_FIN_TURNO_MS = 400
+// Plazo para reunir la evidencia acústica de una intervención breve antes de
+// decidir (las lecturas de getStats ya están en camino; sin ella, se acepta).
+const ESPERA_EVIDENCIA_ACUSTICA_MS = 300
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type EventoServidor = Record<string, any>
@@ -225,7 +229,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // las Herramientas del Chat IA, por lo que consultas como "¿cuántos
   // alumnos vinieron hoy?" no tenían forma de responderse correctamente
   // por voz aunque sí funcionaran por texto).
-  private enviarComoMensaje: ((texto: string, turnId?: string, voiceDebug?: boolean) => Promise<void>) | null = null
+  private enviarComoMensaje: ((texto: string, turnId?: string, voiceDebug?: boolean, observacion?: ObservacionVoz) => Promise<void>) | null = null
   // Segundo puente (AsistenteService.cancelarSolicitudVoz): cancela la
   // solicitud de voz que sigue en camino a /api/chat y cierra su estado
   // (generando, burbuja parcial). Solo se llama al CONSOLIDAR una
@@ -238,7 +242,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // Coordinador de operaciones (lib/asistente/coordinadorOperaciones.ts,
   // vía AsistenteService): decide si una intervención nueva sustituye a la
   // entrega en vuelo o espera su turno (operación documental en curso).
-  private coordinacion: { politica: () => PoliticaIntervencion; encolar: (texto: string, turnId?: string) => void } | null = null
+  private coordinacion: { politica: (breve: boolean) => PoliticaIntervencion; encolar: (texto: string, turnId: string | undefined, breve: boolean) => void; contexto?: () => { preguntaPendiente: boolean } } | null = null
   // true mientras dura una lectura en voz alta pedida por
   // reproducirRespuestaEnVoz() — distingue esa respuesta "de lectura"
   // de una respuesta conversacional real (que ya no existen en este
@@ -407,16 +411,25 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   private entregaEnVuelo: { id: number; terminada: Promise<void>; respondida: boolean; silenciada: boolean } | null = null
   private lecturaPendiente: string | null = null
 
-  // Telemetría acústica (fase 1, SOLO con ?voiceDebug=1): describe cada
-  // segmento con las estadísticas que WebRTC ya calcula para el micrófono
-  // (ver lib/asistente/telemetriaAcustica.ts). Es observacional: ningún
-  // valor de aquí participa en una decisión de turno, lectura o estado.
+  // Telemetría acústica: describe cada segmento con las estadísticas que
+  // WebRTC ya calcula para el micrófono (ver lib/asistente/telemetriaAcustica.ts).
+  // Se mide siempre (las mismas lecturas de getStats de la superficie); solo
+  // decide la aceptación de intervenciones breves (aceptacionVoz.ts). El
+  // detalle completo se muestra solo con ?voiceDebug=1.
   private segmentosAcusticos = new Map<string, SegmentoAcustico>()
   private generacionSegmentoAcustico = 0
   private fondoAcustico: FondoRuido = fondoVacio()
   private muestraFondoPrevia: MuestraMicrofono | null = null
   private finLecturaMs: number | null = null
   private ultimaParadaMs: number | null = null
+  // Aceptación de intervenciones (lib/asistente/aceptacionVoz.ts): la misma
+  // medición acústica, ahora siempre activa, decide si una intervención
+  // BREVE es voz real. evidenciaTurno: segmentos del turno en curso;
+  // historialVoz: energía de las frases aceptadas (voz habitual del docente);
+  // descartesPendientes: se informan con la siguiente solicitud (sin texto).
+  private evidenciaTurno: Promise<EvidenciaSegmento | null>[] = []
+  private historialVoz: number[] = []
+  private descartesPendientes: NonNullable<ObservacionVoz['descartadas']> = []
 
   private registrar(etapa: string, detalle: unknown) {
     console.log(`[VOZ][${etapa}]`, detalle)
@@ -443,6 +456,9 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // una sola vez al conectar; false en uso normal (nunca corre
   // console.log de más).
   private voiceDebugActivo = false
+  // Identificador corto de ESTA instancia del motor (una por activación del
+  // modo voz): correlaciona en los logs del token sus intentos de conexión.
+  private readonly sesionVoz = Math.random().toString(36).slice(2, 8)
 
   // Reporte final del turno (ver "Medir con precisión el pipeline de
   // voz antes de optimizar") — SOLO con voiceDebugActivo, para no
@@ -585,7 +601,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // antes de iniciar() — ver activarModoVoz(). No forma parte de
   // MotorConversacional (lib/asistente/tipos.ts): es específico de este
   // motor, igual que enviarAudio.
-  establecerCanalDeTexto(fn: (texto: string, turnId?: string, voiceDebug?: boolean) => Promise<void>) {
+  establecerCanalDeTexto(fn: (texto: string, turnId?: string, voiceDebug?: boolean, observacion?: ObservacionVoz) => Promise<void>) {
     this.enviarComoMensaje = fn
   }
 
@@ -595,15 +611,17 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   }
 
   // Ver comentario junto a coordinacion (campo privado).
-  establecerCoordinacion(c: { politica: () => PoliticaIntervencion; encolar: (texto: string, turnId?: string) => void }) {
+  // contexto: ¿el asistente dejó una pregunta o confirmación pendiente? (un
+  // «sí»/«no» breve es entonces una respuesta esperada).
+  establecerCoordinacion(c: { politica: (breve: boolean) => PoliticaIntervencion; encolar: (texto: string, turnId: string | undefined, breve: boolean) => void; contexto?: () => { preguntaPendiente: boolean } }) {
     this.coordinacion = c
   }
 
   // Entrega de una intervención que esperaba en la cola del coordinador
   // (sale cuando la operación anterior llegó a su estado terminal).
-  entregarEnEspera(texto: string, turnId?: string): Promise<void> {
+  entregarEnEspera(texto: string, turnId?: string, breve = false): Promise<void> {
     this.emitir({ tipo: 'estado-escucha', estado: 'pensando' })
-    return this.entregarTurno(texto, turnId)
+    return this.entregarTurno(texto, turnId, { breve, aceptacion: breve ? 'evidencia_suficiente' : 'frase', diferida: true })
   }
 
   // «Léemelo»: AsistenteService entrega el último artefacto en pantalla.
@@ -775,6 +793,10 @@ export class MotorOpenAIRealtime implements MotorConversacional {
             accessToken,
             instrucciones: PERSONA_VOZ,
             voz: VOZ,
+            // Ciclo de vida (solo correlación de logs): qué motor y qué
+            // intento pide el token — distingue un reintento de una sesión nueva.
+            sesionVoz: this.sesionVoz,
+            intento,
           }),
           signal: controlador.signal,
         })
@@ -857,10 +879,10 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     let entrada: number | null = null
     let salida: number | null = null
     if (!pc || pc.connectionState !== 'connected') return { entrada, salida }
-    const silencioAlPedir = this.voiceDebugActivo && this.enSilencioParaFondo()
+    const silencioAlPedir = this.enSilencioParaFondo()
     const generacion = this.generacionSegmentoAcustico
     const stats = await pc.getStats()
-    if (this.voiceDebugActivo) this.medirFondoAcustico(stats, silencioAlPedir && generacion === this.generacionSegmentoAcustico)
+    this.medirFondoAcustico(stats, silencioAlPedir && generacion === this.generacionSegmentoAcustico)
     stats.forEach((s: { type?: string; kind?: string; audioLevel?: unknown }) => {
       if (s.kind !== 'audio' || typeof s.audioLevel !== 'number') return
       if (s.type === 'media-source') entrada = s.audioLevel
@@ -869,7 +891,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     return { entrada, salida }
   }
 
-  // --- Telemetría acústica (solo ?voiceDebug=1; nunca decide nada) ---
+  // --- Telemetría acústica (siempre; decide solo la aceptación de breves) ---
 
   // Estado real del motor en este instante (no el último emitido).
   private estadoSegmentoAcustico(): EstadoSegmento {
@@ -958,24 +980,39 @@ export class MotorOpenAIRealtime implements MotorConversacional {
     s.fin = this.muestraMicrofono()
   }
 
-  private cerrarSegmentoAcustico(evento: EventoServidor, texto: string) {
+  // Evidencia acústica del segmento (null si no se registró su inicio).
+  // Nunca lanza ni retrasa el turno: las lecturas ya están en camino.
+  private cerrarSegmentoAcustico(evento: EventoServidor, texto: string): Promise<EvidenciaSegmento | null> {
     const encontrado = this.buscarSegmentoAcustico(evento, false)
     if (!encontrado) {
-      this.debug('turno-evidencia-acustica', 'info', `texto=${texto}
+      if (this.voiceDebugActivo) this.debug('turno-evidencia-acustica', 'info', `texto=${texto}
 segmento sin speech_started registrado — métricas no_disponible`)
-      return
+      return Promise.resolve(null)
     }
     const [clave, s] = encontrado
     this.segmentosAcusticos.delete(clave)
     const origenFin = s.fin ? 'speech_stopped' : 'transcripcion'
     const fin = s.fin ?? this.muestraMicrofono()
-    void Promise.all([s.inicio, fin]).then(([inicio, final]) => {
+    return Promise.all([s.inicio, fin]).then(([inicio, final]) => {
       const metricas = calcularMetricasSegmento(inicio, final, s.audioStartMs, s.audioEndMs, s.fondo)
-      this.debug('turno-evidencia-acustica', 'info', formatearEvidenciaAcustica({
+      if (this.voiceDebugActivo) this.debug('turno-evidencia-acustica', 'info', formatearEvidenciaAcustica({
         turnoId: s.turnoId, itemId: s.itemId ?? (typeof evento.item_id === 'string' ? evento.item_id : null),
         texto, contexto: s.contexto, origenFin, inicio, fin: final, metricas, fondo: s.fondo,
       }))
-    }).catch(() => { /* telemetría: nunca afecta el turno */ })
+      return { metricas, contexto: s.contexto, fondo: s.fondo }
+    }).catch(() => null)
+  }
+
+  // Decide si la intervención consolidada sale (lib/asistente/aceptacionVoz.ts).
+  // Solo espera evidencia para intervenciones breves, con un plazo corto.
+  private async decidirIntervencion(texto: string, evidencias: Promise<EvidenciaSegmento | null>[]): Promise<{ decision: DecisionIntervencion; segmentos: EvidenciaSegmento[] }> {
+    if (!esIntervencionBreve(texto)) {
+      return { decision: { aceptar: true, motivo: 'frase' }, segmentos: [] }
+    }
+    const plazo = new Promise<null>((r) => setTimeout(() => r(null), ESPERA_EVIDENCIA_ACUSTICA_MS))
+    const segmentos = (await Promise.all(evidencias.map((e) => Promise.race([e, plazo])))).filter((e): e is EvidenciaSegmento => e !== null)
+    const decision = decidirAceptacion({ texto, segmentos, referenciaVoz: referenciaVoz(this.historialVoz), preguntaPendiente: this.coordinacion?.contexto?.().preguntaPendiente ?? false })
+    return { decision, segmentos }
   }
 
   // Una sola conexión WebRTC completa: PeerConnection, pista de audio
@@ -1037,6 +1074,12 @@ segmento sin speech_started registrado — métricas no_disponible`)
     this.canal = canal
     this.debug('datachannel-creado', 'ok', `readyState=${canal.readyState}`)
     canal.onmessage = (evento) => {
+      // Un canal que ya no es el vigente (reintento o sesión anterior) nunca
+      // entrega eventos a la sesión actual.
+      if (this.canal !== canal) {
+        this.registrar('evento-conexion-anterior', 'evento de un canal ya reemplazado — ignorado')
+        return
+      }
       try {
         this.manejarEventoServidor(JSON.parse(evento.data))
       } catch {
@@ -1363,6 +1406,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
   private cerrarSegmentosTurno() {
     for (const clave of this.segmentosTurno.keys()) this.itemsCerrados.add(clave)
     this.segmentosTurno.clear()
+    this.evidenciaTurno = []
     while (this.itemsCerrados.size > 64) {
       const primero = this.itemsCerrados.values().next().value
       if (primero === undefined) break
@@ -1539,6 +1583,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // y enviarComoMensaje, sin más esperas de por medio).
       this.cierreAbierto = null
       const textoFinal = this.transcripcionUsuarioAcumulada.trim()
+      const evidencias = this.evidenciaTurno
       this.transcripcionUsuarioAcumulada = ''
       this.cerrarSegmentosTurno()
       this.marcarLatencia('voice:transcript_final')
@@ -1551,6 +1596,35 @@ segmento sin speech_started registrado — métricas no_disponible`)
         return
       }
       this.debug('turno-transcripcion-final', 'ok', textoFinal.slice(0, 60))
+      // Aceptación (lib/asistente/aceptacionVoz.ts): una intervención breve
+      // acústicamente dudosa (ruido, respiración, eco de la lectura) no sale:
+      // ni burbuja, ni Nivel0, ni cancela lo que está en curso, ni espera
+      // turno; lo pendiente sigue como estaba. «Alto» y «Léemelo» se atienden
+      // abajo, como siempre, sin pasar por aquí.
+      let observacion: ObservacionVoz = { breve: false, aceptacion: 'frase' }
+      if (!esComandoDeParada(textoFinal) && !detectarPeticionLectura(textoFinal)) {
+        const { decision, segmentos } = await this.decidirIntervencion(textoFinal, evidencias)
+        const resumen = resumirEvidencia(segmentos, referenciaVoz(this.historialVoz))
+        if (!decision.aceptar) {
+          this.descartesPendientes = [...this.descartesPendientes, { motivo: decision.motivo, palabras: palabrasDe(textoFinal), senalFondoDb: resumen.senalFondoDb, eco: resumen.eco }].slice(-5)
+          this.debug('turno-intervencion-descartada', 'info', `${decision.motivo} · ${palabrasDe(textoFinal)} palabra(s) · señal/fondo=${resumen.senalFondoDb ?? 'n/d'} dB · relativa a su voz=${resumen.relativaVoz ?? 'n/d'} · eco=${resumen.eco}`)
+          this.registrar('intervencion-descartada', `${decision.motivo} (${palabrasDe(textoFinal)} palabra(s))`)
+          this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
+          this.finalizandoTurno = false
+          if (!this.reanudarTrasVozSinTurno()) this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+          return
+        }
+        // Una frase aceptada actualiza la voz habitual del docente.
+        // Sin esperar: nunca retrasa la entrega de una frase.
+        if (decision.motivo === 'frase') {
+          void Promise.all(evidencias).then((todas) => {
+            const rms = todas.filter((e): e is EvidenciaSegmento => e !== null && e.contexto.estado === 'escuchando').map((e) => e.metricas.rms).filter((r): r is number => r !== null)
+            if (rms.length) this.historialVoz = actualizarReferenciaVoz(this.historialVoz, Math.max(...rms))
+          })
+        }
+        observacion = { breve: esIntervencionBreve(textoFinal), aceptacion: decision.motivo }
+        if (this.descartesPendientes.length) { observacion.descartadas = this.descartesPendientes; this.descartesPendientes = [] }
+      }
       // Intervención consolidada: una respuesta anterior que esperaba para
       // leerse ya es obsoleta (sigue completa en el Chat).
       this.descartarLecturaPendiente('intervención nueva consolidada')
@@ -1600,7 +1674,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // Reacción inmediata y local: el turno ya va al Chat.
       this.emitir({ tipo: 'estado-escucha', estado: 'pensando' })
       this.marcarLatencia('chat:request_started')
-      entrega = this.entregarTurno(textoFinal, this.turnoId || undefined)
+      entrega = this.entregarTurno(textoFinal, this.turnoId || undefined, observacion)
     } finally {
       if (this.cierreAbierto === cierre) this.cierreAbierto = null
       // Solo libera la consolidación de ESTE cierre (una más nueva pudo
@@ -1614,12 +1688,13 @@ segmento sin speech_started registrado — métricas no_disponible`)
   // en vuelo, esta la SUSTITUYE: se cancela (con cierre limpio del estado
   // en AsistenteService), se espera a que termine y solo entonces sale la
   // nueva. Si mientras tanto se consolidó otra más nueva, esta ya no sale.
-  private async entregarTurno(texto: string, turnId: string | undefined) {
-    // Operación documental en curso: la intervención nueva no la cancela;
-    // espera su turno (detener la reproducción nunca cancela una operación).
-    if (this.entregaEnVuelo && this.coordinacion?.politica() === 'encolar') {
-      this.debug('turno-en-espera', 'info', 'operación documental en curso — la intervención sale al terminar')
-      this.coordinacion.encolar(texto, turnId)
+  private async entregarTurno(texto: string, turnId: string | undefined, observacion: ObservacionVoz = { breve: esIntervencionBreve(texto), aceptacion: 'frase' }) {
+    // Operación pendiente o documental en curso, o intervención breve: no la
+    // cancela; espera su turno (detener la reproducción nunca cancela una
+    // operación y un «sí»/«no» suelto nunca descarta una respuesta válida).
+    if (this.entregaEnVuelo && this.coordinacion?.politica(observacion.breve) === 'encolar') {
+      this.debug('turno-en-espera', 'info', observacion.breve ? 'intervención breve — sale como seguimiento al terminar la respuesta en curso' : 'operación en curso — la intervención sale al terminar')
+      this.coordinacion.encolar(texto, turnId, observacion.breve)
       return
     }
     const id = ++this.generacionEntrega
@@ -1628,6 +1703,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
     this.entregaEnVuelo = { id, terminada: new Promise<void>((r) => { terminar = r }), respondida: false, silenciada: false }
     try {
       if (anterior) {
+        observacion = { ...observacion, sustituye: true }
         this.debug('turno-sustituye-anterior', 'info', `entrega ${anterior.id} cancelada por la intervención consolidada ${id}`)
         this.interrumpirTexto?.('sustituida')
         await anterior.terminada
@@ -1639,7 +1715,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
         this.emitir({ tipo: 'estado-escucha', estado: 'pensando' })
       }
       if (!this.enviarComoMensaje) return
-      await this.enviarComoMensaje(texto, turnId, this.voiceDebugActivo)
+      await this.enviarComoMensaje(texto, turnId, this.voiceDebugActivo, observacion)
       this.debug('turno-mensaje-enviado-a-texto', 'ok')
     } finally {
       if (this.entregaEnVuelo?.id === id) this.entregaEnVuelo = null
@@ -2065,7 +2141,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
         // nada que comitear a mano. Un commit manual aquí llegaría sobre el
         // búfer vacío (input_audio_buffer_commit_empty).
         this.huboAudioSinConfirmar = false
-        if (this.voiceDebugActivo) this.marcarFinSegmentoAcustico(evento)
+        this.marcarFinSegmentoAcustico(evento)
         break
 
       case 'input_audio_buffer.committed':
@@ -2075,7 +2151,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
         break
 
       case 'input_audio_buffer.speech_started': {
-        const contextoAcustico = this.voiceDebugActivo ? this.contextoSegmentoAcustico() : null
+        const contextoAcustico = this.contextoSegmentoAcustico()
         this.docenteHablando = true
         this.registrarInicioSegmento(evento)
         // Alto (o cualquier voz) durante «Léemelo»: corta ya y guarda la posición.
@@ -2121,7 +2197,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
         this.marcarLatencia('voice:speech_started')
         this.debug('turno-ultimo-fragmento-audio', 'info')
         this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
-        if (contextoAcustico) this.iniciarSegmentoAcustico(evento, contextoAcustico)
+        this.iniciarSegmentoAcustico(evento, contextoAcustico)
         break
       }
 
@@ -2179,6 +2255,8 @@ segmento sin speech_started registrado — métricas no_disponible`)
         )
         seg.final = texto
         seg.parcial = ''
+        // Evidencia acústica de ESTE segmento para la aceptación del turno.
+        this.evidenciaTurno.push(this.cerrarSegmentoAcustico(evento, `"${texto}"`))
         const otrosSegmentos = this.reconstruirAcumulada(seg)
         // Un segmento ANTERIOR aún sin transcripción también es «lo pendiente»
         // que «Alto» descarta; los posteriores (siguió hablando) no cuentan.
@@ -2224,7 +2302,6 @@ segmento sin speech_started registrado — métricas no_disponible`)
         this.esperaSegmentos?.()
         // Voz sin texto y nada pendiente: no hubo intervención.
         if (!texto) this.reanudarTrasVozSinTurno()
-        if (this.voiceDebugActivo) this.cerrarSegmentoAcustico(evento, `"${texto}"`)
         break
       }
 
@@ -2242,7 +2319,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
         }
         this.esperaSegmentos?.()
         this.reanudarTrasVozSinTurno()
-        if (this.voiceDebugActivo) this.cerrarSegmentoAcustico(evento, '(transcripción fallida)')
+        void this.cerrarSegmentoAcustico(evento, '(transcripción fallida)')
         break
       }
 
