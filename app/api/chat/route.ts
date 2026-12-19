@@ -16,7 +16,7 @@ import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
 import { cantidadConfirmada, confirmacionFinalOperacion, tipoDelDocumento } from '@/lib/asistente/confirmacionOperacion'
 import { detectarConsultaCanonica } from '@/lib/chat/consultaCanonica'
-import { guardarPropuestaPerfil, leerPropuestaPerfil, limpiarPropuestaPerfil, pideCambiarGrupoActivo, respuestaAPropuesta, TEXTO_PERFIL_CANCELADO, TEXTO_PERFIL_ERROR, TEXTO_PERFIL_SIN_CONVERSACION, TEXTO_PROPUESTA_VENCIDA, textoLimitacionGrupoActivo, textoPerfilActualizado, textoPropuestaPerfil, validarConfirmacion } from '@/lib/chat/perfilDocenteChat'
+import { cancelarCambioPerfil, confirmarCambioPerfil, leerPropuestaPerfil, pideCambiarGrupoActivo, proponerCambioPerfil, respondeALaPropuesta, respuestaAPropuesta, TEXTO_PERFIL_CANCELADO, TEXTO_PERFIL_ERROR, TEXTO_PERFIL_SIN_CONVERSACION, TEXTO_PROPUESTA_NO_VIGENTE, TEXTO_PROPUESTA_VENCIDA, textoLimitacionGrupoActivo, textoPerfilActualizado, textoPropuestaPerfil } from '@/lib/chat/perfilDocenteChat'
 import { diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -26,7 +26,6 @@ import { mensajeGrupoNoDisponible, obtenerSesionContexto, textoGrupoAcademico } 
 import { leerVinculoConversacion, MENSAJE_CONVERSACION_ELIMINADA, type VinculoConversacion } from '@/lib/vinculoConversacion'
 import { autenticarRequestApi } from '@/lib/server/authApi'
 import {
-  actualizarPerfilDocente,
   calendarioCicloCompleto,
   categoriaEventoCalendario,
   construirTextoListaAlumnos,
@@ -1240,18 +1239,22 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       if (respuestaPropuesta) {
         const conversacion = await conversacionPropia()
         const pendiente = conversacion ? await leerPropuestaPerfil(supabaseRAG, conversacion, userId) : null
-        const estado = validarConfirmacion(pendiente, String(ultimoTurno?.content ?? ''))
-        if (conversacion && pendiente && estado !== 'sin_propuesta') {
+        if (conversacion && pendiente && respondeALaPropuesta(pendiente, String(ultimoTurno?.content ?? ''))) {
           telemetriaUso.fijarClasificacion('actualizar_perfil_docente', 'determinista')
-          await limpiarPropuestaPerfil(supabaseRAG, conversacion, userId)
-          if (estado === 'vencida') return respuestaTexto(TEXTO_PROPUESTA_VENCIDA)
-          if (respuestaPropuesta === 'cancelar') return respuestaTexto(TEXTO_PERFIL_CANCELADO)
-          const perfilNuevo = { grado: pendiente.grado, grupo: pendiente.grupo }
-          const resultado = await actualizarPerfilDocente(supabaseUser, userId, { grado: perfilNuevo.grado ?? undefined, grupo: perfilNuevo.grupo ?? undefined })
-          if (!resultado.exito) {
-            console.error('[PERFIL] confirmado, pero Supabase rechazó la escritura:', resultado.error)
-            return respuestaTexto('No fue posible actualizar tu perfil en este momento. No se guardó ningún cambio; intenta de nuevo en unos segundos.')
+          if (respuestaPropuesta === 'cancelar') {
+            const r = await cancelarCambioPerfil(supabaseUser, conversacion, pendiente)
+            return respuestaTexto(r === 'cancelada' ? TEXTO_PERFIL_CANCELADO : r === 'no_vigente' ? TEXTO_PROPUESTA_NO_VIGENTE : TEXTO_PERFIL_ERROR)
           }
+          // Transacción única en la base: consumo de ESTA propuesta (id) y
+          // actualización del perfil; si la escritura falla, nada cambia.
+          const r = await confirmarCambioPerfil(supabaseUser, conversacion, pendiente)
+          if (r === 'vencida') return respuestaTexto(TEXTO_PROPUESTA_VENCIDA)
+          if (r === 'no_vigente') return respuestaTexto(TEXTO_PROPUESTA_NO_VIGENTE)
+          if (r === 'error') {
+            console.error('[PERFIL] la confirmación no se aplicó (transacción revertida)')
+            return respuestaTexto('No fue posible actualizar tu perfil en este momento. No se guardó ningún cambio y la propuesta sigue pendiente; vuelve a responder «sí» en unos segundos.')
+          }
+          const perfilNuevo = { grado: pendiente.grado, grupo: pendiente.grupo }
           console.log(`[PERFIL] actualizado tras confirmación explícita — grado=${perfilNuevo.grado ?? '(sin cambio)'} grupo=${perfilNuevo.grupo ?? '(sin cambio)'}`)
           // [[PERFIL_ACTUALIZADO]]: el cliente vuelve a leer perfiles_docentes.
           return respuestaTexto(`${textoPerfilActualizado(perfilNuevo)}\n[[PERFIL_ACTUALIZADO]]`)
@@ -1784,8 +1787,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           const conversacion = await conversacionPropia()
           if (!conversacion) return respuestaTexto(TEXTO_PERFIL_SIN_CONVERSACION)
           const propuesta = textoPropuestaPerfil(perfilSolicitado)
-          const guardada = await guardarPropuestaPerfil(supabaseRAG, conversacion, userId, perfilSolicitado, propuesta).catch(() => false)
-          if (!guardada) {
+          const propuestaId = await proponerCambioPerfil(supabaseUser, conversacion, perfilSolicitado, propuesta).catch(() => null)
+          if (!propuestaId) {
             console.error('[PERFIL] no se pudo guardar la propuesta pendiente — sin cambios')
             return respuestaTexto(TEXTO_PERFIL_ERROR)
           }

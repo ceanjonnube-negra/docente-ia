@@ -7,11 +7,11 @@
 //    trabaja). Cambiar de grupo activo aún no está disponible desde el Chat:
 //    se informa la limitación sin modificar datos.
 // 2. Ninguna modificación del perfil se guarda sin confirmación explícita:
-//    el servidor guarda la acción pendiente (conversaciones_chat.
-//    accion_pendiente, que solo escribe el servidor), atada a la propuesta
-//    que se mostró (huella), a la conversación del docente y a un plazo. Solo
-//    un «sí» explícito que responde INMEDIATAMENTE a esa propuesta la aplica;
-//    un «no» la cancela; cualquier otro turno la deja sin efecto.
+//    la propuesta (conversaciones_chat.accion_pendiente, con id único e
+//    inmutable, huella del texto mostrado y vencimiento) solo la escriben
+//    las RPC transaccionales de abajo. Solo un «sí» explícito que responde
+//    INMEDIATAMENTE a esa propuesta la aplica, una sola vez; un «no» la
+//    cancela; cualquier otro turno la deja sin efecto.
 
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -20,7 +20,7 @@ import { normalizarConsulta } from './consultaCanonica'
 export const VIGENCIA_PROPUESTA_PERFIL_MS = 10 * 60 * 1000
 
 export type PerfilSolicitado = { grado: string | null; grupo: string | null }
-export type AccionPendientePerfil = { tipo: 'actualizar_perfil'; grado: string | null; grupo: string | null; huella: string; expira_en: string }
+export type AccionPendientePerfil = { tipo: 'actualizar_perfil'; id: string; grado: string | null; grupo: string | null; huella: string; expira_en: string }
 
 const etiqueta = (p: PerfilSolicitado) => [p.grado, p.grupo].filter(Boolean).join(' ')
 
@@ -66,27 +66,40 @@ export function pideCambiarGrupoActivo(mensaje: string): boolean {
   return VERBO_GRUPO.test(q) && REFERENCIA_GRUPO.test(q) && !DECLARACION_PROPIA.test(q)
 }
 
-// ---------- Acción pendiente (solo servidor: cliente con service_role) ----------
-export async function guardarPropuestaPerfil(sb: SupabaseClient, conversacionId: string, docenteId: string, p: PerfilSolicitado, texto: string, ahora = Date.now()): Promise<boolean> {
-  const accion: AccionPendientePerfil = { tipo: 'actualizar_perfil', grado: p.grado, grupo: p.grupo, huella: huellaPropuesta(texto), expira_en: new Date(ahora + VIGENCIA_PROPUESTA_PERFIL_MS).toISOString() }
-  const { data, error } = await sb.from('conversaciones_chat').update({ accion_pendiente: accion }).eq('id', conversacionId).eq('docente_id', docenteId).is('eliminada_en', null).select('id')
-  return !error && Array.isArray(data) && data.length === 1
+// ---------- Acción pendiente: RPC transaccionales (migración 20261220000000) ----------
+// Proponer, confirmar y cancelar se ejecutan con la sesión del docente
+// (auth.uid() en la base). Confirmar bloquea la conversación, valida id,
+// huella, propiedad y vencimiento, actualiza el perfil y consume la
+// propuesta en una sola transacción (si la escritura falla, se revierte todo).
+// La lectura (para conocer el id vigente) usa el cliente del servidor.
+export type ResultadoConfirmacion = 'aplicada' | 'vencida' | 'no_vigente' | 'error'
+export type ResultadoCancelacion = 'cancelada' | 'no_vigente' | 'error'
+export const TEXTO_PROPUESTA_NO_VIGENTE = 'Esa propuesta ya no está vigente (ya se atendió o fue reemplazada por otra), así que no modifiqué tu perfil.'
+
+export async function proponerCambioPerfil(sbDocente: SupabaseClient, conversacionId: string, p: PerfilSolicitado, texto: string): Promise<string | null> {
+  const { data, error } = await sbDocente.rpc('perfil_proponer_cambio', { p_conversacion: conversacionId, p_grado: p.grado, p_grupo: p.grupo, p_huella: huellaPropuesta(texto), p_vigencia_segundos: VIGENCIA_PROPUESTA_PERFIL_MS / 1000 })
+  return !error && typeof data === 'string' ? data : null
 }
 
 export async function leerPropuestaPerfil(sb: SupabaseClient, conversacionId: string, docenteId: string): Promise<AccionPendientePerfil | null> {
   const { data, error } = await sb.from('conversaciones_chat').select('accion_pendiente').eq('id', conversacionId).eq('docente_id', docenteId).is('eliminada_en', null).maybeSingle()
   const a = !error ? (data as { accion_pendiente?: AccionPendientePerfil | null } | null)?.accion_pendiente : null
-  return a && a.tipo === 'actualizar_perfil' ? a : null
+  return a && a.tipo === 'actualizar_perfil' && typeof a.id === 'string' ? a : null
 }
 
-export async function limpiarPropuestaPerfil(sb: SupabaseClient, conversacionId: string, docenteId: string): Promise<void> {
-  await sb.from('conversaciones_chat').update({ accion_pendiente: null }).eq('id', conversacionId).eq('docente_id', docenteId)
+export async function confirmarCambioPerfil(sbDocente: SupabaseClient, conversacionId: string, a: AccionPendientePerfil): Promise<ResultadoConfirmacion> {
+  const { data, error } = await sbDocente.rpc('perfil_confirmar_cambio', { p_conversacion: conversacionId, p_id: a.id, p_huella: a.huella })
+  return !error && (data === 'aplicada' || data === 'vencida' || data === 'no_vigente') ? data : 'error'
 }
 
-// Validación server-side de la confirmación: la propuesta pendiente debe ser
-// la que el asistente acaba de mostrar (huella del último mensaje) y estar
-// vigente.
-export function validarConfirmacion(a: AccionPendientePerfil | null, ultimoMensajeAsistente: string | null, ahora = Date.now()): 'valida' | 'vencida' | 'sin_propuesta' {
-  if (!a || !ultimoMensajeAsistente || a.huella !== huellaPropuesta(ultimoMensajeAsistente)) return 'sin_propuesta'
-  return Date.parse(a.expira_en) > ahora ? 'valida' : 'vencida'
+export async function cancelarCambioPerfil(sbDocente: SupabaseClient, conversacionId: string, a: AccionPendientePerfil): Promise<ResultadoCancelacion> {
+  const { data, error } = await sbDocente.rpc('perfil_cancelar_cambio', { p_conversacion: conversacionId, p_id: a.id, p_huella: a.huella })
+  return !error && (data === 'cancelada' || data === 'no_vigente') ? data : 'error'
+}
+
+// La respuesta del docente se refiere a ESTA propuesta solo si la última
+// respuesta del asistente es su texto (huella). El vencimiento y el consumo
+// único los decide la base, con su reloj y su bloqueo.
+export function respondeALaPropuesta(a: AccionPendientePerfil | null, ultimoMensajeAsistente: string | null): boolean {
+  return !!a && !!ultimoMensajeAsistente && a.huella === huellaPropuesta(ultimoMensajeAsistente)
 }
