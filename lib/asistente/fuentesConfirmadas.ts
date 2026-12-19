@@ -50,7 +50,7 @@ export type FuenteOficialExterna = { tipo: 'oficial_externa'; titulo: string; ur
 // antes de generar y respaldan la respuesta; false: solo se identificó por su
 // nombre oficial en la respuesta (no es fundamento confirmado). Título, URL,
 // vigencia y sucesor: metadata verificada del servidor, nunca del modelo.
-export type FuenteReferenciaOficial = { tipo: 'referencia_oficial'; documentoId: string; versionId: string; titulo: string; url: string; vigencia: 'vigente' | 'modificada' | 'derogada' | 'desconocida' | 'por_entrar_en_vigor'; consultada: boolean; unidades: string[]; sucesor: { titulo: string; url: string } | null; consultadoEn: string }
+export type FuenteReferenciaOficial = { tipo: 'referencia_oficial'; documentoId: string; versionId: string; titulo: string; url: string; vigencia: 'vigente' | 'en_uso' | 'modificada' | 'derogada' | 'desconocida' | 'por_entrar_en_vigor'; consultada: boolean; unidades: string[]; sucesor: { titulo: string; url: string } | null; consultadoEn: string }
 // Alternativas de una aclaración (respuesta determinista ante una referencia
 // ambigua): referente persistente para «el segundo», etc. Sin enlace: aún no
 // hay documento elegido.
@@ -203,7 +203,7 @@ export function quitarBloqueFuentes(texto: string): string {
 // resultado oficial de la búsqueda o fragmentos de referencia recuperados) o
 // 'mencionada' (documento de referencia solo identificado por su nombre).
 export type EnlaceFuente = { titulo: string; url: string; clase: 'consultada' | 'mencionada'; nota?: string; sucesor?: { titulo: string; url: string } }
-const NOTA_VIGENCIA: Partial<Record<FuenteReferenciaOficial['vigencia'], string>> = { derogada: 'derogado', modificada: 'con modificaciones', desconocida: 'vigencia no confirmada', por_entrar_en_vigor: 'por entrar en vigor' }
+const NOTA_VIGENCIA: Partial<Record<FuenteReferenciaOficial['vigencia'], string>> = { en_uso: 'reconocido oficialmente; vigencia integral no confirmada', derogada: 'derogado', modificada: 'con modificaciones', desconocida: 'vigencia no confirmada', por_entrar_en_vigor: 'por entrar en vigor' }
 export function fuentesConEnlace(fuentes: FuenteConfirmada[] | undefined): EnlaceFuente[] {
   const vistos = new Set<string>()
   const enlaces = (fuentes ?? []).flatMap((f): EnlaceFuente[] => {
@@ -265,7 +265,7 @@ export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
   if (f.tipo === 'referencia_oficial') {
     const s = f.sucesor as Record<string, unknown> | null
     if (!esUuid(f.documentoId) || !esUuid(f.versionId) || !tituloSeguro(f.titulo) || !enlaceSeguro(f.url) || typeof f.consultada !== 'boolean' || !esFecha(f.consultadoEn)
-      || !['vigente', 'modificada', 'derogada', 'desconocida', 'por_entrar_en_vigor'].includes(f.vigencia as string)
+      || !['vigente', 'en_uso', 'modificada', 'derogada', 'desconocida', 'por_entrar_en_vigor'].includes(f.vigencia as string)
       || !Array.isArray(f.unidades) || f.unidades.length > 12 || !f.unidades.every((u) => typeof u === 'string' && u.length <= 64)
       || !(s === null || (s && typeof s === 'object' && tituloSeguro(s.titulo) && enlaceSeguro(s.url)))) return null
     return { tipo: 'referencia_oficial', documentoId: f.documentoId, versionId: f.versionId, titulo: f.titulo, url: f.url, vigencia: f.vigencia as FuenteReferenciaOficial['vigencia'], consultada: f.consultada,

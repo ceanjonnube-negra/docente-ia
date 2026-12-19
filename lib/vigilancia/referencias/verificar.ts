@@ -6,7 +6,7 @@
 // evidencia oficial. Una URL que responde pero no contiene lo registrado se
 // rechaza; la vigencia nunca se infiere solo de la fecha.
 
-import type { EntradaCatalogo, ReglaVigencia } from './catalogo'
+import type { AnexoCatalogo, EntradaCatalogo, ReglaVigencia } from './catalogo'
 
 export const normalizarOficial = (t: string) =>
   t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[‐-―]/g, '-').replace(/\s+/g, ' ')
@@ -49,7 +49,19 @@ export function identificar(texto: string, e: EntradaCatalogo): Identificacion {
   return { ok: true, titulo, fechaPublicacion: fechaPublicacionEnTexto(t) }
 }
 
-export type Vigencia = 'vigente' | 'modificada' | 'derogada' | 'desconocida'
+// Un anexo forma parte de la versión solo si su contenido corresponde.
+export function identificarAnexo(texto: string, a: AnexoCatalogo): { ok: true } | { ok: false; motivo: string } {
+  const t = normalizarOficial(texto)
+  const faltantes = a.marcas.filter((m) => !t.includes(normalizarOficial(m)))
+  return faltantes.length ? { ok: false, motivo: `anexo «${a.nombre}» no contiene: ${faltantes.join(' | ')}` } : { ok: true }
+}
+
+// 'en_uso': reconocido como aplicable por un documento oficial posterior; NO
+// confirma la vigencia integral (en la base: desconocida + evidencia).
+export type Vigencia = 'vigente' | 'en_uso' | 'modificada' | 'derogada' | 'desconocida'
+export const PREFIJO_RECONOCIMIENTO = 'Reconocimiento oficial:'
+// Reglas que dependen del texto de otro documento del catálogo.
+export const dependenciaDe = (r: ReglaVigencia): string | null => (r.tipo === 'abrogado_por' || r.tipo === 'modificado_por' || r.tipo === 'derogado_parcialmente_por' ? r.identidad : null)
 export type ResultadoVigencia = { vigencia: Vigencia; evidencia: string | null; sucesor: string | null; ultimaReforma?: string | null }
 
 // textoDe: texto normalizado de otro documento del catálogo ya verificado.
@@ -62,10 +74,18 @@ export function evaluarVigencia(regla: ReglaVigencia, ctx: { textoPropio: string
       const m = propio.match(/ultima reforma publicada[^0-9a-z]{0,20}(?:dof|p\.?\s?o\.?|en el periodico oficial)?[^0-9]{0,20}(\d{1,2}[-/ ](?:\d{1,2}|[a-z]{3,10})[-/ ](?:de )?\d{4})/)
       return { vigencia: 'vigente', evidencia: `Texto vigente compilado por el órgano legislativo${m ? `; última reforma publicada ${m[1]}` : ''}`, sucesor: null, ultimaReforma: m?.[1] ?? null }
     }
-    case 'citado_vigente_por':
+    case 'reconocido_por':
       return ctx.evidenciaExterna && ctx.evidenciaExterna.includes(regla.marca)
-        ? { vigencia: 'vigente', evidencia: `${regla.descripcion} (${regla.url})`, sucesor: null }
+        ? { vigencia: 'en_uso', evidencia: `${PREFIJO_RECONOCIMIENTO} ${regla.descripcion} (${regla.url}); no confirma por sí sola la vigencia integral`, sucesor: null }
         : { vigencia: 'desconocida', evidencia: null, sucesor: null }
+    case 'edicion_oficial':
+      return { vigencia: 'desconocida', evidencia: `Edición oficial: ${regla.descripcion}`, sucesor: null }
+    case 'derogado_parcialmente_por': {
+      const otro = ctx.textoDe(regla.identidad)
+      return otro && otro.includes(regla.marca)
+        ? { vigencia: 'modificada', evidencia: `Derogación parcial según el texto oficial de ${regla.identidad}: «${regla.marca}»`, sucesor: null }
+        : { vigencia: 'desconocida', evidencia: null, sucesor: null }
+    }
     case 'ciclo_propio':
       if (!propio.includes(regla.marcaInicio) || !propio.includes(regla.marcaFin)) return { vigencia: 'desconocida', evidencia: null, sucesor: null }
       return ctx.hoy >= regla.inicio && ctx.hoy <= regla.fin
@@ -74,7 +94,7 @@ export function evaluarVigencia(regla: ReglaVigencia, ctx: { textoPropio: string
     case 'abrogado_por': {
       const otro = ctx.textoDe(regla.identidad)
       return otro && otro.includes(regla.marca)
-        ? { vigencia: 'derogada', evidencia: `Abrogado según el texto oficial de ${regla.identidad}: «${regla.marca}»`, sucesor: regla.identidad }
+        ? { vigencia: 'derogada', evidencia: `Abrogado (abrogación total) según el texto oficial de ${regla.identidad}: «${regla.marca}»`, sucesor: regla.identidad }
         : { vigencia: 'desconocida', evidencia: null, sucesor: null }
     }
     case 'modificado_por': {

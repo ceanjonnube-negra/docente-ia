@@ -10,14 +10,23 @@
 export type ReglaVigencia =
   // Texto compilado oficial con su última reforma (Cámara de Diputados, congresos).
   | { tipo: 'compilacion_oficial'; marcaReforma: string }
-  // Un documento oficial posterior lo cita como aplicable (se verifica la cita).
-  | { tipo: 'citado_vigente_por'; url: string; hosts: string[]; marca: string; descripcion: string }
+  // Un documento oficial posterior lo cita como aplicable (se verifica la cita):
+  // evidencia de uso o reconocimiento, NO de vigencia integral.
+  | { tipo: 'reconocido_por'; url: string; hosts: string[]; marca: string; descripcion: string }
   // Calendario: rige dentro de su propio ciclo (fechas del propio documento).
   | { tipo: 'ciclo_propio'; inicio: string; fin: string; marcaInicio: string; marcaFin: string }
   // Abrogado o modificado por otro documento del catálogo (se verifica en el texto de ese documento).
   | { tipo: 'abrogado_por'; identidad: string; marca: string }
   | { tipo: 'modificado_por'; identidad: string; marca: string }
+  | { tipo: 'derogado_parcialmente_por'; identidad: string; marca: string }
+  // Edición oficial de divulgación (p. ej. SEP) de un instrumento: su vigencia
+  // integral no se afirma; se registra su relación declarada.
+  | { tipo: 'edicion_oficial'; descripcion: string }
   | { tipo: 'sin_evidencia' }
+
+// Anexo oficial que forma parte de la MISMA versión documental (se verifica
+// por contenido y se conserva con su URL directa).
+export type AnexoCatalogo = { nombre: string; url: string; hosts: string[]; marcas: string[] }
 
 export type EntradaCatalogo = {
   identidad: string
@@ -28,7 +37,7 @@ export type EntradaCatalogo = {
   entidadFuente: string | null // null: federal; si no, clave de dos letras de la entidad (p. ej. NT)
   niveles: string[]
   fases: number[] // vacío: todas las fases
-  tipoActo: 'acuerdo' | 'ley' | 'constitucion' | 'calendario' | 'lineamientos'
+  tipoActo: 'acuerdo' | 'ley' | 'constitucion' | 'calendario' | 'lineamientos' | 'programa'
   // Nombres precisos con que se reconoce en un texto (normalizados al comparar).
   nombres: string[]
   // Marcas que el texto recuperado DEBE contener (normalizadas).
@@ -37,6 +46,7 @@ export type EntradaCatalogo = {
   // DOF: debe coincidir con la fecha oficial de la URL; null: se extrae del texto verificado.
   fechaPublicacion: string | null
   vigencia: ReglaVigencia
+  anexos?: AnexoCatalogo[]
 }
 
 const DOF = ['dof.gob.mx', 'www.dof.gob.mx']
@@ -52,6 +62,8 @@ export const CATALOGO_REFERENCIAS: EntradaCatalogo[] = [
     marcas: ['14/08/22', 'plan de estudio para la educacion preescolar, primaria y secundaria', 'secretaria de educacion publica'],
     titulo: { tipo: 'acuerdo', numero: '14/08/22' }, fechaPublicacion: '2022-08-19',
     vigencia: { tipo: 'modificado_por', identidad: 'ref:dof:5698663', marca: 'se modifica el diverso numero 14/08/22' },
+    anexos: [{ nombre: 'Anexo: Plan de Estudio para la educación preescolar, primaria y secundaria', url: 'https://dof.gob.mx/2022/SEP/ANEXO_DEL_ACUERDO_14_08_22.pdf', hosts: DOF,
+      marcas: ['plan de estudio para la educacion preescolar, primaria y secundaria', 'ejes articuladores', 'campos formativos', 'saberes y pensamiento cientifico', 'etica, naturaleza y sociedades', 'de lo humano y lo comunitario'] }],
   },
   {
     identidad: 'ref:dof:5698663', fuente: 'ref-dof', url: 'https://dof.gob.mx/nota_detalle.php?codigo=5698663&fecha=15/08/2023', hosts: DOF,
@@ -75,7 +87,8 @@ export const CATALOGO_REFERENCIAS: EntradaCatalogo[] = [
     nombres: ['Acuerdo número 08/08/23', 'Acuerdo 08/08/23', 'Programas Sintéticos de las Fases 2 a 6', 'Programas de Estudio para la educación preescolar, primaria y secundaria'],
     marcas: ['08/08/23', 'programas sinteticos de las fases 2 a 6'],
     titulo: { tipo: 'acuerdo', numero: '08/08/23' }, fechaPublicacion: '2023-08-15',
-    vigencia: { tipo: 'citado_vigente_por', url: 'https://dof.gob.mx/nota_detalle.php?codigo=5767455&fecha=08/09/2025', hosts: DOF, marca: 'acuerdo numero 08/08/23', descripcion: 'Acuerdo número 25/09/25 (DOF 08/09/2025) lo cita como referencia aplicable' },
+    vigencia: { tipo: 'reconocido_por', url: 'https://dof.gob.mx/nota_detalle.php?codigo=5767455&fecha=08/09/2025', hosts: DOF, marca: 'acuerdo numero 08/08/23', descripcion: 'Acuerdo número 25/09/25 (DOF 08/09/2025) lo cita como referencia aplicable' },
+    anexos: [{ nombre: 'Anexo: Programas Sintéticos de las Fases 2 a 6 (edición DOF)', url: 'https://dof.gob.mx/2023/SEP/ANEXO_ACUERDO_080823_FASES_2_A_6.pdf', hosts: DOF, marcas: ['programas sinteticos de las fases 2 a 6'] }],
   },
   {
     identidad: 'ref:dof:5703099', fuente: 'ref-dof', url: 'https://dof.gob.mx/nota_detalle.php?codigo=5703099&fecha=27/09/2023', hosts: DOF,
@@ -83,7 +96,7 @@ export const CATALOGO_REFERENCIAS: EntradaCatalogo[] = [
     nombres: ['Acuerdo número 10/09/23', 'Acuerdo 10/09/23', 'normas generales para la evaluación del aprendizaje, acreditación, promoción, regularización y certificación'],
     marcas: ['10/09/23', 'evaluacion del aprendizaje', 'acreditacion', 'promocion'],
     titulo: { tipo: 'acuerdo', numero: '10/09/23' }, fechaPublicacion: '2023-09-27',
-    vigencia: { tipo: 'citado_vigente_por', url: 'https://www.aefcm.gob.mx/normateca/disposiciones_normativas/DGENAM/archivos-2026/documento-guia-2026-2027.pdf', hosts: ['www.aefcm.gob.mx'], marca: 'debera regirse por el acuerdo numero 10/09/23', descripcion: 'Documento guía 2026-2027 de la Autoridad Educativa Federal en la Ciudad de México: «el docente deberá regirse por el Acuerdo número 10/09/23»' },
+    vigencia: { tipo: 'reconocido_por', url: 'https://www.aefcm.gob.mx/normateca/disposiciones_normativas/DGENAM/archivos-2026/documento-guia-2026-2027.pdf', hosts: ['www.aefcm.gob.mx'], marca: 'debera regirse por el acuerdo numero 10/09/23', descripcion: 'Documento guía 2026-2027 de la Autoridad Educativa Federal en la Ciudad de México: «el docente deberá regirse por el Acuerdo número 10/09/23»' },
   },
   {
     identidad: 'ref:dof:5555921', fuente: 'ref-dof', url: 'https://dof.gob.mx/nota_detalle.php?codigo=5555921&fecha=29/03/2019', hosts: DOF,
@@ -134,7 +147,7 @@ export const CATALOGO_REFERENCIAS: EntradaCatalogo[] = [
     vigencia: { tipo: 'compilacion_oficial', marcaReforma: REFORMA_DOF },
   },
   {
-    identidad: 'ref:diputados:LGSCMM', fuente: 'ref-diputados', url: 'https://www.diputados.gob.mx/LeyesBiblio/pdf/LGSCMM.pdf', hosts: DIPUTADOS,
+    identidad: 'ref:diputados:LGSCMM', fuente: 'ref-diputados', url: 'https://www.diputados.gob.mx/LeyesBiblio/pdf/LGSCMM_300919.pdf', hosts: DIPUTADOS,
     dependencia: 'Congreso de la Unión', entidadFuente: null, niveles: BASICA, fases: [], tipoActo: 'ley',
     nombres: ['Ley General del Sistema para la Carrera de las Maestras y los Maestros', 'LGSCMM'],
     marcas: ['ley general del sistema para la carrera de las maestras y los maestros', REFORMA_DOF],
@@ -148,5 +161,45 @@ export const CATALOGO_REFERENCIAS: EntradaCatalogo[] = [
     marcas: ['ley de educacion del estado de nayarit'],
     titulo: { tipo: 'fijo', valor: 'Ley de Educación del Estado de Nayarit' }, fechaPublicacion: null,
     vigencia: { tipo: 'compilacion_oficial', marcaReforma: 'ultima reforma' },
+  },
+  {
+    identidad: 'ref:sep:programa-sintetico-fase-2', fuente: 'ref-sep', url: 'https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase-2.pdf', hosts: ['educacionbasica.sep.gob.mx'],
+    dependencia: 'Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)', entidadFuente: null, niveles: ['preescolar'], fases: [2], tipoActo: 'programa',
+    nombres: ['Programa Sintético de la Fase 2', 'Programa de Estudio para la Educación Preescolar: Programa Sintético de la Fase 2'],
+    marcas: ['programa de estudio para la educacion preescolar: programa sintetico de la fase 2', 'procesos de desarrollo de aprendizaje', 'lenguajes', 'saberes y pensamiento cientifico'],
+    titulo: { tipo: 'fijo', valor: 'Programa de Estudio para la Educación Preescolar: Programa Sintético de la Fase 2' }, fechaPublicacion: null,
+    vigencia: { tipo: 'edicion_oficial', descripcion: 'Edición SEP 2024 del Programa Sintético de la Fase 2, establecido por el Acuerdo número 08/08/23; la correspondencia con el anexo publicado en el DOF no se verificó textualmente' },
+  },
+  {
+    identidad: 'ref:sep:programa-sintetico-fase-3', fuente: 'ref-sep', url: 'https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_3.pdf', hosts: ['educacionbasica.sep.gob.mx'],
+    dependencia: 'Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)', entidadFuente: null, niveles: ['primaria'], fases: [3], tipoActo: 'programa',
+    nombres: ['Programa Sintético de la Fase 3', 'Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 3'],
+    marcas: ['programa de estudio para la educacion primaria: programa sintetico de la fase 3', 'procesos de desarrollo de aprendizaje', 'lenguajes', 'saberes y pensamiento cientifico'],
+    titulo: { tipo: 'fijo', valor: 'Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 3' }, fechaPublicacion: null,
+    vigencia: { tipo: 'edicion_oficial', descripcion: 'Edición SEP 2024 del Programa Sintético de la Fase 3, establecido por el Acuerdo número 08/08/23; la correspondencia con el anexo publicado en el DOF no se verificó textualmente' },
+  },
+  {
+    identidad: 'ref:sep:programa-sintetico-fase-4', fuente: 'ref-sep', url: 'https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_4.pdf', hosts: ['educacionbasica.sep.gob.mx'],
+    dependencia: 'Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)', entidadFuente: null, niveles: ['primaria'], fases: [4], tipoActo: 'programa',
+    nombres: ['Programa Sintético de la Fase 4', 'Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 4'],
+    marcas: ['programa de estudio para la educacion primaria: programa sintetico de la fase 4', 'procesos de desarrollo de aprendizaje', 'lenguajes', 'saberes y pensamiento cientifico'],
+    titulo: { tipo: 'fijo', valor: 'Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 4' }, fechaPublicacion: null,
+    vigencia: { tipo: 'edicion_oficial', descripcion: 'Edición SEP 2024 del Programa Sintético de la Fase 4, establecido por el Acuerdo número 08/08/23; la correspondencia con el anexo publicado en el DOF no se verificó textualmente' },
+  },
+  {
+    identidad: 'ref:sep:programa-sintetico-fase-5', fuente: 'ref-sep', url: 'https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_5.pdf', hosts: ['educacionbasica.sep.gob.mx'],
+    dependencia: 'Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)', entidadFuente: null, niveles: ['primaria'], fases: [5], tipoActo: 'programa',
+    nombres: ['Programa Sintético de la Fase 5', 'Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 5'],
+    marcas: ['programa de estudio para la educacion primaria: programa sintetico de la fase 5', 'procesos de desarrollo de aprendizaje', 'lenguajes', 'saberes y pensamiento cientifico'],
+    titulo: { tipo: 'fijo', valor: 'Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 5' }, fechaPublicacion: null,
+    vigencia: { tipo: 'edicion_oficial', descripcion: 'Edición SEP 2024 del Programa Sintético de la Fase 5, establecido por el Acuerdo número 08/08/23; la correspondencia con el anexo publicado en el DOF no se verificó textualmente' },
+  },
+  {
+    identidad: 'ref:sep:programa-sintetico-fase-6', fuente: 'ref-sep', url: 'https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_6.pdf', hosts: ['educacionbasica.sep.gob.mx'],
+    dependencia: 'Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)', entidadFuente: null, niveles: ['secundaria'], fases: [6], tipoActo: 'programa',
+    nombres: ['Programa Sintético de la Fase 6', 'Programa de Estudio para la Educación Secundaria: Programa Sintético de la Fase 6'],
+    marcas: ['programa de estudio para la educacion secundaria: programa sintetico de la fase 6', 'procesos de desarrollo de aprendizaje', 'lenguajes', 'saberes y pensamiento cientifico'],
+    titulo: { tipo: 'fijo', valor: 'Programa de Estudio para la Educación Secundaria: Programa Sintético de la Fase 6' }, fechaPublicacion: null,
+    vigencia: { tipo: 'edicion_oficial', descripcion: 'Edición SEP 2024 del Programa Sintético de la Fase 6, establecido por el Acuerdo número 08/08/23; la correspondencia con el anexo publicado en el DOF no se verificó textualmente' },
   },
 ]
