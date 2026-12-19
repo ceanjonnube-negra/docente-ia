@@ -9,7 +9,7 @@ export {}
 import { readFileSync } from 'node:fs'
 import { CATALOGO_REFERENCIAS, type EntradaCatalogo } from '../lib/vigilancia/referencias/catalogo'
 import { evaluarVigencia, identificar, identificarAnexo, normalizarOficial } from '../lib/vigilancia/referencias/verificar'
-import { esPreguntaCurricular, expandirTerminos, faseEnPregunta, unidadesCurriculares } from '../lib/vigilancia/referencias/curricular'
+import { esIlegible, esPreguntaCurricular, expandirTerminos, faseEnPregunta, seccionesDelPlan, unidadesCurriculares } from '../lib/vigilancia/referencias/curricular'
 import { bloqueEvidencia, documentosParaConsultar, unidadesAdmisibles, esPertinente, faseDelGrupo, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, resolverMenciones, seleccionarFragmentos, type DocumentoReferencia } from '../lib/vigilancia/referencias/consulta'
 import { fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
 
@@ -152,6 +152,18 @@ const texto = {
   verificar(admisibles === 'a1' && unidadesAdmisibles('¿Qué dice el acuerdo sobre su entrada en vigor?', acuerdoProg, unidadesProg).length === 2
     && fuentesAnexo[0].url === anexoProg.url && fuentesAnexo[0].titulo.includes('Anexo: Programas Sintéticos') && !!fuentesConEnlace([{ ...fuentesAnexo[0], vigencia: 'en_uso' }])[0].nota?.includes('vigencia integral no confirmada'),
     '5f. Pregunta curricular: un considerando o transitorio del acuerdo NO es evidencia (solo el anexo); el enlace lleva al anexo oficial específico; «en uso» se presenta sin afirmar vigencia integral')
+
+  // ---------- 5g. Plan por secciones, apartados, legibilidad, tabla en singular ----------
+  const planTexto = ['8.1 Ejes articuladores del currículo de la educación preescolar,', 'primaria y secundaria 99', '8.2 Campos formativos 120', '8. Organización curricular', '8.1 Ejes articuladores del currículo', 'de la educación preescolar, primaria y secundaria', 'Los ejes articuladores conectan los contenidos.', '8.1.1 Inclusión', 'La inclusión es un eje que atraviesa el currículo.', '8.1.2 Pensamiento crítico', 'El pensamiento crítico permite cuestionar.', '8.2 Campos formativos', 'Los campos formativos integran disciplinas.', '8.2.1 Lenguajes', 'Los lenguajes son construcciones sociales.', '8.2.2 Saberes y pensamiento científico', 'Este campo estudia fenómenos.', '9. Notas', '1. Autor A. Obra.'].join('\n')
+  const secciones = seccionesDelPlan([{ texto: planTexto }])
+  const frPlan = seleccionarFragmentos('¿Cuáles son los ejes articuladores?', [{ documento: plan, unidades: secciones }])
+  verificar(secciones.some((x) => x.id === 'plan-8.1-apartados' && x.texto.includes('8.1.1 Inclusión; 8.1.2 Pensamiento crítico')) && secciones.some((x) => x.encabezado === '8 Organización curricular › 8.1 Ejes articuladores del currículo de la educación preescolar, primaria y secundaria › 8.1.1 Inclusión')
+    && !secciones.some((x) => /Autor A/.test(x.texto)) && !secciones.some((x) => /\s99$/.test(x.encabezado)) && frPlan[0]?.unidad.id === 'plan-8.1-apartados',
+    '5g. Plan por secciones numeradas con su ruta (sin índice ni notas); «¿cuáles son los ejes?» trae primero los apartados oficiales de la sección')
+  const tablaSingular = ['■ Programa de Estudio para la Educación Secundaria: Programa Sintético de la Fase 6 ■ Saberes y Pensamiento Científico', 'Contenido Procesos de desarrollo de aprendizaje', 'Ecuaciones lineales', 'y cuadráticas.', 'Resuelve ecuaciones de primer grado.'].join('\n')
+  const sing = unidadesCurriculares([{ texto: tablaSingular }], 6)
+  verificar(sing.length === 1 && sing[0].campo === 'Saberes y Pensamiento Científico' && sing[0].contenido === 'Ecuaciones lineales y cuadráticas' && esIlegible('So n organi z ador es q ue est a b lec en o b je tos de a p ren di za je a de sa rro llar en las dis tin tas fa ses y ni ve les ed u ca ti vos t i en en co mo pr op o si to') && !esIlegible(unidades[0].texto),
+    '5h. Tabla de secundaria («Contenido» en singular, sin fila de grados) reconocida con su campo; texto escaneado ilegible excluido como evidencia')
 
   // ---------- 6. Catálogo, prompt, ruta y migración ----------
   const identidades = CATALOGO_REFERENCIAS.map((e) => e.identidad)

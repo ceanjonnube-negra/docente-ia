@@ -14,7 +14,7 @@ import { almacenServidor } from '../canonicoServidor'
 import { obtenerTextoCanonico } from '../textoCanonico'
 import type { Unidad } from '../textoOficial'
 import { normalizarOficial, PREFIJO_RECONOCIMIENTO } from './verificar'
-import { esPreguntaCurricular, expandirTerminos, faseEnPregunta, raiz, unidadesCurriculares } from './curricular'
+import { esIlegible, esPreguntaCurricular, expandirTerminos, faseEnPregunta, raiz, seccionesDelPlan, unidadesCurriculares } from './curricular'
 import type { FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
 
 export type DocumentoReferencia = {
@@ -116,7 +116,7 @@ const esEncabezadoEditorial = (u: Pick<Unidad, 'texto'>) => {
 export function seleccionarFragmentos(mensaje: string, unidadesPorDocumento: { documento: DocumentoReferencia; unidades: UnidadReferencia[] }[], max = 4): Fragmento[] {
   const q = expandirTerminos(terminosDeContenido(mensaje))
   if (!q.length) return []
-  const todas = unidadesPorDocumento.flatMap((x) => x.unidades.filter((u) => !esEncabezadoEditorial(u)).map((u) => ({ documento: x.documento, unidad: u, tokens: tokensDe(`${u.encabezado ?? ''} ${u.texto}`), encabezado: new Set(tokensDe(u.encabezado ?? '')) })))
+  const todas = unidadesPorDocumento.flatMap((x) => x.unidades.filter((u) => !esEncabezadoEditorial(u) && !esIlegible(u.texto)).map((u) => ({ documento: x.documento, unidad: u, tokens: tokensDe(`${u.encabezado ?? ''} ${u.texto}`), encabezado: new Set(tokensDe(u.encabezado ?? '')) })))
   if (!todas.length) return []
   const n = todas.length
   const promedio = todas.reduce((t, u) => t + u.tokens.length, 0) / n
@@ -141,7 +141,13 @@ export function seleccionarFragmentos(mensaje: string, unidadesPorDocumento: { d
   }).filter((x) => x.puntaje > 0 && x.coincidencias >= minimo && x.conTema)
   // Solo los claramente pertinentes: lejos del mejor fragmento no es evidencia.
   const mejor = Math.max(0, ...puntuados.map((x) => x.puntaje))
-  return puntuados.filter((x) => x.puntaje >= mejor * 0.4).sort((a, b) => b.puntaje - a.puntaje).slice(0, max).map(({ documento, unidad, puntaje }) => ({ documento, unidad, puntaje }))
+  const elegidos = puntuados.filter((x) => x.puntaje >= mejor * 0.4).sort((a, b) => b.puntaje - a.puntaje).slice(0, max).map(({ documento, unidad, puntaje }) => ({ documento, unidad, puntaje }))
+  // Si el mejor fragmento es de una sección con «apartados» (títulos oficiales
+  // de sus subsecciones), esa estructura va primero: responde «¿cuáles son…?».
+  const primero = elegidos[0]
+  const apartados = primero && todas.find((u) => u.unidad.id.endsWith('-apartados') && u.documento.id === primero.documento.id && u.unidad.encabezado === primero.unidad.encabezado)
+  if (apartados) return [{ documento: apartados.documento, unidad: apartados.unidad, puntaje: primero.puntaje }, ...elegidos.filter((e) => e.unidad.id !== apartados.unidad.id)].slice(0, max)
+  return elegidos
 }
 
 const VIGENCIA_TEXTO: Record<DocumentoReferencia['vigencia'], string> = {
@@ -169,6 +175,11 @@ async function unidadesDe(sbServicio: SupabaseClient, d: DocumentoReferencia): P
     const a = anexoDe(u.documento)
     return { id: u.id, encabezado: u.encabezado, texto: u.texto, anexo: a ? { nombre: a.nombre, url: a.url } : null }
   })
+  // Plan de Estudio: secciones numeradas con su ruta (si se reconocen).
+  if (d.tipoActo === 'plan' && r) {
+    const secciones = seccionesDelPlan(r.canonico.documentos[0]?.paginas ?? [])
+    if (secciones.length >= 10) unidades.splice(0, unidades.length, ...secciones.map((x) => ({ id: x.id, encabezado: x.encabezado, texto: x.texto })))
+  }
   // Programa sintético de UNA fase: además, unidades curriculares (campo · contenido · PDA).
   if (d.tipoActo === 'programa' && d.fases.length === 1 && r) {
     unidades.push(...unidadesCurriculares(r.canonico.documentos[0]?.paginas ?? [], d.fases[0]).map((u) => ({ id: u.id, encabezado: u.encabezado, texto: u.texto, curricular: true })))
