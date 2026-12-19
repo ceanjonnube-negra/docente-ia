@@ -40,7 +40,7 @@ import { leerProgresoOperacion, sinMarcadoresDeOperacion } from '../asistente/pr
 import { after } from 'next/server'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { marcadorTurno as marca, mensajeDeRespuesta, textoVisibleDeRespuesta, type MarcaTurno } from '../asistente/textoFinalChat'
-import { PRESENTACIONES_ACTIVAS } from '../presentacion/contrato'
+import { presentacionesActivas } from '../presentacion/contrato'
 import { ejecutarEnTurno, type ContextoTurno } from './contextoTurno'
 
 // Duración máxima de /api/chat (180 s) + margen: si el plazo pasó, la
@@ -282,7 +282,7 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     // (contexto), nunca las que aparezcan en el texto; y solo con
     // PRESENTACIONES_ACTIVAS, que se activa junto con la migración que las
     // admite en completar_turno_chat (hoy un campo desconocido abortaría el turno).
-    const presentaciones = PRESENTACIONES_ACTIVAS && mensaje && contexto.presentaciones?.length ? contexto.presentaciones : null
+    const presentaciones = presentacionesActivas() && mensaje && contexto.presentaciones?.length ? contexto.presentaciones : null
     const tarjetas = mensaje && (mensaje.archivo || mensaje.contenidoDocumento || presentaciones) ? { ...(mensaje.archivo ? { archivo: mensaje.archivo, archivos: mensaje.archivos } : {}), ...(mensaje.contenidoDocumento ? { contenidoDocumento: mensaje.contenidoDocumento } : {}), ...(presentaciones ? { presentaciones } : {}) } : null
     // Vínculo documental que la ruta validó y difirió al turno (nunca los
     // marcadores del texto): se guarda atómicamente con el mensaje.
@@ -292,15 +292,23 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
       await fallar('error_persistencia', crudo, 'borrador de ajuste sin texto final')
       return marcadorTurno({ estado: 'fallido', requestId, turnoId, codigoError: 'error_persistencia' })
     }
-    const r = await servidorTurnos.rpc('completar_turno_chat', {
+    const completarCon = (c: typeof contenido) => servidorTurnos.rpc('completar_turno_chat', {
       p_turno_id: turnoId,
       p_ejecucion_id: ejecucionId,
       p_texto_crudo: crudo,
       p_texto_final: visible,
       p_materializar: protocolo === 1 && visible !== null,
       p_ajuste: contexto.ajuste,
-      p_contenido: protocolo === 1 && visible !== null ? contenido : null,
+      p_contenido: protocolo === 1 && visible !== null ? c : null,
     })
+    let r = await completarCon(contenido)
+    // Un visual que la base rechaza nunca cuesta el mensaje: se guarda el turno
+    // sin presentaciones (la función es atómica: el primer intento no dejó nada).
+    if (r.error && presentaciones && contenido) {
+      console.warn(`[MPI] presentaciones rechazadas al guardar (${r.error.message}); se guarda el mensaje sin ellas`)
+      const { presentaciones: _rechazadas, ...sinPresentaciones } = contenido as Record<string, unknown>
+      r = await completarCon(Object.keys(sinPresentaciones).length ? sinPresentaciones as typeof contenido : null)
+    }
     const completado = r.data as ResultadoAdquisicion | null
     if (r.error || completado?.resultado !== 'completado') {
       // Error de persistencia: nada quedó a medias (la función es atómica).

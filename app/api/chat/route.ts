@@ -18,7 +18,8 @@ import { cantidadConfirmada, confirmacionFinalOperacion, tipoDelDocumento } from
 import { detectarConsultaCanonica } from '@/lib/chat/consultaCanonica'
 import { cancelarCambioPerfil, confirmarCambioPerfil, leerPropuestaPerfil, pideCambiarGrupoActivo, proponerCambioPerfil, respondeALaPropuesta, respuestaAPropuesta, TEXTO_PERFIL_CANCELADO, TEXTO_PERFIL_ERROR, TEXTO_PERFIL_SIN_CONVERSACION, TEXTO_PROPUESTA_NO_VIGENTE, TEXTO_PROPUESTA_VENCIDA, textoLimitacionGrupoActivo, textoPerfilActualizado, textoPropuestaPerfil } from '@/lib/chat/perfilDocenteChat'
 import { diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
-import { FiltroMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
+import { FiltroMarcadorPresentacion, neutralizarMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
+import { marcadorPresentacionesDelTurno } from '@/lib/presentacion/emision'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
 import { archivoPedidoConAjuste, dependenciasArchivoVersion, obtenerArchivoDeVersion, respuestaArchivoVersion } from '@/lib/planeacion/archivosVersion'
@@ -144,11 +145,14 @@ const SOLICITA_LISTA_ALUMNOS = /\b(lista(do)?|padr[oó]n)\s+(de\s+)?(mis\s+|los\
 // Envuelve un texto ya resuelto (sin pasar por el modelo grande) en el
 // mismo formato de streaming de texto plano que el cliente ya espera,
 // para no tener que tocar app/dashboard/chat/page.tsx.
-function respuestaTexto(texto: string): Response {
+// El texto puede reutilizar contenido no confiable (modelo, documentos,
+// historial): nunca abre un marcador de presentación. La única presentación
+// posible es la que el servidor creó y pasa aparte (marcadorPresentacion).
+function respuestaTexto(texto: string, marcadorPresentacion = ''): Response {
   const encoder = new TextEncoder()
   const readable = new ReadableStream({
     start(controller) {
-      controller.enqueue(encoder.encode(texto))
+      controller.enqueue(encoder.encode(`${neutralizarMarcadorPresentacion(texto)}${marcadorPresentacion}`))
       controller.close()
     },
   })
@@ -1705,7 +1709,10 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           // Consulta de planeaciones: contenido RECUPERADO, no generado —
           // nunca se guarda otra vez en Historial (ver documentoParaHistorial).
           const marcaFuentes = resultadoDeModulo.fuente ? marcadorFuentesConfirmadas([resultadoDeModulo.fuente]) : ''
-          return respuestaTexto(clasificacion.intencion_principal === 'planeacion_consultar' ? `${resultadoDeModulo.texto}\n${MARCADOR_DOCUMENTO_RECUPERADO}` : `${resultadoDeModulo.texto}${marcaFuentes}`)
+          // Visual de los mismos datos (MPI), con la procedencia que fijó el
+          // servidor; va después de las fuentes, cuyos índices referencia.
+          const marcaPresentacion = resultadoDeModulo.presentacion ? marcadorPresentacionesDelTurno([resultadoDeModulo.presentacion], resultadoDeModulo.fuente ? [resultadoDeModulo.fuente] : []) : ''
+          return respuestaTexto(clasificacion.intencion_principal === 'planeacion_consultar' ? `${resultadoDeModulo.texto}\n${MARCADOR_DOCUMENTO_RECUPERADO}` : `${resultadoDeModulo.texto}${marcaFuentes}`, marcaPresentacion)
         }
       }
 

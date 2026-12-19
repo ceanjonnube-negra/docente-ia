@@ -55,6 +55,9 @@ import { construirConcentradoGrupo, cumpleFiltro, type ConcentradoGrupo, type Fi
 import { campoEnTexto, contextoOrientacionGrupo, inscripcionActiva, lineasEvidenciaPorAlumno, periodoEnTexto, proyectoEnTexto, textoFiltro, textoResultadosAlumno, textoResultadosGrupo } from '../seguimiento/consultaHistorial'
 import type { AccionNavegacion } from './tipos'
 import type { FuenteConfirmada, FuenteDeModulo, RefProyecto } from './fuentesConfirmadas'
+import type { HerramientaDatosInternos, Presentacion } from '../presentacion/contrato'
+import { crearPresentacionDeDatosInternos, type NuevaPresentacion } from '../presentacion/emision'
+import { presentacionAsistenciaHoy, presentacionAsistenciaPeriodo, presentacionResultadosAlumno, presentacionResultadosGrupo } from '../presentacion/academicas'
 import { listarPlaneaciones } from '../planeacion/persistencia'
 import {
   MAXIMO_OPCIONES,
@@ -118,6 +121,10 @@ export type DefinicionHerramientaModulo<TDatos> = {
   // Representación para ORIENTAR (contexto del cerebro, nunca la respuesta
   // visible): si existe, sustituye a formatearRespuesta en modo contexto.
   formatearContexto?: (datos: TDatos, clasificacion: ClasificacionNivel0, ctx: ContextoEjecucionHerramienta) => string
+  // Presentación visual (MPI, lib/presentacion/academicas.ts) de los MISMOS
+  // datos de la respuesta determinista; null si no aporta (una cifra, una
+  // lista breve o sin datos). Su procedencia la fija el despachador.
+  presentacion?: (datos: TDatos, clasificacion: ClasificacionNivel0, ctx: ContextoEjecucionHerramienta) => NuevaPresentacion | null
 }
 
 function definir<T>(def: DefinicionHerramientaModulo<T>): DefinicionHerramientaModulo<unknown> {
@@ -301,6 +308,11 @@ const herramientaConsultarAsistenciaGrupo = definir({
       datos.retardos.forEach((n) => lineas.push(`• ${n}`))
     }
     return lineas.join('\n')
+  },
+  presentacion: (datos: DatosAsistenciaGrupo, clasificacion) => {
+    if ('aclaracion' in datos) return null
+    if ('periodo' in datos) return presentacionAsistenciaPeriodo(datos.periodo, datos.consulta)
+    return presentacionAsistenciaHoy(datos.hoy, clasificacion.nivel_detalle_asistencia_grupo ?? null, clasificacion.categoria_asistencia_grupo ?? null)
   },
   fuente: (datos: DatosAsistenciaGrupo, clasificacion, ctx) => {
     if ('aclaracion' in datos || !ctx.sesion.grupo_activo_id) return null
@@ -676,6 +688,8 @@ const herramientaResultadosGrupo = definir({
     'aclaracion' in datos ? datos.aclaracion : textoResultadosGrupo(datos.concentrado, nombreGrupo(ctx), datos.filtroTexto, ctx.canal === 'voice'),
   formatearContexto: (datos: DatosResultadosGrupo, _clasificacion, ctx) =>
     'aclaracion' in datos ? datos.aclaracion : contextoOrientacionGrupo(datos.concentrado, nombreGrupo(ctx), datos.filtroTexto),
+  presentacion: (datos: DatosResultadosGrupo, _clasificacion, ctx) =>
+    'aclaracion' in datos ? null : presentacionResultadosGrupo(datos.concentrado, nombreGrupo(ctx), datos.filtroTexto),
   fuente: (datos: DatosResultadosGrupo, _clasificacion, ctx) =>
     'aclaracion' in datos || !ctx.sesion.grupo_activo_id || !ctx.sesion.ciclo_escolar_id ? null
       : { tipo: 'resultados_grupo', grupoId: ctx.sesion.grupo_activo_id, cicloId: ctx.sesion.ciclo_escolar_id, filtro: filtroReferido(datos.filtro), proyectos: refsDeConcentrado(datos.concentrado), consultadoEn: new Date().toISOString() },
@@ -724,6 +738,8 @@ const herramientaResultadosAlumno = definir({
     const accion: AccionNavegacion = { modulo: 'lista', accion: 'abrir_registro', alumnoId: datos.alumnoId, pestana: 'evaluaciones', automatica: false }
     return `${texto}\n[[NAVEGACION:${Buffer.from(JSON.stringify(accion), 'utf-8').toString('base64')}]]`
   },
+  presentacion: (datos: DatosResultadosAlumno) =>
+    'aclaracion' in datos ? null : presentacionResultadosAlumno(datos.nombre, datos.ins, datos.filtro, datos.filtroTexto),
   fuente: (datos: DatosResultadosAlumno, _clasificacion, ctx) => {
     if ('aclaracion' in datos || !ctx.sesion.grupo_activo_id || !ctx.sesion.ciclo_escolar_id) return null
     const proyectos = itemsDelAlumno(datos.ins, datos.filtro).filter((x) => x.proyecto.confirmadoEn).map((x) => ({ id: x.proyecto.proyectoId, confirmadoEn: x.proyecto.confirmadoEn! }))
@@ -754,7 +770,7 @@ const REGISTRO: Record<string, DefinicionHerramientaModulo<unknown>> = {
 //   - modo 'contexto': el docente pidió orientación, una actividad o una
 //     prioridad. Los mismos datos, en su versión COMPLETA (nunca la breve
 //     de voz) y sin marcadores, para la llamada conversacional existente.
-export type ResultadoDespachoModulo = { modo: 'respuesta' | 'contexto'; texto: string; fuente?: FuenteConfirmada }
+export type ResultadoDespachoModulo = { modo: 'respuesta' | 'contexto'; texto: string; fuente?: FuenteConfirmada; presentacion?: Presentacion }
 
 const sinMarcadores = (texto: string) => texto.replace(/\n?\[\[[A-Z_]+:[^\]]*\]\]/g, '').trim()
 
@@ -785,11 +801,39 @@ export async function resolverHerramientaDeModulo(
   const fuente = esAclaracion ? undefined : definicion.fuente?.(resultado.datos, clasificacion, ctxConsulta) ?? undefined
   if (!orientar || esAclaracion) {
     console.log(`[HERRAMIENTA] ${definicion.intent} OK — respuesta construida desde datos reales, sin pasar por el modelo`)
-    return { modo: 'respuesta', texto, ...(fuente ? { fuente } : {}) }
+    const presentacion = esAclaracion ? undefined : presentacionDeModulo(definicion, resultado.datos, clasificacion, ctxConsulta, fuente)
+    return { modo: 'respuesta', texto, ...(fuente ? { fuente } : {}), ...(presentacion ? { presentacion } : {}) }
   }
   console.log(`[HERRAMIENTA] ${definicion.intent} OK — datos confirmados para orientar (proposito=${clasificacion.proposito_respuesta})`)
   const textoContexto = definicion.formatearContexto ? definicion.formatearContexto(resultado.datos, clasificacion, ctxConsulta) : texto
   return { modo: 'contexto', texto: sinMarcadores(textoContexto), ...(fuente ? { fuente } : {}) }
+}
+
+// Presentación de los datos ya consultados (MPI): procedencia interna fijada
+// aquí, en el servidor, con la herramienta que leyó los datos y su fuente
+// confirmada. Nunca rompe la respuesta: ante cualquier fallo, solo texto.
+function presentacionDeModulo(definicion: DefinicionHerramientaModulo<unknown>, datos: unknown, clasificacion: ClasificacionNivel0, ctx: ContextoEjecucionHerramienta, fuente: FuenteConfirmada | undefined): Presentacion | undefined {
+  if (!definicion.presentacion) return undefined
+  try {
+    const inicio = performance.now()
+    const contenido = definicion.presentacion(datos, clasificacion, ctx)
+    if (!contenido) {
+      console.log(`[MPI] ${definicion.intent} — sin visual (la respuesta breve basta)`)
+      return undefined
+    }
+    const fuentes = fuente ? [fuente] : []
+    const r = crearPresentacionDeDatosInternos(definicion.intent as HerramientaDatosInternos, contenido, fuentes, fuente ? 0 : undefined)
+    const ms = Math.round((performance.now() - inicio) * 10) / 10
+    if (!r.ok) {
+      console.warn(`[MPI] ${definicion.intent} — visual descartado (${r.motivo}); solo texto`)
+      return undefined
+    }
+    console.log(`[MPI] ${definicion.intent} — ${r.valor.tipo} ${r.valor.id} bytes=${new TextEncoder().encode(JSON.stringify(r.valor)).length} ms=${ms} llamadas_ia=0`)
+    return r.valor
+  } catch (e) {
+    console.error(`[MPI] ${definicion.intent} — fallo construyendo el visual; solo texto:`, e)
+    return undefined
+  }
 }
 
 // Reconstrucción server-side de la evidencia a la que se refiere el turno

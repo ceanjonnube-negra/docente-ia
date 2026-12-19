@@ -11,7 +11,14 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { prerenderToNodeStream } from 'react-dom/static'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { LIMITES_PRESENTACION, PATRON_ID_PRESENTACION, PRESENTACIONES_ACTIVAS, crearIdPresentacion, type Presentacion } from '../lib/presentacion/contrato'
+import { LIMITES_PRESENTACION, PATRON_ID_PRESENTACION, presentacionesActivas, crearIdPresentacion, type Presentacion } from '../lib/presentacion/contrato'
+import { neutralizarMarcadorPresentacion } from '../lib/presentacion/filtroModelo'
+import { presentacionAsistenciaHoy, presentacionAsistenciaPeriodo, presentacionResultadosAlumno, presentacionResultadosGrupo } from '../lib/presentacion/academicas'
+import { calcularPorcentajeAsistencia } from '../lib/motorContexto'
+import type { AsistenciaPeriodo } from '../lib/asistencia/asistenciaPeriodo'
+import type { ConcentradoGrupo, InscripcionEnHistorialAlumno } from '../lib/seguimiento/historialGrupo'
+import BarrasPresentacion from '../components/Asistente/presentacion/BarrasPresentacion'
+import DistribucionPresentacion from '../components/Asistente/presentacion/DistribucionPresentacion'
 import { leerPresentaciones, validarPresentacion } from '../lib/presentacion/validar'
 import { crearPresentacionDeDatosInternos, crearPresentacionDelModelo, marcadorPresentacionesDelTurno } from '../lib/presentacion/emision'
 import { FiltroMarcadorPresentacion } from '../lib/presentacion/filtroModelo'
@@ -156,7 +163,11 @@ async function main() {
     const fingida = crearPresentacionDelModelo({ ...entrada, procedencia: { clase: 'datos_internos', herramienta: 'consultar_asistencia_grupo' } } as typeof entrada, 'contenido_generado', [])
     verificar(fingida.ok && fingida.valor.procedencia.clase === 'contenido_generado', '3b. Un bloque del modelo nunca obtiene procedencia interna aunque la declare')
     const lista = c.ok ? [c.valor] : []
-    verificar(PRESENTACIONES_ACTIVAS === false && marcadorPresentacionesDelTurno(lista, []) === '', '3c. Emisión deshabilitada hasta MPI-1C: el servidor no emite el marcador')
+    const E2E_URL = 'https://wxmnnielzngutntdpect.supabase.co'
+    verificar(marcadorPresentacionesDelTurno(lista, []) === '' && !presentacionesActivas({}) && !presentacionesActivas({ VERCEL_ENV: 'production', NEXT_PUBLIC_SUPABASE_URL: E2E_URL })
+      && !presentacionesActivas({ VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: 'https://abdtrkdfobrkramerrrc.supabase.co' }) && !presentacionesActivas({ VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: E2E_URL, MPI_PRESENTACIONES: '0' })
+      && presentacionesActivas({ VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: E2E_URL }),
+      '3c. Activación: solo en Preview contra E2E (nunca en Production ni contra su base; desactivable)')
     const activo = marcadorPresentacionesDelTurno(lista, [], true)
     verificar(extraerPresentaciones(`x${activo}`).presentaciones?.[0].id === lista[0]?.id, '3d. Con la emisión activa, el marcador es el mismo que lee el cliente')
     const filtro = new FiltroMarcadorPresentacion()
@@ -201,7 +212,7 @@ async function main() {
     verificar(idsPresentacionEnTexto(`a ${ref} b ${ID}`).join() === ID, '4c. Ids citados en un texto, sin duplicados')
     const otra = validarPresentacion(tabla({ id: 'pres_' + 'b'.repeat(32) }))
     const contenidos = [{ presentaciones: lista }, { presentaciones: otra.ok ? [otra.valor] : [] }, null, { presentaciones: [{ v: 1, id: ID, tipo: 'tabla' }] }]
-    verificar(buscarPresentacion(contenidos, ID)?.datos.filas.length === 3 && buscarPresentacion(contenidos, 'pres_' + 'c'.repeat(32)) === null && buscarPresentacion(contenidos, 'x') === null,
+    verificar((buscarPresentacion(contenidos, ID)?.datos as { filas: unknown[] } | undefined)?.filas.length === 3 && buscarPresentacion(contenidos, 'pres_' + 'c'.repeat(32)) === null && buscarPresentacion(contenidos, 'x') === null,
       '4d. Recuperación exacta por id; inexistente o mal formado: null')
     verificar(buscarPresentacion([{ presentaciones: lista }, { presentaciones: lista }], ID) === null, '4e. Ambigüedad (mismo id en dos mensajes): no se adivina')
   }
@@ -251,6 +262,132 @@ async function main() {
     const fila = mensajeAFilaRemota('ca000000-0000-4000-8000-000000000001', 'd0000000-0000-4000-8000-000000000001', mensaje)
     verificar(!('presentaciones' in fila.contenido) && fila.texto === 'Respuesta' && Array.isArray(fila.contenido.fuentesConfirmadas), '6a. La fila que sube el cliente excluye las presentaciones y conserva texto y fuentes')
     verificar(mensaje.presentaciones.length === 1, '6b. La copia local conserva la presentación para reconstruir la interfaz')
+  }
+
+  // ============================================================
+  // 7. Representaciones académicas (mismos datos de la herramienta)
+  // ============================================================
+  const FUENTE_ASISTENCIA = [{ tipo: 'asistencia' }]
+  const valida = (n: ReturnType<typeof presentacionAsistenciaHoy>, herramienta: 'consultar_asistencia_grupo' | 'consultar_resultados_grupo' | 'consultar_resultados_alumno' = 'consultar_asistencia_grupo') =>
+    n ? crearPresentacionDeDatosInternos(herramienta, n, FUENTE_ASISTENCIA, 0) : null
+  {
+    const periodo = { tipo: 'mes' as const, desde: '2026-11-01', hasta: '2026-11-30', etiqueta: 'noviembre' }
+    const alumno = (nombre: string, faltas: number, retardos: number, dias: number) => ({ alumnoId: nombre, inscripcionId: nombre, nombre, presentes: dias - faltas - retardos, faltas, retardos, justificadas: 0, dias })
+    const d: AsistenciaPeriodo = { periodo: periodo as AsistenciaPeriodo['periodo'], alumnos: [alumno('Luis', 0, 1, 10), alumno('Ana', 3, 0, 10), alumno('Sofía', 0, 0, 0), alumno('Beto', 1, 0, 8)], fechasConRegistro: Array.from({ length: 10 }, (_, i) => `2026-11-${String(i + 2).padStart(2, '0')}`), cobertura: 'parcial', alumnosIncompletos: 2, diasHabiles: 19, ultimoRegistro: '2026-11-13', porDia: null }
+    const consulta = { categoria: null, nivel: 'completo' as const, ranking: false }
+    const n = presentacionAsistenciaPeriodo(d, consulta)
+    const r = valida(n)
+    const datos = r?.ok && r.valor.tipo === 'barras' ? r.valor.datos : null
+    verificar(!!datos && datos.categorias.map((c) => c.etiqueta).join() === 'Ana,Beto,Luis,Sofía' && datos.categorias[0].valores[0] === 3 && datos.categorias[2].valores[0] === 0 && datos.categorias[3].valores.every((v) => v === null),
+      '7a. Asistencia del periodo: barras por alumno con sus cifras exactas; cero faltas es 0 y sin registro es null (al final)')
+    verificar(!!datos && datos.categorias[3].nota === 'Sin registros en el periodo' && datos.categorias[1].nota === 'Registro en 8 de 10 días' && datos.indicadores?.find((i) => i.clave === 'dias')?.detalle === 'de 19 días hábiles del periodo' && datos.indicadores?.find((i) => i.clave === 'faltas')?.valor === 4,
+      '7b. Cobertura explícita: días con registro sobre hábiles, registros incompletos por alumno y totales directos')
+    verificar(!!datos && !!datos.notas?.some((x) => x.includes('incompletos')) && !!datos.notas?.some((x) => x.includes('no equivale a cero')), '7c. Notas de criterio y de cobertura parcial')
+    verificar(presentacionAsistenciaPeriodo(d, { ...consulta, nivel: 'cantidad' }) === null && presentacionAsistenciaPeriodo(d, { categoria: 'total', nivel: null, ranking: false }) === null
+      && presentacionAsistenciaPeriodo({ ...d, cobertura: 'sin_registros' }, consulta) === null && presentacionAsistenciaPeriodo(d, { categoria: 'faltas', nivel: 'nombres', ranking: false }) === null
+      && presentacionAsistenciaPeriodo(d, { categoria: 'faltas', nivel: 'nombres', ranking: true }) !== null,
+      '7d. Sin visual para una cifra, el total, una lista de nombres o sin registros; con visual para «quién faltó más»')
+    const hoy = { presentes: ['A', 'B', 'C'], retardos: ['D'], faltas: ['E'], sinRegistrarHoy: ['F'] }
+    const h = valida(presentacionAsistenciaHoy(hoy, 'completo', null))
+    const pct = h?.ok && h.valor.tipo === 'barras' ? h.valor.datos.indicadores?.find((i) => i.clave === 'asistencia') : undefined
+    verificar(!!pct && pct.valor === Math.round(calcularPorcentajeAsistencia({ presentes: 3, retardos: 1, faltas: 1, sinRegistrar: 1, total: 6 }) * 10) / 10 && pct.detalle?.includes('incluidos 1 sin registro') === true,
+      '7e. Asistencia de hoy: el mismo porcentaje oficial del texto, con su denominador explícito')
+    verificar(presentacionAsistenciaHoy(hoy, 'cantidad', 'faltas') === null && presentacionAsistenciaHoy({ presentes: [], retardos: [], faltas: [], sinRegistrarHoy: ['A', 'B'] }, 'completo', null) === null,
+      '7f. Hoy: sin visual para una cifra ni cuando todavía no hay registros')
+  }
+  {
+    const niveles = (destacado: number, logrado: number, en_proceso: number, requiere_apoyo: number, no_evaluado: number) => ({ destacado, logrado, en_proceso, requiere_apoyo, no_evaluado })
+    const proyecto = (nombre: string) => ({ nombre, periodo: { nombre: '1er trimestre' }, camposFormativos: [], campoFormativo: null, periodoEvaluacionId: null })
+    const c = {
+      proyectos: [
+        { proyecto: proyecto('Cuentos'), distribucion: niveles(2, 3, 1, 1, 1), alumnosConResultados: 2, sinRegistro: 1, indicadoresRequierenApoyo: 1 },
+        { proyecto: proyecto('Huerto'), distribucion: niveles(0, 0, 0, 0, 0), alumnosConResultados: 0, sinRegistro: 3, indicadoresRequierenApoyo: 0 },
+      ],
+      alumnos: [
+        { inscripcion: { nombre: 'Ana' }, proyectos: [{ estado: 'con_resultados', distribucion: niveles(2, 1, 0, 0, 1) }], sinRegistro: 1 },
+        { inscripcion: { nombre: 'Luis' }, proyectos: [{ estado: 'con_resultados', distribucion: niveles(0, 2, 1, 1, 0) }], sinRegistro: 1 },
+        { inscripcion: { nombre: 'Sofía' }, proyectos: [{ estado: 'sin_registro' }], sinRegistro: 2 },
+      ],
+      distribucion: niveles(2, 3, 1, 1, 1), indicadoresRequierenApoyo: 1, alumnosConIndicadoresEnApoyo: 1,
+    } as unknown as ConcentradoGrupo
+    const g = valida(presentacionResultadosGrupo(c, '3° A', ' del 1er trimestre'), 'consultar_resultados_grupo')
+    const dg = g?.ok && g.valor.tipo === 'distribucion' ? g.valor.datos : null
+    verificar(!!dg && dg.dimension === 'Proyecto' && dg.filas[0].conteos?.logrado === 3 && dg.filas[1].conteos === null && dg.total?.no_evaluado === 1 && dg.indicadores?.find((i) => i.clave === 'apoyo')?.valor === 1,
+      '7g. Resultados del grupo: distribución por proyecto con los conteos confirmados; proyecto sin resultados = sin registro (no ceros)')
+    const uno = valida(presentacionResultadosGrupo({ ...c, proyectos: [c.proyectos[0]] } as ConcentradoGrupo, null, ''), 'consultar_resultados_grupo')
+    const du = uno?.ok && uno.valor.tipo === 'distribucion' ? uno.valor.datos : null
+    verificar(!!du && du.dimension === 'Alumno' && du.filas.length === 3 && du.filas[2].conteos === null && du.filas[2].detalle === 'Sin registro en el proyecto', '7h. Un solo proyecto: distribución por alumno; sin registro explícito')
+    verificar(presentacionResultadosGrupo({ ...c, proyectos: [] } as unknown as ConcentradoGrupo, null, '') === null, '7i. Sin proyectos confirmados: solo texto')
+    const ins = { periodos: [{ periodo: null, proyectos: [
+      { estado: 'con_resultados', proyecto: proyecto('Cuentos'), distribucion: niveles(1, 2, 0, 1, 0) },
+      { estado: 'con_resultados', proyecto: proyecto('Lectura'), distribucion: niveles(0, 1, 2, 0, 1) },
+      { estado: 'sin_registro', proyecto: proyecto('Huerto') },
+    ] }] } as unknown as InscripcionEnHistorialAlumno
+    const a = valida(presentacionResultadosAlumno('Ana', ins, {}, ''), 'consultar_resultados_alumno')
+    const da = a?.ok && a.valor.tipo === 'distribucion' ? a.valor.datos : null
+    verificar(!!da && da.total?.logrado === 3 && da.total?.requiere_apoyo === 1 && da.filas[2].conteos === null && da.indicadores?.[0].detalle === '1 sin registro', '7j. Resultados del alumno: total = suma directa de sus proyectos; proyecto sin registro suyo, explícito')
+    verificar(presentacionResultadosAlumno('Ana', { periodos: [{ periodo: null, proyectos: [{ estado: 'sin_registro', proyecto: proyecto('Huerto') }] }] } as unknown as InscripcionEnHistorialAlumno, {}, '') === null && presentacionResultadosAlumno('Ana', null, {}, '') === null,
+      '7k. Alumno sin resultados confirmados: solo texto')
+    verificar(!!g?.ok && g.valor.procedencia.clase === 'datos_internos' && (g.valor.procedencia as { herramienta: string }).herramienta === 'consultar_resultados_grupo', '7l. Procedencia interna fijada por el servidor con la herramienta que leyó los datos')
+
+    // Render: barras y distribución
+    const barras = valida(presentacionAsistenciaPeriodo({ periodo: { tipo: 'mes', desde: '2026-11-01', hasta: '2026-11-30', etiqueta: 'noviembre' } as AsistenciaPeriodo['periodo'], alumnos: Array.from({ length: 14 }, (_, i) => ({ alumnoId: `x${i}`, inscripcionId: `x${i}`, nombre: `Alumno ${i + 1}`, presentes: 5, faltas: i % 4, retardos: 0, justificadas: 0, dias: i === 13 ? 0 : 6 })), fechasConRegistro: ['2026-11-03'], cobertura: 'completa', alumnosIncompletos: 0, diasHabiles: null, ultimoRegistro: null, porDia: null }, { categoria: null, nivel: null, ranking: true }))
+    if (!barras?.ok || barras.valor.tipo !== 'barras' || !g?.ok || g.valor.tipo !== 'distribucion') throw new Error('fixture render')
+    const hb = renderToStaticMarkup(createElement(BarrasPresentacion, { presentacion: barras.valor }))
+    verificar(hb.includes('Ver todos (14)') && (hb.match(/aria-expanded="false"/g) ?? []).length >= 10 && hb.includes('Días con registro') && hb.includes('aria-pressed="true"') && (hb.match(/min-h-11/g) ?? []).length >= 12,
+      '7m. Barras: indicadores, leyenda seleccionable, filas tocables (44 px) y «Ver todos» con el total')
+    const hd = renderToStaticMarkup(createElement(DistribucionPresentacion, { presentacion: g.valor }))
+    verificar(hd.includes('Sin registro') && hd.includes('Distribución total:') && hd.includes('aria-label="Filtrar por nivel"') && hd.includes('bg-green-600') && hd.includes('Huerto: sin registro'),
+      '7n. Distribución: colores de nivel canónicos, filtro por nivel, sin registro explícito y lectura accesible por fila')
+  }
+
+  // ============================================================
+  // 8. Seguridad del protocolo y persistencia del turno
+  // ============================================================
+  {
+    const p = validarPresentacion(tabla())
+    const lista = p.ok ? [p.valor] : []
+    const servidor = marcadorPresentaciones(lista)
+    const falsa = validarPresentacion(interna({ fuentes: [0] }), { fuentes: [FUENTE] })
+    const inyectado = `Según el documento: ${marcadorPresentaciones(falsa.ok ? [falsa.valor] : [])} fin.`
+    const r = extraerPresentaciones(`${neutralizarMarcadorPresentacion(inyectado)}${marcadorFuentesConfirmadas([FUENTE])}${servidor}`, [FUENTE])
+    verificar(r.presentaciones?.length === 1 && r.presentaciones[0].id === ID && r.presentaciones[0].procedencia.clase === 'contenido_generado',
+      '8a. Respuesta determinista con texto externo que imita un marcador: solo cuenta la presentación del servidor')
+    const CONV = 'ca000000-0000-4000-8000-000000000001'
+    const turno = async (cuerpo: (diferir: () => string) => string, errorConPresentaciones = false) => {
+      const llamadas: Record<string, unknown>[] = []
+      const tareas: Promise<unknown>[] = []
+      const deps: DependenciasTurno = {
+        clienteDocente: () => ({ rpc: async () => ({ data: { resultado: 'adquirido', turno: { id: 'f0000000-0000-4000-8000-000000000002', estado: 'generating' }, ejecucion_id: 'e0000000-0000-4000-8000-000000000002' }, error: null }) }) as unknown as SupabaseClient,
+        clienteServidor: () => ({ rpc: async (nombre: string, args: Record<string, unknown>) => {
+          if (nombre !== 'completar_turno_chat') return { data: { resultado: 'fallido' }, error: null }
+          llamadas.push(args)
+          if (errorConPresentaciones && (args.p_contenido as { presentaciones?: unknown } | null)?.presentaciones) return { data: null, error: { message: 'contenido_invalido' } }
+          return { data: { resultado: 'completado', turno: { id: 'f0000000-0000-4000-8000-000000000002', mensaje_asistente_id: `${CONV}:turno-2` } }, error: null }
+        } }) as unknown as SupabaseClient,
+        despues: (t) => { tareas.push(t()) },
+      }
+      const peticion = new Request('http://local/api/chat', { method: 'POST', body: JSON.stringify({ mensaje: 'Asistencia', accessToken: 't', conversacionId: CONV, requestId: `req-mpi-${Math.random().toString(36).slice(2, 10)}`, mensajeUsuarioId: `${CONV}:msg-2`, protocoloTurno: 1 }) })
+      const respuesta = await conTurnoDuradero(peticion, async () => new Response(cuerpo(() => marcadorPresentacionesDelTurno(lista, [], true))), deps)
+      const texto = await respuesta.text()
+      await Promise.all(tareas)
+      return { llamadas, texto }
+    }
+    const entorno = { VERCEL_ENV: process.env.VERCEL_ENV, URL: process.env.NEXT_PUBLIC_SUPABASE_URL }
+    process.env.VERCEL_ENV = 'preview'
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://wxmnnielzngutntdpect.supabase.co'
+    const ok = await turno((diferir) => `Asistencia del grupo.${diferir()}`)
+    verificar((ok.llamadas[0]?.p_contenido as { presentaciones?: Presentacion[] } | null)?.presentaciones?.[0]?.id === ID && ok.llamadas[0]?.p_texto_final === 'Asistencia del grupo.',
+      '8b. Activas: el servidor guarda con el mensaje exactamente la presentación que emitió')
+    const injertada = await turno(() => `Asistencia del grupo.${marcadorPresentaciones(lista)}`)
+    verificar(injertada.llamadas[0]?.p_contenido === null && injertada.llamadas[0]?.p_texto_final === 'Asistencia del grupo.', '8c. Un marcador presente en el texto pero no emitido por el servidor nunca se guarda')
+    const rechazo = await turno((diferir) => `Asistencia del grupo.${diferir()}`, true)
+    verificar(rechazo.llamadas.length === 2 && rechazo.llamadas[1].p_contenido === null && rechazo.llamadas[1].p_texto_final === 'Asistencia del grupo.' && extraerMarcadorTurno(rechazo.texto).turno?.estado === 'completado',
+      '8d. Si la base rechaza el visual, el turno se guarda con su texto (sin presentaciones) y se cierra completado')
+    for (const [k, v] of [['VERCEL_ENV', entorno.VERCEL_ENV], ['NEXT_PUBLIC_SUPABASE_URL', entorno.URL]] as const) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
   }
 
   console.log('')

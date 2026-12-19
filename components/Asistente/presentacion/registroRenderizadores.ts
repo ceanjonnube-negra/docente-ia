@@ -13,4 +13,6 @@ export type PropsRenderizador<T extends TipoPresentacion> = { presentacion: Pres
 
 export const RENDERIZADORES: { [T in TipoPresentacion]: LazyExoticComponent<ComponentType<PropsRenderizador<T>>> } = {
   tabla: lazy(() => import('./TablaPresentacion')),
+  barras: lazy(() => import('./BarrasPresentacion')),
+  distribucion: lazy(() => import('./DistribucionPresentacion')),
 }

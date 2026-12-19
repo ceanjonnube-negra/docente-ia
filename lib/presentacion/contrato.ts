@@ -26,12 +26,15 @@ import type { NivelTextoCanonico } from '@/lib/seguimiento/conversionCalificacio
 
 export const VERSION_CONTRATO_PRESENTACION = 1 as const
 
-// Interruptor ÚNICO de MPI-1C: emitir presentaciones en turnos reales y
-// guardarlas en el servidor (completar_turno_chat) se activan juntos, y solo
-// con la migración que agrega `presentaciones` a la lista de campos del
-// mensaje. Mientras sea false, el servidor nunca emite el marcador y
-// turnosChat nunca manda el campo (la función actual abortaría el turno).
-export const PRESENTACIONES_ACTIVAS = false
+// Interruptor ÚNICO: emitir presentaciones en turnos reales y guardarlas en
+// el servidor (completar_turno_chat) se activan juntos, y solo donde está la
+// migración 20261222000000. Hoy: Preview (E2E), desactivable con
+// MPI_PRESENTACIONES=0, y nunca contra el proyecto de Production (cuya
+// base aún no la tiene). Inactivo: el servidor no emite el marcador y
+// turnosChat no manda el campo (la función anterior abortaría el turno).
+const PROYECTO_PRODUCTION = 'abdtrkdfobrkramerrrc'
+export const presentacionesActivas = (env: Record<string, string | undefined> = process.env) =>
+  env.VERCEL_ENV === 'preview' && env.MPI_PRESENTACIONES !== '0' && !(env.NEXT_PUBLIC_SUPABASE_URL ?? '').includes(PROYECTO_PRODUCTION)
 
 // Procedencia: de dónde salen los datos, siempre establecida por el
 // servidor (emision.ts), nunca por afirmación del modelo.
@@ -90,15 +93,42 @@ export type VistaTabla = {
   densidad?: 'normal' | 'compacta'
 }
 
+// --- Piezas comunes de las representaciones académicas ---
+// Indicador destacado: una cifra TAL COMO la produjo la herramienta (conteo
+// directo o el porcentaje oficial que ya da el texto); null = sin dato.
+// detalle: denominador, periodo o criterio cuando importa.
+export type Indicador = { clave: string; etiqueta: string; valor: number | null; formato: 'entero' | 'porcentaje'; detalle?: string }
+// Tonos semánticos cerrados (el renderizador decide el color; nunca colores
+// libres en el contrato).
+export type TonoSerie = 'presente' | 'retardo' | 'falta' | 'justificada' | 'sin_registro' | 'neutro'
+
+// --- Tipo 'barras': cantidades por categoría (alumno, día…) ---
+// valores: uno por serie; null = SIN REGISTRO (nunca cero). Con varias
+// series y vista.apiladas, se apilan.
+export type SerieBarras = { clave: string; etiqueta: string; tono: TonoSerie }
+export type CategoriaBarras = { clave: string; etiqueta: string; valores: (number | null)[]; nota?: string }
+export type DatosBarras = { unidad: string; series: SerieBarras[]; categorias: CategoriaBarras[]; indicadores?: Indicador[]; notas?: string[] }
+export type VistaBarras = { apiladas?: boolean; visibles?: number }
+
+// --- Tipo 'distribucion': niveles canónicos por fila (proyecto, alumno) ---
+// conteos null = SIN REGISTRO en esa fila (distinto de «Sin evaluar», que es
+// un conteo del nivel no_evaluado). total: la distribución de todo lo incluido.
+export type ConteoNiveles = Record<NivelTextoCanonico, number>
+export type FilaDistribucion = { clave: string; etiqueta: string; detalle?: string; conteos: ConteoNiveles | null }
+export type DatosDistribucion = { dimension: string; unidad: string; filas: FilaDistribucion[]; total?: ConteoNiveles; indicadores?: Indicador[]; notas?: string[] }
+export type VistaDistribucion = { visibles?: number }
+
 // Registro de tipos: cada tipo nuevo agrega aquí sus datos y su vista, su
 // validador (validar.ts) y su componente (registroRenderizadores.ts); el
 // compilador exige los tres.
 export type MapaTiposPresentacion = {
   tabla: { datos: DatosTabla; vista: VistaTabla }
+  barras: { datos: DatosBarras; vista: VistaBarras }
+  distribucion: { datos: DatosDistribucion; vista: VistaDistribucion }
 }
 export type TipoPresentacion = keyof MapaTiposPresentacion
-export const TIPOS_PRESENTACION: readonly TipoPresentacion[] = ['tabla']
-export const NOMBRE_TIPO_PRESENTACION: Record<TipoPresentacion, string> = { tabla: 'tabla' }
+export const TIPOS_PRESENTACION: readonly TipoPresentacion[] = ['tabla', 'barras', 'distribucion']
+export const NOMBRE_TIPO_PRESENTACION: Record<TipoPresentacion, string> = { tabla: 'tabla', barras: 'gráfica de barras', distribucion: 'distribución de niveles' }
 
 export type PresentacionDe<T extends TipoPresentacion> = {
   v: typeof VERSION_CONTRATO_PRESENTACION
@@ -129,4 +159,10 @@ export const LIMITES_PRESENTACION = {
   nota: 300,
   fuentes: 8,
   tabla: { columnas: 8, filas: 60, etiqueta: 60, celdaTexto: 200 },
+  etiqueta: 80,
+  detalle: 160,
+  indicadores: 4,
+  notas: 3,
+  barras: { series: 4, categorias: 40 },
+  distribucion: { filas: 40 },
 } as const

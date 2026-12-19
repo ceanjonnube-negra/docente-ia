@@ -8,15 +8,16 @@
 // Emisión: [[PRESENTACION:base64(json)]] al cierre del stream, después de
 // [[FUENTES_CONFIRMADAS]] (sus índices apuntan a ellas). Las presentaciones
 // emitidas se difieren al turno duradero: son las únicas que se guardan.
-// Deshabilitada hasta MPI-1C (PRESENTACIONES_ACTIVAS).
+// Solo donde la base ya admite presentaciones (presentacionesActivas).
 
-import { crearIdPresentacion, LIMITES_PRESENTACION, PRESENTACIONES_ACTIVAS, type HerramientaDatosInternos, type Presentacion, type PresentacionDe, type TipoPresentacion } from './contrato'
+import { crearIdPresentacion, LIMITES_PRESENTACION, presentacionesActivas, type HerramientaDatosInternos, type Presentacion, type PresentacionDe, type TipoPresentacion } from './contrato'
 import { validarPresentacion, type ResultadoValidacion } from './validar'
 import { marcadorPresentaciones } from '@/lib/asistente/textoFinalChat'
 import { diferirPresentacionesAlTurno } from '@/lib/chat/contextoTurno'
 
 // Lo que aporta quien crea la presentación: sin identidad ni procedencia.
 export type ContenidoNuevaPresentacion<T extends TipoPresentacion> = Omit<PresentacionDe<T>, 'v' | 'id' | 'procedencia'>
+export type NuevaPresentacion = { [T in TipoPresentacion]: ContenidoNuevaPresentacion<T> }[TipoPresentacion]
 type Fuentes = readonly { tipo: string }[]
 
 function crear(entrada: object, procedencia: unknown, fuentes: Fuentes): ResultadoValidacion<Presentacion> {
@@ -45,7 +46,7 @@ export function crearPresentacionDelModelo<T extends TipoPresentacion>(entrada: 
 
 // Marcador del turno: solo presentaciones válidas, dentro de los límites;
 // '' si no hay ninguna o si la emisión no está activa. Nunca lanza.
-export function marcadorPresentacionesDelTurno(presentaciones: Presentacion[], fuentes: Fuentes, activas: boolean = PRESENTACIONES_ACTIVAS): string {
+export function marcadorPresentacionesDelTurno(presentaciones: Presentacion[], fuentes: Fuentes, activas: boolean = presentacionesActivas()): string {
   if (!activas || !presentaciones.length) return ''
   const validas = presentaciones.slice(0, LIMITES_PRESENTACION.porMensaje).filter((p) => validarPresentacion(p, { fuentes }).ok)
   if (!validas.length) return ''

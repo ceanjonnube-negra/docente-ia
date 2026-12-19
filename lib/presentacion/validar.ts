@@ -20,8 +20,18 @@ import {
   TIPOS_FUENTE_OFICIAL,
   TIPOS_PRESENTACION,
   VERSION_CONTRATO_PRESENTACION,
+  type CategoriaBarras,
   type ColumnaTabla,
+  type ConteoNiveles,
+  type DatosBarras,
+  type DatosDistribucion,
   type DatosTabla,
+  type FilaDistribucion,
+  type Indicador,
+  type SerieBarras,
+  type TonoSerie,
+  type VistaBarras,
+  type VistaDistribucion,
   type MapaTiposPresentacion,
   type Presentacion,
   type Procedencia,
@@ -147,6 +157,77 @@ function vistaTabla(v: unknown, datos: DatosTabla): VistaTabla {
   return vista
 }
 
+// --- Piezas comunes: indicadores, notas, conteos ---
+const entero = (v: unknown, donde: string) => {
+  if (!Number.isInteger(v) || (v as number) < 0) fallar(`${donde}: no es un entero no negativo`)
+  return v as number
+}
+const cantidad = (v: unknown, donde: string) => {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) fallar(`${donde}: no es una cantidad válida`)
+  return v
+}
+function indicadores(v: unknown): Indicador[] {
+  const lista_ = lista(v, 'datos.indicadores', 1, L.indicadores).map((x, i) => {
+    const o = objeto(x, `indicador ${i}`, ['clave', 'etiqueta', 'valor', 'formato', 'detalle'], ['clave', 'etiqueta', 'valor', 'formato'])
+    const formato = enumerado(o.formato, `indicador ${i}.formato`, ['entero', 'porcentaje'] as const)
+    const valor = o.valor === null ? null : formato === 'entero' ? entero(o.valor, `indicador ${i}.valor`) : cantidad(o.valor, `indicador ${i}.valor`)
+    if (formato === 'porcentaje' && valor !== null && valor > 100) fallar(`indicador ${i}.valor: porcentaje fuera de 0–100`)
+    return { clave: clave(o.clave, `indicador ${i}.clave`), etiqueta: texto(o.etiqueta, `indicador ${i}.etiqueta`, L.etiqueta), valor, formato, ...('detalle' in o ? { detalle: texto(o.detalle, `indicador ${i}.detalle`, L.detalle) } : {}) }
+  })
+  sinDuplicados(lista_.map((x) => x.clave), 'datos.indicadores')
+  return lista_
+}
+const notas = (v: unknown) => lista(v, 'datos.notas', 1, L.notas).map((n, i) => texto(n, `nota ${i}`, L.nota))
+function conteoNiveles(v: unknown, donde: string): ConteoNiveles {
+  const o = objeto(v, donde, ORDEN_NIVELES_CANONICOS, ORDEN_NIVELES_CANONICOS)
+  return Object.fromEntries(ORDEN_NIVELES_CANONICOS.map((n) => [n, entero(o[n], `${donde}.${n}`)])) as ConteoNiveles
+}
+const comunes = (d: Objeto) => ({
+  ...('indicadores' in d ? { indicadores: indicadores(d.indicadores) } : {}),
+  ...('notas' in d ? { notas: notas(d.notas) } : {}),
+})
+const visibles = (o: Objeto, max: number) => {
+  if (!('visibles' in o)) return {}
+  const n = entero(o.visibles, 'vista.visibles')
+  if (n < 1 || n > max) fallar('vista.visibles: fuera de rango')
+  return { visibles: n }
+}
+
+// --- Tipo 'barras' ---
+const TONOS: readonly TonoSerie[] = ['presente', 'retardo', 'falta', 'justificada', 'sin_registro', 'neutro']
+function datosBarras(v: unknown): DatosBarras {
+  const d = objeto(v, 'datos', ['unidad', 'series', 'categorias', 'indicadores', 'notas'], ['unidad', 'series', 'categorias'])
+  const series: SerieBarras[] = lista(d.series, 'datos.series', 1, L.barras.series).map((x, i) => {
+    const o = objeto(x, `serie ${i}`, ['clave', 'etiqueta', 'tono'], ['clave', 'etiqueta', 'tono'])
+    return { clave: clave(o.clave, `serie ${i}.clave`), etiqueta: texto(o.etiqueta, `serie ${i}.etiqueta`, L.etiqueta), tono: enumerado(o.tono, `serie ${i}.tono`, TONOS) }
+  })
+  sinDuplicados(series.map((x) => x.clave), 'datos.series')
+  const categorias: CategoriaBarras[] = lista(d.categorias, 'datos.categorias', 1, L.barras.categorias).map((x, i) => {
+    const o = objeto(x, `categoría ${i}`, ['clave', 'etiqueta', 'valores', 'nota'], ['clave', 'etiqueta', 'valores'])
+    const valores = lista(o.valores, `categoría ${i}.valores`, series.length, series.length).map((n, j) => (n === null ? null : cantidad(n, `categoría ${i}, valor ${j}`)))
+    return { clave: clave(o.clave, `categoría ${i}.clave`), etiqueta: texto(o.etiqueta, `categoría ${i}.etiqueta`, L.etiqueta), valores, ...('nota' in o ? { nota: texto(o.nota, `categoría ${i}.nota`, L.detalle) } : {}) }
+  })
+  sinDuplicados(categorias.map((x) => x.clave), 'datos.categorias')
+  return { unidad: texto(d.unidad, 'datos.unidad', 30), series, categorias, ...comunes(d) }
+}
+function vistaBarras(v: unknown, datos: DatosBarras): VistaBarras {
+  const o = objeto(v, 'vista', ['apiladas', 'visibles'])
+  if ('apiladas' in o && typeof o.apiladas !== 'boolean') fallar('vista.apiladas: no es booleano')
+  return { ...('apiladas' in o ? { apiladas: o.apiladas as boolean } : {}), ...visibles(o, datos.categorias.length) }
+}
+
+// --- Tipo 'distribucion' ---
+function datosDistribucion(v: unknown): DatosDistribucion {
+  const d = objeto(v, 'datos', ['dimension', 'unidad', 'filas', 'total', 'indicadores', 'notas'], ['dimension', 'unidad', 'filas'])
+  const filas: FilaDistribucion[] = lista(d.filas, 'datos.filas', 1, L.distribucion.filas).map((x, i) => {
+    const o = objeto(x, `fila ${i}`, ['clave', 'etiqueta', 'detalle', 'conteos'], ['clave', 'etiqueta', 'conteos'])
+    return { clave: clave(o.clave, `fila ${i}.clave`), etiqueta: texto(o.etiqueta, `fila ${i}.etiqueta`, L.etiqueta), ...('detalle' in o ? { detalle: texto(o.detalle, `fila ${i}.detalle`, L.detalle) } : {}), conteos: o.conteos === null ? null : conteoNiveles(o.conteos, `fila ${i}.conteos`) }
+  })
+  sinDuplicados(filas.map((x) => x.clave), 'datos.filas')
+  return { dimension: texto(d.dimension, 'datos.dimension', 30), unidad: texto(d.unidad, 'datos.unidad', 30), filas, ...('total' in d ? { total: conteoNiveles(d.total, 'datos.total') } : {}), ...comunes(d) }
+}
+const vistaDistribucion = (v: unknown, datos: DatosDistribucion): VistaDistribucion => visibles(objeto(v, 'vista', ['visibles']), datos.filas.length)
+
 // Registro de validadores por tipo (uno por entrada de MapaTiposPresentacion).
 type ValidadorTipo<T extends TipoPresentacion> = {
   datos: (v: unknown) => MapaTiposPresentacion[T]['datos']
@@ -154,6 +235,8 @@ type ValidadorTipo<T extends TipoPresentacion> = {
 }
 const VALIDADORES: { [T in TipoPresentacion]: ValidadorTipo<T> } = {
   tabla: { datos: datosTabla, vista: vistaTabla },
+  barras: { datos: datosBarras, vista: vistaBarras },
+  distribucion: { datos: datosDistribucion, vista: vistaDistribucion },
 }
 
 // --- Presentación completa ---
