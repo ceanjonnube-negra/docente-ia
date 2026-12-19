@@ -473,10 +473,13 @@ export function idMensajeRemoto(conversacionRemotaId: string, mensajeId: string)
 // token de una propuesta de lista nunca sale del dispositivo.
 export function mensajeAFilaRemota(conversacionRemotaId: string, docenteId: string, mensaje: MensajeConversacion): FilaMensajeRemoto {
   const [ligero] = aligerarParaGuardar([mensaje])
-  // Presentaciones (MPI): las guarda SOLO el servidor (completar_turno_chat);
-  // la copia local las conserva para la interfaz, pero el cliente nunca las
-  // escribe en mensajes_chat.
-  const { id, rol, texto, creadoEn, presentaciones: _soloServidor, ...contenido } = ligero
+  // Presentaciones (MPI): el cliente nunca escribe su contenido; sube solo
+  // sus identidades (presentacionesRef) y la base copia el snapshot que el
+  // servidor registró al emitirlas (migración 20261223000000). La copia local
+  // las conserva completas para la interfaz.
+  const { id, rol, texto, creadoEn, presentaciones, ...contenido } = ligero
+  const referencias = presentaciones?.length ? presentaciones.map((p) => p.id) : contenido.presentacionesRef
+  if (referencias?.length) contenido.presentacionesRef = referencias
   if (contenido.datosPropuestaLista) contenido.datosPropuestaLista = { ...contenido.datosPropuestaLista, token: undefined }
   return {
     id: idMensajeRemoto(conversacionRemotaId, id),

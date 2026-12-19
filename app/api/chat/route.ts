@@ -20,7 +20,7 @@ import { cancelarCambioPerfil, confirmarCambioPerfil, leerPropuestaPerfil, pideC
 import { diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { FiltroMarcadorPresentacion, neutralizarMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
 import { textoObservacionVoz } from '@/lib/asistente/aceptacionVoz'
-import { marcadorPresentacionesDelTurno } from '@/lib/presentacion/emision'
+import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presentacion/emision'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
 import { archivoPedidoConAjuste, dependenciasArchivoVersion, obtenerArchivoDeVersion, respuestaArchivoVersion } from '@/lib/planeacion/archivosVersion'
@@ -532,6 +532,14 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     ? leerVinculoConversacion(supabaseUser, conversacionIdSolicitada)
     : Promise.resolve({ estado: 'sin_conversacion' })
   let conversacionAutorizadaPromise: Promise<{ id: string; grupoId: string | null } | null> | null = null
+  // Propietario de las presentaciones del turno (MPI): el docente y SU
+  // conversación (texto o voz), leída con su sesión. Sin conversación propia,
+  // no se emiten presentaciones (no podrían reconstruirse).
+  const propietarioDePresentaciones = async (docenteId: string): Promise<PropietarioPresentacion | null> => {
+    if (!conversacionIdSolicitada) return null
+    const vinculo = await vinculoConversacionPromise
+    return vinculo.estado === 'con_grupo' || vinculo.estado === 'sin_grupo' || vinculo.estado === 'antigua' ? { docenteId, conversacionId: vinculo.id } : null
+  }
   const obtenerConversacionAutorizada = () => {
     if (!conversacionAutorizadaPromise) {
       conversacionAutorizadaPromise = (async () => {
@@ -1715,7 +1723,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           const marcaFuentes = resultadoDeModulo.fuente ? marcadorFuentesConfirmadas([resultadoDeModulo.fuente]) : ''
           // Visual de los mismos datos (MPI), con la procedencia que fijó el
           // servidor; va después de las fuentes, cuyos índices referencia.
-          const marcaPresentacion = resultadoDeModulo.presentacion ? marcadorPresentacionesDelTurno([resultadoDeModulo.presentacion], resultadoDeModulo.fuente ? [resultadoDeModulo.fuente] : []) : ''
+          const marcaPresentacion = resultadoDeModulo.presentacion && userId
+            ? await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [resultadoDeModulo.presentacion], resultadoDeModulo.fuente ? [resultadoDeModulo.fuente] : [])
+            : ''
           return respuestaTexto(clasificacion.intencion_principal === 'planeacion_consultar' ? `${resultadoDeModulo.texto}\n${MARCADOR_DOCUMENTO_RECUPERADO}` : `${resultadoDeModulo.texto}${marcaFuentes}`, marcaPresentacion)
         }
       }

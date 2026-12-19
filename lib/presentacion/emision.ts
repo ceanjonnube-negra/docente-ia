@@ -6,14 +6,20 @@
 // contenido generado o ejemplo didáctico.
 //
 // Emisión: [[PRESENTACION:base64(json)]] al cierre del stream, después de
-// [[FUENTES_CONFIRMADAS]] (sus índices apuntan a ellas). Las presentaciones
-// emitidas se difieren al turno duradero: son las únicas que se guardan.
+// [[FUENTES_CONFIRMADAS]] (sus índices apuntan a ellas). Antes de emitir, el
+// servidor registra el snapshot en presentaciones_emitidas (docente y
+// conversación): es la ÚNICA fuente de las presentaciones guardadas. Quien
+// guarde el mensaje —el turno duradero o la sincronización del cliente (voz,
+// «Abrir en Lista»)— envía solo sus identidades (presentacionesRef) y la
+// base copia el snapshot canónico (migración 20261223000000). Sin registro no
+// se emite: lo que se ve siempre se puede reconstruir.
 // Solo donde la base ya admite presentaciones (presentacionesActivas).
 
 import { crearIdPresentacion, LIMITES_PRESENTACION, presentacionesActivas, type HerramientaDatosInternos, type Presentacion, type PresentacionDe, type TipoPresentacion } from './contrato'
 import { validarPresentacion, type ResultadoValidacion } from './validar'
 import { marcadorPresentaciones } from '@/lib/asistente/textoFinalChat'
 import { diferirPresentacionesAlTurno } from '@/lib/chat/contextoTurno'
+import type { SupabaseClient } from '@supabase/supabase-js'
 
 // Lo que aporta quien crea la presentación: sin identidad ni procedencia.
 export type ContenidoNuevaPresentacion<T extends TipoPresentacion> = Omit<PresentacionDe<T>, 'v' | 'id' | 'procedencia'>
@@ -44,14 +50,32 @@ export function crearPresentacionDelModelo<T extends TipoPresentacion>(entrada: 
   return crear({ tipo, contenido, datos, ...(vista !== undefined ? { vista } : {}) }, { clase }, fuentes)
 }
 
-// Marcador del turno: solo presentaciones válidas, dentro de los límites;
-// '' si no hay ninguna o si la emisión no está activa. Nunca lanza.
-export function marcadorPresentacionesDelTurno(presentaciones: Presentacion[], fuentes: Fuentes, activas: boolean = presentacionesActivas()): string {
-  if (!activas || !presentaciones.length) return ''
+// Propietario del mensaje: el docente y SU conversación (ya verificada).
+export type PropietarioPresentacion = { docenteId: string; conversacionId: string }
+
+// Registra y emite: solo presentaciones válidas, dentro de los límites, en
+// una conversación propia y con su snapshot registrado. '' si no hay ninguna,
+// si la emisión no está activa o si el registro falla (queda solo el texto).
+// Nunca lanza.
+export async function emitirPresentaciones(sbServicio: SupabaseClient, propietario: PropietarioPresentacion | null, presentaciones: Presentacion[], fuentes: Fuentes, activas: boolean = presentacionesActivas()): Promise<string> {
+  if (!activas || !propietario || !presentaciones.length) return ''
   const validas = presentaciones.slice(0, LIMITES_PRESENTACION.porMensaje).filter((p) => validarPresentacion(p, { fuentes }).ok)
   if (!validas.length) return ''
   const marcador = marcadorPresentaciones(validas)
   if (marcador.length > LIMITES_PRESENTACION.caracteresMarcador) return ''
+  try {
+    const { error } = await sbServicio.from('presentaciones_emitidas').upsert(
+      validas.map((p) => ({ id: p.id, docente_id: propietario.docenteId, conversacion_id: propietario.conversacionId, presentacion: p })),
+      { onConflict: 'id', ignoreDuplicates: true },
+    )
+    if (error) {
+      console.warn(`[MPI] snapshot no registrado (${error.message}); solo texto`)
+      return ''
+    }
+  } catch (e) {
+    console.warn('[MPI] snapshot no registrado; solo texto:', e)
+    return ''
+  }
   diferirPresentacionesAlTurno(validas)
   return marcador
 }

@@ -16,11 +16,11 @@ URL="$SERVIDOR/$BASE"
 psql -X -q "$SERVIDOR/postgres" -c "create database $BASE" >/dev/null
 trap 'psql -X -q "$SERVIDOR/postgres" -c "drop database if exists $BASE with (force)" >/dev/null' EXIT
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/base-supabase-turnos.sql" >/dev/null
-for m in 20261129000000_turnos_chat_duraderos 20261130000000_turnos_chat_tarjetas 20261211000000_turnos_chat_vinculos_documentales 20261222000000_presentaciones_mensaje; do
+for m in 20261129000000_turnos_chat_duraderos 20261130000000_turnos_chat_tarjetas 20261211000000_turnos_chat_vinculos_documentales 20261222000000_presentaciones_mensaje 20261223000000_presentaciones_emitidas; do
   psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/$m.sql" >/dev/null 2>&1
 done
 # Idempotente: aplicarla otra vez no falla ni duplica el trigger.
-psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261222000000_presentaciones_mensaje.sql" >/dev/null 2>&1
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261223000000_presentaciones_emitidas.sql" >/dev/null 2>&1
 psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-presentaciones-persistencia.sql" >/dev/null
 psql -X -q -At "$URL" -c "select case when ok then '✓ ' else '✗ ' end || nombre from public.resultados order by n"
 fallos=$(psql -X -q -At "$URL" -c "select count(*) from public.resultados where not ok")

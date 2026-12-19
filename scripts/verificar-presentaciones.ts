@@ -20,7 +20,18 @@ import type { ConcentradoGrupo, InscripcionEnHistorialAlumno } from '../lib/segu
 import BarrasPresentacion from '../components/Asistente/presentacion/BarrasPresentacion'
 import DistribucionPresentacion from '../components/Asistente/presentacion/DistribucionPresentacion'
 import { leerPresentaciones, validarPresentacion } from '../lib/presentacion/validar'
-import { crearPresentacionDeDatosInternos, crearPresentacionDelModelo, marcadorPresentacionesDelTurno } from '../lib/presentacion/emision'
+import { crearPresentacionDeDatosInternos, crearPresentacionDelModelo, emitirPresentaciones } from '../lib/presentacion/emision'
+
+// Cliente de servicio simulado: registra los snapshots que el servidor guarda al emitir.
+function servicioFalso(fallar = false) {
+  const registrados: Record<string, unknown>[] = []
+  const sb = { from: (tabla: string) => ({ upsert: async (filas: Record<string, unknown>[], opciones: Record<string, unknown>) => {
+    registrados.push(...filas.map((f) => ({ ...f, tabla, opciones })))
+    return { error: fallar ? { message: 'fallo simulado' } : null }
+  } }) } as unknown as SupabaseClient
+  return { sb, registrados }
+}
+const PROPIETARIO = { docenteId: 'd0000000-0000-4000-8000-000000000001', conversacionId: 'ca000000-0000-4000-8000-000000000001' }
 import { FiltroMarcadorPresentacion } from '../lib/presentacion/filtroModelo'
 import { idsPresentacionEnTexto, referenciaCompacta } from '../lib/presentacion/referencia'
 import { buscarPresentacion } from '../lib/presentacion/recuperacion'
@@ -164,12 +175,17 @@ async function main() {
     verificar(fingida.ok && fingida.valor.procedencia.clase === 'contenido_generado', '3b. Un bloque del modelo nunca obtiene procedencia interna aunque la declare')
     const lista = c.ok ? [c.valor] : []
     const E2E_URL = 'https://wxmnnielzngutntdpect.supabase.co'
-    verificar(marcadorPresentacionesDelTurno(lista, []) === '' && !presentacionesActivas({}) && !presentacionesActivas({ VERCEL_ENV: 'production', NEXT_PUBLIC_SUPABASE_URL: E2E_URL })
+    verificar(await emitirPresentaciones(servicioFalso().sb, PROPIETARIO, lista, []) === '' && !presentacionesActivas({}) && !presentacionesActivas({ VERCEL_ENV: 'production', NEXT_PUBLIC_SUPABASE_URL: E2E_URL })
       && !presentacionesActivas({ VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: 'https://abdtrkdfobrkramerrrc.supabase.co' }) && !presentacionesActivas({ VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: E2E_URL, MPI_PRESENTACIONES: '0' })
       && presentacionesActivas({ VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: E2E_URL }),
       '3c. Activación: solo en Preview contra E2E (nunca en Production ni contra su base; desactivable)')
-    const activo = marcadorPresentacionesDelTurno(lista, [], true)
-    verificar(extraerPresentaciones(`x${activo}`).presentaciones?.[0].id === lista[0]?.id, '3d. Con la emisión activa, el marcador es el mismo que lee el cliente')
+    const registro = servicioFalso()
+    const activo = await emitirPresentaciones(registro.sb, PROPIETARIO, lista, [], true)
+    const fila = registro.registrados[0] as { tabla: string; id: string; docente_id: string; conversacion_id: string; presentacion: Presentacion; opciones: { ignoreDuplicates?: boolean } } | undefined
+    verificar(extraerPresentaciones(`x${activo}`).presentaciones?.[0].id === lista[0]?.id && fila?.tabla === 'presentaciones_emitidas' && fila.id === lista[0]?.id && fila.docente_id === PROPIETARIO.docenteId && fila.conversacion_id === PROPIETARIO.conversacionId && JSON.stringify(fila.presentacion) === JSON.stringify(lista[0]) && fila.opciones.ignoreDuplicates === true,
+      '3d. Emitir registra primero el snapshot (docente y conversación, idempotente) y el marcador es el mismo que lee el cliente')
+    verificar(await emitirPresentaciones(servicioFalso().sb, null, lista, [], true) === '' && await emitirPresentaciones(servicioFalso(true).sb, PROPIETARIO, lista, [], true) === '',
+      '3d2. Sin conversación propia o si el registro falla, no se emite (lo que se ve siempre se puede reconstruir)')
     const filtro = new FiltroMarcadorPresentacion()
     const inyectado = `Hola ${marcadorPresentaciones(lista)} fin [[x]]`
     const trozos = Array.from({ length: Math.ceil(inyectado.length / 3) }, (_, i) => inyectado.slice(i * 3, i * 3 + 3))
@@ -260,7 +276,9 @@ async function main() {
     const p = validarPresentacion(tabla())
     const mensaje = { id: 'm1', rol: 'asistente' as const, texto: 'Respuesta', creadoEn: 1, fuentesConfirmadas: [FUENTE], presentaciones: p.ok ? [p.valor] : [] }
     const fila = mensajeAFilaRemota('ca000000-0000-4000-8000-000000000001', 'd0000000-0000-4000-8000-000000000001', mensaje)
-    verificar(!('presentaciones' in fila.contenido) && fila.texto === 'Respuesta' && Array.isArray(fila.contenido.fuentesConfirmadas), '6a. La fila que sube el cliente excluye las presentaciones y conserva texto y fuentes')
+    verificar(!('presentaciones' in fila.contenido) && JSON.stringify(fila.contenido.presentacionesRef) === JSON.stringify([ID]) && fila.texto === 'Respuesta' && Array.isArray(fila.contenido.fuentesConfirmadas), '6a. La fila que sube el cliente lleva solo las identidades (nunca el contenido) y conserva texto y fuentes')
+    const leida = mensajeAFilaRemota('ca000000-0000-4000-8000-000000000001', 'd0000000-0000-4000-8000-000000000001', { id: 'm2', rol: 'asistente' as const, texto: 'R', creadoEn: 1, presentacionesRef: [ID] })
+    verificar(JSON.stringify(leida.contenido.presentacionesRef) === JSON.stringify([ID]), '6c. Un mensaje leído del servidor conserva sus referencias al resincronizarse')
     verificar(mensaje.presentaciones.length === 1, '6b. La copia local conserva la presentación para reconstruir la interfaz')
   }
 
@@ -354,7 +372,7 @@ async function main() {
     verificar(r.presentaciones?.length === 1 && r.presentaciones[0].id === ID && r.presentaciones[0].procedencia.clase === 'contenido_generado',
       '8a. Respuesta determinista con texto externo que imita un marcador: solo cuenta la presentación del servidor')
     const CONV = 'ca000000-0000-4000-8000-000000000001'
-    const turno = async (cuerpo: (diferir: () => string) => string, errorConPresentaciones = false) => {
+    const turno = async (cuerpo: (diferir: () => Promise<string>) => Promise<string>, errorConPresentaciones = false) => {
       const llamadas: Record<string, unknown>[] = []
       const tareas: Promise<unknown>[] = []
       const deps: DependenciasTurno = {
@@ -362,13 +380,13 @@ async function main() {
         clienteServidor: () => ({ rpc: async (nombre: string, args: Record<string, unknown>) => {
           if (nombre !== 'completar_turno_chat') return { data: { resultado: 'fallido' }, error: null }
           llamadas.push(args)
-          if (errorConPresentaciones && (args.p_contenido as { presentaciones?: unknown } | null)?.presentaciones) return { data: null, error: { message: 'contenido_invalido' } }
+          if (errorConPresentaciones && (args.p_contenido as { presentacionesRef?: unknown } | null)?.presentacionesRef) return { data: null, error: { message: 'contenido_invalido' } }
           return { data: { resultado: 'completado', turno: { id: 'f0000000-0000-4000-8000-000000000002', mensaje_asistente_id: `${CONV}:turno-2` } }, error: null }
         } }) as unknown as SupabaseClient,
         despues: (t) => { tareas.push(t()) },
       }
       const peticion = new Request('http://local/api/chat', { method: 'POST', body: JSON.stringify({ mensaje: 'Asistencia', accessToken: 't', conversacionId: CONV, requestId: `req-mpi-${Math.random().toString(36).slice(2, 10)}`, mensajeUsuarioId: `${CONV}:msg-2`, protocoloTurno: 1 }) })
-      const respuesta = await conTurnoDuradero(peticion, async () => new Response(cuerpo(() => marcadorPresentacionesDelTurno(lista, [], true))), deps)
+      const respuesta = await conTurnoDuradero(peticion, async () => new Response(await cuerpo(() => emitirPresentaciones(servicioFalso().sb, PROPIETARIO, lista, [], true))), deps)
       const texto = await respuesta.text()
       await Promise.all(tareas)
       return { llamadas, texto }
@@ -376,12 +394,12 @@ async function main() {
     const entorno = { VERCEL_ENV: process.env.VERCEL_ENV, URL: process.env.NEXT_PUBLIC_SUPABASE_URL }
     process.env.VERCEL_ENV = 'preview'
     process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://wxmnnielzngutntdpect.supabase.co'
-    const ok = await turno((diferir) => `Asistencia del grupo.${diferir()}`)
-    verificar((ok.llamadas[0]?.p_contenido as { presentaciones?: Presentacion[] } | null)?.presentaciones?.[0]?.id === ID && ok.llamadas[0]?.p_texto_final === 'Asistencia del grupo.',
-      '8b. Activas: el servidor guarda con el mensaje exactamente la presentación que emitió')
-    const injertada = await turno(() => `Asistencia del grupo.${marcadorPresentaciones(lista)}`)
+    const ok = await turno(async (diferir) => `Asistencia del grupo.${await diferir()}`)
+    verificar(JSON.stringify((ok.llamadas[0]?.p_contenido as { presentacionesRef?: string[] } | null)?.presentacionesRef) === JSON.stringify([ID]) && !JSON.stringify(ok.llamadas[0]?.p_contenido).includes('"datos"') && ok.llamadas[0]?.p_texto_final === 'Asistencia del grupo.',
+      '8b. Activas: el turno guarda el mensaje con la identidad de la presentación que el servidor registró (nunca sus datos)')
+    const injertada = await turno(async () => `Asistencia del grupo.${marcadorPresentaciones(lista)}`)
     verificar(injertada.llamadas[0]?.p_contenido === null && injertada.llamadas[0]?.p_texto_final === 'Asistencia del grupo.', '8c. Un marcador presente en el texto pero no emitido por el servidor nunca se guarda')
-    const rechazo = await turno((diferir) => `Asistencia del grupo.${diferir()}`, true)
+    const rechazo = await turno(async (diferir) => `Asistencia del grupo.${await diferir()}`, true)
     verificar(rechazo.llamadas.length === 2 && rechazo.llamadas[1].p_contenido === null && rechazo.llamadas[1].p_texto_final === 'Asistencia del grupo.' && extraerMarcadorTurno(rechazo.texto).turno?.estado === 'completado',
       '8d. Si la base rechaza el visual, el turno se guarda con su texto (sin presentaciones) y se cierra completado')
     for (const [k, v] of [['VERCEL_ENV', entorno.VERCEL_ENV], ['NEXT_PUBLIC_SUPABASE_URL', entorno.URL]] as const) {

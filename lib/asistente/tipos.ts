@@ -153,6 +153,10 @@ export type MensajeConversacion = {
   // complementan el texto; sus índices de fuentes apuntan a fuentesConfirmadas.
   // Viajan en mensajes_chat.contenido y se revalidan al dibujarse.
   presentaciones?: Presentacion[]
+  // Identidades de esas presentaciones tal como viajan en mensajes_chat (la
+  // base copia el snapshot canónico registrado por el servidor; el cliente
+  // nunca sube su contenido). Llegan con las filas leídas del servidor.
+  presentacionesRef?: string[]
   archivo?: ArchivoGeneradoInfo
   // Varios archivos generados en ESTE mismo turno (ej. planeación +
   // hoja de evaluación en la misma respuesta) — campo nuevo y aditivo,

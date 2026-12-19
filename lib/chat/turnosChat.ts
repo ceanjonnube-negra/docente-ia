@@ -278,12 +278,11 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     // vuelve a generar). null si depende del estado del cliente.
     const mensaje = mensajeDeRespuesta(crudo)
     const visible = mensaje?.texto ?? null
-    // Presentaciones (MPI): solo las que el servidor creó y difirió al turno
-    // (contexto), nunca las que aparezcan en el texto; y solo con
-    // PRESENTACIONES_ACTIVAS, que se activa junto con la migración que las
-    // admite en completar_turno_chat (hoy un campo desconocido abortaría el turno).
+    // Presentaciones (MPI): solo las identidades de las que el servidor
+    // registró y difirió a este turno (contexto), nunca las que aparezcan en el
+    // texto; la base copia su snapshot canónico (migración 20261223000000).
     const presentaciones = presentacionesActivas() && mensaje && contexto.presentaciones?.length ? contexto.presentaciones : null
-    const tarjetas = mensaje && (mensaje.archivo || mensaje.contenidoDocumento || presentaciones) ? { ...(mensaje.archivo ? { archivo: mensaje.archivo, archivos: mensaje.archivos } : {}), ...(mensaje.contenidoDocumento ? { contenidoDocumento: mensaje.contenidoDocumento } : {}), ...(presentaciones ? { presentaciones } : {}) } : null
+    const tarjetas = mensaje && (mensaje.archivo || mensaje.contenidoDocumento || presentaciones) ? { ...(mensaje.archivo ? { archivo: mensaje.archivo, archivos: mensaje.archivos } : {}), ...(mensaje.contenidoDocumento ? { contenidoDocumento: mensaje.contenidoDocumento } : {}), ...(presentaciones ? { presentacionesRef: presentaciones.map((p) => p.id) } : {}) } : null
     // Vínculo documental que la ruta validó y difirió al turno (nunca los
     // marcadores del texto): se guarda atómicamente con el mensaje.
     const contenido = tarjetas || contexto.vinculo ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}) } : null
@@ -306,7 +305,7 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     // sin presentaciones (la función es atómica: el primer intento no dejó nada).
     if (r.error && presentaciones && contenido) {
       console.warn(`[MPI] presentaciones rechazadas al guardar (${r.error.message}); se guarda el mensaje sin ellas`)
-      const { presentaciones: _rechazadas, ...sinPresentaciones } = contenido as Record<string, unknown>
+      const { presentacionesRef: _rechazadas, ...sinPresentaciones } = contenido as Record<string, unknown>
       r = await completarCon(Object.keys(sinPresentaciones).length ? sinPresentaciones as typeof contenido : null)
     }
     const completado = r.data as ResultadoAdquisicion | null
