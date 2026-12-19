@@ -108,8 +108,9 @@ const texto = {
   ]
   const frag = seleccionarFragmentos('¿Qué dice el acuerdo sobre la evaluación formativa y la enseñanza?', [{ documento: evaluacion, unidades }])
   const bloque = bloqueEvidencia(frag)
-  verificar(frag[0]?.unidad.id === 'u1' && !frag.some((f) => ['u3', 'u4', 'u5'].includes(f.unidad.id)) && bloque.startsWith('EVIDENCIA DOCUMENTAL OFICIAL CONSULTADA') && bloque.includes('Acuerdo número 10/09/23 — vigente — Artículo 5') && seleccionarFragmentos('hola', [{ documento: evaluacion, unidades }]).length === 0,
-    '5a. Solo los fragmentos pertinentes (no el documento completo ni títulos o encabezados del DOF), con documento, vigencia y apartado; sin términos útiles no se consulta nada')
+  verificar(frag[0]?.unidad.id === 'u1' && !frag.some((f) => ['u3', 'u4', 'u5'].includes(f.unidad.id)) && bloque.startsWith('EVIDENCIA DOCUMENTAL OFICIAL CONSULTADA') && bloque.includes('Acuerdo número 10/09/23 — vigente — Artículo 5') && seleccionarFragmentos('hola', [{ documento: evaluacion, unidades }]).length === 0
+    && seleccionarFragmentos('¿Qué dice el Acuerdo 10/09/23 sobre los ejes articuladores?', [{ documento: evaluacion, unidades }]).length === 0,
+    '5a. Solo los fragmentos pertinentes (no el documento completo ni títulos o encabezados del DOF), con documento, vigencia y apartado; sin términos útiles, o si ningún fragmento trata el tema preguntado, no se inyecta evidencia')
   const consultada = fuentesDeFragmentos(frag, '2026-12-18T00:00:00Z')[0]
   const mencionada = fuenteMencionada(docs[5], '2026-12-18T00:00:00Z')
   const enlaces = fuentesConEnlace([consultada, mencionada, fuenteMencionada(evaluacion, '2026-12-18T00:00:00Z')])

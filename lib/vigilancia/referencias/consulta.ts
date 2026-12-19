@@ -109,6 +109,11 @@ export function seleccionarFragmentos(mensaje: string, unidadesPorDocumento: { d
   const promedio = todas.reduce((t, u) => t + u.tokens.length, 0) / n
   const df = new Map(q.map((w) => [w, todas.filter((u) => u.tokens.includes(w)).length]))
   const minimo = q.length >= 2 ? 2 : 1
+  // Términos de TEMA: los de la pregunta que no son parte del nombre de los
+  // documentos consultados. Si existen, cada fragmento debe contener alguno
+  // (coincidir solo con el nombre del documento no es evidencia del tema).
+  const nombresDocs = new Set(unidadesPorDocumento.flatMap((x) => terminos(`${x.documento.titulo} ${x.documento.nombres.join(' ')}`)))
+  const tema = q.filter((w) => !nombresDocs.has(w))
   const puntuados = todas.map((u) => {
     let coincidencias = 0
     const puntaje = q.reduce((s, w) => {
@@ -118,8 +123,8 @@ export function seleccionarFragmentos(mensaje: string, unidadesPorDocumento: { d
       const idf = Math.log(1 + (n - (df.get(w) ?? 0) + 0.5) / ((df.get(w) ?? 0) + 0.5))
       return s + idf * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * (u.tokens.length / (promedio || 1))))
     }, 0)
-    return { documento: u.documento, unidad: u.unidad, puntaje, coincidencias }
-  }).filter((x) => x.puntaje > 0 && x.coincidencias >= minimo)
+    return { documento: u.documento, unidad: u.unidad, puntaje, coincidencias, conTema: !tema.length || tema.some((w) => u.tokens.includes(w)) }
+  }).filter((x) => x.puntaje > 0 && x.coincidencias >= minimo && x.conTema)
   // Solo los claramente pertinentes: lejos del mejor fragmento no es evidencia.
   const mejor = Math.max(0, ...puntuados.map((x) => x.puntaje))
   return puntuados.filter((x) => x.puntaje >= mejor * 0.4).sort((a, b) => b.puntaje - a.puntaje).slice(0, max).map(({ documento, unidad, puntaje }) => ({ documento, unidad, puntaje }))
