@@ -59,14 +59,20 @@ export async function sincronizarReferencias(sb: SupabaseClient, opciones: { ide
       const principal = await guardarOriginal(sb, d.cuerpo, d.tipo)
       // Anexos: todos deben verificarse; si uno no corresponde, la versión no se registra.
       const anexos: AnexoVersion[] = []
+      const anexosTexto: string[] = []
       for (const a of e.anexos ?? []) {
         const da = await descargarTexto(a.url, a.hosts)
         const ok = identificarAnexo(da.texto, a)
         if (!ok.ok) throw new Error(ok.motivo)
         const g = await guardarOriginal(sb, da.cuerpo, da.tipo)
         anexos.push({ nombre: a.nombre, url: a.url, ruta: g.ruta, sha256: g.huella, bytes: da.cuerpo.length, caracteres: normalizarOficial(da.texto).length })
+        anexosTexto.push(da.texto)
       }
-      const huella = anexos.length ? sha(Buffer.from([principal.huella, ...anexos.map((a) => a.sha256)].join('|'))) : principal.huella
+      // Huella de la versión sobre el TEXTO normalizado (las páginas HTML del DOF
+      // cambian en partes dinámicas sin cambiar el documento); los originales
+      // conservan su huella de bytes en el almacenamiento.
+      const huellaTexto = (t: string) => sha(Buffer.from(normalizarOficial(t)))
+      const huella = sha(Buffer.from([huellaTexto(d.texto), ...anexosTexto.map(huellaTexto)].join('|')))
       const doc = await sb.from('documentos_oficiales').upsert({
         identidad: e.identidad, fuente: e.fuente, url: e.url, titulo: id.titulo, dependencia: e.dependencia, entidad_fuente: e.entidadFuente,
         fecha_publicacion: id.fechaPublicacion, prefiltro: 'candidata', prefiltro_version: 1, estado_clasificacion: 'clasificada',

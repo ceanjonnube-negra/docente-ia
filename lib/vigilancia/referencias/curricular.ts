@@ -88,6 +88,10 @@ export const faseEnPregunta = (mensaje: string): number | null => Number(normali
 const EQUIVALENCIAS: Record<string, string[]> = {
   pda: ['procesos', 'desarrollo', 'aprendizaje'],
   nem: ['nueva', 'escuela', 'mexicana'],
+  fin: ['termino', 'termina', 'concluye', 'conclusion', 'concluira', 'terminara', 'finaliza'],
+  termina: ['termino', 'concluye', 'conclusion', 'concluira', 'terminara'],
+  inicio: ['inicia', 'iniciara', 'comienza', 'comenzara'],
+  vacaciones: ['vacacional', 'receso'],
 }
 export function expandirTerminos(terminos: string[]): string[] {
   return [...new Set(terminos.flatMap((w) => [raiz(w), ...(EQUIVALENCIAS[w] ?? []).map(raiz)]))]

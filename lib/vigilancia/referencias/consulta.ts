@@ -90,7 +90,8 @@ export function faseDelGrupo(niveles: string[], grado: string | null | undefined
 // un documento del catálogo o pregunta qué establece un instrumento oficial.
 const PIDE_FUNDAMENTO = /\b(que|como) (dice|establece|senala|indica|marca|define|plantea|dispone|norma)\b.{0,80}\b(plan|programa|acuerdo|ley|lineamiento|norma|calendario|constitucion|articulo|sep)\b|\bsegun (el|la|los|las) (plan|programa|acuerdo|ley|lineamientos?|norma|constitucion|sep)\b|\bfundament/
 export function necesitaFundamentacion(mensaje: string, requiereConsultaOficial: boolean, mencionados: DocumentoReferencia[]): boolean {
-  return requiereConsultaOficial || mencionados.length > 0 || PIDE_FUNDAMENTO.test(normalizarOficial(mensaje))
+  // Una pregunta curricular consulta el Plan y el programa de la fase (local, sin costo ni búsqueda externa).
+  return requiereConsultaOficial || mencionados.length > 0 || PIDE_FUNDAMENTO.test(normalizarOficial(mensaje)) || esPreguntaCurricular(mensaje)
 }
 
 // ---------- Selección de fragmentos (puro) ----------
@@ -115,7 +116,7 @@ const esEncabezadoEditorial = (u: Pick<Unidad, 'texto'>) => {
 export function seleccionarFragmentos(mensaje: string, unidadesPorDocumento: { documento: DocumentoReferencia; unidades: UnidadReferencia[] }[], max = 4): Fragmento[] {
   const q = expandirTerminos(terminosDeContenido(mensaje))
   if (!q.length) return []
-  const todas = unidadesPorDocumento.flatMap((x) => x.unidades.filter((u) => !esEncabezadoEditorial(u)).map((u) => ({ documento: x.documento, unidad: u, tokens: tokensDe(`${u.encabezado ?? ''} ${u.texto}`) })))
+  const todas = unidadesPorDocumento.flatMap((x) => x.unidades.filter((u) => !esEncabezadoEditorial(u)).map((u) => ({ documento: x.documento, unidad: u, tokens: tokensDe(`${u.encabezado ?? ''} ${u.texto}`), encabezado: new Set(tokensDe(u.encabezado ?? '')) })))
   if (!todas.length) return []
   const n = todas.length
   const promedio = todas.reduce((t, u) => t + u.tokens.length, 0) / n
@@ -133,7 +134,8 @@ export function seleccionarFragmentos(mensaje: string, unidadesPorDocumento: { d
       if (!tf) return s
       coincidencias++
       const idf = Math.log(1 + (n - (df.get(w) ?? 0) + 0.5) / ((df.get(w) ?? 0) + 0.5))
-      return s + idf * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * (u.tokens.length / (promedio || 1))))
+      // El tema en el encabezado del apartado (capítulo, artículo, contenido) pesa más.
+      return s + idf * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * (u.tokens.length / (promedio || 1)))) * (u.encabezado.has(w) ? 1.6 : 1)
     }, 0)
     return { documento: u.documento, unidad: u.unidad, puntaje, coincidencias, conTema: !tema.length || tema.some((w) => u.tokens.includes(w)) }
   }).filter((x) => x.puntaje > 0 && x.coincidencias >= minimo && x.conTema)
