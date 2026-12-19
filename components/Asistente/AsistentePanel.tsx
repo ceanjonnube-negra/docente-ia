@@ -36,6 +36,7 @@ import { ocultarResumenParaGuardar } from '@/lib/planeacion/extraerBorrador'
 import { textoParaMarkdown } from '@/lib/asistente/textoParaMarkdown'
 import { componentesMarkdown } from './EnlaceMarkdown'
 import { FuentesVerificadas } from './FuentesVerificadas'
+import BloquePresentacion from './presentacion/BloquePresentacion'
 
 const saludoPorHora = (): string => obtenerFechaHora(obtenerZonaHorariaDispositivo()).saludo
 
@@ -1194,6 +1195,7 @@ export default function AsistentePanel() {
                     <div className="rounded-2xl px-4 py-3 text-sm leading-relaxed bg-white text-gray-800 shadow-sm rounded-bl-sm w-full">
                       <div className="prose prose-sm max-w-none prose-headings:text-purple-800 prose-headings:font-bold prose-strong:text-gray-900 [&_ol]:list-decimal [&_ul]:list-disc [&_ol]:pl-5 [&_ul]:pl-5 [&_ul.contains-task-list]:list-none [&_ul.contains-task-list]:pl-0">
                         <ReactMarkdown remarkPlugins={[remarkGfm]} components={componentesMarkdown}>{textoParaMarkdown(ocultarResumenParaGuardar(m.texto)).replace(/\n/g, "  \n")}</ReactMarkdown>
+                        {m.presentaciones && <BloquePresentacion presentaciones={m.presentaciones} fuentes={m.fuentesConfirmadas} />}
                         <FuentesVerificadas fuentes={m.fuentesConfirmadas} />
                       </div>
                     </div>
@@ -1272,6 +1274,7 @@ export default function AsistentePanel() {
                     {m.rol === 'asistente' ? (
                       <div className="prose prose-sm max-w-none prose-headings:text-purple-800 prose-headings:font-bold prose-strong:text-gray-900 [&_ol]:list-decimal [&_ul]:list-disc [&_ol]:pl-5 [&_ul]:pl-5 [&_ul.contains-task-list]:list-none [&_ul.contains-task-list]:pl-0">
                         <ReactMarkdown remarkPlugins={[remarkGfm]} components={componentesMarkdown}>{textoParaMarkdown(ocultarResumenParaGuardar(m.texto)).replace(/\n/g, "  \n")}</ReactMarkdown>
+                        {m.presentaciones && <BloquePresentacion presentaciones={m.presentaciones} fuentes={m.fuentesConfirmadas} />}
                         <FuentesVerificadas fuentes={m.fuentesConfirmadas} />
                       </div>
                     ) : m.texto}

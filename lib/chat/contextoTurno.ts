@@ -9,6 +9,7 @@
 // infraestructura de turnos) todo se escribe como siempre.
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import type { Presentacion } from '@/lib/presentacion/contrato'
 
 export type AjusteDelTurno = { planeacionId: string; versionBase: number; grupoId: string; huella: string; formatoSolicitado?: 'word' | 'pdf' | null }
 // Vínculo documental del mensaje del asistente con el documento activo ya
@@ -18,7 +19,9 @@ export type VinculoDocumental = { versionDe: string } | { documentoOrigenId: str
 // identidad: requestId del cliente, id del turno y de su ejecución (para
 // correlacionar la telemetría de uso; nunca contenido).
 export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: string }
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; identidad?: IdentidadTurno }
+// presentaciones: las que el servidor creó y emitió en este turno (MPI); son
+// las únicas que se guardan, nunca las que aparezcan escritas en el texto.
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; identidad?: IdentidadTurno }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -42,6 +45,15 @@ export function diferirVinculoAlTurno(conversacionId: string | null, vinculo: Vi
   const contexto = almacen.getStore()
   if (!contexto || !conversacionId || contexto.conversacionId !== conversacionId) return false
   contexto.vinculo = vinculo
+  return true
+}
+
+// true: las presentaciones emitidas quedan para completar_turno_chat, en la
+// misma transacción que el mensaje; false: no hay turno duradero.
+export function diferirPresentacionesAlTurno(presentaciones: Presentacion[]): boolean {
+  const contexto = almacen.getStore()
+  if (!contexto) return false
+  contexto.presentaciones = presentaciones
   return true
 }
 

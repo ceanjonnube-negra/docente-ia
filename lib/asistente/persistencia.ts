@@ -473,7 +473,10 @@ export function idMensajeRemoto(conversacionRemotaId: string, mensajeId: string)
 // token de una propuesta de lista nunca sale del dispositivo.
 export function mensajeAFilaRemota(conversacionRemotaId: string, docenteId: string, mensaje: MensajeConversacion): FilaMensajeRemoto {
   const [ligero] = aligerarParaGuardar([mensaje])
-  const { id, rol, texto, creadoEn, ...contenido } = ligero
+  // Presentaciones (MPI): las guarda SOLO el servidor (completar_turno_chat);
+  // la copia local las conserva para la interfaz, pero el cliente nunca las
+  // escribe en mensajes_chat.
+  const { id, rol, texto, creadoEn, presentaciones: _soloServidor, ...contenido } = ligero
   if (contenido.datosPropuestaLista) contenido.datosPropuestaLista = { ...contenido.datosPropuestaLista, token: undefined }
   return {
     id: idMensajeRemoto(conversacionRemotaId, id),
@@ -742,7 +745,14 @@ function filaCoincide(local: FilaMensajeRemoto, remota: Partial<FilaMensajeRemot
     && remota.rol === local.rol
     && remota.texto === local.texto
     && Date.parse(remota.creado_en ?? '') === Date.parse(local.creado_en)
-    && canonico(remota.contenido ?? {}) === canonico(local.contenido)
+    && canonico(sinCamposDelServidor(remota.contenido ?? {})) === canonico(local.contenido)
+}
+
+// Campos de mensajes_chat.contenido que solo escribe el servidor: no cuentan
+// al comparar la fila remota con la que el cliente subiría.
+function sinCamposDelServidor(contenido: Record<string, unknown>): Record<string, unknown> {
+  const { presentaciones: _soloServidor, ...resto } = contenido
+  return resto
 }
 
 let migracionEnCurso: Promise<ResultadoMigracion> | null = null

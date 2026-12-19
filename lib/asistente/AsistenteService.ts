@@ -2128,6 +2128,12 @@ class AsistenteServiceImpl {
           const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
           if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], fuentesConfirmadas: evento.fuentesConfirmadas }, ...this.mensajes.slice(i + 1)]
         }
+        // Presentaciones del MPI (ya validadas por el motor): datos del mensaje,
+        // igual que su procedencia.
+        if (evento.presentaciones?.length && this.turnoAbierto) {
+          const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
+          if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], presentaciones: evento.presentaciones }, ...this.mensajes.slice(i + 1)]
+        }
         // Versión nueva (P2b): si la edición produjo un documento, queda
         // vinculada a la versión de la que salió y a la identidad estable
         // del documento. Solo se completa el mensaje de ESTE turno; los

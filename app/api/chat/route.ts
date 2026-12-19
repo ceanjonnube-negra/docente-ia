@@ -18,6 +18,7 @@ import { cantidadConfirmada, confirmacionFinalOperacion, tipoDelDocumento } from
 import { detectarConsultaCanonica } from '@/lib/chat/consultaCanonica'
 import { cancelarCambioPerfil, confirmarCambioPerfil, leerPropuestaPerfil, pideCambiarGrupoActivo, proponerCambioPerfil, respondeALaPropuesta, respuestaAPropuesta, TEXTO_PERFIL_CANCELADO, TEXTO_PERFIL_ERROR, TEXTO_PERFIL_SIN_CONVERSACION, TEXTO_PROPUESTA_NO_VIGENTE, TEXTO_PROPUESTA_VENCIDA, textoLimitacionGrupoActivo, textoPerfilActualizado, textoPropuestaPerfil } from '@/lib/chat/perfilDocenteChat'
 import { diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
+import { FiltroMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
 import { archivoPedidoConAjuste, dependenciasArchivoVersion, obtenerArchivoDeVersion, respuestaArchivoVersion } from '@/lib/planeacion/archivosVersion'
@@ -2440,12 +2441,16 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   // presenta las verificadas (normativa, consulta oficial y turnos con referencias).
   const filtroFuentes = normativaDelTurno || requiereConsultaOficial || turnoConReferencias ? new FiltroBloqueFuentes() : null
   let textoVisible = ''
-  const pasarTexto = (delta: string) => {
+  // El modelo nunca abre un marcador de presentación (MPI): solo el servidor
+  // emite presentaciones, con la procedencia que él establece.
+  const filtroPresentacion = new FiltroMarcadorPresentacion()
+  const pasarFiltrado = (delta: string) => {
     const sinFuentes = filtroFuentes ? filtroFuentes.agregar(delta) : delta
     const visible = normativaDelTurno ? normativaDelTurno.filtro.agregar(sinFuentes) : sinFuentes
     textoVisible += visible
     return visible
   }
+  const pasarTexto = (delta: string) => pasarFiltrado(filtroPresentacion.agregar(delta))
   const readable = new ReadableStream({
     async start(controladorStream) {
       const controller = controladorTolerante(controladorStream, cancelacion)
@@ -2558,6 +2563,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // Cortada por la cancelación: lo generado es parcial — no se
         // procesa, guarda ni entrega como definitivo.
         if (!generacionCompleta && cancelacion.cancelada) throw new CancelacionChat('claude_stream')
+        // Final retenido por el filtro de presentación (nunca una apertura completa).
+        const restoModelo = pasarFiltrado(filtroPresentacion.cerrar())
+        if (restoModelo) controller.enqueue(encoder.encode(restoModelo))
         // Última línea retenida por el filtro de fuentes.
         const restoFuentes = filtroFuentes ? filtroFuentes.cerrar() : ''
         if (restoFuentes && !normativaDelTurno) { textoVisible += restoFuentes; controller.enqueue(encoder.encode(restoFuentes)) }

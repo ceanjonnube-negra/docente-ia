@@ -12,6 +12,8 @@ import { extraerMarcadorRecuperado } from './documentos'
 import { leerFuentesConfirmadas, type FuenteConfirmada } from './fuentesConfirmadas'
 import { INICIOS_MARCADOR_OPERACION, leerProgresoOperacion, sinProgresoParcial } from './progresoOperacion'
 import type { ArchivoGeneradoInfo } from './tipos'
+import { LIMITES_PRESENTACION, type Presentacion } from '../presentacion/contrato'
+import { leerPresentaciones } from '../presentacion/validar'
 
 export const PATRON_TEXTO_FINAL = /\[\[TEXTO_FINAL:([^\]]*)(\]\])?/
 
@@ -33,9 +35,9 @@ export function extraerTextoFinal(respuesta: string): { texto: string; textoFina
 // (completos o a medias) ni un inicio de marcador cortado al final del
 // fragmento ("[[TEXTO_FI", "[[TUR"), que nunca debe verse ni un instante.
 // Los marcadores de progreso de una operación (progresoOperacion.ts) tampoco.
-const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[VERSION_DE:', '[[DERIVADO_DE:', ...INICIOS_MARCADOR_OPERACION]
+const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[PRESENTACION:', '[[VERSION_DE:', '[[DERIVADO_DE:', ...INICIOS_MARCADOR_OPERACION]
 export function sinTextoFinalParcial(texto: string): string {
-  const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '')
+  const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_PRESENTACION, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '')
   for (let n = Math.min(Math.max(...INICIOS_MARCADOR.map((m) => m.length)) - 1, sinMarcador.length); n > 0; n--) {
     if (INICIOS_MARCADOR.some((m) => n < m.length && sinMarcador.endsWith(m.slice(0, n)))) return sinMarcador.slice(0, -n)
   }
@@ -53,7 +55,12 @@ export type MarcaTurno = { estado: 'completado' | 'fallido'; requestId: string; 
 export const PATRON_TURNO = /\n?\[\[TURNO:([^\]]*)(\]\])?/
 
 function base64Utf8(texto: string): string {
-  return btoa(String.fromCharCode(...new TextEncoder().encode(texto)))
+  const bytes = new TextEncoder().encode(texto)
+  // Por tramos: un marcador grande (presentaciones) no cabe en un solo
+  // String.fromCharCode(...bytes).
+  let binario = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binario += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binario)
 }
 
 export function marcadorTurno(datos: MarcaTurno): string {
@@ -129,13 +136,17 @@ export function archivoSinTokenVistaPrevia(archivo: ArchivoGeneradoInfo): Archiv
 // sus tarjetas de archivo/contenido, sin tokens de vista previa. null si
 // quedan marcadores que dependen del estado del cliente (navegación,
 // propuesta de lista, perfil, proceso): esos mensajes los guarda el cliente.
-export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string; versionDe?: string; derivadoDe?: string }
+export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string; versionDe?: string; derivadoDe?: string; presentaciones?: Presentacion[] }
 export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
   // Progreso de la operación: nunca es parte del mensaje; una operación
   // fallida no tiene mensaje.
   const progreso = leerProgresoOperacion(crudo)
   if (progreso.error !== null) return null
-  const { texto: sinDerivado, derivadoDe } = extraerDerivadoDe(extraerFuentesConfirmadas(progreso.texto).texto)
+  // Presentaciones (MPI): se quitan SIEMPRE del texto, válidas o no, antes de
+  // buscar marcadores restantes; una inválida nunca deja al mensaje sin texto.
+  const { texto: sinFuentes, fuentesConfirmadas } = extraerFuentesConfirmadas(progreso.texto)
+  const { texto: sinPresentaciones, presentaciones } = extraerPresentaciones(sinFuentes, fuentesConfirmadas ?? [])
+  const { texto: sinDerivado, derivadoDe } = extraerDerivadoDe(sinPresentaciones)
   const { texto: sinVersion, versionDe } = extraerVersionDe(sinDerivado)
   const { texto: sinRecuperado } = extraerMarcadorRecuperado(sinVersion)
   const { texto: sinFinal, textoFinal } = extraerTextoFinal(sinRecuperado)
@@ -149,6 +160,7 @@ export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
     ...(contenidoOriginal ? { contenidoDocumento: contenidoOriginal } : {}),
     ...(versionDe ? { versionDe } : {}),
     ...(derivadoDe ? { derivadoDe } : {}),
+    ...(presentaciones ? { presentaciones } : {}),
   }
 }
 
@@ -180,6 +192,38 @@ export function extraerFuentesConfirmadas(respuesta: string): { texto: string; f
     return fuentes.length ? { texto, fuentesConfirmadas: fuentes } : { texto }
   } catch {
     return { texto }
+  }
+}
+
+// ---------------------------------------------------------------------
+// Presentaciones del Motor de Presentación Inteligente (lib/presentacion):
+// el servidor cierra el stream con [[PRESENTACION:base64(json)]] (una lista,
+// después de [[FUENTES_CONFIRMADAS]], cuyos índices referencia). El cliente
+// lo quita del texto, valida cada presentación y las guarda con el mensaje.
+// Nunca se ve. Solo base64 entre los corchetes: un marcador cortado nunca
+// se come un marcador posterior.
+export const PATRON_PRESENTACION = /\n*\[\[PRESENTACION:([A-Za-z0-9+/=]*)(\]\])?/g
+
+export function marcadorPresentaciones(presentaciones: Presentacion[]): string {
+  return `\n\n[[PRESENTACION:${base64Utf8(JSON.stringify(presentaciones))}]]`
+}
+
+// fuentes: fuentes confirmadas del mismo mensaje (sus índices y clases
+// validan la procedencia). descartadas: cuántas no pasaron la validación (diagnóstico).
+export function extraerPresentaciones(respuesta: string, fuentes: readonly { tipo: string }[] = []): { texto: string; presentaciones?: Presentacion[]; descartadas: number } {
+  const coincidencias = [...respuesta.matchAll(PATRON_PRESENTACION)]
+  if (!coincidencias.length) return { texto: respuesta, descartadas: 0 }
+  const texto = respuesta.replace(PATRON_PRESENTACION, '').trimEnd()
+  // Un solo marcador completo por mensaje; varios, o uno cortado o
+  // demasiado grande, no se interpretan.
+  const completas = coincidencias.filter((c) => c[2])
+  if (completas.length !== 1 || completas[0][1].length > LIMITES_PRESENTACION.caracteresMarcador) return { texto, descartadas: completas.length ? 1 : 0 }
+  try {
+    const json = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(completas[0][1]), (c) => c.charCodeAt(0)))
+    const { validas, descartadas } = leerPresentaciones(JSON.parse(json), { fuentes })
+    return validas.length ? { texto, presentaciones: validas, descartadas: descartadas.length } : { texto, descartadas: descartadas.length }
+  } catch {
+    return { texto, descartadas: 1 }
   }
 }
 

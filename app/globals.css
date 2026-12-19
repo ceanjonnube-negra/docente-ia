@@ -148,3 +148,36 @@ body {
   .voz-orbe .voz-cuerpo, .voz-orbe .voz-reactivo { transform: none !important; transition: opacity var(--voz-t); }
   .voz-transcripcion { transform: none; }
 }
+
+/* Motor de Presentación Inteligente (components/Asistente/presentacion).
+   Tokens propios del bloque visual: el tema sigue a la superficie que lo
+   aloja (el Chat hoy es claro), no al sistema, salvo data-tema="sistema". */
+.mpi {
+  --mpi-superficie: #ffffff;
+  --mpi-superficie-suave: #f9fafb;
+  --mpi-borde: #e5e7eb;
+  --mpi-texto: #1f2937;
+  --mpi-texto-suave: #6b7280;
+  --mpi-acento: #7c3aed;
+  --mpi-acento-suave: #f5f3ff;
+}
+.mpi[data-tema="oscuro"] {
+  --mpi-superficie: #171717;
+  --mpi-superficie-suave: #1f1f23;
+  --mpi-borde: #33333a;
+  --mpi-texto: #ededed;
+  --mpi-texto-suave: #a1a1aa;
+  --mpi-acento: #a78bfa;
+  --mpi-acento-suave: #2e2645;
+}
+@media (prefers-color-scheme: dark) {
+  .mpi[data-tema="sistema"] {
+    --mpi-superficie: #171717;
+    --mpi-superficie-suave: #1f1f23;
+    --mpi-borde: #33333a;
+    --mpi-texto: #ededed;
+    --mpi-texto-suave: #a1a1aa;
+    --mpi-acento: #a78bfa;
+    --mpi-acento-suave: #2e2645;
+  }
+}

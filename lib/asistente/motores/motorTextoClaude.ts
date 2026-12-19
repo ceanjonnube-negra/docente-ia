@@ -24,9 +24,10 @@ import type {
   TurnoSolicitud,
 } from '../tipos'
 import { esPropuestaListaParaCliente, type PropuestaListaParaCliente } from '@/lib/listaOficial/vistaPropuestaLista'
-import { extraerArchivos, extraerContenidoDocumento, extraerDerivadoDe, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerTextoFinal, extraerVersionDe, sinTextoFinalParcial } from '../textoFinalChat'
+import { extraerArchivos, extraerContenidoDocumento, extraerDerivadoDe, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerPresentaciones, extraerTextoFinal, extraerVersionDe, sinTextoFinalParcial } from '../textoFinalChat'
 import { leerProgresoOperacion } from '../progresoOperacion'
 import type { FuenteConfirmada } from '../fuentesConfirmadas'
+import { referenciaCompacta } from '../../presentacion/referencia'
 import type { ReferenteNormativo } from '../referentesNormativos'
 import { camposDeHistorial } from '../documentos'
 
@@ -124,10 +125,12 @@ export class MotorTextoClaude implements MotorConversacional {
   // es lo que evita que "hazlo en Word" olvide de qué se estaba hablando.
   // Los avisos técnicos (errorTecnico) nunca son conversación; una solicitud
   // cancelada o sustituida nunca es una instrucción pendiente.
-  establecerHistorial(mensajes: { rol: 'usuario' | 'asistente' | 'herramienta'; texto: string; errorTecnico?: true; solicitudCancelada?: 'cancelada' | 'sustituida' }[]) {
+  // Una respuesta con presentaciones (MPI) lleva solo su referencia compacta
+  // (tipo, título e id), nunca el JSON: ver lib/presentacion/referencia.ts.
+  establecerHistorial(mensajes: { rol: 'usuario' | 'asistente' | 'herramienta'; texto: string; errorTecnico?: true; solicitudCancelada?: 'cancelada' | 'sustituida'; presentaciones?: unknown; fuentesConfirmadas?: { tipo: string }[] }[]) {
     this.historial = mensajes
       .filter(m => (m.rol === 'usuario' || m.rol === 'asistente') && !m.errorTecnico && !m.solicitudCancelada)
-      .map(m => ({ role: m.rol === 'usuario' ? 'user' as const : 'assistant' as const, content: m.texto }))
+      .map(m => ({ role: m.rol === 'usuario' ? 'user' as const : 'assistant' as const, content: m.rol === 'asistente' && m.presentaciones ? `${m.texto}${referenciaCompacta(m.presentaciones, m.fuentesConfirmadas ?? [])}` : m.texto }))
   }
 
   establecerFuentesReferidas(fuentes: FuenteConfirmada[] | undefined) {
@@ -418,7 +421,10 @@ export class MotorTextoClaude implements MotorConversacional {
       // Confirmación de guardado del turno: solo el marcador del servidor
       // (emitido DESPUÉS de guardar) la da; sin él, el turno queda por
       // confirmar y el servicio lo consulta.
-      const { texto: respuestaConVersion, fuentesConfirmadas } = extraerFuentesConfirmadas(respuesta)
+      const { texto: respuestaConPresentaciones, fuentesConfirmadas } = extraerFuentesConfirmadas(respuesta)
+      // Presentaciones (MPI): validadas contra las fuentes del mismo mensaje;
+      // una inválida se descarta y el texto sigue intacto.
+      const { texto: respuestaConVersion, presentaciones } = extraerPresentaciones(respuestaConPresentaciones, fuentesConfirmadas ?? [])
       // Versión o archivo derivado del documento referente (decididos por el servidor).
       const { texto: respuestaConDerivado, versionDe } = extraerVersionDe(respuestaConVersion)
       const { texto: respuestaSinFuentes, derivadoDe } = extraerDerivadoDe(respuestaConDerivado)
@@ -434,7 +440,7 @@ export class MotorTextoClaude implements MotorConversacional {
       const { texto: sinPropuesta, propuestaLista } = this.procesarMarcadorDePropuestaLista(sinPerfil)
       const respuestaLimpia = textoFinal ?? sinPropuesta
       emitir({ tipo: 'respuesta-parcial', texto: respuestaLimpia })
-      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(fuentesConfirmadas ? { fuentesConfirmadas } : {}), ...(versionDe ? { versionDe } : {}), ...(derivadoDe ? { derivadoDe } : {}), ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : {}) })
+      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(fuentesConfirmadas ? { fuentesConfirmadas } : {}), ...(presentaciones ? { presentaciones } : {}), ...(versionDe ? { versionDe } : {}), ...(derivadoDe ? { derivadoDe } : {}), ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : {}) })
 
       // Solo los documentos van al historial de documentos (primero por los
       // metadatos de entrega del servidor); las respuestas conversacionales

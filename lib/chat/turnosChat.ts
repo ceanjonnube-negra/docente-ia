@@ -40,6 +40,7 @@ import { leerProgresoOperacion, sinMarcadoresDeOperacion } from '../asistente/pr
 import { after } from 'next/server'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { marcadorTurno as marca, mensajeDeRespuesta, textoVisibleDeRespuesta, type MarcaTurno } from '../asistente/textoFinalChat'
+import { PRESENTACIONES_ACTIVAS } from '../presentacion/contrato'
 import { ejecutarEnTurno, type ContextoTurno } from './contextoTurno'
 
 // Duración máxima de /api/chat (180 s) + margen: si el plazo pasó, la
@@ -277,7 +278,12 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     // vuelve a generar). null si depende del estado del cliente.
     const mensaje = mensajeDeRespuesta(crudo)
     const visible = mensaje?.texto ?? null
-    const tarjetas = mensaje && (mensaje.archivo || mensaje.contenidoDocumento) ? { ...(mensaje.archivo ? { archivo: mensaje.archivo, archivos: mensaje.archivos } : {}), ...(mensaje.contenidoDocumento ? { contenidoDocumento: mensaje.contenidoDocumento } : {}) } : null
+    // Presentaciones (MPI): solo las que el servidor creó y difirió al turno
+    // (contexto), nunca las que aparezcan en el texto; y solo con
+    // PRESENTACIONES_ACTIVAS, que se activa junto con la migración que las
+    // admite en completar_turno_chat (hoy un campo desconocido abortaría el turno).
+    const presentaciones = PRESENTACIONES_ACTIVAS && mensaje && contexto.presentaciones?.length ? contexto.presentaciones : null
+    const tarjetas = mensaje && (mensaje.archivo || mensaje.contenidoDocumento || presentaciones) ? { ...(mensaje.archivo ? { archivo: mensaje.archivo, archivos: mensaje.archivos } : {}), ...(mensaje.contenidoDocumento ? { contenidoDocumento: mensaje.contenidoDocumento } : {}), ...(presentaciones ? { presentaciones } : {}) } : null
     // Vínculo documental que la ruta validó y difirió al turno (nunca los
     // marcadores del texto): se guarda atómicamente con el mensaje.
     const contenido = tarjetas || contexto.vinculo ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}) } : null
