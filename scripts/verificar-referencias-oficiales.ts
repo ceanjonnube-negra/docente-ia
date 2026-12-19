@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { CATALOGO_REFERENCIAS, type EntradaCatalogo } from '../lib/vigilancia/referencias/catalogo'
 import { evaluarVigencia, identificar, identificarAnexo, normalizarOficial } from '../lib/vigilancia/referencias/verificar'
 import { esIlegible, esPreguntaCurricular, expandirTerminos, faseEnPregunta, seccionesDelPlan, unidadesCurriculares } from '../lib/vigilancia/referencias/curricular'
-import { bloqueEvidencia, documentosParaConsultar, unidadesAdmisibles, esPertinente, faseDelGrupo, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, resolverMenciones, seleccionarFragmentos, type DocumentoReferencia } from '../lib/vigilancia/referencias/consulta'
+import { bloqueEvidencia, conCapitulo, documentosParaConsultar, unidadesAdmisibles, esPertinente, faseDelGrupo, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, resolverMenciones, seleccionarFragmentos, type DocumentoReferencia } from '../lib/vigilancia/referencias/consulta'
 import { fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
 
 let fallos = 0
@@ -164,6 +164,10 @@ const texto = {
   const sing = unidadesCurriculares([{ texto: tablaSingular }], 6)
   verificar(sing.length === 1 && sing[0].campo === 'Saberes y Pensamiento Científico' && sing[0].contenido === 'Ecuaciones lineales y cuadráticas' && esIlegible('So n organi z ador es q ue est a b lec en o b je tos de a p ren di za je a de sa rro llar en las dis tin tas fa ses y ni ve les ed u ca ti vos t i en en co mo pr op o si to') && !esIlegible(unidades[0].texto),
     '5h. Tabla de secundaria («Contenido» en singular, sin fila de grados) reconocida con su campo; texto escaneado ilegible excluido como evidencia')
+
+  const conCap = conCapitulo([{ id: 'c', encabezado: 'Capítulo II', texto: 'Capítulo II De la admisión en educación básica CÁMARA DE DIPUTADOS DEL H. CONGRESO' }, { id: 'a', encabezado: 'Artículo 39', texto: 'Artículo 39. La admisión…' }, { id: 't', encabezado: 'Transitorio Primero', texto: 'Primero.' }, { id: 'b', encabezado: 'Artículo 99', texto: 'x' }])
+  verificar(conCap[1].encabezado === 'Capítulo II De la admisión en educación básica › Artículo 39' && conCap[3].encabezado === 'Artículo 99',
+    '5i. Cada artículo lleva su capítulo en el encabezado (sin encabezados de página); los transitorios no heredan capítulo')
 
   // ---------- 6. Catálogo, prompt, ruta y migración ----------
   const identidades = CATALOGO_REFERENCIAS.map((e) => e.identidad)

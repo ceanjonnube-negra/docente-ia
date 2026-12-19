@@ -135,7 +135,8 @@ export function seleccionarFragmentos(mensaje: string, unidadesPorDocumento: { d
       coincidencias++
       const idf = Math.log(1 + (n - (df.get(w) ?? 0) + 0.5) / ((df.get(w) ?? 0) + 0.5))
       // El tema en el encabezado del apartado (capítulo, artículo, contenido) pesa más.
-      return s + idf * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * (u.tokens.length / (promedio || 1)))) * (u.encabezado.has(w) ? 1.6 : 1)
+      // Las palabras del nombre del documento casi no distinguen entre sus apartados.
+      return s + idf * (tf * 2.2) / (tf + 1.2 * (0.6 + 0.4 * (u.tokens.length / (promedio || 1)))) * (u.encabezado.has(w) ? 1.6 : 1) * (tema.length && !tema.includes(w) ? 0.05 : 1)
     }, 0)
     return { documento: u.documento, unidad: u.unidad, puntaje, coincidencias, conTema: !tema.length || tema.some((w) => u.tokens.includes(w)) }
   }).filter((x) => x.puntaje > 0 && x.coincidencias >= minimo && x.conTema)
@@ -165,16 +166,30 @@ export function bloqueEvidencia(fragmentos: Fragmento[]): string {
 
 // ---------- Recuperación (servidor) ----------
 const unidadesCache = new Map<string, UnidadReferencia[]>()
+// Los artículos llevan en su encabezado el capítulo (o sección) donde están:
+// «Capítulo II De la admisión y promoción en educación básica › Artículo 39».
+export function conCapitulo(unidades: UnidadReferencia[]): UnidadReferencia[] {
+  let capitulo: string | null = null
+  let anexo: string | null = null
+  return unidades.map((u) => {
+    if ((u.anexo?.nombre ?? null) !== anexo) { anexo = u.anexo?.nombre ?? null; capitulo = null }
+    const e = u.encabezado ?? ''
+    if (/^(cap[ií]tulo|t[ií]tulo|secci[oó]n)\b/i.test(e)) { capitulo = u.texto.replace(/\s+/g, ' ').split(/C[AÁ]MARA DE DIPUTADOS/i)[0].trim().slice(0, 140); return u }
+    if (/^transitorio/i.test(e)) capitulo = null
+    return capitulo && /^art[ií]culo/i.test(e) ? { ...u, encabezado: `${capitulo} › ${e}` } : u
+  })
+}
+
 async function unidadesDe(sbServicio: SupabaseClient, d: DocumentoReferencia): Promise<UnidadReferencia[]> {
   const enCache = unidadesCache.get(d.versionId)
   if (enCache) return enCache
   const r = await obtenerTextoCanonico(almacenServidor(sbServicio, false), { identidad: d.identidad, documentoId: d.id, versionId: d.versionId, novedadId: null },
     { principal: { ruta: d.storageRuta, url: d.url }, adjuntos: d.anexos.map((a) => ({ ruta: a.ruta, url: a.url, nombre: a.nombre })) })
   const anexoDe = (nombre: string | null | undefined) => (nombre ? d.anexos.find((a) => a.nombre === nombre) ?? null : null)
-  const unidades: UnidadReferencia[] = (r?.canonico.unidades ?? []).map((u) => {
+  const unidades: UnidadReferencia[] = conCapitulo((r?.canonico.unidades ?? []).map((u) => {
     const a = anexoDe(u.documento)
     return { id: u.id, encabezado: u.encabezado, texto: u.texto, anexo: a ? { nombre: a.nombre, url: a.url } : null }
-  })
+  }))
   // Plan de Estudio: secciones numeradas con su ruta (si se reconocen).
   if (d.tipoActo === 'plan' && r) {
     const secciones = seccionesDelPlan(r.canonico.documentos[0]?.paginas ?? [])
