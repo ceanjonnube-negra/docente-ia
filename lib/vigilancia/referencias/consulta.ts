@@ -230,6 +230,26 @@ export function unidadesAdmisibles(mensaje: string, d: DocumentoReferencia, unid
   return d.anexos.length ? unidades.filter((u) => !!u.anexo) : []
 }
 
+// ¿La memoria oficial basta para responder sin búsqueda externa? Sí cuando
+// cada fragmento viene de un documento con vigencia confirmada (vigente,
+// modificado o reconocido como aplicable), de la edición oficial del Plan o
+// de un Programa (pregunta curricular), o del documento que el docente nombró
+// (aunque esté derogado: se cita como histórico). No basta si no hay
+// fragmentos, si la evidencia es de un documento derogado que nadie nombró, o
+// si se pregunta por la vigencia o actualidad y alguna no está confirmada.
+const PIDE_VIGENCIA = /\b(vigente|vigencia|en vigor|sigue aplicando|actualizad[oa]|ultima (reforma|version|actualizacion)|reformad[oa]|derogad[oa]|abrogad[oa]|todavia|aun aplica)\b/
+export function evidenciaLocalSuficiente(mensaje: string, fragmentos: Fragmento[], mencionados: DocumentoReferencia[]): boolean {
+  if (!fragmentos.length) return false
+  const nombrados = new Set(mencionados.map((d) => d.id))
+  const pideVigencia = PIDE_VIGENCIA.test(normalizarOficial(mensaje))
+  return fragmentos.every(({ documento: d }) => {
+    if (d.vigencia === 'vigente' || d.vigencia === 'modificada' || d.vigencia === 'en_uso') return true
+    if (pideVigencia) return false
+    if (d.tipoActo === 'plan' || d.tipoActo === 'programa') return esPreguntaCurricular(mensaje) || nombrados.has(d.id)
+    return nombrados.has(d.id)
+  })
+}
+
 export async function recuperarEvidencia(sbServicio: SupabaseClient, mensaje: string, docs: DocumentoReferencia[], mencionados: DocumentoReferencia[], c: ContextoPertinencia): Promise<Fragmento[]> {
   const elegidos = documentosParaConsultar(mensaje, docs, mencionados, c)
   if (!elegidos.length) return []

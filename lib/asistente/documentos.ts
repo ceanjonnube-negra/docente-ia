@@ -699,6 +699,36 @@ export function finalizarArchivoExcedeLimite(valor: unknown): boolean {
     && (valor as { documentoTexto: string }).documentoTexto.length > LIMITE_CARACTERES_DOCUMENTO
 }
 
+// --- Mencionar un documento o formato no es pedirlo ---
+// Un formato o la palabra «documento» en el mensaje no bastan: la
+// detección léxica distingue tres casos.
+// - 'solicitud': evidencia clara de generar, convertir o entregar — un
+//   formato de DESTINO («en PDF», «a Word», «como Excel»), una construcción
+//   de creación («hazme un Word», «elabora un documento sobre…») o una
+//   entrega con pronombre («pásalo», «guárdamelo», «mándame el archivo»).
+// - 'mencion': el documento o formato es el TEMA y no el resultado — una
+//   pregunta informativa («¿en qué documento se establece…?», «¿qué
+//   documento regula…?»), una pregunta de capacidad («¿puedes generar
+//   archivos PDF?») o un análisis de lo que ya existe («explícame este
+//   documento Word»). Solo decide si no hay evidencia de solicitud.
+// - 'implicita': ninguna de las dos (p. ej. «solo el archivo»): se
+//   conserva el comportamiento de siempre; Nivel0 puede descartarla si
+//   clasificó el turno como consulta oficial (ver /api/chat).
+export type EvidenciaArchivo = 'solicitud' | 'mencion' | 'implicita'
+const FORMATO_DESTINO = /\b(en|a|al|como|para)\s+(un\s+|una\s+)?(formato\s+(de\s+)?)?(word|docx|doc|pdf|excel|xlsx|power\s*point|ppt|pptx|diapositivas|hoja\s+de\s+calculo)\b|\bformato\s+(word|pdf|excel|power\s*point)\b/
+const ENTREGA_CON_PRONOMBRE = /\b(pasa|guarda|convierte|exporta|descarga|manda|envia|imprime|comparte|entrega|baja|abre|genera|crea|ponmelo|pon)(me|nos)?(lo|la|los|las)\b|\b(dame|mandame|enviame|pasame|comparteme|entregame)\s+(el|la|los|las|un|una|solo)\b|\bsolo\s+el\s+(archivo|documento|link)\b/
+const INTERROGATIVO_INICIAL = /(^|[¿.!?]\s*)(y\s+)?(en|de|con|por|para|a|segun|desde)?\s*(que|cual|cuales|donde|quien|quienes|cuando|como|cuanto|cuantos|cuantas)\b/
+const CAPACIDAD = /\b(puedes|podrias|sabes|se\s+puede|es\s+posible|eres\s+capaz\s+de)\s+(tambien\s+)?(generar|crear|hacer|elaborar|leer|abrir|convertir|exportar|redactar|producir|editar|analizar|manejar|trabajar\s+con)\s+(archivos|documentos|pdfs?|words?|excels?|presentaciones|imagenes)\b/
+const ANALISIS = /(^|[¿.!?,]\s*)(explicame|explica|explicanos|analiza|analizame|interpreta|interpretame|revisa|revisame|lee|leeme|traduce|traduceme|comenta|comentame|evalua|de\s+que\s+trata|que\s+dice)\b/
+export function evidenciaSolicitudArchivo(texto: string): EvidenciaArchivo | null {
+  if (!detectarHerramientaDocumento(texto)) return null
+  const n = normalizar(texto).replace(/\s+/g, ' ').trim()
+  const creacion = sustantivosCreados(n).length > 0 || GENERACION.test(n) || DOCUMENTO_NUEVO.test(n)
+  if (FORMATO_DESTINO.test(n) || ENTREGA_CON_PRONOMBRE.test(n) || creacion) return 'solicitud'
+  if (INTERROGATIVO_INICIAL.test(n) || CAPACIDAD.test(n) || ANALISIS.test(n)) return 'mencion'
+  return 'implicita'
+}
+
 // Qué archivo pide este turno (null: ninguno). Una edición nunca se
 // detecta por su texto (es un prompt interno): solo cuenta formatoEntrega,
 // y solo si está en FORMATOS_ENTREGA.
@@ -706,6 +736,8 @@ export function tipoArchivoSolicitado(e: { mensaje: string; esEdicionDocumento: 
   if (e.esEdicionDocumento) return esFormatoEntrega(e.formatoEntrega) ? e.formatoEntrega : null
   if (esFinalizarArchivo(e.finalizarArchivo)) return e.finalizarArchivo.tipo
   const tipo = detectarHerramientaDocumento(e.mensaje)
+  // Un documento o formato solo mencionado (pregunta, capacidad o análisis) no pide archivo.
+  if (tipo && evidenciaSolicitudArchivo(e.mensaje) === 'mencion') return null
   // Una transformación textual sin formato NOMBRADO ("hazme una síntesis
   // de este documento") no pide archivo: "documento" no implica Word.
   if (tipo && !detectarFormatoExplicito(e.mensaje) && clasificarIntencionConFormato(e.mensaje) === 'editar') return null

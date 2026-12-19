@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { CATALOGO_REFERENCIAS, type EntradaCatalogo } from '../lib/vigilancia/referencias/catalogo'
 import { evaluarVigencia, identificar, identificarAnexo, normalizarOficial } from '../lib/vigilancia/referencias/verificar'
 import { esIlegible, esPreguntaCurricular, expandirTerminos, faseEnPregunta, seccionesDelPlan, unidadesCurriculares } from '../lib/vigilancia/referencias/curricular'
-import { bloqueEvidencia, conCapitulo, documentosParaConsultar, unidadesAdmisibles, esPertinente, faseDelGrupo, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, resolverMenciones, seleccionarFragmentos, type DocumentoReferencia } from '../lib/vigilancia/referencias/consulta'
+import { bloqueEvidencia, conCapitulo, evidenciaLocalSuficiente, documentosParaConsultar, unidadesAdmisibles, esPertinente, faseDelGrupo, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, resolverMenciones, seleccionarFragmentos, type DocumentoReferencia } from '../lib/vigilancia/referencias/consulta'
 import { fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
 
 let fallos = 0
@@ -169,6 +169,21 @@ const texto = {
   verificar(conCap[1].encabezado === 'Capítulo II De la admisión en educación básica › Artículo 39' && conCap[3].encabezado === 'Artículo 99',
     '5i. Cada artículo lleva su capítulo en el encabezado (sin encabezados de página); los transitorios no heredan capítulo')
 
+  // ---------- 5j. Memoria oficial primero ----------
+  const fr = (d: DocumentoReferencia) => ({ documento: d, unidad: { id: 'u', encabezado: null, texto: 'x' }, puntaje: 1 })
+  const planDoc = doc('ref:sep:plan-de-estudio-2022', { vigencia: 'desconocida' }), acuerdoDesc = doc('ref:dof:5698663', { vigencia: 'desconocida' }), derogado = doc('ref:dof:5555921', { vigencia: 'derogada' })
+  verificar(evidenciaLocalSuficiente('¿Cuáles son los ejes articuladores del Plan de Estudio?', [fr(planDoc)], [])
+    && evidenciaLocalSuficiente('¿Qué establece la LGE sobre la evaluación?', [fr(doc('ref:diputados:LGE'))], [])
+    && evidenciaLocalSuficiente('¿Qué decía el Acuerdo 11/03/19 sobre la boleta?', [fr(derogado)], [derogado])
+    && evidenciaLocalSuficiente('¿Qué establece el Acuerdo 06/08/23?', [fr(acuerdoDesc)], [acuerdoDesc])
+    && !evidenciaLocalSuficiente('¿Cómo se registra la boleta?', [fr(derogado)], [])
+    && !evidenciaLocalSuficiente('¿Qué dispone el acuerdo sobre el plan?', [fr(acuerdoDesc)], [])
+    && !evidenciaLocalSuficiente('¿Sigue vigente el Acuerdo 06/08/23?', [fr(acuerdoDesc)], [acuerdoDesc])
+    && !evidenciaLocalSuficiente('¿Cuáles son los ejes?', [], []),
+    '5j. Memoria oficial primero: basta con vigencia confirmada, con el Plan o Programa en pregunta curricular o con el documento nombrado (incluso histórico); no basta sin fragmentos, con un derogado no nombrado ni si se pregunta por la vigencia no confirmada')
+  verificar(/const suficiente = evidenciaLocalSuficiente\(String\(mensaje \?\? ''\), fragmentos, mencionadosEnMensaje\)\s+if \(suficiente\) requiereConsultaOficial = false/.test(readFileSync('app/api/chat/route.ts', 'utf-8')),
+    '5k. Ruta: la búsqueda externa se omite cuando la memoria oficial basta (evidenciaLocalSuficiente), antes de construir las herramientas del modelo')
+
   // ---------- 6. Catálogo, prompt, ruta y migración ----------
   const identidades = CATALOGO_REFERENCIAS.map((e) => e.identidad)
   verificar(new Set(identidades).size === identidades.length && entrada('ref:diputados:LGSCMM').url.endsWith('LGSCMM_300919.pdf') && [2, 3, 4, 5, 6].every((f) => entrada(`ref:sep:programa-sintetico-fase-${f}`).fases.join() === String(f)) && !!entrada('ref:dof:5698665').anexos?.length && entrada('ref:sep:plan-de-estudio-2022').tipoActo === 'plan' && !entrada('ref:dof:5661845').nombres.includes('Plan de Estudio 2022') && entrada('ref:dof:5661845').marcas.includes('14/08/22') && entrada('ref:dof:5698665').marcas.includes('08/08/23')
@@ -178,7 +193,7 @@ const texto = {
   const sistema = readFileSync('lib/asistente/sistemaChat.ts', 'utf-8'), ruta = readFileSync('app/api/chat/route.ts', 'utf-8'), mig = readFileSync('supabase/migrations/20261221000000_documentos_referencia.sql', 'utf-8')
   verificar(sistema.includes('FUENTES Y CITAS') && !sistema.includes('SEP – [nombre') && sistema.includes('Nunca escribas bloques de «Fuente:»') && sistema.includes('EVIDENCIA DOCUMENTAL OFICIAL CONSULTADA'),
     '6b. Prompt: el modelo ya no escribe «Fuente: SEP – …» de memoria; nombra documentos solo con su nombre oficial y se apoya en la evidencia consultada')
-  verificar(/recuperarEvidencia\(supabaseRAG/.test(ruta) && /resolverMenciones\(textoVisible, catalogoDelTurno\)/.test(ruta) && /normativaDelTurno \|\| requiereConsultaOficial \|\| turnoConReferencias \? new FiltroBloqueFuentes\(\)/.test(ruta)
+  verificar(/recuperarEvidencia\(supabaseRAG/.test(ruta) && /resolverMenciones\(respuesta, catalogoDelTurno\)/.test(ruta) && /agregarReferenciasMencionadas\(textoVisible\)/.test(ruta) && /normativaDelTurno \|\| requiereConsultaOficial \|\| turnoConReferencias \? new FiltroBloqueFuentes\(\)/.test(ruta)
     && ruta.indexOf('recuperarEvidencia(supabaseRAG') < ruta.indexOf('const filtroFuentes'),
     '6c. Ruta: evidencia recuperada ANTES de generar; menciones resueltas al terminar; bloques de fuentes del modelo filtrados también en turnos con referencias')
   verificar(/clase text not null default 'novedad' check \(clase in \('novedad', 'referencia'\)\)/.test(mig) && /raise exception 'documento_de_referencia_sin_novedades'/.test(mig) && /sucesor_id uuid references public\.documentos_oficiales\(id\)/.test(mig),

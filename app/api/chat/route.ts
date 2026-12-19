@@ -10,7 +10,7 @@ import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesd
 import { MENSAJE_AJUSTE_SIN_IDENTIDAD } from '@/lib/planeacion/aprobarAjuste'
 import { alcanceDeInstruccion, mencionaCurricular, baseVigente, construirBorradorAjustado, contextoParaAjuste, continuarAjuste, huellaBorrador, registrarAjuste, ETIQUETA_AJUSTE, type BaseAjuste } from '@/lib/planeacion/modificarPlaneacion'
 import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferenciaPlaneacion, pideModificar, resolverModificacionGuardada, ultimaRespuestaEsPregunta, versionConsultada } from '@/lib/planeacion/consultaPlaneaciones'
-import { MARCADOR_DOCUMENTO_RECUPERADO, documentoDeEdicion, esConsultaDocumentoActual } from '@/lib/asistente/documentos'
+import { MARCADOR_DOCUMENTO_RECUPERADO, documentoDeEdicion, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
@@ -42,7 +42,7 @@ import { inspeccionarFuente, pideHistorico, rangoDeFuente, seleccionarFuentesExt
 import { almacenServidor } from '@/lib/vigilancia/canonicoServidor'
 import { CONTRATO_FUNDAMENTACION, diagnosticoNormativoActivo, FiltroNormativo, fuenteNormativaDe, paqueteParaModelo, type Paquete } from '@/lib/vigilancia/consultaNormativa'
 import { cargarPerfilEntrega, prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
-import { bloqueEvidencia, catalogoReferencias, faseDelGrupo, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, recuperarEvidencia, resolverMenciones, type DocumentoReferencia } from '@/lib/vigilancia/referencias/consulta'
+import { bloqueEvidencia, catalogoReferencias, evidenciaLocalSuficiente, faseDelGrupo, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, recuperarEvidencia, resolverMenciones, type DocumentoReferencia } from '@/lib/vigilancia/referencias/consulta'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
@@ -1087,6 +1087,38 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   const inspecciones = new Map<string, Inspeccion>()
   const inspeccionesEnCurso: Promise<void>[] = []
   const MAX_INSPECCIONES = 6
+  // Resultados reales de una búsqueda (dominio oficial): se registran y, en
+  // consulta oficial, se inicia su verificación. Mismo criterio para el
+  // streaming y para la respuesta completa del CASO 3.
+  const registrarResultadosBusqueda = (resultados: { url: string; title: string }[]) => {
+    for (const r of resultados) if (esDominioOficial(r.url)) resultadosOficiales.set(r.url, r.title)
+    if (!requiereConsultaOficial) return
+    const nuevas = resultados.map((r) => r.url).filter((u) => esDominioOficial(u)).sort((a, b) => rangoDeFuente(b) - rangoDeFuente(a)).slice(0, Math.max(0, MAX_INSPECCIONES - inspeccionesEnCurso.length))
+    for (const url of nuevas) inspeccionesEnCurso.push(inspeccionarFuente(url, AbortSignal.timeout(12_000)).then((i) => { inspecciones.set(url, i) }, (e) => console.log(`[FUENTES_EXTERNAS] inspeccion_fallida host=${new URL(url).hostname} motivo=${e instanceof Error ? e.message.slice(0, 60) : 'desconocido'}`)))
+  }
+  // Consulta oficial externa: fuentes verificadas = resultados oficiales
+  // reales que la respuesta cita (nunca URLs escritas por el modelo).
+  // Devuelve el aviso de versión, si lo hay.
+  const cerrarFuentesExternas = async (respuesta: string): Promise<string | null> => {
+    if (!requiereConsultaOficial) return null
+    const consultadoEn = new Date().toISOString()
+    // Espera acotada a las verificaciones en curso; lo no verificado a
+    // tiempo no se presenta como verificado.
+    const inicioEspera = Date.now()
+    if (inspeccionesEnCurso.length) await Promise.race([Promise.allSettled(inspeccionesEnCurso), new Promise((r) => setTimeout(r, 4_000))])
+    const seleccion = seleccionarFuentesExternas({ resultados: resultadosOficiales, citadas: citadasOficiales, inspecciones, respuesta, historico: pideHistorico(String(mensaje ?? '')), consultadoEn })
+    console.log(`[FUENTES_EXTERNAS] resultados=${resultadosOficiales.size} citadas=${citadasOficiales.size} inspeccionadas=${inspecciones.size}/${inspeccionesEnCurso.length} espera_ms=${Date.now() - inicioEspera} mostradas=${seleccion.fuentes.length} version_fuente=${seleccion.versionFuente ?? '-'} version_respuesta=${seleccion.versionRespuesta ?? '-'} descartadas=${seleccion.descartadas.map((d) => `${d.motivo}:${d.host}`).join(',') || '-'}`)
+    fuentesDelTurno = [...fuentesDelTurno, ...seleccion.fuentes]
+    return seleccion.aviso
+  }
+  // Documentos de referencia nombrados en la respuesta y no consultados:
+  // identificados y verificados, presentados como mencionados (no como fundamento).
+  const agregarReferenciasMencionadas = (respuesta: string) => {
+    if (!turnoConReferencias || !catalogoDelTurno?.length || !respuesta) return
+    const consultados = new Set(fuentesDelTurno.flatMap((f) => (f.tipo === 'referencia_oficial' ? [f.documentoId] : [])))
+    const mencionados = resolverMenciones(respuesta, catalogoDelTurno).filter((d) => !consultados.has(d.id))
+    if (mencionados.length) fuentesDelTurno = [...fuentesDelTurno, ...mencionados.map((d) => fuenteMencionada(d, new Date().toISOString()))]
+  }
   let textoDelModelo = ''
   let procedenciaAnterior: 'cargada' | 'no_cargada' | 'vigente' | null = null
   // Ver "Consultar información oficial vigente de la SEP" — true solo si
@@ -1388,6 +1420,15 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       if (requiereConsultaOficial) {
         console.log(`[CONSULTA_OFICIAL] activada — intencion=${clasificacion.intencion_principal}`)
       }
+      // Nivel0 complementa la detección léxica de archivo: una evidencia solo
+      // implícita (sin formato de destino, creación ni entrega) no convierte
+      // en documento una consulta oficial o normativa que Nivel0 identificó
+      // como conversación. Una solicitud clara siempre se conserva.
+      if (tipoHerramientaEfectivo && !esEdicionDocumento && !edicionDelReferente && clasificacion.intencion_principal === 'conversacion_general'
+        && (requiereConsultaOficial || clasificacion.consulta_normativa === true) && evidenciaSolicitudArchivo(String(mensaje ?? '')) === 'implicita') {
+        console.log(`[PIPELINE ${ETIQUETA_MODULO[tipoHerramientaEfectivo]}:deteccion] evidencia implícita y Nivel0 conversacional (consulta oficial) — sin archivo`)
+        tipoHerramientaEfectivo = null
+      }
       // Diagnóstico — nunca visible al maestro. Con esto se puede ver en
       // vercel logs EXACTAMENTE por qué una consulta como "¿cuántas
       // faltas tiene Audrey?" no llegó a responder con el dato real: si
@@ -1553,7 +1594,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       // canónico del catálogo (evidencia consultada), sin IA; una pregunta
       // conceptual sencilla no consulta nada.
       if (!normativaDelTurno && !accionDocumental && !tieneImagenAdjunta && (clasificacion.intencion_principal === 'conversacion_general' || clasificacion.intencion_principal === 'consultar_calendario')) {
-        turnoConReferencias = !tipoHerramientaSolicitado && !esEdicionDocumento && !pideProducirDocumento(String(mensaje ?? ''))
+        turnoConReferencias = !tipoHerramientaEfectivo && !esEdicionDocumento && !pideProducirDocumento(String(mensaje ?? ''))
         try {
           const catalogo = await catalogoReferencias(supabaseRAG)
           catalogoDelTurno = catalogo
@@ -1564,10 +1605,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
             if (fragmentos.length) {
               contextoEnriquecido += `\n\n${bloqueEvidencia(fragmentos)}`
               fuentesDelTurno = [...fuentesDelTurno, ...fuentesDeFragmentos(fragmentos, new Date().toISOString())]
-              // Evidencia local de documentos vigentes: no hace falta la búsqueda externa.
-              if (fragmentos.every((f) => f.documento.vigencia === 'vigente' || f.documento.vigencia === 'modificada')) requiereConsultaOficial = false
             }
-            console.log(`[REFERENCIAS] fundamentación: documentos=${new Set(fragmentos.map((f) => f.documento.id)).size} fragmentos=${fragmentos.length}`)
+            // Memoria oficial primero: si basta, no hace falta la búsqueda externa.
+            const suficiente = evidenciaLocalSuficiente(String(mensaje ?? ''), fragmentos, mencionadosEnMensaje)
+            if (suficiente) requiereConsultaOficial = false
+            console.log(`[REFERENCIAS] fundamentación: documentos=${new Set(fragmentos.map((f) => f.documento.id)).size} fragmentos=${fragmentos.length} suficiente=${suficiente} busqueda_externa=${requiereConsultaOficial}`)
           }
         } catch (e) {
           console.error('[REFERENCIAS] no se pudo consultar el catálogo:', (e as Error).message)
@@ -2287,7 +2329,24 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // Claude no produjo un documento formal (era más bien una consulta
         // o le faltó información) — se entrega tal cual, como respuesta
         // normal, en vez de perder la respuesta.
-        return texto || 'No entendí bien qué documento necesitas. ¿Puedes darme más detalles?'
+        if (!texto) return 'No entendí bien qué documento necesitas. ¿Puedes darme más detalles?'
+        // Mismas fuentes que una respuesta conversacional transmitida: la
+        // evidencia local que el modelo recibió (ya en fuentesDelTurno), los
+        // resultados oficiales reales de su búsqueda que la respuesta cita y
+        // los documentos del catálogo que nombra (como mencionados). Sin
+        // bloques de fuentes ni enlaces no verificados escritos por el modelo.
+        for (const b of respuestaCompleta.content) {
+          if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) registrarResultadosBusqueda(b.content)
+          if (b.type === 'text') for (const c of b.citations ?? []) if (c.type === 'web_search_result_location') citadasOficiales.add(c.url)
+        }
+        const filtro = normativaDelTurno || requiereConsultaOficial || turnoConReferencias ? new FiltroBloqueFuentes() : null
+        const visible = filtro ? filtro.agregar(texto) + filtro.cerrar() : texto
+        const aviso = await cerrarFuentesExternas(texto)
+        agregarReferenciasMencionadas(visible)
+        const desenlazado = desenlazarNoVerificadas(visible, new Set(resultadosOficiales.keys()))
+        const respuesta = requiereConsultaOficial ? `${desenlazado.replace(/\s+$/, '')}${aviso ? `\n\n${aviso}` : ''}` : desenlazado
+        console.log(`[PIPELINE ${etiquetaCaso3}:contenido] respuesta conversacional con ${fuentesDelTurno.length} fuente(s) verificada(s)`)
+        return `${respuesta}${fuentesDelTurno.length ? marcadorFuentesConfirmadas(fuentesDelTurno) : ''}`
       } catch (err) {
         if (esCancelacionChat(err)) throw err
         if (err instanceof HerramientaNoDisponibleError) {
@@ -2363,13 +2422,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           registrarUso(event)
           // Fuentes oficiales externas: solo resultados reales de la búsqueda
           // (dominio oficial) que la respuesta cita.
-          if (event.type === 'content_block_start' && event.content_block.type === 'web_search_tool_result' && Array.isArray(event.content_block.content)) {
-            for (const r of event.content_block.content) if (esDominioOficial(r.url)) resultadosOficiales.set(r.url, r.title)
-            if (requiereConsultaOficial) {
-              const nuevas = event.content_block.content.map((r) => r.url).filter((u) => esDominioOficial(u)).sort((a, b) => rangoDeFuente(b) - rangoDeFuente(a)).slice(0, Math.max(0, MAX_INSPECCIONES - inspeccionesEnCurso.length))
-              for (const url of nuevas) inspeccionesEnCurso.push(inspeccionarFuente(url, AbortSignal.timeout(12_000)).then((i) => { inspecciones.set(url, i) }, (e) => console.log(`[FUENTES_EXTERNAS] inspeccion_fallida host=${new URL(url).hostname} motivo=${e instanceof Error ? e.message.slice(0, 60) : 'desconocido'}`)))
-            }
-          }
+          if (event.type === 'content_block_start' && event.content_block.type === 'web_search_tool_result' && Array.isArray(event.content_block.content)) registrarResultadosBusqueda(event.content_block.content)
           if (event.type === 'content_block_delta' && event.delta.type === 'citations_delta' && event.delta.citation.type === 'web_search_result_location') citadasOficiales.add(event.delta.citation.url)
           if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') textoDelModelo += event.delta.text
           if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
@@ -2708,21 +2761,8 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
             console.log(`[STREAM][chat] errorEtapa=hoja_pdf nombreError=${e instanceof Error ? e.name : 'desconocido'}`)
           }
         }
-        // Consulta oficial externa: fuentes verificadas = resultados oficiales
-        // reales que la respuesta cita (nunca URLs escritas por el modelo).
-        let avisoVersion: string | null = null
-        if (requiereConsultaOficial) {
-          const consultadoEn = new Date().toISOString()
-          // Espera acotada a las verificaciones en curso (ya corrieron en
-          // paralelo con la respuesta); lo no verificado a tiempo no se
-          // presenta como verificado.
-          const inicioEspera = Date.now()
-          if (inspeccionesEnCurso.length) await Promise.race([Promise.allSettled(inspeccionesEnCurso), new Promise((r) => setTimeout(r, 4_000))])
-          const seleccion = seleccionarFuentesExternas({ resultados: resultadosOficiales, citadas: citadasOficiales, inspecciones, respuesta: textoDelModelo, historico: pideHistorico(String(mensaje ?? '')), consultadoEn })
-          avisoVersion = seleccion.aviso
-          console.log(`[FUENTES_EXTERNAS] resultados=${resultadosOficiales.size} citadas=${citadasOficiales.size} inspeccionadas=${inspecciones.size}/${inspeccionesEnCurso.length} espera_ms=${Date.now() - inicioEspera} mostradas=${seleccion.fuentes.length} version_fuente=${seleccion.versionFuente ?? '-'} version_respuesta=${seleccion.versionRespuesta ?? '-'} descartadas=${seleccion.descartadas.map((d) => `${d.motivo}:${d.host}`).join(',') || '-'}`)
-          fuentesDelTurno = [...fuentesDelTurno, ...seleccion.fuentes]
-        }
+        // Consulta oficial externa (ya verificada en paralelo con la respuesta).
+        const avisoVersion = await cerrarFuentesExternas(textoDelModelo)
         // Enlaces escritos por el modelo en un turno conversacional: solo
         // quedan clicables los verificados; los demás pasan a texto.
         if (!normativaDelTurno && !esTurnoDeBorradorPlaneacion && !edicionDelReferente && cantidadAdjuntos === 0 && textoDelModelo) {
@@ -2735,13 +2775,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         }
         telemetriaUso.fijarRuta(rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno)
         console.log(`[USO_CHAT] ruta=${rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno} llamadas=${usoDelTurno.llamadas} entrada=${usoDelTurno.entrada} salida=${usoDelTurno.salida} cache_lectura=${usoDelTurno.cacheLectura} cache_escritura=${usoDelTurno.cacheEscritura} busquedas=${usoDelTurno.busquedas} fuentes_externas=${fuentesDelTurno.filter((f) => f.tipo === 'oficial_externa').length} duracion_ms=${Date.now() - inicioRequestMs}`)
-        // Documentos de referencia nombrados en la respuesta y no consultados:
-        // identificados y verificados, presentados como mencionados (no como fundamento).
-        if (turnoConReferencias && catalogoDelTurno?.length && textoVisible) {
-          const consultados = new Set(fuentesDelTurno.flatMap((f) => (f.tipo === 'referencia_oficial' ? [f.documentoId] : [])))
-          const mencionados = resolverMenciones(textoVisible, catalogoDelTurno).filter((d) => !consultados.has(d.id))
-          if (mencionados.length) fuentesDelTurno = [...fuentesDelTurno, ...mencionados.map((d) => fuenteMencionada(d, new Date().toISOString()))]
-        }
+        agregarReferenciasMencionadas(textoVisible)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcadorFuentesConfirmadas(fuentesDelTurno)))
         // Edición del referente terminada (generación completa): solo un
