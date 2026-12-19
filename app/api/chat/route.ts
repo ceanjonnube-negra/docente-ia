@@ -41,7 +41,8 @@ import { desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloq
 import { inspeccionarFuente, pideHistorico, rangoDeFuente, seleccionarFuentesExternas, type Inspeccion } from '@/lib/asistente/fuentesExternas'
 import { almacenServidor } from '@/lib/vigilancia/canonicoServidor'
 import { CONTRATO_FUNDAMENTACION, diagnosticoNormativoActivo, FiltroNormativo, fuenteNormativaDe, paqueteParaModelo, type Paquete } from '@/lib/vigilancia/consultaNormativa'
-import { prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
+import { cargarPerfilEntrega, prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
+import { bloqueEvidencia, catalogoReferencias, faseDelGrupo, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, recuperarEvidencia, resolverMenciones, type DocumentoReferencia } from '@/lib/vigilancia/referencias/consulta'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
@@ -1094,6 +1095,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // scope (antes del try) para que parametrosClaude, más abajo, pueda
   // leerlo sin importar qué pasó dentro del bloque del clasificador.
   let requiereConsultaOficial = false
+  // Documentos oficiales de referencia (lib/vigilancia/referencias): turno
+  // conversacional que puede citarlos (no un documento generado) y el
+  // catálogo cargado para resolver sus menciones al terminar.
+  let turnoConReferencias = false
+  let catalogoDelTurno: DocumentoReferencia[] | null = null
   // Formato de archivo del turno: el pedido por la interfaz o, con referente,
   // el que decida Nivel0 para el resultado de una edición (CASO 3).
   let tipoHerramientaEfectivo = tipoHerramientaSolicitado
@@ -1540,6 +1546,31 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           contextoEnriquecido += `\n\n${CONTRATO_FUNDAMENTACION}\n\n${paqueteParaModelo(pq)}`
           requiereConsultaOficial = false
           console.log(`[CONSULTA_NORMATIVA] evidencia via=${preparacion.via} canonico=${preparacion.canonico.origen} cobertura=${preparacion.canonico.cobertura} caracteres=${preparacion.canonico.caracteres} analisis=${pq.metadatos.estadoAnalisis} version_vigente=${pq.version.esVigente} afirmaciones=${pq.afirmaciones.length} fragmentos=${pq.fragmentos.length} tokens_estimados=${pq.presupuesto.tokensEstimados} ampliado=${pq.presupuesto.ampliado} instrumentos=${pq.estructura.length || 1} roles=${[...new Set([...pq.fragmentos, ...pq.afirmaciones].map((x) => x.rol))].join(',') || '-'} listas=${pq.listas.length} ausencias=${pq.ausencias.enDocumento.length}/${pq.ausencias.relacionados.length} recuperacion_ms=${preparacion.recuperacionMs}`)
+        }
+      }
+      // Referencias oficiales: si la solicitud pide fundamentación, se
+      // recuperan ANTES de generar los fragmentos pertinentes del texto
+      // canónico del catálogo (evidencia consultada), sin IA; una pregunta
+      // conceptual sencilla no consulta nada.
+      if (!normativaDelTurno && !accionDocumental && !tieneImagenAdjunta && (clasificacion.intencion_principal === 'conversacion_general' || clasificacion.intencion_principal === 'consultar_calendario')) {
+        turnoConReferencias = !tipoHerramientaSolicitado && !esEdicionDocumento && !pideProducirDocumento(String(mensaje ?? ''))
+        try {
+          const catalogo = await catalogoReferencias(supabaseRAG)
+          catalogoDelTurno = catalogo
+          const mencionadosEnMensaje = resolverMenciones(String(mensaje ?? ''), catalogo)
+          if (turnoConReferencias && catalogo.length && necesitaFundamentacion(String(mensaje ?? ''), requiereConsultaOficial, mencionadosEnMensaje)) {
+            const perfilPertinencia = await cargarPerfilEntrega(supabaseUser, userId)
+            const fragmentos = await recuperarEvidencia(supabaseRAG, String(mensaje ?? ''), catalogo, mencionadosEnMensaje, { entidades: perfilPertinencia.entidades, fase: faseDelGrupo(perfilPertinencia.niveles, sesion.grupo_activo_grado) })
+            if (fragmentos.length) {
+              contextoEnriquecido += `\n\n${bloqueEvidencia(fragmentos)}`
+              fuentesDelTurno = [...fuentesDelTurno, ...fuentesDeFragmentos(fragmentos, new Date().toISOString())]
+              // Evidencia local de documentos vigentes: no hace falta la búsqueda externa.
+              if (fragmentos.every((f) => f.documento.vigencia === 'vigente' || f.documento.vigencia === 'modificada')) requiereConsultaOficial = false
+            }
+            console.log(`[REFERENCIAS] fundamentación: documentos=${new Set(fragmentos.map((f) => f.documento.id)).size} fragmentos=${fragmentos.length}`)
+          }
+        } catch (e) {
+          console.error('[REFERENCIAS] no se pudo consultar el catálogo:', (e as Error).message)
         }
       }
       // La asistencia siempre se vuelve a consultar con su periodo (nuevo o
@@ -2309,7 +2340,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   // bloques de fuentes que escribe el modelo se quitan YA en el streaming
   // (mismo filtro para lo transmitido, lo guardado y lo recargado); la
   // presentación de las fuentes es solo la del servidor.
-  const filtroFuentes = normativaDelTurno || requiereConsultaOficial ? new FiltroBloqueFuentes() : null
+  // Bloques de fuentes escritos por el modelo: se quitan donde el servidor
+  // presenta las verificadas (normativa, consulta oficial y turnos con referencias).
+  const filtroFuentes = normativaDelTurno || requiereConsultaOficial || turnoConReferencias ? new FiltroBloqueFuentes() : null
   let textoVisible = ''
   const pasarTexto = (delta: string) => {
     const sinFuentes = filtroFuentes ? filtroFuentes.agregar(delta) : delta
@@ -2702,6 +2735,13 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         }
         telemetriaUso.fijarRuta(rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno)
         console.log(`[USO_CHAT] ruta=${rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno} llamadas=${usoDelTurno.llamadas} entrada=${usoDelTurno.entrada} salida=${usoDelTurno.salida} cache_lectura=${usoDelTurno.cacheLectura} cache_escritura=${usoDelTurno.cacheEscritura} busquedas=${usoDelTurno.busquedas} fuentes_externas=${fuentesDelTurno.filter((f) => f.tipo === 'oficial_externa').length} duracion_ms=${Date.now() - inicioRequestMs}`)
+        // Documentos de referencia nombrados en la respuesta y no consultados:
+        // identificados y verificados, presentados como mencionados (no como fundamento).
+        if (turnoConReferencias && catalogoDelTurno?.length && textoVisible) {
+          const consultados = new Set(fuentesDelTurno.flatMap((f) => (f.tipo === 'referencia_oficial' ? [f.documentoId] : [])))
+          const mencionados = resolverMenciones(textoVisible, catalogoDelTurno).filter((d) => !consultados.has(d.id))
+          if (mencionados.length) fuentesDelTurno = [...fuentesDelTurno, ...mencionados.map((d) => fuenteMencionada(d, new Date().toISOString()))]
+        }
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcadorFuentesConfirmadas(fuentesDelTurno)))
         // Edición del referente terminada (generación completa): solo un

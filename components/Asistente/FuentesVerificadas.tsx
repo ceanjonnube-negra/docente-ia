@@ -9,7 +9,7 @@
 // (fuentesConfirmadas), así que siguen al recargar.
 
 import type { ReactNode } from 'react'
-import { fuentesConEnlace, type FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
+import { fuentesConEnlace, type EnlaceFuente, type FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
 
 export function IconoEnlaceExterno() {
   return (
@@ -32,15 +32,36 @@ export function EnlaceExterno({ href, children, titulo }: { href: string; childr
   )
 }
 
+// Dos grupos, para no presentar como fundamento lo que no lo es: las fuentes
+// CONSULTADAS (evidencia que respalda la respuesta) y los documentos oficiales
+// solo MENCIONADOS por su nombre (identificados y verificados, no consultados).
+function ListaEnlaces({ titulo, enlaces }: { titulo: string; enlaces: EnlaceFuente[] }) {
+  if (!enlaces.length) return null
+  return (
+    <>
+      <p className="mb-1 font-semibold text-gray-700">{titulo}</p>
+      <ul className="mb-1 space-y-1">
+        {enlaces.map((e) => (
+          <li key={e.url}>
+            <EnlaceExterno href={e.url} titulo={e.titulo}>{e.titulo}</EnlaceExterno>
+            {e.nota && <span className="ml-1 text-gray-500">({e.nota})</span>}
+            {e.sucesor && <span className="ml-1">— vigente: <EnlaceExterno href={e.sucesor.url} titulo={e.sucesor.titulo}>{e.sucesor.titulo}</EnlaceExterno></span>}
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
 export function FuentesVerificadas({ fuentes }: { fuentes: FuenteConfirmada[] | undefined }) {
   const enlaces = fuentesConEnlace(fuentes)
   if (!enlaces.length) return null
+  const consultadas = enlaces.filter((e) => e.clase === 'consultada')
+  const mencionadas = enlaces.filter((e) => e.clase === 'mencionada')
   return (
     <div className="mt-3 border-t border-gray-100 pt-2 text-xs text-gray-600">
-      <p className="mb-1 font-semibold text-gray-700">{enlaces.length === 1 ? 'Fuente oficial' : 'Fuentes oficiales'}</p>
-      <ul className="space-y-1">
-        {enlaces.map((e) => <li key={e.url}><EnlaceExterno href={e.url} titulo={e.titulo}>{e.titulo}</EnlaceExterno></li>)}
-      </ul>
+      <ListaEnlaces titulo={consultadas.length === 1 ? 'Fuente oficial' : 'Fuentes oficiales'} enlaces={consultadas} />
+      <ListaEnlaces titulo={mencionadas.length === 1 ? 'Documento oficial mencionado' : 'Documentos oficiales mencionados'} enlaces={mencionadas} />
     </div>
   )
 }

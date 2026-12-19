@@ -32,6 +32,7 @@ export type FuenteConfirmada =
   | FuenteNormativa
   | FuenteOficialExterna
   | FuenteOpcionesNormativas
+  | FuenteReferenciaOficial
 
 // Consulta normativa fundamentada (3B-3b): referencia a la evidencia usada
 // de la memoria normativa central. No depende de un grupo: la versión
@@ -44,6 +45,12 @@ export type FuenteNormativa = { tipo: 'normativa'; novedadId: string | null; doc
 // Fuente oficial externa confirmada por la búsqueda oficial del turno
 // (resultado real de la herramienta, dominio oficial), nunca escrita por el modelo.
 export type FuenteOficialExterna = { tipo: 'oficial_externa'; titulo: string; url: string; consultadoEn: string }
+// Documento oficial de REFERENCIA (catálogo verificado, lib/vigilancia/
+// referencias). consultada=true: sus fragmentos (unidades) se recuperaron
+// antes de generar y respaldan la respuesta; false: solo se identificó por su
+// nombre oficial en la respuesta (no es fundamento confirmado). Título, URL,
+// vigencia y sucesor: metadata verificada del servidor, nunca del modelo.
+export type FuenteReferenciaOficial = { tipo: 'referencia_oficial'; documentoId: string; versionId: string; titulo: string; url: string; vigencia: 'vigente' | 'modificada' | 'derogada' | 'desconocida' | 'por_entrar_en_vigor'; consultada: boolean; unidades: string[]; sucesor: { titulo: string; url: string } | null; consultadoEn: string }
 // Alternativas de una aclaración (respuesta determinista ante una referencia
 // ambigua): referente persistente para «el segundo», etc. Sin enlace: aún no
 // hay documento elegido.
@@ -53,12 +60,13 @@ export type FuenteOpcionesNormativas = { tipo: 'normativa_opciones'; opciones: {
 
 // Las fuentes de módulo (datos del grupo) se reconstruyen con herramientas
 // de módulo; la normativa y las externas, nunca por ese camino.
-export type FuenteDeModulo = Exclude<FuenteConfirmada, FuenteNormativa | FuenteOficialExterna | FuenteOpcionesNormativas>
-export const esFuenteDeModulo = (f: FuenteConfirmada): f is FuenteDeModulo => f.tipo !== 'normativa' && f.tipo !== 'oficial_externa' && f.tipo !== 'normativa_opciones'
+export type FuenteDeModulo = Exclude<FuenteConfirmada, FuenteNormativa | FuenteOficialExterna | FuenteOpcionesNormativas | FuenteReferenciaOficial>
+export const esFuenteDeModulo = (f: FuenteConfirmada): f is FuenteDeModulo => f.tipo !== 'normativa' && f.tipo !== 'oficial_externa' && f.tipo !== 'normativa_opciones' && f.tipo !== 'referencia_oficial'
 
 // Enlaces verificados: solo https; las externas, solo dominios oficiales.
 const enlaceSeguro = (v: unknown): v is string => { if (typeof v !== 'string' || v.length > 600) return false; try { return new URL(v).protocol === 'https:' } catch { return false } }
 export const esDominioOficial = (url: string) => { try { const h = new URL(url).hostname.toLowerCase(); return h === 'gob.mx' || h.endsWith('.gob.mx') } catch { return false } }
+const esUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v)
 const tituloSeguro = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 400
 export function leerFuenteOficialExterna(v: unknown): FuenteOficialExterna | null {
   if (!v || typeof v !== 'object') return null
@@ -191,10 +199,21 @@ export function quitarBloqueFuentes(texto: string): string {
 }
 
 // Fuentes con enlace verificado de un mensaje (para presentarlas).
-export function fuentesConEnlace(fuentes: FuenteConfirmada[] | undefined): { titulo: string; url: string }[] {
+// clase: 'consultada' (evidencia que respalda la respuesta: normativa,
+// resultado oficial de la búsqueda o fragmentos de referencia recuperados) o
+// 'mencionada' (documento de referencia solo identificado por su nombre).
+export type EnlaceFuente = { titulo: string; url: string; clase: 'consultada' | 'mencionada'; nota?: string; sucesor?: { titulo: string; url: string } }
+const NOTA_VIGENCIA: Partial<Record<FuenteReferenciaOficial['vigencia'], string>> = { derogada: 'derogado', modificada: 'con modificaciones', desconocida: 'vigencia no confirmada', por_entrar_en_vigor: 'por entrar en vigor' }
+export function fuentesConEnlace(fuentes: FuenteConfirmada[] | undefined): EnlaceFuente[] {
   const vistos = new Set<string>()
-  return (fuentes ?? []).flatMap((f) => (f.tipo === 'normativa' && f.url && f.titulo) || f.tipo === 'oficial_externa' ? [{ titulo: f.titulo!, url: f.url! }] : [])
-    .filter((x) => enlaceSeguro(x.url) && !vistos.has(x.url) && !!vistos.add(x.url))
+  const enlaces = (fuentes ?? []).flatMap((f): EnlaceFuente[] => {
+    if ((f.tipo === 'normativa' && f.url && f.titulo) || f.tipo === 'oficial_externa') return [{ titulo: f.titulo!, url: f.url!, clase: 'consultada' }]
+    if (f.tipo === 'referencia_oficial') return [{ titulo: f.titulo, url: f.url, clase: f.consultada ? 'consultada' : 'mencionada', ...(NOTA_VIGENCIA[f.vigencia] ? { nota: NOTA_VIGENCIA[f.vigencia] } : {}), ...(f.sucesor ? { sucesor: f.sucesor } : {}) }]
+    return []
+  })
+  // Una misma URL consultada prevalece sobre su mención.
+  const consultadas = new Set(enlaces.filter((e) => e.clase === 'consultada').map((e) => e.url))
+  return enlaces.filter((e) => enlaceSeguro(e.url) && !(e.clase === 'mencionada' && consultadas.has(e.url)) && !vistos.has(e.url) && !!vistos.add(e.url))
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -243,6 +262,15 @@ export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
   const f = valor as Record<string, unknown>
   if (f.tipo === 'normativa') return leerFuenteNormativa(f)
   if (f.tipo === 'oficial_externa') return leerFuenteOficialExterna(f)
+  if (f.tipo === 'referencia_oficial') {
+    const s = f.sucesor as Record<string, unknown> | null
+    if (!esUuid(f.documentoId) || !esUuid(f.versionId) || !tituloSeguro(f.titulo) || !enlaceSeguro(f.url) || typeof f.consultada !== 'boolean' || !esFecha(f.consultadoEn)
+      || !['vigente', 'modificada', 'derogada', 'desconocida', 'por_entrar_en_vigor'].includes(f.vigencia as string)
+      || !Array.isArray(f.unidades) || f.unidades.length > 12 || !f.unidades.every((u) => typeof u === 'string' && u.length <= 64)
+      || !(s === null || (s && typeof s === 'object' && tituloSeguro(s.titulo) && enlaceSeguro(s.url)))) return null
+    return { tipo: 'referencia_oficial', documentoId: f.documentoId, versionId: f.versionId, titulo: f.titulo, url: f.url, vigencia: f.vigencia as FuenteReferenciaOficial['vigencia'], consultada: f.consultada,
+      unidades: f.unidades as string[], sucesor: s ? { titulo: s.titulo as string, url: s.url as string } : null, consultadoEn: f.consultadoEn }
+  }
   if (f.tipo === 'normativa_opciones') return leerFuenteOpciones(f)
   if (!esId(f.grupoId) || !esFecha(f.consultadoEn)) return null
   const base = { grupoId: f.grupoId, consultadoEn: f.consultadoEn }
