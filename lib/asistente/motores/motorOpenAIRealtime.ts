@@ -151,6 +151,9 @@ type SegmentoVoz = {
   evidencia?: Promise<EvidenciaSegmento | null>
 }
 
+// Referente de «contéstame la pregunta» (ver establecerRecuperacion).
+export type RecuperacionVoz = { tipo: 'respondida'; mensajeId: string; texto: string } | { tipo: 'sin_respuesta'; texto: string }
+
 type SegmentoAcustico = {
   turnoId: string | null
   itemId: string | null
@@ -244,6 +247,7 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // Coordinador de operaciones (lib/asistente/coordinadorOperaciones.ts,
   // vía AsistenteService): decide si una intervención nueva sustituye a la
   // entrega en vuelo o espera su turno (operación documental en curso).
+  private obtenerRecuperacion: (() => RecuperacionVoz | null) | null = null
   private coordinacion: { politica: (breve: boolean) => PoliticaIntervencion; encolar: (texto: string, turnId: string | undefined, breve: boolean) => void; contexto?: () => { preguntaPendiente: boolean } } | null = null
   // true mientras dura una lectura en voz alta pedida por
   // reproducirRespuestaEnVoz() — distingue esa respuesta "de lectura"
@@ -632,6 +636,14 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // «Léemelo»: AsistenteService entrega el último artefacto en pantalla.
   establecerLectorArtefactos(fn: (tipo: TipoArtefactoLectura | null) => ArtefactoParaLectura | null) {
     this.obtenerArtefacto = fn
+  }
+
+  // «Contéstame la pregunta»: AsistenteService resuelve el referente en la
+  // conversación activa (lib/asistente/aceptacionVoz.ts). respondida: la
+  // respuesta ya existente, que se vuelve a leer aquí (mismo ciclo que
+  // «Léemelo»); sin_respuesta: la solicitud que quedó sin contestar.
+  establecerRecuperacion(fn: () => RecuperacionVoz | null) {
+    this.obtenerRecuperacion = fn
   }
 
   // herramientas: parte de la interfaz MotorConversacional compartida
@@ -1612,6 +1624,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // como texto; lo que sigue a una parada sale como solicitud nueva.
       const { comandos, resto } = descomponerComandosLocales(textoFinal)
       const final = comandos.at(-1)
+      let reenviada = false
       if (comandos.length) {
         // Intervención consolidada: una respuesta anterior que esperaba para
         // leerse ya es obsoleta (sigue completa en el Chat).
@@ -1633,6 +1646,28 @@ segmento sin speech_started registrado — métricas no_disponible`)
             return
           }
         }
+        // «Contéstame la pregunta»: comando local. Con una respuesta ya
+        // existente se vuelve a leer aquí mismo, por el ciclo de «Léemelo»
+        // (Hablando → Te escucho, «Alto» con prioridad): sin Pensando, sin
+        // burbuja, sin servidor ni IA; la respuesta y su gráfica siguen en el
+        // Chat. Sin respuesta, la solicitud original sale de nuevo; sin
+        // referente, la frase sale como un mensaje normal.
+        if (final?.tipo === 'recuperacion' && !resto) {
+          const recuperacion = this.obtenerRecuperacion?.() ?? null
+          if (recuperacion?.tipo === 'respondida') {
+            this.debug('turno-comando-local-recuperacion', 'ok', `reutilizada · mensaje=${recuperacion.mensajeId}`)
+            this.registrar('recuperacion', 'reutilizada: se vuelve a leer la respuesta anterior, sin servidor')
+            this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
+            if (this.entregaEnVuelo) this.entregaEnVuelo.silenciada = true
+            this.leerArtefacto({ mensajeId: recuperacion.mensajeId, texto: recuperacion.texto, tipo: null }, null)
+            return
+          }
+          if (recuperacion?.tipo === 'sin_respuesta') {
+            this.debug('turno-comando-local-recuperacion', 'ok', 'reenviada · la solicitud anterior no recibió respuesta')
+            reenviada = true
+            textoFinal = recuperacion.texto
+          }
+        }
         // Solo paradas: vuelve a escuchar, sin guardar nada.
         if (!resto && final?.tipo === 'parada') {
           this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
@@ -1643,7 +1678,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
         // artefacto: sale sola, sin las paradas que la precedían; la
         // recuperación la resuelve el Chat sin IA cuando ya hay respuesta.
         // Lo que sigue a una parada sale como solicitud nueva.
-        textoFinal = resto || (final?.tipo === 'parada' ? '' : final?.texto ?? '')
+        if (!reenviada) textoFinal = resto || (final?.tipo === 'parada' ? '' : final?.texto ?? '')
         if (!textoFinal) return
       }
       // Aceptación (lib/asistente/aceptacionVoz.ts): una intervención breve
@@ -1651,7 +1686,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // ni burbuja, ni Nivel0, ni cancela lo que está en curso, ni espera
       // turno; lo pendiente sigue como estaba. Los comandos locales ya se
       // atendieron arriba, sin pasar por aquí.
-      let observacion: ObservacionVoz = { breve: false, aceptacion: 'frase' }
+      let observacion: ObservacionVoz = { breve: false, aceptacion: 'frase', ...(reenviada ? { recuperacion: 'reenviada' as const } : {}) }
       if (!comandos.length || resto) {
         const { decision, segmentos } = await this.decidirIntervencion(textoFinal, evidencias)
         const resumen = resumirEvidencia(segmentos, referenciaVoz(this.historialVoz))

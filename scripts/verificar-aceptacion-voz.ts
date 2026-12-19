@@ -257,6 +257,98 @@ function verificar(ok: boolean, nombre: string) {
     }
   }
 
+  // ============================================================
+  // 8. Recuperación como comando local (bloqueo real del iPhone en 7c28f6d)
+  // ============================================================
+  {
+    const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const RESPUESTA = 'Resultados confirmados de 3° A: 1 proyecto y 2 alumnos.'
+    type Recuperacion = import('../lib/asistente/motores/motorOpenAIRealtime').RecuperacionVoz
+    const montar = (recuperacion: Recuperacion | null) => {
+      const motor = new MotorOpenAIRealtime()
+      const m = motor as unknown as Record<string, unknown> & { manejarEventoServidor: (e: unknown) => void }
+      const enviados: { type: string; response?: { metadata?: Record<string, string>; input?: { content: { text: string }[] }[] } }[] = []
+      const eventos: { tipo: string; estado?: string }[] = []
+      const alChat: { texto: string; observacion?: import('../lib/asistente/aceptacionVoz').ObservacionVoz }[] = []
+      let consultas = 0
+      m.canal = { readyState: 'open', send: (x: string) => enviados.push(JSON.parse(x)), close: () => {} }
+      motor.suscribir((e) => eventos.push(e as { tipo: string }))
+      motor.establecerCanalDeTexto(async (texto, _t, _d, observacion) => { alChat.push({ texto, observacion }) })
+      motor.establecerInterruptorTexto(() => {})
+      motor.establecerRecuperacion(() => { consultas++; return recuperacion })
+      const srv = (type: string, extra: Record<string, unknown> = {}) => m.manejarEventoServidor({ type, ...extra })
+      const decir = (id: string, texto: string, desde: number) => {
+        srv('input_audio_buffer.speech_started', { item_id: id, audio_start_ms: desde })
+        srv('input_audio_buffer.speech_stopped', { item_id: id, audio_end_ms: desde + 600 })
+        srv('conversation.item.input_audio_transcription.completed', { item_id: id, transcript: texto })
+      }
+      const lecturas = () => enviados.filter((e) => e.type === 'response.create' && e.response?.metadata?.lectura)
+      return { motor, m, enviados, eventos, alChat, srv, decir, lecturas, consultas: () => consultas }
+    }
+
+    {
+      // Secuencia exacta: se lee la respuesta del grupo, «Alto», pausa, «Contesta la pregunta».
+      const v = montar({ tipo: 'respondida', mensajeId: 'm-grupo', texto: RESPUESTA })
+      v.m.leyendoRespuestaClaude = true
+      v.m.respondiendoActivo = true
+      v.decir('a1', 'Alto.', 0)
+      await esperar(120)
+      const desde = v.eventos.length
+      v.decir('a2', 'Contesta la pregunta.', 1500)
+      await esperar(200)
+      const estados = v.eventos.slice(desde).filter((e) => e.tipo === 'estado-escucha').map((e) => e.estado)
+      const lectura = v.lecturas().at(-1)
+      verificar(v.alChat.length === 0 && v.consultas() === 1 && !estados.includes('pensando') && estados.at(-1) === 'hablando',
+        '8a. «Contesta la pregunta» tras «Alto»: nunca pasa a Pensando, no va al Chat ni al servidor y pasa a Hablando')
+      verificar(!!lectura && (lectura.response?.input?.[0]?.content?.[0]?.text ?? '').includes('Resultados confirmados de 3° A') && v.m.lecturaPendiente === null && v.m.finalizandoTurno === false && v.m.entregaEnVuelo === null,
+        '8b. La reproducción empieza de verdad (response.create con la respuesta anterior) y el motor queda libre: sin lectura pendiente ni turno ocupado')
+      const id = 'lec-1'
+      v.srv('response.created', { response: { id, metadata: lectura?.response?.metadata } })
+      v.srv('response.done', { response: { id, status: 'completed' } })
+      v.srv('output_audio_buffer.stopped', { response_id: id })
+      await esperar(20)
+      verificar(v.eventos.filter((e) => e.tipo === 'estado-escucha').at(-1)?.estado === 'escuchando' && v.m.lectura === null,
+        '8c. Al terminar la lectura vuelve a «Te escucho» (mismo ciclo que Léemelo)')
+    }
+    {
+      // «Alto» conserva su prioridad durante la lectura recuperada.
+      const v = montar({ tipo: 'respondida', mensajeId: 'm-grupo', texto: `${RESPUESTA} ${'Más detalle. '.repeat(40)}` })
+      v.decir('b1', 'Contéstame la pregunta.', 0)
+      await esperar(200)
+      const antes = v.lecturas().length
+      v.decir('b2', 'Alto.', 2000)
+      await esperar(150)
+      verificar(antes === 1 && v.m.lectura === null && v.lecturas().length === 1 && v.alChat.length === 0 && v.eventos.filter((e) => e.tipo === 'estado-escucha').at(-1)?.estado === 'escuchando',
+        '8d. «Alto» durante la lectura recuperada la detiene de inmediato, sin enviar nada')
+    }
+    {
+      // Sin respuesta (cancelada antes de contestar): se reenvía la pregunta original.
+      const v = montar({ tipo: 'sin_respuesta', texto: '¿Cómo van los resultados de evaluación del grupo?' })
+      v.decir('c1', 'Respóndeme lo que te pregunté.', 0)
+      await esperar(200)
+      verificar(v.alChat.length === 1 && v.alChat[0].texto === '¿Cómo van los resultados de evaluación del grupo?' && v.alChat[0].observacion?.recuperacion === 'reenviada' && v.lecturas().length === 0,
+        '8e. Solicitud sin respuesta: sale la pregunta original (no la frase), marcada como recuperación')
+    }
+    {
+      // Sin referente: la frase sale como un mensaje normal.
+      const v = montar(null)
+      v.decir('d1', 'Contesta la pregunta.', 0)
+      await esperar(200)
+      verificar(v.alChat.length === 1 && v.alChat[0].texto === 'Contesta la pregunta.' && v.lecturas().length === 0, '8f. Sin referente en la conversación: flujo normal del Chat')
+    }
+    {
+      const variantes = ['Contesta la pregunta', 'Contésteme la pregunta por favor', 'Dímelo otra vez', 'Repítelo', '¿Y mi respuesta?', 'Oye, no me respondiste la pregunta', 'Ya, contéstame lo que te pregunté hace rato', 'Respóndeme lo de antes']
+      const consultas = ['Contesta cuántos alumnos faltaron', 'Dime la asistencia de noviembre', 'Responde a las preguntas del examen de fracciones', 'Repite la actividad de fracciones', 'Dime', 'Dame la lista']
+      verificar(variantes.every(A.esRecuperacionDePregunta) && !consultas.some(A.esRecuperacionDePregunta), '8g. Expresiones naturales equivalentes se reconocen por estructura; las consultas nuevas no')
+    }
+    {
+      const fs = await import('node:fs')
+      const servicio = fs.readFileSync('lib/asistente/AsistenteService.ts', 'utf-8')
+      verificar(servicio.includes('motor.establecerRecuperacion(() => {') && servicio.includes('if (this.generando) return null') && !servicio.includes('esRecuperacionDePregunta('),
+        '8h. El servicio solo resuelve el referente de la conversación activa (nada en curso); la recuperación ya no pasa por el envío al Chat')
+    }
+  }
+
   console.log('')
   if (fallos > 0) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }
   console.log('Todas las pruebas pasaron.')

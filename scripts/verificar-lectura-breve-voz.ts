@@ -79,11 +79,8 @@ function verificar(ok: boolean, nombre: string) {
 
   // 6. Persistencia: solo cambia lo que se lee, nunca el mensaje.
   const servicio = readFileSync('lib/asistente/AsistenteService.ts', 'utf-8')
-  // Puntos de lectura: la respuesta recién llegada y la recuperación de la
-  // última respuesta («contéstame la pregunta»); ambos leen el texto derivado.
-  const lecturas = servicio.match(/reproducirRespuestaEnVoz\([^\n]*/g) ?? []
-  verificar(lecturas.length === 2 && lecturas.every((l) => l.startsWith('reproducirRespuestaEnVoz(textoParaLeerEnVoz(')) && servicio.includes('this.motorVoz?.reproducirRespuestaEnVoz(textoParaLeerEnVoz(evento.texto, evento.archivos ?? (evento.archivo ? [evento.archivo] : [])))'),
-    '6. Todo punto de lectura recibe el texto derivado; el mensaje guardado, el historial, las tarjetas y Copiar siguen usando evento.texto completo')
+  verificar((servicio.match(/reproducirRespuestaEnVoz\(/g) ?? []).length === 1 && servicio.includes('this.motorVoz?.reproducirRespuestaEnVoz(textoParaLeerEnVoz(evento.texto, evento.archivos ?? (evento.archivo ? [evento.archivo] : [])))'),
+    '6. El único punto de lectura recibe el texto derivado; el mensaje guardado, el historial, las tarjetas y Copiar siguen usando evento.texto completo')
 
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   process.exit(fallos ? 1 : 0)

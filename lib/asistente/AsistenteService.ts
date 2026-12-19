@@ -15,7 +15,7 @@ import { MENSAJE_CONVERSACION_ELIMINADA } from '@/lib/vinculoConversacion'
 import { MotorTextoClaude } from './motores/motorTextoClaude'
 import { textoParaLeerEnVoz, tipoArtefactoLectura } from './lecturaVoz'
 import { obtenerArtefactoParaLectura } from './artefactoLectura'
-import { esRecuperacionDePregunta, hayPreguntaPendiente, solicitudParaRecuperar } from './aceptacionVoz'
+import { hayPreguntaPendiente, solicitudParaRecuperar } from './aceptacionVoz'
 import { ConexionCanceladaError, MENSAJE_ERROR_VOZ, MotorOpenAIRealtime, motivoFalloArranqueVoz } from './motores/motorOpenAIRealtime'
 import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, nombraDocumentoAcademico, esConsultaDocumentoActual, esDocumentoFormal, pideOperacionDocumento, respuestaAclaracionDocumento, respuestaAclaracionVersion, tituloNombraTipo, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, identificadorDeDocumento, documentoTieneIdentificador, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
 import { obtenerPerfilYSesion, type PerfilDocente } from './perfilDocente'
@@ -1508,26 +1508,7 @@ class AsistenteServiceImpl {
   private conectarMotorVoz(motor: MotorOpenAIRealtime) {
     // Sesión de voz nueva: nada de una sesión anterior espera turno.
     this.coordinador.vaciarCola()
-    motor.establecerCanalDeTexto(async (textoDicho, turnId, voiceDebug, observacionVoz) => {
-      // «Contéstame la pregunta»: con un referente inequívoco, la solicitud
-      // pendiente se recupera (lib/asistente/aceptacionVoz.ts). Respondida:
-      // se vuelve a leer su respuesta, sin servidor ni burbujas nuevas. Sin
-      // respuesta (cancelada o sustituida): sale otra vez tal como se dijo.
-      let texto = textoDicho
-      let observacion = observacionVoz
-      if (esRecuperacionDePregunta(textoDicho)) {
-        const pendiente = this.solicitudParaRecuperar()
-        if (pendiente?.tipo === 'respondida') {
-          console.log('[VOZ][recuperacion] reutilizada: se vuelve a leer la respuesta de la última solicitud, sin servidor')
-          motor.reproducirRespuestaEnVoz(textoParaLeerEnVoz(pendiente.respuesta.texto, pendiente.respuesta.archivos ?? (pendiente.respuesta.archivo ? [pendiente.respuesta.archivo] : [])))
-          return
-        }
-        if (pendiente?.tipo === 'sin_respuesta') {
-          console.log('[VOZ][recuperacion] reenviada: la última solicitud no recibió respuesta')
-          texto = pendiente.texto
-          observacion = { ...(observacion ?? { breve: false, aceptacion: 'frase' }), recuperacion: 'reenviada' }
-        }
-      }
+    motor.establecerCanalDeTexto(async (texto, turnId, voiceDebug, observacion) => {
       this.motorTexto?.establecerObservacionVoz?.(observacion ?? null)
       const inicio = marcaTiempo()
       const operacion = this.coordinador.iniciar({ turnId, inicio })
@@ -1566,6 +1547,15 @@ class AsistenteServiceImpl {
       politica: (breve) => this.coordinador.politica(breve),
       encolar: (texto, turnId, breve) => { this.coordinador.encolar({ texto, turnId, breve }); this.notificar() },
       contexto: () => ({ preguntaPendiente: this.hayPreguntaPendiente() }),
+    })
+    // «Contéstame la pregunta» (comando local del motor): el referente en la
+    // conversación activa. Respondida: el texto que se leyó para esa
+    // respuesta (sin servidor); sin respuesta: la solicitud original.
+    motor.establecerRecuperacion(() => {
+      if (this.generando) return null
+      const r = this.solicitudParaRecuperar()
+      if (r?.tipo === 'respondida') return { tipo: 'respondida', mensajeId: r.respuesta.id, texto: textoParaLeerEnVoz(r.respuesta.texto, r.respuesta.archivos ?? (r.respuesta.archivo ? [r.respuesta.archivo] : [])) }
+      return r
     })
     // «Léemelo»: el último artefacto en pantalla de esta conversación. Una
     // respuesta todavía en curso no cuenta (no está completa).

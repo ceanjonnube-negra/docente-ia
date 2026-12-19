@@ -31,10 +31,40 @@ export function esIntervencionBreve(texto: string): boolean {
   return n > 0 && n <= 2 && !esCorreccionExplicita(texto)
 }
 
-// «Contéstame la pregunta» y equivalentes, como frase COMPLETA (anclada).
-const RECUPERACION = /^(?:(?:no|oye|bueno|ya)\s+)*(?:(?:solo|solamente|nada mas|unicamente|por favor)\s+)*(?:contestame|contesta|respondeme|responde|dime|dame)\s+(?:(?:lo|la|a|por favor)\s+)*(?:(?:mi|la|esa)\s+pregunta|lo que (?:te )?(?:pregunte|pedi))(?:\s+(?:por favor|anterior|de antes))*$|^(?:y\s+)?(?:mi|la)\s+pregunta(?:\s+(?:anterior|de antes))?$/
+// «Contéstame la pregunta» y equivalentes naturales, por estructura (sin IA
+// ni lista de frases): la cláusula COMPLETA y corta es un verbo de petición de
+// respuesta (contestar, responder, decir, dar, repetir, con sus pronombres
+// pegados: contesta, contéstame, contésteme, respóndeme, dímelo, repítelo…)
+// seguido SOLO de una referencia a la pregunta o respuesta anterior («la
+// pregunta», «lo que te pregunté», «eso», «de antes»), con muletillas y
+// cortesía ignoradas; o una queja directa («¿y mi respuesta?», «no me
+// contestaste»). Cualquier contenido nuevo («contesta cuántos alumnos
+// faltaron», «dime la asistencia») la convierte en una consulta normal.
+const MULETILLAS = new Set(['no', 'oye', 'oiga', 'bueno', 'ya', 'pues', 'entonces', 'solo', 'solamente', 'nada', 'mas', 'unicamente', 'por', 'favor', 'porfa', 'porfis', 'ahora', 'y', 'a', 'ver', 'otra', 'vez', 'de', 'nuevo', 'mejor', 'si'])
+const REFERENCIA = new Set(['la', 'mi', 'esa', 'tu', 'eso', 'lo', 'que', 'te', 'le', 'de', 'antes', 'anterior', 'ultima', 'pregunta', 'pregunte', 'preguntaba', 'pedi', 'dije', 'respuesta', 'hice', 'hace', 'rato', 'un'])
+const ANCLAS = new Set(['pregunta', 'pregunte', 'preguntaba', 'pedi', 'dije', 'respuesta', 'eso', 'antes', 'anterior'])
+const RAIZ_VERBO: [RegExp, 'contestar' | 'decir' | 'repetir'][] = [
+  [/^(?:contest|respond)[aeió]?(?:me|nos|le)?(?:lo|la)?$/, 'contestar'],
+  [/^(?:di|dime|digame|dimelo|dame|deme|damelo)$/, 'decir'],
+  [/^(?:repit|repet)[ae]?(?:me|nos)?(?:lo|la)?$/, 'repetir'],
+]
+const QUEJA = /^(?:y )?(?:mi|la) (?:respuesta|pregunta)(?: anterior| de antes)?$|^(?:oye )?no me (?:contestaste|respondiste|has contestado|has respondido)(?: (?:la|mi) pregunta| lo que te pregunte)?$/
 export function esRecuperacionDePregunta(texto: string): boolean {
-  return RECUPERACION.test(normal(texto))
+  const n = normal(texto)
+  if (!n || n.split(' ').length > 10) return false
+  if (QUEJA.test(n)) return true
+  const palabras = n.split(' ')
+  let i = 0
+  while (i < palabras.length && MULETILLAS.has(palabras[i])) i++
+  const verbo = RAIZ_VERBO.find(([re]) => re.test(palabras[i] ?? ''))?.[1]
+  if (!verbo) return false
+  const resto = palabras.slice(i + 1).filter((p) => !MULETILLAS.has(p))
+  if (!resto.every((p) => REFERENCIA.has(p))) return false
+  // Sin referencia explícita: el pronombre pegado («dímelo», «repítelo») ya
+  // remite a lo anterior; «contesta/respóndeme» sueltos también. «Dime» o
+  // «dame» solos son demasiado generales.
+  const conPronombre = /(?:lo|la)$/.test(palabras[i]) && palabras[i] !== 'di'
+  return resto.some((p) => ANCLAS.has(p)) || (resto.every((p) => p === 'lo' || p === 'la') && (verbo !== 'decir' || conPronombre))
 }
 
 export type EvidenciaSegmento = { metricas: MetricasSegmento; contexto: ContextoSegmento; fondo: ResumenFondo }
