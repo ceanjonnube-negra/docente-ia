@@ -102,13 +102,15 @@ function verificar(ok: boolean, nombre: string) {
       encolar: (texto, _t, breve) => encolados.push({ texto, breve }),
       contexto: () => ({ preguntaPendiente: opciones.preguntaPendiente ?? false }),
     })
-    const turno = async (texto: string, evidencia: Evidencia[]) => {
-      m.transcripcionUsuarioAcumulada = texto
+    // Un turno de uno o varios segmentos [texto, evidencia] (como los arma el motor).
+    const turnoSegmentos = async (segmentos: [string, Evidencia | null][]) => {
+      m.segmentosTurno = new Map(segmentos.map(([texto, e], i) => [`s${i}`, { clave: `s${i}`, orden: i, parcial: '', final: texto, fallido: false, evidencia: Promise.resolve(e) }]))
+      m.transcripcionUsuarioAcumulada = segmentos.map(([t]) => t).join(' ')
       m.huboAudioSinConfirmar = false
-      m.evidenciaTurno = evidencia.map((e) => Promise.resolve(e))
       await m.finalizarTurno()
     }
-    return { motor, m, alChat, encolados, interrupciones, eventos, coordinador, turno }
+    const turno = (texto: string, evidencia: Evidencia[]) => turnoSegmentos([[texto, evidencia[0] ?? null]])
+    return { motor, m, alChat, encolados, interrupciones, eventos, coordinador, turno, turnoSegmentos }
   }
 
   {
@@ -189,6 +191,70 @@ function verificar(ok: boolean, nombre: string) {
     const token = fs.readFileSync('app/api/realtime-token/route.ts', 'utf-8')
     verificar(motor.includes('if (this.canal !== canal) {') && motor.includes('sesionVoz: this.sesionVoz,') && token.includes('sesion=') && token.includes('intento='),
       '6c. Ciclo de vida: un canal reemplazado no entrega eventos; el token registra sesión e intento')
+  }
+
+  // ============================================================
+  // 7. Comandos locales encadenados y segmentos fantasma (pruebas del iPhone)
+  // ============================================================
+  {
+    const { descomponerComandosLocales, CONFIG_FIN_TURNO } = await import('../lib/asistente/deteccionFinTurno')
+    const d1 = descomponerComandosLocales('Alto. Contéstame la pregunta.')
+    verificar(d1.comandos.map((c) => c.tipo).join() === 'parada,recuperacion' && d1.resto === '', '7a. «Alto. Contéstame la pregunta.» son dos comandos locales, en orden')
+    const d2 = descomponerComandosLocales('Alto. Dime cómo va la asistencia de noviembre.')
+    verificar(d2.comandos.map((c) => c.tipo).join() === 'parada' && d2.resto === 'Dime cómo va la asistencia de noviembre.', '7b. «Alto» seguido de una solicitud: la parada se ejecuta y la solicitud sale sola')
+    verificar(['¿Quién tiene el promedio más alto?', 'Hazme una actividad sobre el salto alto.', 'Ya terminé de pasar lista', 'Silencio en el aula: estrategias', 'Contéstame cuántos alumnos faltaron'].every((t) => descomponerComandosLocales(t).comandos.length === 0),
+      '7c. Palabras dentro de una consulta académica normal nunca son comandos')
+    verificar(descomponerComandosLocales('Léemelo. Y dame la asistencia').comandos.length === 0 && descomponerComandosLocales('Detente. Léemelo.').comandos.map((c) => c.tipo).join() === 'parada,lectura',
+      '7d. Lectura y recuperación solo como última cláusula; la parada puede ir antes')
+
+    Object.assign(CONFIG_FIN_TURNO, { silencioFraseCompletaMs: 40, silencioFraseIncompletaMs: 90 })
+    const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    {
+      // El caso real: ambas instrucciones en un solo turno, sin nada sonando.
+      const v = nuevoMotor()
+      await v.turno('Alto. Contéstame la pregunta.', [ev(0.06, 0.01)])
+      verificar(v.alChat.length === 1 && v.alChat[0].texto === 'Contéstame la pregunta.' && v.eventos.some((e) => e.tipo === 'debug-paso' && e.paso === 'turno-comando-local-parada'),
+        '7e. Turno «Alto. Contéstame la pregunta.»: se ejecuta la parada y solo sale la recuperación (el Chat la resuelve sin IA si ya hay respuesta)')
+    }
+    {
+      // «Alto» mientras se lee una respuesta: inmediato, sin esperar el cierre del turno.
+      const v = nuevoMotor()
+      v.m.leyendoRespuestaClaude = true
+      v.m.respondiendoActivo = true
+      const srv = (v.m as unknown as { manejarEventoServidor: (e: unknown) => void }).manejarEventoServidor.bind(v.m)
+      srv({ type: 'input_audio_buffer.speech_started', item_id: 'x1', audio_start_ms: 0 })
+      srv({ type: 'input_audio_buffer.speech_stopped', item_id: 'x1', audio_end_ms: 500 })
+      srv({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'x1', transcript: 'Alto.' })
+      const inmediata = v.eventos.some((e) => e.tipo === 'debug-paso' && e.paso === 'turno-comando-local-parada') && v.m.transcripcionUsuarioAcumulada === ''
+      await esperar(150)
+      verificar(inmediata && v.alChat.length === 0, '7f. «Alto» durante la lectura se ejecuta en cuanto llega su transcripción y no va al Chat')
+      srv({ type: 'input_audio_buffer.speech_started', item_id: 'x2', audio_start_ms: 1500 })
+      srv({ type: 'input_audio_buffer.speech_stopped', item_id: 'x2', audio_end_ms: 2600 })
+      srv({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'x2', transcript: 'Contéstame la pregunta.' })
+      await esperar(200)
+      verificar(v.alChat.length === 1 && v.alChat[0].texto === 'Contéstame la pregunta.', '7g. La instrucción siguiente es un turno propio: nunca se le une «Alto»')
+    }
+    {
+      // Realtime entrega las dos en UNA transcripción mientras sonaba la lectura.
+      const v = nuevoMotor()
+      v.m.leyendoRespuestaClaude = true
+      const srv = (v.m as unknown as { manejarEventoServidor: (e: unknown) => void }).manejarEventoServidor.bind(v.m)
+      srv({ type: 'input_audio_buffer.speech_started', item_id: 'y1', audio_start_ms: 0 })
+      srv({ type: 'input_audio_buffer.speech_stopped', item_id: 'y1', audio_end_ms: 2000 })
+      srv({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'y1', transcript: 'Alto. Contéstame la pregunta.' })
+      const inmediata = v.eventos.some((e) => e.tipo === 'debug-paso' && e.paso === 'turno-comando-local-parada')
+      await esperar(200)
+      verificar(inmediata && v.alChat.length === 1 && v.alChat[0].texto === 'Contéstame la pregunta.', '7h. En una sola transcripción: la parada es inmediata y la recuperación sale sola')
+    }
+    {
+      // «Tal vez» fantasma antes de la pregunta real (segmentos unidos por la espera de frase incompleta).
+      const v = nuevoMotor()
+      await v.turnoSegmentos([['Tal vez', ev(0.012, 0.01)], ['¿Cómo van?', ev(0.06, 0.01)], ['Los resultados de evaluación del grupo', ev(0.06, 0.01)]])
+      verificar(v.alChat.length === 1 && v.alChat[0].texto === '¿Cómo van? Los resultados de evaluación del grupo', '7i. Un segmento breve dudoso no contamina la pregunta real')
+      const w = nuevoMotor()
+      await w.turnoSegmentos([['Oye,', ev(0.05, 0.01)], ['¿cómo va el grupo?', ev(0.06, 0.01)]])
+      verificar(w.alChat[0]?.texto === 'Oye, ¿cómo va el grupo?', '7j. Un segmento breve legítimo dentro de la frase se conserva')
+    }
   }
 
   console.log('')

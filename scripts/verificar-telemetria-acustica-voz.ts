@@ -277,7 +277,7 @@ const fuente = (o: Partial<{ audioLevel: number; totalAudioEnergy: number; total
       /^this\.medirFondoAcustico\(stats, silencioAlPedir && generacion === this\.generacionSegmentoAcustico\)$/,
       // Única decisión: la evidencia del turno va a la aceptación de breves
       // y las frases aceptadas actualizan la voz habitual del docente.
-      /^this\.evidenciaTurno\.push\(this\.cerrarSegmentoAcustico\(evento, .*\)\)$/,
+      /^seg\.evidencia = this\.cerrarSegmentoAcustico\(evento, .*\)$/,
       /^void this\.cerrarSegmentoAcustico\(evento, .*\)$/,
       /^const rms = todas\.filter\(.*\)$/,
       /^if \(rms\.length\) this\.historialVoz = actualizarReferenciaVoz\(this\.historialVoz, Math\.max\(\.\.\.rms\)\)$/,
@@ -287,7 +287,7 @@ const fuente = (o: Partial<{ audioLevel: number; totalAudioEnergy: number; total
     const bloque = src.slice(ini, fin)
     verificar(!/enviarComoMensaje|finalizarTurno|programarEvaluacionFinTurno|transcripcionUsuarioAcumulada\s*=|emitir\(\{ tipo: 'estado|enviarEventoCliente|cortarLectura|interrumpirTexto/.test(bloque), 'J2. El bloque de telemetría no envía, no cierra turnos, no cambia estados ni toca la lectura')
     const llamadas = (src.match(/this\.(marcarFinSegmentoAcustico|cerrarSegmentoAcustico)\(/g) ?? []).length
-    const canalizadas = (src.match(/(this\.evidenciaTurno\.push\(|void |^\s*)this\.(marcarFinSegmentoAcustico|cerrarSegmentoAcustico)\(/gm) ?? []).length
+    const canalizadas = (src.match(/(seg\.evidencia = |void |^\s*)this\.(marcarFinSegmentoAcustico|cerrarSegmentoAcustico)\(/gm) ?? []).length
     verificar(llamadas === canalizadas && llamadas === 3, 'J3. Toda llamada de telemetría en eventos del servidor solo alimenta la evidencia del turno (o se descarta)')
     const importadores = ['lib', 'components', 'app'].flatMap((d) => fs.readdirSync(d, { recursive: true, withFileTypes: false }) as string[]).filter((f) => /\.(ts|tsx)$/.test(f))
     const conImport = importadores.filter((f) => !f.endsWith('telemetriaAcustica.ts')).filter((f) => ['lib', 'components', 'app'].some((d) => { try { return fs.readFileSync(`${d}/${f}`, 'utf-8').includes('telemetriaAcustica') } catch { return false } }))

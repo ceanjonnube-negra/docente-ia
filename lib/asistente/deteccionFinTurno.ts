@@ -12,6 +12,8 @@
 // el techo de seguridad (CASO D) viven aquí, en un solo lugar, para que
 // nunca queden como números mágicos sueltos en motorOpenAIRealtime.ts.
 
+import { esRecuperacionDePregunta } from './aceptacionVoz'
+
 export const CONFIG_FIN_TURNO = {
   // CASO A — la transcripción acumulada tiene toda la forma de una idea
   // ya terminada (termina en . ? !): basta una pausa breve para cerrar
@@ -154,4 +156,46 @@ export function detectarPeticionLectura(texto: string): PeticionLectura | null {
   const clara = PETICION_LECTURA_CLARA.exec(normal)
   if (clara) return { tipo: (clara[1] as TipoArtefactoLectura | undefined) ?? null, ambigua: false }
   return PETICION_LECTURA_AMBIGUA.test(normal) ? { tipo: null, ambigua: true } : null
+}
+
+// --- Comandos locales encadenados en un mismo turno ----------------------
+// Realtime puede entregar dos instrucciones en una sola transcripción
+// («Alto. Contéstame la pregunta.»). El turno se lee por cláusulas (cierres
+// de oración) y se separan las cláusulas INICIALES que son, cada una
+// completa, un comando local: parada, «Léemelo» o «contéstame la pregunta».
+// Una cláusula con cualquier palabra de más (p. ej. «¿Quién tiene el
+// promedio más alto?») nunca es un comando, así que una consulta normal no
+// se toca. La parada puede preceder a cualquier cosa (la deja como solicitud
+// nueva); la lectura y la recuperación solo como última cláusula.
+export type ComandoLocal = { tipo: 'parada'; texto: string } | { tipo: 'lectura'; texto: string; peticion: PeticionLectura } | { tipo: 'recuperacion'; texto: string }
+
+function clausulasDe(texto: string): { texto: string; inicio: number }[] {
+  const r: { texto: string; inicio: number }[] = []
+  const re = /[^.!?;…]+[.!?;…]*/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(texto)) !== null) if (m[0].trim()) r.push({ texto: m[0].trim(), inicio: m.index })
+  return r
+}
+
+export function descomponerComandosLocales(texto: string): { comandos: ComandoLocal[]; resto: string } {
+  const cs = clausulasDe(texto)
+  const comandos: ComandoLocal[] = []
+  for (let i = 0; i < cs.length; i++) {
+    const c = cs[i].texto
+    const ultima = i === cs.length - 1
+    if (esComandoDeParada(c)) { comandos.push({ tipo: 'parada', texto: c }); continue }
+    const lectura = ultima ? detectarPeticionLectura(c) : null
+    if (lectura) { comandos.push({ tipo: 'lectura', texto: c, peticion: lectura }); continue }
+    if (ultima && esRecuperacionDePregunta(c)) { comandos.push({ tipo: 'recuperacion', texto: c }); continue }
+    return { comandos, resto: texto.slice(cs[i].inicio).trim() }
+  }
+  return { comandos, resto: '' }
+}
+
+// Texto sin las paradas iniciales (lo que sigue tras «Alto.»).
+export function sinParadasIniciales(texto: string): { paradas: number; resto: string } {
+  const cs = clausulasDe(texto)
+  let i = 0
+  while (i < cs.length && esComandoDeParada(cs[i].texto)) i++
+  return { paradas: i, resto: i < cs.length ? texto.slice(cs[i].inicio).trim() : '' }
 }

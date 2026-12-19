@@ -60,7 +60,7 @@ import { AVISO_SOLO_ARCHIVO, avisoSinArtefacto, limpiarTextoParaVoz, segmentarPa
 import type { ArtefactoParaLectura } from '../artefactoLectura'
 import { acumularFondo, calcularMetricasSegmento, fondoVacio, formatearEvidenciaAcustica, leerMuestraMicrofono, muestraNoDisponible, resumirFondo, type ContextoSegmento, type EstadoSegmento, type FondoRuido, type MuestraMicrofono, type ResumenFondo } from '../telemetriaAcustica'
 import { actualizarReferenciaVoz, decidirAceptacion, esIntervencionBreve, palabrasDe, referenciaVoz, resumirEvidencia, type DecisionIntervencion, type EvidenciaSegmento, type ObservacionVoz } from '../aceptacionVoz'
-import { analizarComplecionFrase, CONFIG_FIN_TURNO, detectarPeticionLectura, esComandoDeParada, type TipoArtefactoLectura } from '../deteccionFinTurno'
+import { analizarComplecionFrase, CONFIG_FIN_TURNO, descomponerComandosLocales, esComandoDeParada, sinParadasIniciales, type TipoArtefactoLectura } from '../deteccionFinTurno'
 
 // Error real del servidor de Realtime durante la sesión (no del Chat).
 export const MENSAJE_ERROR_VOZ = 'Ocurrió un problema con la voz. Toca para reintentar.'
@@ -147,6 +147,8 @@ type SegmentoVoz = {
   parcial: string
   final: string | null
   fallido: boolean
+  // Evidencia acústica de este segmento (aceptación por segmento).
+  evidencia?: Promise<EvidenciaSegmento | null>
 }
 
 type SegmentoAcustico = {
@@ -428,6 +430,9 @@ export class MotorOpenAIRealtime implements MotorConversacional {
   // historialVoz: energía de las frases aceptadas (voz habitual del docente);
   // descartesPendientes: se informan con la siguiente solicitud (sin texto).
   private evidenciaTurno: Promise<EvidenciaSegmento | null>[] = []
+  // La voz de ESTE turno interrumpió una salida (lectura, respuesta o
+  // Léemelo): una parada se ejecuta de inmediato, sin esperar el cierre.
+  private salidaInterrumpida = false
   private historialVoz: number[] = []
   private descartesPendientes: NonNullable<ObservacionVoz['descartadas']> = []
 
@@ -1407,6 +1412,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
     for (const clave of this.segmentosTurno.keys()) this.itemsCerrados.add(clave)
     this.segmentosTurno.clear()
     this.evidenciaTurno = []
+    this.salidaInterrumpida = false
     while (this.itemsCerrados.size > 64) {
       const primero = this.itemsCerrados.values().next().value
       if (primero === undefined) break
@@ -1582,11 +1588,15 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // Punto de no retorno: desde aquí el turno sale (texto leído y limpiado
       // y enviarComoMensaje, sin más esperas de por medio).
       this.cierreAbierto = null
-      const textoFinal = this.transcripcionUsuarioAcumulada.trim()
-      const evidencias = this.evidenciaTurno
+      const segmentosDelTurno = this.segmentosOrdenados().filter((x) => x.final)
+      const textoConsolidado = this.transcripcionUsuarioAcumulada.trim()
       this.transcripcionUsuarioAcumulada = ''
       this.cerrarSegmentosTurno()
       this.marcarLatencia('voice:transcript_final')
+      // Aceptación por segmento: un fragmento breve dudoso no contamina la frase real.
+      const filtrado = textoConsolidado && segmentosDelTurno.length > 1 ? await this.filtrarSegmentosDudosos(segmentosDelTurno) : { texto: textoConsolidado, evidencias: segmentosDelTurno.map((x) => x.evidencia ?? Promise.resolve(null)) }
+      let textoFinal = filtrado.texto
+      const evidencias = filtrado.evidencias
       if (!textoFinal) {
         // Caso raro: el VAD marcó actividad pero no hubo texto
         // transcribible (ruido, falsa alarma) — no hay nada que enviar.
@@ -1596,13 +1606,53 @@ segmento sin speech_started registrado — métricas no_disponible`)
         return
       }
       this.debug('turno-transcripcion-final', 'ok', textoFinal.slice(0, 60))
+      // Comandos locales al inicio del turno, en orden (deteccionFinTurno.ts,
+      // descomponerComandosLocales): «Alto», «Léemelo», «contéstame la
+      // pregunta», aunque Realtime los entregue juntos. Nunca van al Chat
+      // como texto; lo que sigue a una parada sale como solicitud nueva.
+      const { comandos, resto } = descomponerComandosLocales(textoFinal)
+      const final = comandos.at(-1)
+      if (comandos.length) {
+        // Intervención consolidada: una respuesta anterior que esperaba para
+        // leerse ya es obsoleta (sigue completa en el Chat).
+        this.descartarLecturaPendiente('comando local')
+        for (const c of comandos) if (c.tipo === 'parada') this.ejecutarParada(c.texto.slice(0, 20))
+        // «Léemelo» y variantes: se lee el último artefacto aquí mismo — sin
+        // Pensando, sin burbuja, sin Nivel0 ni /api/chat. Las formas ambiguas
+        // («dímelo con tu voz») solo si hay un artefacto; si no, van al Chat.
+        if (final?.tipo === 'lectura' && this.obtenerArtefacto) {
+          const artefacto = this.obtenerArtefacto(final.peticion.tipo)
+          if (artefacto || !final.peticion.ambigua) {
+            this.debug('turno-comando-local-lectura', 'ok', artefacto ? `mensaje=${artefacto.mensajeId} tipo=${artefacto.tipo ?? 'contenido'}` : 'sin artefacto')
+            this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
+            // «Léemelo» tiene prioridad sobre la lectura de una respuesta
+            // anterior todavía en vuelo: no se cancela ni se borra, solo no
+            // se lee automáticamente (ni durante ni después del artefacto).
+            if (this.entregaEnVuelo) this.entregaEnVuelo.silenciada = true
+            this.leerArtefacto(artefacto, final.peticion.tipo)
+            return
+          }
+        }
+        // Solo paradas: vuelve a escuchar, sin guardar nada.
+        if (!resto && final?.tipo === 'parada') {
+          this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
+          this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
+          return
+        }
+        // «Contéstame la pregunta» (última cláusula) o una lectura ambigua sin
+        // artefacto: sale sola, sin las paradas que la precedían; la
+        // recuperación la resuelve el Chat sin IA cuando ya hay respuesta.
+        // Lo que sigue a una parada sale como solicitud nueva.
+        textoFinal = resto || (final?.tipo === 'parada' ? '' : final?.texto ?? '')
+        if (!textoFinal) return
+      }
       // Aceptación (lib/asistente/aceptacionVoz.ts): una intervención breve
       // acústicamente dudosa (ruido, respiración, eco de la lectura) no sale:
       // ni burbuja, ni Nivel0, ni cancela lo que está en curso, ni espera
-      // turno; lo pendiente sigue como estaba. «Alto» y «Léemelo» se atienden
-      // abajo, como siempre, sin pasar por aquí.
+      // turno; lo pendiente sigue como estaba. Los comandos locales ya se
+      // atendieron arriba, sin pasar por aquí.
       let observacion: ObservacionVoz = { breve: false, aceptacion: 'frase' }
-      if (!esComandoDeParada(textoFinal) && !detectarPeticionLectura(textoFinal)) {
+      if (!comandos.length || resto) {
         const { decision, segmentos } = await this.decidirIntervencion(textoFinal, evidencias)
         const resumen = resumirEvidencia(segmentos, referenciaVoz(this.historialVoz))
         if (!decision.aceptar) {
@@ -1628,37 +1678,6 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // Intervención consolidada: una respuesta anterior que esperaba para
       // leerse ya es obsoleta (sigue completa en el Chat).
       this.descartarLecturaPendiente('intervención nueva consolidada')
-
-      // Comando local («alto», «detente»…) como turno completo: detiene la
-      // lectura y vuelve a escuchar, sin enviarlo al Chat ni guardarlo.
-      if (esComandoDeParada(textoFinal)) {
-        this.debug('turno-comando-local-parada', 'ok', textoFinal.slice(0, 20))
-        this.ultimaParadaMs = Date.now()
-        this.detenerTodo('alto')
-        if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
-        this.leyendoRespuestaClaude = false
-        this.olvidarReproduccion()
-        this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
-        this.emitir({ tipo: 'estado-escucha', estado: 'escuchando' })
-        return
-      }
-      // «Léemelo» y variantes: se lee el último artefacto aquí mismo — sin
-      // Pensando, sin burbuja, sin Nivel0 ni /api/chat. Las formas ambiguas
-      // («dímelo con tu voz») solo si hay un artefacto; si no, van al Chat.
-      const peticionLectura = detectarPeticionLectura(textoFinal)
-      if (peticionLectura && this.obtenerArtefacto) {
-        const artefacto = this.obtenerArtefacto(peticionLectura.tipo)
-        if (artefacto || !peticionLectura.ambigua) {
-          this.debug('turno-comando-local-lectura', 'ok', artefacto ? `mensaje=${artefacto.mensajeId} tipo=${artefacto.tipo ?? 'contenido'}` : 'sin artefacto')
-          this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
-          // «Léemelo» tiene prioridad sobre la lectura de una respuesta
-          // anterior todavía en vuelo: no se cancela ni se borra, solo no
-          // se lee automáticamente (ni durante ni después del artefacto).
-          if (this.entregaEnVuelo) this.entregaEnVuelo.silenciada = true
-          this.leerArtefacto(artefacto, peticionLectura.tipo)
-          return
-        }
-      }
       if (!this.enviarComoMensaje) {
         console.error('[VOZ] No hay canal de texto configurado (establecerCanalDeTexto) — no se pudo enviar el turno reconocido.')
         this.emitir({ tipo: 'error', mensaje: 'No se pudo procesar lo que dijiste. Intenta de nuevo.' })
@@ -1721,6 +1740,39 @@ segmento sin speech_started registrado — métricas no_disponible`)
       if (this.entregaEnVuelo?.id === id) this.entregaEnVuelo = null
       terminar()
     }
+  }
+
+  // Comando local de parada (único punto): corta lectura y audio, cancela la
+  // petición en vuelo y descarta lecturas pendientes. Nunca va al Chat.
+  private ejecutarParada(detalle: string) {
+    this.debug('turno-comando-local-parada', 'ok', detalle)
+    this.ultimaParadaMs = Date.now()
+    this.detenerTodo('alto')
+    if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
+    this.leyendoRespuestaClaude = false
+    this.olvidarReproduccion()
+  }
+
+  // Segmentos breves acústicamente dudosos dentro de un turno de varios
+  // segmentos (p. ej. un «Tal vez» de ruido antes de la pregunta real): se
+  // quitan antes de unir el texto. Los comandos locales nunca se quitan.
+  private async filtrarSegmentosDudosos(segmentos: SegmentoVoz[]): Promise<{ texto: string; evidencias: Promise<EvidenciaSegmento | null>[] }> {
+    const todos = { texto: segmentos.map((x) => x.final as string).join(' ').trim(), evidencias: segmentos.map((x) => x.evidencia ?? Promise.resolve(null)) }
+    if (segmentos.length < 2) return todos
+    const plazo = () => new Promise<null>((r) => setTimeout(() => r(null), ESPERA_EVIDENCIA_ACUSTICA_MS))
+    const conservados: SegmentoVoz[] = []
+    for (const x of segmentos) {
+      const texto = (x.final as string).trim()
+      if (!esIntervencionBreve(texto) || descomponerComandosLocales(texto).comandos.length) { conservados.push(x); continue }
+      const evidencia = x.evidencia ? await Promise.race([x.evidencia, plazo()]) : null
+      const decision = decidirAceptacion({ texto, segmentos: evidencia ? [evidencia] : [], referenciaVoz: referenciaVoz(this.historialVoz), preguntaPendiente: false })
+      if (decision.aceptar) { conservados.push(x); continue }
+      const resumen = resumirEvidencia(evidencia ? [evidencia] : [], referenciaVoz(this.historialVoz))
+      this.descartesPendientes = [...this.descartesPendientes, { motivo: decision.motivo, palabras: palabrasDe(texto), senalFondoDb: resumen.senalFondoDb, eco: resumen.eco }].slice(-5)
+      this.debug('turno-segmento-descartado', 'info', `${decision.motivo} · ${palabrasDe(texto)} palabra(s) dentro de un turno de ${segmentos.length} segmentos`)
+    }
+    if (!conservados.length) return todos
+    return { texto: conservados.map((x) => x.final as string).join(' ').trim(), evidencias: conservados.map((x) => x.evidencia ?? Promise.resolve(null)) }
   }
 
   // «Alto»: corta lectura y audio (como siempre), cancela EXPLÍCITAMENTE la
@@ -2152,6 +2204,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
 
       case 'input_audio_buffer.speech_started': {
         const contextoAcustico = this.contextoSegmentoAcustico()
+        if (this.lectura || this.leyendoRespuestaClaude || this.respondiendoActivo || this.esperandoFinAudible) this.salidaInterrumpida = true
         this.docenteHablando = true
         this.registrarInicioSegmento(evento)
         // Alto (o cualquier voz) durante «Léemelo»: corta ya y guarda la posición.
@@ -2256,20 +2309,28 @@ segmento sin speech_started registrado — métricas no_disponible`)
         seg.final = texto
         seg.parcial = ''
         // Evidencia acústica de ESTE segmento para la aceptación del turno.
-        this.evidenciaTurno.push(this.cerrarSegmentoAcustico(evento, `"${texto}"`))
+        seg.evidencia = this.cerrarSegmentoAcustico(evento, `"${texto}"`)
+        this.evidenciaTurno.push(seg.evidencia)
         const otrosSegmentos = this.reconstruirAcumulada(seg)
         // Un segmento ANTERIOR aún sin transcripción también es «lo pendiente»
         // que «Alto» descarta; los posteriores (siguió hablando) no cuentan.
         const anteriorPendiente = [...this.segmentosTurno.values()].some((x) => x !== seg && x.orden < seg.orden && this.pendiente(x))
-        if (texto && (otrosSegmentos.trim() || anteriorPendiente) && esComandoDeParada(texto)) {
+        // Parada con algo que detener (salida activa o recién interrumpida, o
+        // una solicitud en vuelo): se ejecuta YA, sin esperar el cierre del
+        // turno, así la frase siguiente nunca se le une. Si el mismo segmento
+        // trae algo después («Alto. Contéstame la pregunta.»), eso sigue
+        // como el texto de este segmento.
+        const paradaInicial = texto ? sinParadasIniciales(texto) : { paradas: 0, resto: '' }
+        const hayQueDetener = this.salidaInterrumpida || this.entregaEnVuelo !== null || this.lecturaPendiente !== null || this.lectura !== null || this.respondiendoActivo
+        if (paradaInicial.paradas > 0 && paradaInicial.resto && !otrosSegmentos.trim() && !anteriorPendiente && hayQueDetener) {
+          this.ejecutarParada(`${texto.slice(0, 20)} (inmediata; sigue «${paradaInicial.resto.slice(0, 30)}»)`)
+          this.salidaInterrumpida = false
+          seg.final = paradaInicial.resto
+        }
+        if (texto && esComandoDeParada(texto) && (otrosSegmentos.trim() || anteriorPendiente || hayQueDetener)) {
           // «Alto» después de un fragmento que todavía no salió: es una
           // parada, nunca parte de la solicitud. No se envía nada.
-          this.debug('turno-comando-local-parada', 'ok', `${texto.slice(0, 20)} (descarta lo pendiente sin enviar)`)
-          this.ultimaParadaMs = Date.now()
-          this.detenerTodo('alto')
-          if (this.respondiendoActivo) this.enviarEventoCliente({ type: 'response.cancel' })
-          this.leyendoRespuestaClaude = false
-          this.olvidarReproduccion()
+          this.ejecutarParada(`${texto.slice(0, 20)} (inmediata; descarta lo pendiente sin enviar)`)
           this.cancelarTemporizadorFinTurno()
           this.cierreAbierto = null
           this.cerrarSegmentosTurno()

@@ -249,8 +249,8 @@ type Evento = { tipo: string; estado?: string; texto?: string }
     const inmediato = v.vista() === '' && v.eventos.some((e) => e.tipo === 'estado-escucha')
     v.fin('B', 2500); v.final('B', 'mejor hazme un examen.')
     await esperar(COMPLETA + 80)
-    verificar(!inmediato && v.alChat.length === 1 && v.alChat[0] === 'Alto. mejor hazme un examen.',
-      '14c. Un segmento POSTERIOR pendiente no convierte «Alto» en parada inmediata (comportamiento previo)')
+    verificar(!inmediato && v.alChat.length === 1 && v.alChat[0] === 'mejor hazme un examen.',
+      '14c. Sin nada que detener, «Alto» no se adelanta; al cerrar el turno es un comando: la parada no se envía y la solicitud sale sola')
   }
 
   Object.assign(CONFIG_FIN_TURNO, original)
