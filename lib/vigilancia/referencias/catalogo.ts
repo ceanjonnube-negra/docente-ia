@@ -37,7 +37,7 @@ export type EntradaCatalogo = {
   entidadFuente: string | null // null: federal; si no, clave de dos letras de la entidad (p. ej. NT)
   niveles: string[]
   fases: number[] // vacío: todas las fases
-  tipoActo: 'acuerdo' | 'ley' | 'constitucion' | 'calendario' | 'lineamientos' | 'programa'
+  tipoActo: 'acuerdo' | 'ley' | 'constitucion' | 'calendario' | 'lineamientos' | 'programa' | 'plan'
   // Nombres precisos con que se reconoce en un texto (normalizados al comparar).
   nombres: string[]
   // Marcas que el texto recuperado DEBE contener (normalizadas).
@@ -58,12 +58,10 @@ export const CATALOGO_REFERENCIAS: EntradaCatalogo[] = [
   {
     identidad: 'ref:dof:5661845', fuente: 'ref-dof', url: 'https://dof.gob.mx/nota_detalle.php?codigo=5661845&fecha=19/08/2022', hosts: DOF,
     dependencia: 'Secretaría de Educación Pública', entidadFuente: null, niveles: BASICA, fases: [2, 3, 4, 5, 6], tipoActo: 'acuerdo',
-    nombres: ['Acuerdo número 14/08/22', 'Acuerdo 14/08/22', 'Plan de Estudio 2022', 'Plan de Estudios 2022', 'Plan de Estudio para la educación preescolar, primaria y secundaria'],
+    nombres: ['Acuerdo número 14/08/22', 'Acuerdo 14/08/22'],
     marcas: ['14/08/22', 'plan de estudio para la educacion preescolar, primaria y secundaria', 'secretaria de educacion publica'],
     titulo: { tipo: 'acuerdo', numero: '14/08/22' }, fechaPublicacion: '2022-08-19',
     vigencia: { tipo: 'modificado_por', identidad: 'ref:dof:5698663', marca: 'se modifica el diverso numero 14/08/22' },
-    anexos: [{ nombre: 'Anexo: Plan de Estudio para la educación preescolar, primaria y secundaria', url: 'https://dof.gob.mx/2022/SEP/ANEXO_DEL_ACUERDO_14_08_22.pdf', hosts: DOF,
-      marcas: ['plan de estudio para la educacion preescolar, primaria y secundaria', 'ejes articuladores', 'campos formativos', 'saberes y pensamiento cientifico', 'etica, naturaleza y sociedades', 'de lo humano y lo comunitario'] }],
   },
   {
     identidad: 'ref:dof:5698663', fuente: 'ref-dof', url: 'https://dof.gob.mx/nota_detalle.php?codigo=5698663&fecha=15/08/2023', hosts: DOF,
@@ -150,9 +148,9 @@ export const CATALOGO_REFERENCIAS: EntradaCatalogo[] = [
     identidad: 'ref:diputados:LGSCMM', fuente: 'ref-diputados', url: 'https://www.diputados.gob.mx/LeyesBiblio/pdf/LGSCMM_300919.pdf', hosts: DIPUTADOS,
     dependencia: 'Congreso de la Unión', entidadFuente: null, niveles: BASICA, fases: [], tipoActo: 'ley',
     nombres: ['Ley General del Sistema para la Carrera de las Maestras y los Maestros', 'LGSCMM'],
-    marcas: ['ley general del sistema para la carrera de las maestras y los maestros', REFORMA_DOF],
+    marcas: ['ley general del sistema para la carrera de las maestras y los maestros', 'texto vigente'],
     titulo: { tipo: 'fijo', valor: 'Ley General del Sistema para la Carrera de las Maestras y los Maestros' }, fechaPublicacion: null,
-    vigencia: { tipo: 'compilacion_oficial', marcaReforma: REFORMA_DOF },
+    vigencia: { tipo: 'compilacion_oficial', marcaReforma: 'texto vigente' },
   },
   {
     identidad: 'ref:congreso-nt:ley-educacion', fuente: 'ref-congreso-nt', url: 'https://congresonayarit.gob.mx/wp-content/uploads/QUE_HACEMOS/LEGISLACION_ESTATAL/leyes/educacion_del_estado_de_nayarit_ley_de.pdf', hosts: ['congresonayarit.gob.mx'],
@@ -201,5 +199,13 @@ export const CATALOGO_REFERENCIAS: EntradaCatalogo[] = [
     marcas: ['programa de estudio para la educacion secundaria: programa sintetico de la fase 6', 'procesos de desarrollo de aprendizaje', 'lenguajes', 'saberes y pensamiento cientifico'],
     titulo: { tipo: 'fijo', valor: 'Programa de Estudio para la Educación Secundaria: Programa Sintético de la Fase 6' }, fechaPublicacion: null,
     vigencia: { tipo: 'edicion_oficial', descripcion: 'Edición SEP 2024 del Programa Sintético de la Fase 6, establecido por el Acuerdo número 08/08/23; la correspondencia con el anexo publicado en el DOF no se verificó textualmente' },
+  },
+  {
+    identidad: 'ref:sep:plan-de-estudio-2022', fuente: 'ref-sep', url: 'https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Plan-de-Estudio-ISBN-ELECTRONICO.pdf', hosts: ['educacionbasica.sep.gob.mx'],
+    dependencia: 'Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)', entidadFuente: null, niveles: BASICA, fases: [2, 3, 4, 5, 6], tipoActo: 'plan',
+    nombres: ['Plan de Estudio 2022', 'Plan de Estudios 2022', 'Plan de Estudio para la educación preescolar, primaria y secundaria 2022'],
+    marcas: ['plan de estudio para la educacion preescolar, primaria y secundaria', 'direccion general de desarrollo curricular', 'ejes articuladores', 'campos formativos', 'pensamiento critico', 'interculturalidad critica', 'igualdad de genero', 'vida saludable', 'artes y experiencias esteticas'],
+    titulo: { tipo: 'fijo', valor: 'Plan de Estudio para la educación preescolar, primaria y secundaria 2022 (edición SEP 2024)' }, fechaPublicacion: null,
+    vigencia: { tipo: 'edicion_oficial', descripcion: 'Edición SEP 2024 (ISBN electrónico) del Plan de Estudio establecido por el Acuerdo número 14/08/22, cuyo anexo oficial se publicó en el DOF (https://dof.gob.mx/2022/SEP/ANEXO_DEL_ACUERDO_14_08_22.pdf); correspondencia textual medida ≈81 % con ese anexo (diferencias de formato y de extracción del PDF del DOF)' },
   },
 ]

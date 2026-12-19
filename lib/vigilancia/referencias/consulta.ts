@@ -183,7 +183,7 @@ export function documentosParaConsultar(mensaje: string, docs: DocumentoReferenc
   // fase del grupo activo (o la fase nombrada); nunca otra fase o nivel.
   if (esPreguntaCurricular(mensaje)) {
     const fase = faseEnPregunta(mensaje) ?? c.fase
-    const curriculares = docs.filter((d) => d.vigencia !== 'derogada' && (d.anexos.length > 0 && d.fases.length > 1 || (d.tipoActo === 'programa' && fase !== null && d.fases.length === 1 && d.fases[0] === fase)))
+    const curriculares = docs.filter((d) => d.vigencia !== 'derogada' && (d.tipoActo === 'plan' || (d.anexos.length > 0 && d.fases.length > 1) || (d.tipoActo === 'programa' && fase !== null && d.fases.length === 1 && d.fases[0] === fase)))
     const nombrados = mencionados.filter((d) => curriculares.includes(d) || d.tipoActo !== 'programa' || (fase !== null && d.fases.includes(fase)))
     return (nombrados.length ? [...new Set([...nombrados, ...curriculares])] : curriculares).slice(0, 3)
   }
@@ -198,7 +198,7 @@ export function documentosParaConsultar(mensaje: string, docs: DocumentoReferenc
 // transitorios) no es evidencia: solo anexos y unidades del programa.
 export function unidadesAdmisibles(mensaje: string, d: DocumentoReferencia, unidades: UnidadReferencia[]): UnidadReferencia[] {
   if (!esPreguntaCurricular(mensaje)) return unidades
-  if (d.tipoActo === 'programa') return unidades
+  if (d.tipoActo === 'programa' || d.tipoActo === 'plan') return unidades
   return d.anexos.length ? unidades.filter((u) => !!u.anexo) : []
 }
 

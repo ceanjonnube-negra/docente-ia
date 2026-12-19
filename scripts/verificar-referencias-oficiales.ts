@@ -78,15 +78,15 @@ const texto = {
     return { id: `00000000-0000-4000-8000-${String(CATALOGO_REFERENCIAS.indexOf(e)).padStart(12, '0')}`, identidad, versionId: `10000000-0000-4000-8000-${String(CATALOGO_REFERENCIAS.indexOf(e)).padStart(12, '0')}`, storageRuta: 'sha256/aa/' + 'a'.repeat(64), titulo: e.titulo.tipo === 'fijo' ? e.titulo.valor : `Acuerdo número ${e.titulo.numero}`, url: e.url, nombres: e.nombres, fases: e.fases, niveles: e.niveles, entidad: e.entidadFuente, tipoActo: e.tipoActo, vigencia: 'vigente', sucesor: null, anexos: (e.anexos ?? []).map((a) => ({ nombre: a.nombre, url: a.url, ruta: 'sha256/bb/' + 'b'.repeat(64) })), ...extra }
   }
   const evaluacion = doc('ref:dof:5703099')
-  const docs = [doc('ref:dof:5661845', { vigencia: 'modificada' }), doc('ref:dof:5698663', { vigencia: 'desconocida' }), doc('ref:dof:5698664'), doc('ref:dof:5698665'), evaluacion,
+  const docs = [doc('ref:sep:plan-de-estudio-2022', { vigencia: 'desconocida' }), doc('ref:dof:5661845', { vigencia: 'modificada' }), doc('ref:dof:5698663', { vigencia: 'desconocida' }), doc('ref:dof:5698664'), doc('ref:dof:5698665'), evaluacion,
     doc('ref:dof:5555921', { vigencia: 'derogada', sucesor: { titulo: evaluacion.titulo, url: evaluacion.url } }), doc('ref:dof:5793645'), doc('ref:diputados:LGE'), doc('ref:congreso-nt:ley-educacion')]
   const ids = (t: string) => resolverMenciones(t, docs).map((d) => d.identidad).sort().join(',')
-  verificar(ids('Según el Plan de Estudio 2022, la evaluación es formativa.') === 'ref:dof:5661845'
+  verificar(ids('Según el Plan de Estudio 2022, la evaluación es formativa.') === 'ref:sep:plan-de-estudio-2022'
     && ids('Los Programas Sintéticos de las Fases 2 a 6 organizan los contenidos.') === 'ref:dof:5698665'
     && ids('El Acuerdo número 08/08/23 y el Acuerdo 14/08/22') === 'ref:dof:5661845,ref:dof:5698665'
     && ids('El acuerdo 06/08/23 modificó transitorios') === 'ref:dof:5698663'
     && ids('Revisa el plan de estudio con tu colectivo') === '' && ids('Acuerdo 108/08/23') === '',
-    '3a. Nombres parecidos: Plan 2022 (14/08/22) ≠ Programas Sintéticos (08/08/23) ≠ 06/08/23; «plan de estudio» genérico o un número contenido en otro no se resuelven')
+    '3a. Nombres parecidos: Plan de Estudio 2022 (edición SEP) ≠ Acuerdo 14/08/22 ≠ Programas Sintéticos (08/08/23) ≠ 06/08/23; «plan de estudio» genérico o un número contenido en otro no se resuelven')
   verificar(ids('Lo establece la LGE en su artículo 7') === 'ref:diputados:LGE' && ids('la lge dice') === '' && ids('El Acuerdo 11/03/19 ya no rige') === 'ref:dof:5555921',
     '3b. Siglas solo en mayúsculas y como palabra completa; un documento derogado también se identifica (para presentarlo como histórico)')
 
@@ -116,7 +116,7 @@ const texto = {
     && seleccionarFragmentos('¿Qué dice el Acuerdo 10/09/23 sobre los ejes articuladores?', [{ documento: evaluacion, unidades }]).length === 0,
     '5a. Solo los fragmentos pertinentes (no el documento completo ni títulos o encabezados del DOF), con documento, vigencia y apartado; sin términos útiles, o si ningún fragmento trata el tema preguntado, no se inyecta evidencia')
   const consultada = fuentesDeFragmentos(frag, '2026-12-18T00:00:00Z')[0]
-  const mencionada = fuenteMencionada(docs[5], '2026-12-18T00:00:00Z')
+  const mencionada = fuenteMencionada(docs.find((d) => d.identidad === 'ref:dof:5555921')!, '2026-12-18T00:00:00Z')
   const enlaces = fuentesConEnlace([consultada, mencionada, fuenteMencionada(evaluacion, '2026-12-18T00:00:00Z')])
   verificar(consultada.consultada && consultada.unidades.includes('u1') && !mencionada.consultada
     && enlaces.length === 2 && enlaces[0].clase === 'consultada' && enlaces[1].clase === 'mencionada' && enlaces[1].nota === 'derogado' && enlaces[1].sucesor?.url === evaluacion.url
@@ -124,10 +124,10 @@ const texto = {
     '5b. Consultada (fragmentos usados) ≠ mencionada (solo nombrada); la mención de un documento ya consultado no se duplica; derogado con su vigente; forma estricta')
 
   // ---------- 5c. Anexos y estructura curricular ----------
-  const anexoPlan = entrada('ref:dof:5661845').anexos![0]
-  verificar(identificarAnexo(`ANEXO Plan de Estudio para la educación preescolar, primaria y secundaria. Ejes articuladores. Campos formativos: Lenguajes; Saberes y Pensamiento Científico; Ética, Naturaleza y Sociedades; De lo Humano y lo Comunitario.`, anexoPlan).ok
-    && !identificarAnexo('Programas Sintéticos de las Fases 2 a 6', anexoPlan).ok,
-    '5c. Un anexo solo forma parte de la versión si su contenido corresponde (el de los Programas no pasa como anexo del Plan)')
+  const anexoProg = entrada('ref:dof:5698665').anexos![0]
+  verificar(identificarAnexo('ANEXO PROGRAMAS DE ESTUDIO PARA LA EDUCACIÓN PREESCOLAR, PRIMARIA Y SECUNDARIA: PROGRAMAS SINTÉTICOS DE LAS FASES 2 A 6', anexoProg).ok
+    && !identificarAnexo('ANEXO Plan de Estudio para la educación preescolar, primaria y secundaria. Ejes articuladores.', anexoProg).ok,
+    '5c. Un anexo solo forma parte de la versión si su contenido corresponde (el texto del Plan no pasa como anexo de los Programas)')
   const paginaReal = ['24\t■ Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 4 ■ Lenguajes', 'Contenidos', 'Procesos de desarrollo de', 'aprendizaje', 'Tercer grado \tCuarto grado',
     'Narración de', 'sucesos del pasado', 'y del presente.', 'Identifica y comprende la función', 'y las características principales de', 'la narración.', 'Usa el punto y el punto y seguido', 'para separar oraciones en un', 'párrafo.',
     'Descripción de', 'personas, lugares,', 'hechos y procesos.', 'Comprende, a partir de la lectura', 'de textos descriptivos, que hay formas detalladas.', 'Indica de manera respetuosa cuando no ha comprendido.', 'la lectura de textos continúa aquí.'].join('\n')
@@ -135,26 +135,27 @@ const texto = {
   verificar(cur.length === 2 && cur[0].campo === 'Lenguajes' && cur[0].contenido === 'Narración de sucesos del pasado y del presente' && cur[0].texto.includes('Fase 4 (3° y 4° de primaria)') && cur[0].texto.includes('Usa el punto y el punto y seguido')
     && cur[1].contenido === 'Descripción de personas, lugares, hechos y procesos' && cur[1].texto.includes('Indica de manera respetuosa') && cur[1].texto.includes('continúa aquí'),
     '5d. Estructura curricular con texto real del programa: campo, contenido y sus PDA de la fase (sin atribuir PDA a un grado); un verbo o una continuación en minúscula nunca se toma como contenido')
-  const plan = doc('ref:dof:5661845', { vigencia: 'modificada' })
+  const plan = doc('ref:sep:plan-de-estudio-2022', { vigencia: 'desconocida' })
   const programas = [3, 4, 6].map((f) => doc(`ref:sep:programa-sintetico-fase-${f}`, { vigencia: 'desconocida' }))
   const catalogoCur = [plan, evaluacion, ...programas]
   const elegir = (m: string, fase: number | null) => documentosParaConsultar(m, catalogoCur, resolverMenciones(m, catalogoCur), { entidades: ['NT'], fase }).map((d) => d.identidad).sort().join(',')
   verificar(esPreguntaCurricular('¿Qué PDA tiene el contenido de narración?') && !esPreguntaCurricular('¿Cuándo terminan las clases?') && faseEnPregunta('contenidos de la fase 6') === 6
-    && elegir('¿Qué contenidos de Lenguajes se trabajan?', 4) === 'ref:dof:5661845,ref:sep:programa-sintetico-fase-4'
-    && elegir('¿Qué contenidos de Lenguajes se trabajan?', null) === 'ref:dof:5661845'
-    && elegir('¿Qué contenidos tiene la fase 6 en Lenguajes?', 4) === 'ref:dof:5661845,ref:sep:programa-sintetico-fase-6'
+    && elegir('¿Qué contenidos de Lenguajes se trabajan?', 4) === 'ref:sep:plan-de-estudio-2022,ref:sep:programa-sintetico-fase-4'
+    && elegir('¿Qué contenidos de Lenguajes se trabajan?', null) === 'ref:sep:plan-de-estudio-2022'
+    && elegir('¿Qué contenidos tiene la fase 6 en Lenguajes?', 4) === 'ref:sep:plan-de-estudio-2022,ref:sep:programa-sintetico-fase-6'
     && expandirTerminos(['pda', 'ejes']).includes('proceso') && expandirTerminos(['ejes']).includes('eje'),
     '5e. Fase estricta: una pregunta curricular usa el Plan (anexo) y SOLO el programa de la fase del grupo (o la nombrada); sin fase conocida, ningún programa; equivalencias PDA y singular/plural')
-  const unidadesPlan = [{ id: 'c1', encabezado: 'CONSIDERANDO', texto: 'Que el Plan Nacional de Desarrollo establece el eje general…', anexo: null }, { id: 'a1', encabezado: 'Ejes articuladores', texto: 'Los ejes articuladores son siete…', anexo: { nombre: anexoPlan.nombre, url: anexoPlan.url } }]
-  const admisibles = unidadesAdmisibles('¿Cuáles son los ejes articuladores?', plan, unidadesPlan).map((u) => u.id).join(',')
-  const fuentesAnexo = fuentesDeFragmentos([{ documento: plan, unidad: unidadesPlan[1], puntaje: 1 }], '2026-12-18T00:00:00Z')
-  verificar(admisibles === 'a1' && unidadesAdmisibles('¿Qué dice el acuerdo sobre su entrada en vigor?', plan, unidadesPlan).length === 2
-    && fuentesAnexo[0].url === anexoPlan.url && fuentesAnexo[0].titulo.includes('Anexo: Plan de Estudio') && !!fuentesConEnlace([{ ...fuentesAnexo[0], vigencia: 'en_uso' }])[0].nota?.includes('vigencia integral no confirmada'),
+  const acuerdoProg = doc('ref:dof:5698665')
+  const unidadesProg = [{ id: 'c1', encabezado: 'CONSIDERANDO', texto: 'Que el Plan Nacional de Desarrollo establece el eje general…', anexo: null }, { id: 'a1', encabezado: 'Fase 2', texto: 'Contenidos y procesos de desarrollo de aprendizaje…', anexo: { nombre: anexoProg.nombre, url: anexoProg.url } }]
+  const admisibles = unidadesAdmisibles('¿Qué contenidos tiene el campo formativo Lenguajes?', acuerdoProg, unidadesProg).map((u) => u.id).join(',')
+  const fuentesAnexo = fuentesDeFragmentos([{ documento: acuerdoProg, unidad: unidadesProg[1], puntaje: 1 }], '2026-12-18T00:00:00Z')
+  verificar(admisibles === 'a1' && unidadesAdmisibles('¿Qué dice el acuerdo sobre su entrada en vigor?', acuerdoProg, unidadesProg).length === 2
+    && fuentesAnexo[0].url === anexoProg.url && fuentesAnexo[0].titulo.includes('Anexo: Programas Sintéticos') && !!fuentesConEnlace([{ ...fuentesAnexo[0], vigencia: 'en_uso' }])[0].nota?.includes('vigencia integral no confirmada'),
     '5f. Pregunta curricular: un considerando o transitorio del acuerdo NO es evidencia (solo el anexo); el enlace lleva al anexo oficial específico; «en uso» se presenta sin afirmar vigencia integral')
 
   // ---------- 6. Catálogo, prompt, ruta y migración ----------
   const identidades = CATALOGO_REFERENCIAS.map((e) => e.identidad)
-  verificar(new Set(identidades).size === identidades.length && entrada('ref:diputados:LGSCMM').url.endsWith('LGSCMM_300919.pdf') && [2, 3, 4, 5, 6].every((f) => entrada(`ref:sep:programa-sintetico-fase-${f}`).fases.join() === String(f)) && !!entrada('ref:dof:5661845').anexos?.length && entrada('ref:dof:5661845').marcas.includes('14/08/22') && entrada('ref:dof:5698665').marcas.includes('08/08/23')
+  verificar(new Set(identidades).size === identidades.length && entrada('ref:diputados:LGSCMM').url.endsWith('LGSCMM_300919.pdf') && [2, 3, 4, 5, 6].every((f) => entrada(`ref:sep:programa-sintetico-fase-${f}`).fases.join() === String(f)) && !!entrada('ref:dof:5698665').anexos?.length && entrada('ref:sep:plan-de-estudio-2022').tipoActo === 'plan' && !entrada('ref:dof:5661845').nombres.includes('Plan de Estudio 2022') && entrada('ref:dof:5661845').marcas.includes('14/08/22') && entrada('ref:dof:5698665').marcas.includes('08/08/23')
     && CATALOGO_REFERENCIAS.every((e) => e.marcas.length >= 1 && e.url.startsWith('https://') && e.hosts.includes(new URL(e.url).host))
     && CATALOGO_REFERENCIAS.filter((e) => e.titulo.tipo === 'fijo').every((e) => e.fechaPublicacion === null),
     `6a. Catálogo inicial de ${CATALOGO_REFERENCIAS.length} documentos: identidades únicas, Plan 2022 = 14/08/22 y Programas = 08/08/23, hosts permitidos, fechas de leyes extraídas del texto`)
