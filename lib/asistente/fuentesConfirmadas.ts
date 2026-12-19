@@ -216,6 +216,19 @@ export function fuentesConEnlace(fuentes: FuenteConfirmada[] | undefined): Enlac
   return enlaces.filter((e) => enlaceSeguro(e.url) && !(e.clase === 'mencionada' && consultadas.has(e.url)) && !vistos.has(e.url) && !!vistos.add(e.url))
 }
 
+// Contrato común de disponibilidad (todas las rutas): qué enlaces oficiales
+// verificados presentará el sistema debajo de la respuesta, calculado con las
+// fuentes que realmente se emitirán en el turno. El modelo recibe títulos,
+// nunca URLs. Los resultados de una búsqueda se verifican después de
+// responder: no se anuncian como disponibles.
+export function avisoEnlacesVerificados(fuentes: FuenteConfirmada[], busquedaExterna: boolean): string {
+  const enlaces = fuentesConEnlace(fuentes)
+  const lista = enlaces.length
+    ? `disponibles — el sistema los presenta debajo de tu respuesta: ${enlaces.map((e) => `«${e.titulo}» (${e.clase === 'consultada' ? 'consultado' : 'mencionado'})`).join('; ')}`
+    : 'NO disponibles — no hay un enlace oficial verificado de lo consultado en este turno'
+  return `Enlaces oficiales verificados: ${lista}${busquedaExterna ? '. Los resultados oficiales de la búsqueda que cites se presentan solo si su enlace se verifica: no prometas ni niegues un enlace concreto de ellos' : ''}.`
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ENTREGA = /^novedades-[a-z0-9]{6,40}$/
 const opcional = (v: unknown, r: RegExp) => v === null || (typeof v === 'string' && r.test(v))

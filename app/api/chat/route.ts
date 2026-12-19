@@ -37,13 +37,13 @@ import {
 } from '@/lib/motorContexto'
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
-import { desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloqueFuentes, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo, type FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
+import { avisoEnlacesVerificados, desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloqueFuentes, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo, type FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
 import { referenciaOficialMasReciente } from '@/lib/asistente/referentesNormativos'
 import { inspeccionarFuente, pideHistorico, rangoDeFuente, seleccionarFuentesExternas, type Inspeccion } from '@/lib/asistente/fuentesExternas'
 import { almacenServidor } from '@/lib/vigilancia/canonicoServidor'
 import { CONTRATO_FUNDAMENTACION, diagnosticoNormativoActivo, FiltroNormativo, fuenteNormativaDe, paqueteParaModelo, type Paquete } from '@/lib/vigilancia/consultaNormativa'
 import { cargarPerfilEntrega, prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
-import { bloqueEvidencia, catalogoReferencias, evidenciaDeReferente, evidenciaLocalSuficiente, faseDelGrupo, refiereFuenteAnterior, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, recuperarEvidencia, resolverMenciones, type DocumentoReferencia } from '@/lib/vigilancia/referencias/consulta'
+import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeReferente, evidenciaLocalSuficiente, faseDelGrupo, refiereFuenteAnterior, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, recuperarEvidencia, resolverMenciones, soloPideEnlace, textoEnlaceOficial, type DocumentoReferencia } from '@/lib/vigilancia/referencias/consulta'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
@@ -1606,6 +1606,18 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           const catalogo = await catalogoReferencias(supabaseRAG)
           catalogoDelTurno = catalogo
           const mencionadosEnMensaje = resolverMenciones(String(mensaje ?? ''), catalogo)
+          // Solicitud exclusiva del enlace de un referente oficial inequívoco:
+          // respuesta directa con su metadata confirmada, sin llamada principal.
+          // Varios referentes o cualquier otra petición siguen su flujo.
+          if (turnoConReferencias && catalogo.length && soloPideEnlace(String(mensaje ?? ''), mencionadosEnMensaje)) {
+            const directa = await enlaceDeReferente(supabaseRAG, String(mensaje ?? ''), { mencionados: mencionadosEnMensaje, ultimoMensaje: fuentesReferidasLeidas, referentes: referentesNormativos, delTurno: referenteOficialDelTurno }, catalogo, new Date().toISOString())
+            console.log(`[REFERENCIAS] solicitud de enlace: ${directa ? `respuesta directa documento=${directa.fuente.documentoId} version=${directa.fuente.versionId} consultada=${directa.fuente.consultada}` : 'sin referente inequívoco; flujo ordinario'}`)
+            if (directa) {
+              rutaDelTurno = 'enlace_directo'
+              telemetriaUso.fijarRuta(rutaDelTurno)
+              return respuestaTexto(`${textoEnlaceOficial(directa.fuente, directa.versionPosterior)}${marcadorFuentesConfirmadas([directa.fuente])}`)
+            }
+          }
           // Referente de una continuación: el que resolvió la anáfora o, si el
           // mensaje continúa el turno anterior, la fuente oficial más reciente
           // de la conversación. Un documento nombrado en el mensaje manda.
@@ -2080,6 +2092,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
 FUENTES REALES DE INFORMACIÓN EN ESTE TURNO — declaración exacta del estado real de esta conversación, no una sugerencia de estilo. Cualquier afirmación que hagas sobre lo que "ves", "observas", "detectas" o "tienes acceso a" debe corresponder EXACTAMENTE a una fuente marcada como disponible abajo. Si algo no aparece aquí como disponible, no existe para ti en este turno — no lo asumas, no lo actúes, no lo insinúes.
 - Conversación del maestro en este chat: disponible (siempre).
 - Conocimiento general/pedagógico propio: disponible (siempre).
+- ${avisoEnlacesVerificados(normativaDelTurno ? [fuenteNormativaDe(normativaDelTurno.paquete, [])] : fuentesDelTurno, requiereConsultaOficial)}
 - Imagen(es) adjunta(s) a ESTE mensaje: ${tieneImagenAdjunta ? `disponible — ${cantidadImagenesAdjuntas} imagen(es) real(es) que el maestro adjuntó en este mensaje` : 'NO disponible — el maestro no adjuntó ninguna imagen en este mensaje; nunca digas que estás viendo o analizando una imagen'}.
 - Datos reales de un módulo interno ya consultados para responder este turno (asistencia, alumnos, calendario, documentos, etc.): ${tieneDatosDeModuloInyectados ? 'disponible — ver DATOS DEL MAESTRO' : 'NO disponible — ningún módulo interno se consultó para este turno; si la pregunta necesitaba ese dato y no aparece abajo, dilo con honestidad en vez de inventar una cifra'}.
 

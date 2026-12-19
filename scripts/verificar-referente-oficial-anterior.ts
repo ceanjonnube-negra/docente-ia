@@ -3,15 +3,21 @@
 // ordinaria) es referente de una anáfora; la evidencia se reconstruye con las
 // unidades exactas de la versión citada (validadas), sin sustituir versiones;
 // la suficiencia depende de lo que se pregunta; un nombre explícito manda.
+// Enlaces: contrato común de disponibilidad y respuesta directa a la
+// solicitud exclusiva del enlace de un referente inequívoco.
 //   npx tsx scripts/verificar-referente-oficial-anterior.ts
 
 export {}
 
 import { readFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 import { resolverReferencia, type MensajeReferente } from '../lib/vigilancia/consultaNormativa'
 import { referentesNormativosDelHistorial, referenciaOficialMasReciente } from '../lib/asistente/referentesNormativos'
-import { evidenciaDeUnidades, refiereFuenteAnterior, resolverMenciones, type DocumentoReferencia, type UnidadReferencia } from '../lib/vigilancia/referencias/consulta'
-import { leerFuenteConfirmada, type FuenteNormativa, type FuenteReferenciaOficial } from '../lib/asistente/fuentesConfirmadas'
+import { evidenciaDeUnidades, fuenteDeEnlace, referenteDeEnlace, refiereFuenteAnterior, resolverMenciones, soloPideEnlace, textoEnlaceOficial, type DocumentoReferencia, type UnidadReferencia } from '../lib/vigilancia/referencias/consulta'
+import { avisoEnlacesVerificados, leerFuenteConfirmada, type FuenteNormativa, type FuenteReferenciaOficial } from '../lib/asistente/fuentesConfirmadas'
+import { fuenteNormativaDe, paqueteParaModelo, type Paquete } from '../lib/vigilancia/consultaNormativa'
+import { extraerFuentesConfirmadas, marcadorFuentesConfirmadas } from '../lib/asistente/textoFinalChat'
+import { evidenciaSolicitudArchivo } from '../lib/asistente/documentos'
 import type { MensajeConversacion } from '../lib/asistente/tipos'
 
 let fallos = 0
@@ -91,6 +97,72 @@ verificar(/\.from\('versiones_documento'\)\.select\('id, storage_ruta, procedenc
 verificar(/if \(suficiente\) requiereConsultaOficial = false\s+else if \(referente\) requiereConsultaOficial = true/.test(ruta) && /existe una versión posterior registrada del mismo documento \(no se sustituyó\)/.test(ruta)
   && /no indiques páginas/.test(consulta),
   '5d. Memoria primero; si la fuente citada no alcanza, consulta oficial; versión posterior informada; sin páginas inventadas')
+
+// 6. Disponibilidad de enlaces (contrato común) y respuesta directa.
+const externa = { tipo: 'oficial_externa', titulo: 'Calendario escolar 2026-2027', url: 'https://www.gob.mx/sep/calendario', consultadoEn: '2026-12-19T05:00:00.000Z' } as const
+const aRef = avisoEnlacesVerificados([referencia(), referencia({ documentoId: '44444444-4444-4444-8444-444444444444', titulo: 'Acuerdo número 10/09/23', url: 'https://www.dof.gob.mx/a', consultada: false, unidades: [] })], false)
+const aNorm = avisoEnlacesVerificados([normativa], false), aExt = avisoEnlacesVerificados([externa], false)
+const asistencia = { tipo: 'asistencia', grupoId: '00eb65c6-fe90-409f-ba80-e36a98f24a53', alumnoId: null, nombre: null, periodo: { tipo: 'dia', desde: null, hasta: '2026-12-19', etiqueta: 'hoy' }, consulta: { categoria: null, nivel: null, ranking: false }, consultadoEn: '2026-12-19T05:00:00.000Z' } as const
+const aNada = avisoEnlacesVerificados([asistencia], false), aBusqueda = avisoEnlacesVerificados([], true)
+verificar(aRef.includes('disponibles') && aRef.includes(`«${referencia().titulo}» (consultado)`) && aRef.includes('«Acuerdo número 10/09/23» (mencionado)')
+  && aNorm.includes('«Acuerdo del ISSSTE» (consultado)') && aExt.includes('«Calendario escolar 2026-2027» (consultado)')
+  && ![aRef, aNorm, aExt].some((a) => /https?:/.test(a)),
+  '6a. Contrato común: referencias, normativa (vigilancia) y fuentes externas anuncian sus enlaces verificados por título (consultado o mencionado), nunca la URL')
+verificar(aNada.includes('NO disponibles') && aBusqueda.includes('NO disponibles') && aBusqueda.includes('solo si su enlace se verifica') && avisoEnlacesVerificados([{ ...normativa, url: undefined, titulo: undefined } as unknown as FuenteNormativa], false).includes('NO disponibles'),
+  '6b. Sin enlaces confirmados (datos de módulo, normativa sin enlace, búsqueda aún sin verificar): se declara que no hay enlace disponible')
+const pq = { metadatos: { titulo: 'Acuerdo del ISSSTE', url: 'https://www.dof.gob.mx/x', autoridad: null, medio: 'DOF', naturaleza: 'acuerdo', estadoAnalisis: 'confirmado', publicacion: null, entradaEnVigor: null, entradaEnVigorPendiente: null, coberturaTexto: 'valida', disponibilidad: [] }, metadatosEvidencia: [], afirmaciones: [], fragmentos: [], aplicabilidad: { resultado: 'x', condicion: null, noConfirmado: [], condiciones: [] }, estructura: [], ausencias: { enDocumento: [], relacionados: [], noRecuperadas: [], concluyente: true }, listas: [], categorias: { pedidas: [], segmentos: [] }, limites: [], objetivo: { novedadId: null, documentoId: null, versionId: V1, entregaId: null }, version: { vigente: V1 } } as unknown as Paquete
+const fn = fuenteNormativaDe(pq, [])
+verificar(!paqueteParaModelo(pq).includes('https://') && fn.url === 'https://www.dof.gob.mx/x' && avisoEnlacesVerificados([fn], false).includes('«Acuerdo del ISSSTE» (consultado)'),
+  '6c. Consulta normativa: el paquete ya no entrega la URL al modelo; el aviso se calcula con la misma fuente que se emitirá')
+
+const SOLO = ['Compárteme el enlace directo', 'Pásame el link oficial, por favor', '¿Me compartes el enlace oficial del Plan de Estudio 2022?', 'Dame la liga directa de la fuente']
+const CON_MAS = [TURNO2, 'Pásame el enlace y explícame el eje de inclusión', '¿Sigue vigente? Compárteme el enlace oficial', 'Compárteme el enlace directo y dime qué dice sobre la evaluación', '¿Cuáles son los campos formativos?']
+verificar(SOLO.every((t) => soloPideEnlace(t, resolverMenciones(t, catalogo))) && CON_MAS.every((t) => !soloPideEnlace(t, resolverMenciones(t, catalogo))),
+  '6d. Solicitud exclusiva de enlace (también con el documento nombrado) frente a enlace con apartado, explicación, vigencia u otra pregunta')
+verificar(['Dame el link de descarga', 'Dame el link', 'Compártemelo en PDF', 'Mándame el archivo'].every((t) => evidenciaSolicitudArchivo(t) === 'solicitud')
+  && evidenciaSolicitudArchivo('Compárteme el enlace directo') !== 'solicitud',
+  '6e. Las solicitudes reales de descarga y archivo se conservan; el enlace de una fuente no es un archivo')
+
+const historial = [m('a', [normativa]), m('b', [referencia()])]
+const refs = referentesNormativosDelHistorial(historial)
+const base = { mencionados: [] as DocumentoReferencia[], referentes: refs, delTurno: null }
+const unico = referenteDeEnlace({ ...base, ultimoMensaje: [referencia()] })
+const dos = referenteDeEnlace({ ...base, ultimoMensaje: [referencia(), { ...externa }] })
+const otraVersion = referenteDeEnlace({ ...base, ultimoMensaje: [referencia({ versionId: V2 })] })
+const sinFuentes = referenteDeEnlace({ ...base, ultimoMensaje: [] })
+const dosNombrados = referenteDeEnlace({ ...base, mencionados: catalogo, ultimoMensaje: [referencia()] })
+verificar(!!unico && 'ref' in unico && unico.ref.versionId === V1 && dos === null && otraVersion === null && sinFuentes === null && dosNombrados === null,
+  '6f. Referente inequívoco: una sola fuente con enlace en el último mensaje y coincide con el referente; varias, otra versión, ninguna o dos documentos nombrados → flujo ordinario')
+const nombrado = referenteDeEnlace({ ...base, mencionados: [catalogo[1]], ultimoMensaje: [referencia()] })
+const nombradoCitado = referenteDeEnlace({ ...base, mencionados: [plan], ultimoMensaje: [] })
+verificar(!!nombrado && 'mencionado' in nombrado && nombrado.mencionado.id === catalogo[1].id && !!nombradoCitado && 'ref' in nombradoCitado && nombradoCitado.ref.versionId === V1,
+  '6g. Un documento nombrado manda: si la conversación ya lo citó se usa esa versión; si no, el documento verificado del catálogo como mencionado')
+
+const ev = evidenciaDeUnidades('Compárteme el enlace directo', referencia(), plan, unidades, V1)
+const directa = fuenteDeEnlace({ ...ev, documento: plan }, '2026-12-19T06:00:00.000Z')!
+const ev2 = evidenciaDeUnidades('Compárteme el enlace directo', referencia({ versionId: V1, unidades: ['ajena-1'] }), { ...plan }, unidades, V2)
+const sinUnidades = fuenteDeEnlace({ ...ev2, documento: plan }, '2026-12-19T06:00:00.000Z')!
+verificar(directa.url === referencia().url && directa.versionId === V1 && directa.consultada && directa.unidades.join(',') === 'plan-8.1-apartados,plan-8.1-2' && directa.vigencia === 'desconocida'
+  && !sinUnidades.consultada && sinUnidades.unidades.length === 0 && sinUnidades.versionId === V1 && ev2.versionPosterior,
+  '6h. Respuesta directa: misma URL, versión, vigencia y unidades exactas del referente (metadata del servidor); unidades ajenas no se arrastran y la versión citada no se sustituye')
+const texto = textoEnlaceOficial(directa, false), textoPosterior = textoEnlaceOficial({ ...directa, vigencia: 'derogada' }, true)
+verificar(texto.includes(referencia().titulo) && texto.includes('debajo de esta respuesta') && !/https?:/.test(texto) && !/no puedo/i.test(texto)
+  && textoPosterior.includes('versión posterior') && textoPosterior.includes('derogado'),
+  '6i. El texto directo remite al enlace presentado debajo, sin URL escrita ni negación; informa versión posterior y derogación')
+const persistida = extraerFuentesConfirmadas(`${texto}${marcadorFuentesConfirmadas([directa])}`)
+const reabierta = referentesNormativosDelHistorial([...historial, m('c', persistida.fuentesConfirmadas ?? [])])
+const otraVez = referenteDeEnlace({ ...base, referentes: reabierta, ultimoMensaje: persistida.fuentesConfirmadas ?? [] })
+verificar(persistida.texto === texto && persistida.fuentesConfirmadas?.length === 1 && isDeepStrictEqual(leerFuenteConfirmada(persistida.fuentesConfirmadas[0]), directa)
+  && !!otraVez && 'ref' in otraVez && otraVez.ref.versionId === V1 && otraVez.ref.unidades.length === 2,
+  '6j. Persistencia y reapertura: la fuente viaja por fuentesConfirmadas, se relee con el lector estricto y sigue siendo el referente (misma versión y unidades)')
+
+// 7. Cableado del contrato y de la respuesta directa.
+const sistema = readFileSync('lib/asistente/sistemaChat.ts', 'utf-8')
+verificar(/- \$\{avisoEnlacesVerificados\(normativaDelTurno \? \[fuenteNormativaDe\(normativaDelTurno\.paquete, \[\]\)\] : fuentesDelTurno, requiereConsultaOficial\)\}/.test(ruta)
+  && /figura en los «Enlaces oficiales verificados» del turno/.test(sistema) && /nunca niegues que está disponible/.test(sistema) && /sin sugerir sitios, portales ni personas/.test(sistema),
+  '7a. El aviso se declara en FUENTES REALES DE INFORMACIÓN EN ESTE TURNO con las fuentes que se emitirán; el prompt pide reconocerlas sin negarlas ni sugerir alternativas')
+verificar(/if \(turnoConReferencias && catalogo\.length && soloPideEnlace\(/.test(ruta) && /return respuestaTexto\(`\$\{textoEnlaceOficial\(directa\.fuente, directa\.versionPosterior\)\}\$\{marcadorFuentesConfirmadas\(\[directa\.fuente\]\)\}`\)/.test(ruta),
+  '7b. La respuesta directa solo en turnos de referencias (sin archivo, edición ni imagen) y con el protocolo de fuentesConfirmadas')
 
 console.log(`\n${total - fallos}/${total} verificaciones correctas`)
 if (fallos) process.exit(1)

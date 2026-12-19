@@ -15,7 +15,8 @@ import { obtenerTextoCanonico } from '../textoCanonico'
 import type { Unidad } from '../textoOficial'
 import { normalizarOficial, PREFIJO_RECONOCIMIENTO } from './verificar'
 import { esIlegible, esPreguntaCurricular, expandirTerminos, faseEnPregunta, raiz, seccionesDelPlan, unidadesCurriculares } from './curricular'
-import type { FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
+import { fuentesConEnlace, leerFuenteConfirmada, type FuenteConfirmada, type FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
+import { referenciaOficialMasReciente } from '@/lib/asistente/referentesNormativos'
 
 export type DocumentoReferencia = {
   id: string; identidad: string; versionId: string; storageRuta: string; titulo: string; url: string
@@ -295,6 +296,65 @@ export async function evidenciaDeReferente(sbServicio: SupabaseClient, mensaje: 
   const doc = await documentoCitado(sbServicio, ref, catalogo)
   if (!doc) return null
   return { ...evidenciaDeUnidades(mensaje, ref, doc.citado, await unidadesDe(sbServicio, doc.citado), doc.actual.versionId), documento: doc.citado }
+}
+
+// ---------- Solicitud exclusiva de enlace ----------
+// «Compárteme el enlace directo», «pásame el link oficial del Plan»: solo el
+// enlace, sin otra pregunta (apartado, explicación, vigencia). Los términos
+// del documento nombrado no cuentan como otra pregunta.
+const PIDE_ENLACE = /\b(enlace|link|liga|url|vinculo)s?\b/
+const SOLO_ENLACE = new Set('enlace enlaces link links liga ligas url vinculo directo directa oficial oficiales original fuente fuentes comparte comparteme compartemelo compartes compartir compartirme pasa pasame pasamelo pasas pasar manda mandame mandamelo mandas envia enviame enviamelo envias dame damelo das puedes podrias quiero necesito favor porfa gracias tambien mismo misma anterior completo completa abrir abrirlo'.split(' '))
+export function soloPideEnlace(mensaje: string, mencionados: DocumentoReferencia[] = []): boolean {
+  const n = normalizarOficial(mensaje)
+  if (!PIDE_ENLACE.test(n) || PIDE_VIGENCIA.test(n)) return false
+  const delNombre = new Set(mencionados.flatMap((d) => terminos(`${d.titulo} ${d.nombres.join(' ')}`)))
+  return terminosDeContenido(mensaje).every((w) => SOLO_ENLACE.has(w) || delNombre.has(w))
+}
+
+// Referente INEQUÍVOCO de la solicitud (puro): el único documento nombrado
+// (la versión que ya citó la conversación, si la citó) o, sin nombre, la
+// única fuente con enlace del último mensaje, que debe ser la referencia
+// oficial más reciente. Varios nombrados o varios enlaces: ninguno.
+export type ReferenteDeEnlace = { ref: FuenteReferenciaOficial } | { mencionado: DocumentoReferencia }
+export function referenteDeEnlace(c: { mencionados: DocumentoReferencia[]; ultimoMensaje: FuenteConfirmada[]; referentes: unknown; delTurno: FuenteReferenciaOficial | null }): ReferenteDeEnlace | null {
+  if (c.mencionados.length > 1) return null
+  if (c.mencionados.length === 1) {
+    const d = c.mencionados[0]
+    const previa = (Array.isArray(c.referentes) ? c.referentes : []).map((r) => leerFuenteConfirmada((r as { referencia?: unknown } | null)?.referencia)).find((f): f is FuenteReferenciaOficial => f?.tipo === 'referencia_oficial' && f.documentoId === d.id)
+    return previa ? { ref: previa } : { mencionado: d }
+  }
+  const ref = c.delTurno ?? referenciaOficialMasReciente(c.referentes)
+  const ultimo = c.ultimoMensaje.filter((f): f is FuenteReferenciaOficial => f.tipo === 'referencia_oficial')
+  return ref && fuentesConEnlace(c.ultimoMensaje).length === 1 && ultimo.some((f) => f.documentoId === ref.documentoId && f.versionId === ref.versionId) ? { ref } : null
+}
+
+// Fuente de la respuesta directa (puro): la evidencia validada del referente
+// (unidades exactas de la versión citada) con la metadata del servidor; si
+// ninguna unidad sigue perteneciendo a la versión, el documento como mencionado.
+export function fuenteDeEnlace(ev: { fragmentos: Fragmento[]; exactas: number; documento: DocumentoReferencia }, consultadoEn: string): FuenteReferenciaOficial | null {
+  const fuentes = ev.exactas ? fuentesDeFragmentos(ev.fragmentos.slice(0, ev.exactas), consultadoEn) : [fuenteMencionada(ev.documento, consultadoEn)]
+  return fuentes.length === 1 ? fuentes[0] : null
+}
+
+// Servidor: valida el referente como cualquier otro (documento del catálogo,
+// versión citada, unidades de esa versión); nunca sustituye la versión.
+export async function enlaceDeReferente(sbServicio: SupabaseClient, mensaje: string, c: Parameters<typeof referenteDeEnlace>[0], catalogo: DocumentoReferencia[], consultadoEn: string): Promise<{ fuente: FuenteReferenciaOficial; versionPosterior: boolean } | null> {
+  const r = referenteDeEnlace(c)
+  if (!r) return null
+  if ('mencionado' in r) return { fuente: fuenteMencionada(r.mencionado, consultadoEn), versionPosterior: false }
+  const ev = await evidenciaDeReferente(sbServicio, mensaje, r.ref, catalogo)
+  const fuente = ev ? fuenteDeEnlace(ev, consultadoEn) : null
+  return fuente && ev ? { fuente, versionPosterior: ev.versionPosterior } : null
+}
+
+// Texto de la respuesta directa: la metadata confirmada, sin URL (la presenta
+// el sistema debajo, con su vigencia y sucesor).
+export function textoEnlaceOficial(f: FuenteReferenciaOficial, versionPosterior: boolean): string {
+  return [
+    `Aquí tienes el enlace oficial: **${f.titulo}**. Lo encuentras debajo de esta respuesta.`,
+    versionPosterior ? 'Es la versión que consultamos en esta conversación; existe una versión posterior registrada del mismo documento.' : '',
+    f.vigencia === 'derogada' ? 'Ten en cuenta que este documento está derogado; solo sirve como referencia histórica.' : '',
+  ].filter(Boolean).join(' ')
 }
 
 export async function recuperarEvidencia(sbServicio: SupabaseClient, mensaje: string, docs: DocumentoReferencia[], mencionados: DocumentoReferencia[], c: ContextoPertinencia): Promise<Fragmento[]> {

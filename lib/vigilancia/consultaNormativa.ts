@@ -761,7 +761,7 @@ export function paqueteParaModelo(pq: Paquete): string {
     `Publicada: ${m.publicacion ?? 'no indicada'}. Entrada en vigor: ${m.entradaEnVigor ?? (m.entradaEnVigorPendiente ? `${m.entradaEnVigorPendiente}, según un análisis pendiente de revisión` : 'no está en nuestros registros (no significa que el texto no la establezca)')}.`,
     `Texto oficial: ${m.coberturaTexto === 'valida' ? 'completo y legible' : m.coberturaTexto === 'deficiente' ? 'COBERTURA PARCIAL (extracción incompleta o poco legible)' : 'NO RECUPERADO'}. Afirmaciones: ${pq.afirmaciones.filter((x) => x.estado === 'confirmada').length} confirmadas, ${pq.afirmaciones.filter((x) => x.estado === 'pendiente_revision').length} citas literales de un análisis pendiente de revisión.`,
     m.disponibilidad.length ? `Condiciones de disponibilidad del propio texto: ${m.disponibilidad.join(' | ')}` : null,
-    `Documento oficial: ${m.url}`,
+    // El enlace no se entrega al modelo: el sistema lo presenta (avisoEnlacesVerificados).
     `Aplicabilidad para el docente: ${pq.aplicabilidad.resultado}${pq.aplicabilidad.condicion ? `; dirigida a ${pq.aplicabilidad.condicion}` : ''}${pq.aplicabilidad.noConfirmado.length ? `; NO confirmado en su perfil: ${pq.aplicabilidad.noConfirmado.join(', ')}` : ''}.`,
     pq.aplicabilidad.condiciones.length ? `Población destinataria y condiciones según el análisis verificado: ${pq.aplicabilidad.condiciones.join(' | ')}` : 'Población destinataria y condiciones: solo las que establece la evidencia.',
     'Requisitos de elegibilidad, condiciones de acceso y exclusiones: SOLO los que la evidencia establece expresamente; si no aparecen, no los hay en lo consultado.',
