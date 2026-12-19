@@ -103,11 +103,13 @@ const texto = {
     { id: 'u1', encabezado: 'Artículo 5', texto: 'La evaluación formativa permite identificar avances y dificultades de los alumnos para ajustar la enseñanza.' },
     { id: 'u2', encabezado: 'Artículo 9', texto: 'La boleta de evaluación se entrega a madres, padres o tutores.' },
     { id: 'u3', encabezado: 'Transitorios', texto: 'El presente Acuerdo entrará en vigor al día siguiente de su publicación.' },
+    { id: 'u4', encabezado: null, texto: 'ACUERDO NÚMERO 10/09/23 POR EL QUE SE ESTABLECEN LAS NORMAS PARA LA EVALUACIÓN FORMATIVA Y LA ENSEÑANZA' },
+    { id: 'u5', encabezado: null, texto: 'DOF: 27/09/2023 ACUERDO número 10/09/23 sobre evaluación formativa y enseñanza' },
   ]
   const frag = seleccionarFragmentos('¿Qué dice el acuerdo sobre la evaluación formativa y la enseñanza?', [{ documento: evaluacion, unidades }])
   const bloque = bloqueEvidencia(frag)
-  verificar(frag[0]?.unidad.id === 'u1' && !frag.some((f) => f.unidad.id === 'u3') && bloque.startsWith('EVIDENCIA DOCUMENTAL OFICIAL CONSULTADA') && bloque.includes('Acuerdo número 10/09/23 — vigente — Artículo 5') && seleccionarFragmentos('hola', [{ documento: evaluacion, unidades }]).length === 0,
-    '5a. Solo los fragmentos pertinentes (no el documento completo), con documento, vigencia y apartado; sin términos útiles no se consulta nada')
+  verificar(frag[0]?.unidad.id === 'u1' && !frag.some((f) => ['u3', 'u4', 'u5'].includes(f.unidad.id)) && bloque.startsWith('EVIDENCIA DOCUMENTAL OFICIAL CONSULTADA') && bloque.includes('Acuerdo número 10/09/23 — vigente — Artículo 5') && seleccionarFragmentos('hola', [{ documento: evaluacion, unidades }]).length === 0,
+    '5a. Solo los fragmentos pertinentes (no el documento completo ni títulos o encabezados del DOF), con documento, vigencia y apartado; sin términos útiles no se consulta nada')
   const consultada = fuentesDeFragmentos(frag, '2026-12-18T00:00:00Z')[0]
   const mencionada = fuenteMencionada(docs[5], '2026-12-18T00:00:00Z')
   const enlaces = fuentesConEnlace([consultada, mencionada, fuenteMencionada(evaluacion, '2026-12-18T00:00:00Z')])

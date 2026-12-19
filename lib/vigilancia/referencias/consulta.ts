@@ -90,22 +90,39 @@ const INSTRUMENTO = new Set('acuerdo acuerdos numero ley leyes articulo articulo
 const terminos = (t: string) => normalizarOficial(t).replace(/[^a-z0-9ñ/ ]/g, ' ').split(' ').filter((w) => w.length > 2 && !VACIAS.has(w))
 const terminosDeContenido = (t: string) => terminos(t).filter((w) => !INSTRUMENTO.has(w))
 
+// Título o encabezado editorial (no contenido): mayúsculas sostenidas o la
+// línea de publicación del DOF.
+const esEncabezadoEditorial = (u: Pick<Unidad, 'texto'>) => {
+  const t = u.texto.trim()
+  const letras = t.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, '')
+  return /^DOF:\s*\d{2}\/\d{2}\/\d{4}/.test(t) || (t.length < 600 && letras.length > 20 && letras === letras.toUpperCase())
+}
+
+// BM25 sobre las unidades del texto canónico; solo unidades de contenido y,
+// si la pregunta tiene varios términos, con al menos dos coincidencias.
 export function seleccionarFragmentos(mensaje: string, unidadesPorDocumento: { documento: DocumentoReferencia; unidades: Pick<Unidad, 'id' | 'encabezado' | 'texto'>[] }[], max = 4): Fragmento[] {
   const q = [...new Set(terminosDeContenido(mensaje))]
   if (!q.length) return []
-  const todas = unidadesPorDocumento.flatMap((x) => x.unidades.map((u) => ({ documento: x.documento, unidad: u, tokens: terminos(`${u.encabezado ?? ''} ${u.texto}`) })))
+  const todas = unidadesPorDocumento.flatMap((x) => x.unidades.filter((u) => !esEncabezadoEditorial(u)).map((u) => ({ documento: x.documento, unidad: u, tokens: terminos(`${u.encabezado ?? ''} ${u.texto}`) })))
+  if (!todas.length) return []
+  const n = todas.length
+  const promedio = todas.reduce((t, u) => t + u.tokens.length, 0) / n
   const df = new Map(q.map((w) => [w, todas.filter((u) => u.tokens.includes(w)).length]))
-  const n = todas.length || 1
+  const minimo = q.length >= 2 ? 2 : 1
   const puntuados = todas.map((u) => {
+    let coincidencias = 0
     const puntaje = q.reduce((s, w) => {
       const tf = u.tokens.filter((x) => x === w).length
-      return tf ? s + (1 + Math.log(tf)) * Math.log(1 + n / (df.get(w) || 1)) : s
-    }, 0) / Math.sqrt(Math.max(u.tokens.length, 20) / 20)
-    return { documento: u.documento, unidad: u.unidad, puntaje }
-  }).filter((x) => x.puntaje > 0)
+      if (!tf) return s
+      coincidencias++
+      const idf = Math.log(1 + (n - (df.get(w) ?? 0) + 0.5) / ((df.get(w) ?? 0) + 0.5))
+      return s + idf * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * (u.tokens.length / (promedio || 1))))
+    }, 0)
+    return { documento: u.documento, unidad: u.unidad, puntaje, coincidencias }
+  }).filter((x) => x.puntaje > 0 && x.coincidencias >= minimo)
   // Solo los claramente pertinentes: lejos del mejor fragmento no es evidencia.
   const mejor = Math.max(0, ...puntuados.map((x) => x.puntaje))
-  return puntuados.filter((x) => x.puntaje >= mejor * 0.4).sort((a, b) => b.puntaje - a.puntaje).slice(0, max)
+  return puntuados.filter((x) => x.puntaje >= mejor * 0.4).sort((a, b) => b.puntaje - a.puntaje).slice(0, max).map(({ documento, unidad, puntaje }) => ({ documento, unidad, puntaje }))
 }
 
 const VIGENCIA_TEXTO: Record<DocumentoReferencia['vigencia'], string> = {
