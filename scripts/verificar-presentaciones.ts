@@ -175,10 +175,10 @@ async function main() {
     verificar(fingida.ok && fingida.valor.procedencia.clase === 'contenido_generado', '3b. Un bloque del modelo nunca obtiene procedencia interna aunque la declare')
     const lista = c.ok ? [c.valor] : []
     const E2E_URL = 'https://wxmnnielzngutntdpect.supabase.co'
-    verificar(await emitirPresentaciones(servicioFalso().sb, PROPIETARIO, lista, []) === '' && !presentacionesActivas({}) && !presentacionesActivas({ VERCEL_ENV: 'production', NEXT_PUBLIC_SUPABASE_URL: E2E_URL })
-      && !presentacionesActivas({ VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: 'https://abdtrkdfobrkramerrrc.supabase.co' }) && !presentacionesActivas({ VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: E2E_URL, MPI_PRESENTACIONES: '0' })
-      && presentacionesActivas({ VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: E2E_URL }),
-      '3c. Activación: solo en Preview contra E2E (nunca en Production ni contra su base; desactivable)')
+    verificar(await emitirPresentaciones(servicioFalso().sb, PROPIETARIO, lista, []) === '' && !presentacionesActivas({}) && !presentacionesActivas({ VERCEL_ENV: 'development' })
+      && presentacionesActivas({ VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: E2E_URL }) && presentacionesActivas({ VERCEL_ENV: 'production' })
+      && !presentacionesActivas({ VERCEL_ENV: 'production', MPI_PRESENTACIONES: '0' }) && !presentacionesActivas({ VERCEL_ENV: 'preview', MPI_PRESENTACIONES: '0' }),
+      '3c. Activación: Preview (E2E) y Production, donde están las migraciones; desactivable por entorno con MPI_PRESENTACIONES=0; nunca fuera de Vercel')
     const registro = servicioFalso()
     const activo = await emitirPresentaciones(registro.sb, PROPIETARIO, lista, [], true)
     const fila = registro.registrados[0] as { tabla: string; id: string; docente_id: string; conversacion_id: string; presentacion: Presentacion; opciones: { ignoreDuplicates?: boolean } } | undefined

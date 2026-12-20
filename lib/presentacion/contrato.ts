@@ -26,26 +26,15 @@ import type { NivelTextoCanonico } from '@/lib/seguimiento/conversionCalificacio
 
 export const VERSION_CONTRATO_PRESENTACION = 1 as const
 
-// Interruptor ÚNICO: emitir presentaciones en turnos reales y guardarlas en
-// el servidor (completar_turno_chat) se activan juntos, y solo donde está la
-// migración 20261222000000. Hoy: Preview (E2E), desactivable con
-// MPI_PRESENTACIONES=0, y nunca contra el proyecto de Production (cuya
-// base aún no la tiene). Inactivo: el servidor no emite el marcador y
-// turnosChat no manda el campo (la función anterior abortaría el turno).
-const PROYECTO_PRODUCTION = 'abdtrkdfobrkramerrrc'
+// Interruptor ÚNICO: emitir presentaciones en turnos reales y guardarlas
+// (presentaciones_emitidas + presentacionesRef) se activan juntos donde la
+// base tiene las migraciones 20261222000000 y 20261223000000: Preview (E2E) y
+// Production. Desactivable en cada entorno con MPI_PRESENTACIONES=0, sin
+// desplegar. Si una base no las tuviera, el registro del snapshot falla y la
+// respuesta queda solo en texto (nunca se pierde el mensaje).
 export const presentacionesActivas = (env: Record<string, string | undefined> = process.env) =>
-  env.VERCEL_ENV === 'preview' && env.MPI_PRESENTACIONES !== '0' && !(env.NEXT_PUBLIC_SUPABASE_URL ?? '').includes(PROYECTO_PRODUCTION)
+  (env.VERCEL_ENV === 'preview' || env.VERCEL_ENV === 'production') && env.MPI_PRESENTACIONES !== '0'
 
-// Procedencia: de dónde salen los datos, siempre establecida por el
-// servidor (emision.ts), nunca por afirmación del modelo.
-// - datos_internos: registros académicos confirmados de la aplicación
-//   (asistencia, evaluación…), leídos por una herramienta del servidor con la
-//   sesión del docente. Válidos por sí mismos: no requieren fuente oficial;
-//   si la herramienta dio su fuente confirmada interna, se referencia.
-// - fuente_oficial: contenido respaldado por fuentes oficiales externas ya
-//   verificadas por el servidor en este mismo mensaje (al menos una).
-// - contenido_generado: redactado por el modelo (mapa conceptual…).
-// - ejemplo_didactico: material ilustrativo; nunca son datos del grupo.
 export type ClaseProcedencia = 'datos_internos' | 'fuente_oficial' | 'contenido_generado' | 'ejemplo_didactico'
 export const CLASES_PROCEDENCIA: readonly ClaseProcedencia[] = ['datos_internos', 'fuente_oficial', 'contenido_generado', 'ejemplo_didactico']
 // Herramientas del servidor que producen datos internos (intents de
