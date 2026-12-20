@@ -241,6 +241,44 @@ const almacen = new Map<string, string>()
     && servicio.includes('this.motorTexto?.establecerFuentesReferidas(referenteDelHistorial(historialPrevio))'),
   '10. Reintento: usa la procedencia del último asistente ANTES del mensaje reintentado (no la de un turno posterior)')
 
+  // 11. Prioridad de la intención explícita y continuidad de presentaciones (MPI).
+  {
+    const { extraerPresentaciones } = await import('../lib/asistente/textoFinalChat')
+    const { referenteCompatibleConIntencion } = await import('../lib/asistente/herramientasModulo')
+    const entorno = process.env.VERCEL_ENV
+    process.env.VERCEL_ENV = 'preview'
+    const CONV = 'cb000000-0000-4000-8000-0000000000c1'
+    TABLAS.conversaciones_chat = [{ id: CONV, docente_id: D, grupo_id: G, eliminada_en: null }]
+    const conVisual = (t: { crudo: string; fuentes: unknown[] }) => extraerPresentaciones(t.crudo, t.fuentes as { tipo: string }[]).presentaciones?.[0]
+    const registros = () => llamadas.filter((l) => l.url.includes('/rest/v1/presentaciones_emitidas') && l.metodo === 'POST').length
+    const asistencia = { tipo: 'asistencia', grupoId: G, alumnoId: null, nombre: null, periodo: { tipo: 'mes', desde: '2026-11-01', hasta: '2026-11-30', etiqueta: 'noviembre' }, consulta: { categoria: null, nivel: null, ranking: false }, consultadoEn: '2026-12-19T00:00:00Z' }
+
+    const cambio = await turno('A ver, repíteme los resultados de evaluación del grupo', { ...GRUPO, referencia_turno_anterior: true }, { fuentesReferidas: [asistencia], conversacionId: CONV })
+    const v1 = conVisual(cambio)
+    verificar(cambio.conv === 0 && cambio.ia === 1 && cambio.fuentes[0]?.tipo === 'resultados_grupo' && v1?.tipo === 'distribucion' && v1.procedencia.clase === 'datos_internos' && registros() === 1,
+      '11a. El caso real: «repíteme los resultados del grupo» con un referente de asistencia responde la herramienta de evaluación (sin modelo), con su gráfica registrada')
+    const sigue = await turno('Con esos resultados, ¿qué debería reforzar primero?', { ...GRUPO, proposito_respuesta: 'prioridad', referencia_turno_anterior: true }, { fuentesReferidas: [f1], conversacionId: CONV })
+    const v2 = conVisual(sigue)
+    verificar(sigue.conv === 1 && sigue.sistema.includes(ORAL) && v2?.tipo === 'distribucion' && (v2.procedencia as { herramienta?: string }).herramienta === 'consultar_resultados_grupo' && sigue.fuentes[0]?.tipo === 'resultados_grupo',
+      '11b. Continuidad válida (mismo tema): responde el modelo con la misma evidencia y conserva la gráfica de esa evidencia')
+    const general = await turno('¿Y cuál indicador está más bajo?', { ...GENERAL, referencia_turno_anterior: true }, { fuentesReferidas: [f1], conversacionId: CONV })
+    verificar(general.conv === 1 && conVisual(general)?.tipo === 'distribucion', '11c. Seguimiento conversacional («¿y cuál está más bajo?»): continuidad con la gráfica de la evidencia referida')
+    const orienta = await turno('¿Qué me recomiendas trabajar con mi grupo?', { ...GRUPO, proposito_respuesta: 'orientacion' }, { conversacionId: CONV })
+    verificar(orienta.conv === 1 && conVisual(orienta)?.tipo === 'distribucion', '11d. Orientación sobre datos consultados: la respuesta del modelo también conserva su gráfica')
+    const sinConversacion = await turno('¿Cómo va mi grupo?', GRUPO)
+    verificar(sinConversacion.conv === 0 && !conVisual(sinConversacion), '11e. Sin conversación propia no se emite gráfica (no podría reconstruirse); el texto exacto sale igual')
+    const fAlumno = { tipo: 'resultados_alumno', grupoId: G, cicloId: C, alumnoId: 'a-uno', nombre: 'Alumno Uno', filtro: {}, proyectos: [], consultadoEn: '2026-12-19T00:00:00Z' } as Fuente
+    const ent = (alumno?: string) => ({ intencion_principal: 'consultar_resultados_alumno', entidades_resueltas: { alumno_id: alumno ?? null } }) as never
+    verificar(!referenteCompatibleConIntencion(asistencia as Fuente as never, { intencion_principal: 'consultar_resultados_grupo', entidades_resueltas: {} } as never)
+      && referenteCompatibleConIntencion(f1 as never, { intencion_principal: 'consultar_resultados_grupo', entidades_resueltas: {} } as never)
+      && referenteCompatibleConIntencion(fAlumno as never, ent('a-uno')) && referenteCompatibleConIntencion(fAlumno as never, ent()) && !referenteCompatibleConIntencion(fAlumno as never, ent('a-dos'))
+      && !referenteCompatibleConIntencion(f1 as never, { intencion_principal: 'planeacion_consultar', entidades_resueltas: {} } as never)
+      && referenteCompatibleConIntencion(asistencia as never, { intencion_principal: 'conversacion_general', entidades_resueltas: {} } as never),
+      '11f. Compatibilidad semántica del referente: mismo tema y mismo alumno; otro tema u otro alumno nunca; la conversación general puede referirse a cualquiera')
+    if (entorno === undefined) delete process.env.VERCEL_ENV
+    else process.env.VERCEL_ENV = entorno
+  }
+
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   process.exit(fallos ? 1 : 0)
 })()

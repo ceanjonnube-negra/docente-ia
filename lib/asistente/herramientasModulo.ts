@@ -806,7 +806,9 @@ export async function resolverHerramientaDeModulo(
   }
   console.log(`[HERRAMIENTA] ${definicion.intent} OK — datos confirmados para orientar (proposito=${clasificacion.proposito_respuesta})`)
   const textoContexto = definicion.formatearContexto ? definicion.formatearContexto(resultado.datos, clasificacion, ctxConsulta) : texto
-  return { modo: 'contexto', texto: sinMarcadores(textoContexto), ...(fuente ? { fuente } : {}) }
+  // La orientación también conserva el visual de los datos ya consultados.
+  const presentacion = presentacionDeModulo(definicion, resultado.datos, clasificacion, ctxConsulta, fuente)
+  return { modo: 'contexto', texto: sinMarcadores(textoContexto), ...(fuente ? { fuente } : {}), ...(presentacion ? { presentacion } : {}) }
 }
 
 // Presentación de los datos ya consultados (MPI): procedencia interna fijada
@@ -843,7 +845,20 @@ function presentacionDeModulo(definicion: DefinicionHerramientaModulo<unknown>, 
 // se sustituye en silencio: si un proyecto referido ya no está o cambió su
 // confirmación, o falta algún registro, la evidencia ya no es la misma y
 // se informa (ok:false), sin consultar datos distintos en su lugar.
-export type ReconstruccionFuente = { ok: true; texto: string; fuente: FuenteConfirmada } | { ok: false; motivo: 'otro_grupo' | 'otro_alumno' | 'evidencia_cambio' | 'error' }
+// presentacion: el visual de esa MISMA evidencia (mismos constructores que la
+// respuesta directa); los resultados solo se reconstruyen si los registros
+// referidos no cambiaron, así que el visual coincide con el original.
+export type ReconstruccionFuente = { ok: true; texto: string; fuente: FuenteConfirmada; presentacion?: Presentacion } | { ok: false; motivo: 'otro_grupo' | 'otro_alumno' | 'evidencia_cambio' | 'error' }
+
+function visualDeEvidencia(herramienta: HerramientaDatosInternos, contenido: NuevaPresentacion | null, fuente: FuenteConfirmada): Presentacion | undefined {
+  if (!contenido) return undefined
+  try {
+    const r = crearPresentacionDeDatosInternos(herramienta, contenido, [fuente], 0)
+    return r.ok ? r.valor : undefined
+  } catch {
+    return undefined
+  }
+}
 
 // Solo fuentes de módulo (datos del grupo): la normativa se reconstruye con
 // la memoria normativa central (lib/vigilancia/consultaNormativaServidor.ts).
@@ -870,7 +885,10 @@ export async function reconstruirFuenteConfirmada(fuente: FuenteDeModulo, ctx: C
           proyecto: d.historial.proyectos.find((p) => p.proyectoId === filtro.proyectoId)?.nombre ?? undefined,
         })
       }
-      if (fuente.tipo === 'resultados_grupo') return { ok: true, texto: contextoOrientacionGrupo(academico!, nombreGrupo(ctxTexto), etiquetasFiltro), fuente }
+      if (fuente.tipo === 'resultados_grupo') {
+        const presentacion = visualDeEvidencia('consultar_resultados_grupo', presentacionResultadosGrupo(academico!, nombreGrupo(ctxTexto), etiquetasFiltro), fuente)
+        return { ok: true, texto: contextoOrientacionGrupo(academico!, nombreGrupo(ctxTexto), etiquetasFiltro), fuente, ...(presentacion ? { presentacion } : {}) }
+      }
       // Necesidades de apoyo referidas, solo de alumnos del grupo activo.
       let necesidades: DatosApoyo['necesidades'] = []
       if (fuente.necesidades.length) {
@@ -885,7 +903,8 @@ export async function reconstruirFuenteConfirmada(fuente: FuenteDeModulo, ctx: C
     if (fuente.tipo === 'asistencia') {
       if (fuente.alumnoId && !alumnoDelGrupo(fuente.alumnoId)) return { ok: false, motivo: 'otro_alumno' }
       const d = await asistenciaDelPeriodo(ctx.sb, { grupoId, cicloEscolarId: ctx.sesion.ciclo_escolar_id, periodo: fuente.periodo })
-      return { ok: true, texto: fuente.alumnoId ? textoAsistenciaAlumno(d, fuente.alumnoId, fuente.nombre) : textoAsistenciaGrupo(d, fuente.consulta, d.alumnos.length), fuente }
+      const presentacion = fuente.alumnoId ? undefined : visualDeEvidencia('consultar_asistencia_grupo', presentacionAsistenciaPeriodo(d, fuente.consulta), fuente)
+      return { ok: true, texto: fuente.alumnoId ? textoAsistenciaAlumno(d, fuente.alumnoId, fuente.nombre) : textoAsistenciaGrupo(d, fuente.consulta, d.alumnos.length), fuente, ...(presentacion ? { presentacion } : {}) }
     }
     const alumno = alumnoDelGrupo(fuente.alumnoId)
     if (!alumno) return { ok: false, motivo: 'otro_alumno' }
@@ -902,7 +921,8 @@ export async function reconstruirFuenteConfirmada(fuente: FuenteDeModulo, ctx: C
         campo: fuente.filtro.campoFormativo,
         proyecto: itemsDelAlumno(insReferida, {}).find((x) => x.proyecto.proyectoId === fuente.filtro.proyectoId)?.proyecto.nombre ?? undefined,
       })
-      return { ok: true, texto: textoResultadosAlumno(alumno.nombre_completo, insReferida, fuente.filtro, filtroTexto, false), fuente }
+      const presentacion = visualDeEvidencia('consultar_resultados_alumno', presentacionResultadosAlumno(alumno.nombre_completo, insReferida, fuente.filtro, filtroTexto), fuente)
+      return { ok: true, texto: textoResultadosAlumno(alumno.nombre_completo, insReferida, fuente.filtro, filtroTexto, false), fuente, ...(presentacion ? { presentacion } : {}) }
     }
     // Incidencias referidas del alumno (insertadas, nunca editadas en la app).
     if (!fuente.incidencias.length) return { ok: true, texto: textoIncidencias(alumno.nombre_completo, { total: 0, incidencias: [] }), fuente }
@@ -918,6 +938,27 @@ export async function reconstruirFuenteConfirmada(fuente: FuenteDeModulo, ctx: C
 }
 
 export const esIntencionDeModulo = (intencion: string): boolean => intencion in REGISTRO
+
+// Prioridad de la intención explícita: el referente del turno anterior solo
+// se reutiliza (continuidad) si es del MISMO tema que la intención que Nivel0
+// clasificó —la herramienta que produce ese tipo de fuente— y, si la fuente es
+// de un alumno y el docente nombró uno, del mismo alumno. Una conversación
+// general («¿y eso?») puede referirse a cualquiera. Otro tema: responde la
+// herramienta de la intención explícita, con su texto exacto y su gráfica.
+const INTENCIONES_DE_FUENTE: Record<FuenteDeModulo['tipo'], readonly string[]> = {
+  asistencia: ['consultar_asistencia', 'consultar_asistencia_grupo'],
+  resultados_grupo: ['consultar_resultados_grupo'],
+  resultados_alumno: ['consultar_resultados_alumno'],
+  apoyo: ['consultar_apoyo'],
+  incidencias_alumno: ['consultar_incidencias_alumno'],
+}
+export function referenteCompatibleConIntencion(fuente: FuenteDeModulo, clasificacion: ClasificacionNivel0): boolean {
+  const intencion = clasificacion.intencion_principal
+  if (intencion === 'conversacion_general') return true
+  if (!INTENCIONES_DE_FUENTE[fuente.tipo].includes(intencion)) return false
+  const alumno = clasificacion.entidades_resueltas.alumno_id
+  return !('alumnoId' in fuente && fuente.alumnoId && alumno && alumno !== fuente.alumnoId)
+}
 
 // Compatibilidad: solo el texto (pruebas y consumidores existentes).
 export async function ejecutarHerramientaDeModulo(

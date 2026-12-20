@@ -1600,6 +1600,8 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // Punto de no retorno: desde aquí el turno sale (texto leído y limpiado
       // y enviarComoMensaje, sin más esperas de por medio).
       this.cierreAbierto = null
+      // Contexto operativo para comandos aproximados (antes de cerrar el turno).
+      const salidaActiva = this.salidaInterrumpida || this.entregaEnVuelo !== null || this.lecturaPendiente !== null || this.lectura !== null || this.respondiendoActivo
       const segmentosDelTurno = this.segmentosOrdenados().filter((x) => x.final)
       const textoConsolidado = this.transcripcionUsuarioAcumulada.trim()
       this.transcripcionUsuarioAcumulada = ''
@@ -1622,7 +1624,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // descomponerComandosLocales): «Alto», «Léemelo», «contéstame la
       // pregunta», aunque Realtime los entregue juntos. Nunca van al Chat
       // como texto; lo que sigue a una parada sale como solicitud nueva.
-      const { comandos, resto } = descomponerComandosLocales(textoFinal)
+      const { comandos, resto } = descomponerComandosLocales(textoFinal, { salidaActiva })
       const final = comandos.at(-1)
       let reenviada = false
       if (comandos.length) {
@@ -2355,14 +2357,15 @@ segmento sin speech_started registrado — métricas no_disponible`)
         // turno, así la frase siguiente nunca se le une. Si el mismo segmento
         // trae algo después («Alto. Contéstame la pregunta.»), eso sigue
         // como el texto de este segmento.
-        const paradaInicial = texto ? sinParadasIniciales(texto) : { paradas: 0, resto: '' }
         const hayQueDetener = this.salidaInterrumpida || this.entregaEnVuelo !== null || this.lecturaPendiente !== null || this.lectura !== null || this.respondiendoActivo
+        const paradaInicial = texto ? sinParadasIniciales(texto, { salidaActiva: hayQueDetener }) : { paradas: 0, resto: '' }
         if (paradaInicial.paradas > 0 && paradaInicial.resto && !otrosSegmentos.trim() && !anteriorPendiente && hayQueDetener) {
           this.ejecutarParada(`${texto.slice(0, 20)} (inmediata; sigue «${paradaInicial.resto.slice(0, 30)}»)`)
           this.salidaInterrumpida = false
           seg.final = paradaInicial.resto
         }
-        if (texto && esComandoDeParada(texto) && (otrosSegmentos.trim() || anteriorPendiente || hayQueDetener)) {
+        const soloParada = !!texto && paradaInicial.paradas > 0 && !paradaInicial.resto
+        if (texto && (esComandoDeParada(texto) || soloParada) && (otrosSegmentos.trim() || anteriorPendiente || hayQueDetener)) {
           // «Alto» después de un fragmento que todavía no salió: es una
           // parada, nunca parte de la solicitud. No se envía nada.
           this.ejecutarParada(`${texto.slice(0, 20)} (inmediata; descarta lo pendiente sin enviar)`)

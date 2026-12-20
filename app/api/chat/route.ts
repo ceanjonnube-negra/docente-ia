@@ -21,6 +21,7 @@ import { diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type Vinculo
 import { FiltroMarcadorPresentacion, neutralizarMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
 import { textoObservacionVoz } from '@/lib/asistente/aceptacionVoz'
 import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presentacion/emision'
+import type { Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
 import { archivoPedidoConAjuste, dependenciasArchivoVersion, obtenerArchivoDeVersion, respuestaArchivoVersion } from '@/lib/planeacion/archivosVersion'
@@ -38,7 +39,7 @@ import {
   ejecutarRegistroEscolar,
   periodosEvaluacionDelCiclo,
 } from '@/lib/motorContexto'
-import { esIntencionDeModulo, reconstruirFuenteConfirmada, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
+import { esIntencionDeModulo, reconstruirFuenteConfirmada, referenteCompatibleConIntencion, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
 import { avisoEnlacesVerificados, desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloqueFuentes, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteConfirmada, type FuenteDeModulo, type FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
 import { referenciaOficialMasReciente } from '@/lib/asistente/referentesNormativos'
@@ -1076,6 +1077,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   const fuentesReferidasLeidas = leerFuentesConfirmadas(fuentesReferidas)
   const referenteAnterior: FuenteDeModulo | null = fuentesReferidasLeidas.find(esFuenteDeModulo) ?? null
   let fuentesDelTurno: FuenteConfirmada[] = []
+  // Presentación de la evidencia canónica en que se basa una respuesta del
+  // modelo (continuidad u orientación): se emite al cierre, tras las fuentes.
+  let presentacionDelTurno: Presentacion | null = null
   // Consulta normativa fundamentada (3B-3b): evidencia del turno y filtro
   // del streaming. null en cualquier otro turno (sin costo adicional).
   let normativaDelTurno: { paquete: Paquete; filtro: FiltroNormativo; via: string; recuperacionMs: number } | null = null
@@ -1670,7 +1674,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       }
       // La asistencia siempre se vuelve a consultar con su periodo (nuevo o
       // heredado): nunca se responde con la evidencia del periodo anterior.
-      const continuaTurnoAnterior = !normativaDelTurno && !!referenteAnterior && !accionDocumental && !tieneImagenAdjunta
+      // Prioridad de la intención explícita: la continuidad nunca desplaza una
+      // intención de otro tema (referenteCompatibleConIntencion).
+      const referenteCompatible = !!referenteAnterior && referenteCompatibleConIntencion(referenteAnterior, clasificacion)
+      if (referenteAnterior && !referenteCompatible && clasificacion.referencia_turno_anterior === true) console.log(`[FUENTES] referente anterior de otro tema (${referenteAnterior.tipo}) para ${clasificacion.intencion_principal} — responde la herramienta de la intención explícita`)
+      const continuaTurnoAnterior = !normativaDelTurno && !!referenteAnterior && referenteCompatible && !accionDocumental && !tieneImagenAdjunta
         && !esConsultaAsistencia(clasificacion.intencion_principal)
         && (esIntencionDeModulo(clasificacion.intencion_principal) || clasificacion.intencion_principal === 'conversacion_general')
         && (clasificacion.referencia_turno_anterior === true
@@ -1684,6 +1692,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         procedenciaAnterior = evidencia.ok ? 'cargada' : 'no_cargada'
         if (evidencia.ok) {
           fuentesDelTurno = [evidencia.fuente]
+          // Continuidad de presentaciones: el visual de la misma evidencia.
+          if (evidencia.presentacion) presentacionDelTurno = evidencia.presentacion
           const proposito = clasificacion.proposito_respuesta ?? 'dato'
           orientacionDelTurno = proposito === 'dato' ? 'continuacion' : proposito
           contextoEnriquecido += `\n\n${bloqueDatosConfirmados(evidencia.texto)}`
@@ -1715,6 +1725,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           // propone una actividad o prioriza. No se vuelve a consultar.
           orientacionDelTurno = clasificacion.proposito_respuesta as PropositoOrientacion
           if (resultadoDeModulo.fuente) fuentesDelTurno = [resultadoDeModulo.fuente]
+          if (resultadoDeModulo.presentacion) presentacionDelTurno = resultadoDeModulo.presentacion
           contextoEnriquecido += `\n\n${bloqueDatosConfirmados(resultadoDeModulo.texto)}`
           console.log(`[ORIENTACION] ${clasificacion.intencion_principal} proposito=${orientacionDelTurno} — datos confirmados inyectados; responde la llamada conversacional`)
         } else {
@@ -2844,6 +2855,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         agregarReferenciasMencionadas(textoVisible)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcadorFuentesConfirmadas(fuentesDelTurno)))
+        if (presentacionDelTurno && userId) {
+          const marca = await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [presentacionDelTurno], fuentesDelTurno)
+          if (marca) controller.enqueue(encoder.encode(marca))
+        }
         // Edición del referente terminada (generación completa): solo un
         // documento distinto es versión nueva. Idéntico: la versión vigente se
         // conserva y el turno queda como aviso breve (texto final). Una

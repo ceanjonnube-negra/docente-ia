@@ -349,6 +349,52 @@ function verificar(ok: boolean, nombre: string) {
     }
   }
 
+  // ============================================================
+  // 9. Parada tolerante con contexto (prueba real 0629576: «Altos. Contesta la pregunta.»)
+  // ============================================================
+  {
+    const { esParadaAproximada, descomponerComandosLocales } = await import('../lib/asistente/deteccionFinTurno')
+    verificar(['Altos', 'Alta', 'Altos.', 'Detenté', 'Basta ya', 'Alto ahí', 'Silencios'].every(esParadaAproximada),
+      '9a. Variantes cercanas de una parada (plural, una edición, acento, refuerzo) se reconocen como aproximadas')
+    verificar(!['Alto rendimiento del grupo', '¿Quién tiene el promedio más alto?', 'Altos y bajos del grupo', 'Ya', 'Yo', 'Alumnos', 'Altas calificaciones', 'Dame los altos'].some(esParadaAproximada),
+      '9b. Frases de más de dos palabras, palabras cortas o lejanas nunca son paradas aproximadas')
+    const d = (t: string, salidaActiva = false) => descomponerComandosLocales(t, { salidaActiva }).comandos.map((c) => c.tipo).join()
+    verificar(d('Altos. Contesta la pregunta.') === 'parada,recuperacion' && d('Altos.') === '' && d('Altos.', true) === 'parada' && d('Alta. Dime la asistencia de noviembre.', true) === 'parada',
+      '9c. La aproximada solo cuenta con contexto: seguida de otro comando local, o con algo que detener')
+    verificar(d('Altos rendimientos del grupo', true) === '' && d('¿Quién tiene el promedio más alto?', true) === '' && d('Salto de longitud: actividad para el grupo', true) === '',
+      '9d. Consultas legítimas nunca se interceptan, aunque haya una lectura en curso')
+
+    const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const motor = new MotorOpenAIRealtime()
+    const m = motor as unknown as Record<string, unknown> & { manejarEventoServidor: (e: unknown) => void }
+    const enviados: { type: string; response?: { metadata?: Record<string, string> } }[] = []
+    const alChat: string[] = []
+    m.canal = { readyState: 'open', send: (x: string) => enviados.push(JSON.parse(x)), close: () => {} }
+    const eventos: { tipo: string; paso?: string; estado?: string }[] = []
+    motor.suscribir((e) => eventos.push(e as { tipo: string }))
+    motor.establecerCanalDeTexto(async (t) => { alChat.push(t) })
+    motor.establecerInterruptorTexto(() => {})
+    motor.establecerRecuperacion(() => ({ tipo: 'respondida', mensajeId: 'm-grupo', texto: 'Resultados confirmados de 3° A.' }))
+    m.leyendoRespuestaClaude = true
+    const srv = (type: string, extra: Record<string, unknown> = {}) => m.manejarEventoServidor({ type, ...extra })
+    srv('input_audio_buffer.speech_started', { item_id: 'z1', audio_start_ms: 0 })
+    srv('input_audio_buffer.speech_stopped', { item_id: 'z1', audio_end_ms: 2000 })
+    srv('conversation.item.input_audio_transcription.completed', { item_id: 'z1', transcript: 'Altos. Contesta la pregunta.' })
+    const inmediata = eventos.some((e) => e.tipo === 'debug-paso' && e.paso === 'turno-comando-local-parada')
+    await esperar(200)
+    verificar(inmediata && alChat.length === 0 && enviados.some((e) => e.type === 'response.create' && e.response?.metadata?.lectura) && eventos.filter((e) => e.tipo === 'estado-escucha').at(-1)?.estado === 'hablando',
+      '9e. El caso real: «Altos. Contesta la pregunta.» durante la lectura: parada inmediata y relectura local, sin mensaje ni Chat ni IA')
+    const libre = new MotorOpenAIRealtime()
+    const ml = libre as unknown as Record<string, unknown> & { finalizarTurno: () => Promise<void> }
+    const alChat2: string[] = []
+    ml.canal = { readyState: 'open', send: () => {}, close: () => {} }
+    libre.establecerCanalDeTexto(async (t) => { alChat2.push(t) })
+    ml.segmentosTurno = new Map([['s0', { clave: 's0', orden: 0, parcial: '', final: 'Altas calificaciones del grupo', fallido: false, evidencia: Promise.resolve(null) }]])
+    ml.transcripcionUsuarioAcumulada = 'Altas calificaciones del grupo'
+    await ml.finalizarTurno()
+    verificar(alChat2[0] === 'Altas calificaciones del grupo', '9f. Sin nada que detener, una consulta que empieza parecido sale íntegra al Chat')
+  }
+
   console.log('')
   if (fallos > 0) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }
   console.log('Todas las pruebas pasaron.')

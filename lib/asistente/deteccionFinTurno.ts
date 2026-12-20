@@ -136,6 +136,34 @@ export function esComandoDeParada(texto: string): boolean {
   return (COMANDOS_PARADA_VOZ as readonly string[]).includes(normalizarComando(texto))
 }
 
+// Parada APROXIMADA (variación de transcripción: «Altos», «Alta», «Detenté»):
+// conservadora e inequívoca. La cláusula tiene una o dos palabras; la primera
+// es una variante cercana de UN comando de parada de 4+ letras (plural o una
+// edición; los acentos ya se ignoran) y la segunda, si la hay, solo refuerza
+// («ya», «ahí»). «ya» nunca se aproxima (demasiado corta). Solo se usa con
+// contexto operativo (ver descomponerComandosLocales): nunca por sí sola.
+const REFUERZOS_PARADA = new Set(['ya', 'ahi', 'alli', 'porfa'])
+function unaEdicion(a: string, b: string): boolean {
+  if (a === b) return true
+  if (Math.abs(a.length - b.length) > 1) return false
+  let i = 0, j = 0, ediciones = 0
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue }
+    if (++ediciones > 1) return false
+    if (a.length > b.length) i++
+    else if (b.length > a.length) j++
+    else { i++; j++ }
+  }
+  return ediciones + (a.length - i) + (b.length - j) <= 1
+}
+export function esParadaAproximada(texto: string): boolean {
+  const palabras = normalizarComando(texto).split(' ').filter(Boolean)
+  if (!palabras.length || palabras.length > 2) return false
+  if (palabras[1] && !REFUERZOS_PARADA.has(palabras[1])) return false
+  const cercanos = COMANDOS_PARADA_VOZ.filter((c) => c.length >= 4 && (palabras[0] === `${c}s` || unaEdicion(palabras[0], c)))
+  return cercanos.length === 1
+}
+
 // «Léemelo» (V1): pedir que se lea en voz el último artefacto que quedó en
 // pantalla. Solo el turno COMPLETO y con forma cerrada — cualquier palabra
 // de más («léeme un cuento de dinosaurios», «léeme el examen de
@@ -177,13 +205,24 @@ function clausulasDe(texto: string): { texto: string; inicio: number }[] {
   return r
 }
 
-export function descomponerComandosLocales(texto: string): { comandos: ComandoLocal[]; resto: string } {
+// contexto.salidaActiva: había algo que detener (lectura o respuesta activa o
+// recién interrumpida, o una solicitud en curso). Una parada aproximada solo
+// cuenta con ese contexto o seguida de otro comando local exacto.
+export type ContextoComandos = { salidaActiva?: boolean }
+const esComandoExacto = (c: string, ultima: boolean) => esComandoDeParada(c) || (ultima && (!!detectarPeticionLectura(c) || esRecuperacionDePregunta(c)))
+function esParada(cs: { texto: string }[], i: number, contexto: ContextoComandos): boolean {
+  if (esComandoDeParada(cs[i].texto)) return true
+  if (!esParadaAproximada(cs[i].texto)) return false
+  return !!contexto.salidaActiva || (i + 1 < cs.length && esComandoExacto(cs[i + 1].texto, i + 1 === cs.length - 1))
+}
+
+export function descomponerComandosLocales(texto: string, contexto: ContextoComandos = {}): { comandos: ComandoLocal[]; resto: string } {
   const cs = clausulasDe(texto)
   const comandos: ComandoLocal[] = []
   for (let i = 0; i < cs.length; i++) {
     const c = cs[i].texto
     const ultima = i === cs.length - 1
-    if (esComandoDeParada(c)) { comandos.push({ tipo: 'parada', texto: c }); continue }
+    if (esParada(cs, i, contexto)) { comandos.push({ tipo: 'parada', texto: c }); continue }
     const lectura = ultima ? detectarPeticionLectura(c) : null
     if (lectura) { comandos.push({ tipo: 'lectura', texto: c, peticion: lectura }); continue }
     if (ultima && esRecuperacionDePregunta(c)) { comandos.push({ tipo: 'recuperacion', texto: c }); continue }
@@ -193,9 +232,9 @@ export function descomponerComandosLocales(texto: string): { comandos: ComandoLo
 }
 
 // Texto sin las paradas iniciales (lo que sigue tras «Alto.»).
-export function sinParadasIniciales(texto: string): { paradas: number; resto: string } {
+export function sinParadasIniciales(texto: string, contexto: ContextoComandos = {}): { paradas: number; resto: string } {
   const cs = clausulasDe(texto)
   let i = 0
-  while (i < cs.length && esComandoDeParada(cs[i].texto)) i++
+  while (i < cs.length && esParada(cs, i, contexto)) i++
   return { paradas: i, resto: i < cs.length ? texto.slice(cs[i].inicio).trim() : '' }
 }
