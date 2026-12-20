@@ -395,6 +395,77 @@ function verificar(ok: boolean, nombre: string) {
     verificar(alChat2[0] === 'Altas calificaciones del grupo', '9f. Sin nada que detener, una consulta que empieza parecido sale íntegra al Chat')
   }
 
+  // ============================================================
+  // 10. Recuperación por contexto de interrupción (prueba real 9ef032d: «Claro Contesta la pregunta.»)
+  // ============================================================
+  {
+    const { descomponerComandosLocales } = await import('../lib/asistente/deteccionFinTurno')
+    const d = (t: string, interrupcionConfirmada: boolean) => descomponerComandosLocales(t, { interrupcionConfirmada, salidaActiva: interrupcionConfirmada })
+    const real = d('Claro Contesta la pregunta.', true)
+    verificar(real.comandos.length === 1 && real.comandos[0].tipo === 'recuperacion' && real.comandos[0].texto === 'Contesta la pregunta.' && (real.comandos[0] as { original?: string }).original === 'Claro Contesta la pregunta.' && real.resto === '',
+      '10a. Con interrupción confirmada, un residuo inicial antes de una recuperación válida se trata como resto de la interrupción')
+    verificar(d('Claro Contesta la pregunta.', false).comandos.length === 0, '10b. Sin interrupción confirmada, la misma frase sigue el flujo normal')
+    verificar(d('Eh claro contéstame la pregunta', true).comandos[0]?.tipo === 'recuperacion' && d('Sí eh claro contesta la pregunta', true).comandos.length === 0,
+      '10c. Residuo de una o dos palabras; con tres o más ya no es residuo')
+    verificar(['Claro, ¿cuántos alumnos tengo?', 'Oye contesta cuántos alumnos faltaron', 'Claro dime la asistencia de noviembre', 'Bueno, haz una pregunta para el grupo'].every((t) => d(t, true).comandos.length === 0),
+      '10d. Con contenido nuevo después del prefijo, sigue el flujo conversacional normal')
+
+    const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const montar = (recuperacion: import('../lib/asistente/motores/motorOpenAIRealtime').RecuperacionVoz | null) => {
+      const motor = new MotorOpenAIRealtime()
+      const m = motor as unknown as Record<string, unknown> & { manejarEventoServidor: (e: unknown) => void }
+      const enviados: { type: string; response?: { metadata?: Record<string, string> } }[] = []
+      const alChat: string[] = []
+      let consultas = 0
+      m.canal = { readyState: 'open', send: (x: string) => enviados.push(JSON.parse(x)), close: () => {} }
+      motor.establecerCanalDeTexto(async (t) => { alChat.push(t) })
+      motor.establecerInterruptorTexto(() => {})
+      motor.establecerRecuperacion(() => { consultas++; return recuperacion })
+      const srv = (type: string, extra: Record<string, unknown> = {}) => m.manejarEventoServidor({ type, ...extra })
+      const decir = (id: string, texto: string, desde: number) => {
+        srv('input_audio_buffer.speech_started', { item_id: id, audio_start_ms: desde })
+        srv('input_audio_buffer.speech_stopped', { item_id: id, audio_end_ms: desde + 900 })
+        srv('conversation.item.input_audio_transcription.completed', { item_id: id, transcript: texto })
+      }
+      const lecturas = () => enviados.filter((e) => e.type === 'response.create' && e.response?.metadata?.lectura)
+      return { m, alChat, srv, decir, lecturas, consultas: () => consultas }
+    }
+    {
+      // El caso real: se lee la respuesta, el docente dice «Alto» y llega «Claro Contesta la pregunta.».
+      const v = montar({ tipo: 'respondida', mensajeId: 'm-resultados', texto: 'Tienes dos alumnos en el proyecto de cuentos.' })
+      v.m.leyendoRespuestaClaude = true
+      v.m.respondiendoActivo = true
+      v.decir('r1', 'Claro Contesta la pregunta.', 0)
+      await esperar(200)
+      verificar(v.alChat.length === 0 && v.lecturas().length === 1 && v.consultas() === 1 && v.m.salidaInterrumpida === false,
+        '10e. El caso real: relectura local de la respuesta anterior, sin mensaje ni Chat ni IA; el contexto se consumió una vez')
+      // Termina la relectura: el siguiente turno ya no tiene interrupción.
+      const lectura = v.lecturas()[0]
+      v.srv('response.created', { response: { id: 'l1', metadata: lectura.response?.metadata } })
+      v.srv('response.done', { response: { id: 'l1', status: 'completed' } })
+      v.srv('output_audio_buffer.stopped', { response_id: 'l1' })
+      await esperar(20)
+      v.decir('r2', 'Claro Contesta la pregunta.', 3000)
+      await esperar(200)
+      verificar(v.alChat.length === 1 && v.alChat[0] === 'Claro Contesta la pregunta.' && v.lecturas().length === 1 && v.consultas() === 1,
+        '10f. El contexto no sobrevive al turno: sin una interrupción nueva, la frase sigue el flujo normal (sin relectura duplicada)')
+    }
+    {
+      const v = montar(null)
+      v.m.leyendoRespuestaClaude = true
+      v.decir('s1', 'Claro Contesta la pregunta.', 0)
+      await esperar(200)
+      verificar(v.alChat.length === 1 && v.alChat[0] === 'Claro Contesta la pregunta.' && v.lecturas().length === 0, '10g. Sin respuesta recuperable, sale la frase original por el flujo normal')
+    }
+    {
+      const v = montar({ tipo: 'sin_respuesta', texto: '¿Cómo van los resultados de evaluación del grupo?' })
+      v.m.leyendoRespuestaClaude = true
+      v.decir('t1', 'Claro Contesta la pregunta.', 0)
+      await esperar(200)
+      verificar(v.alChat.length === 1 && v.alChat[0] === '¿Cómo van los resultados de evaluación del grupo?', '10h. Si la anterior quedó sin respuesta, se reenvía la pregunta original (como siempre)')
+    }
+  }
+
   console.log('')
   if (fallos > 0) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }
   console.log('Todas las pruebas pasaron.')

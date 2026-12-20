@@ -195,7 +195,9 @@ export function detectarPeticionLectura(texto: string): PeticionLectura | null {
 // promedio más alto?») nunca es un comando, así que una consulta normal no
 // se toca. La parada puede preceder a cualquier cosa (la deja como solicitud
 // nueva); la lectura y la recuperación solo como última cláusula.
-export type ComandoLocal = { tipo: 'parada'; texto: string } | { tipo: 'lectura'; texto: string; peticion: PeticionLectura } | { tipo: 'recuperacion'; texto: string }
+// original: la cláusula tal como llegó cuando se reconoció con tolerancia (si
+// no hay respuesta que recuperar, sale ESA frase por el flujo normal).
+export type ComandoLocal = { tipo: 'parada'; texto: string } | { tipo: 'lectura'; texto: string; peticion: PeticionLectura } | { tipo: 'recuperacion'; texto: string; original?: string }
 
 function clausulasDe(texto: string): { texto: string; inicio: number }[] {
   const r: { texto: string; inicio: number }[] = []
@@ -208,7 +210,21 @@ function clausulasDe(texto: string): { texto: string; inicio: number }[] {
 // contexto.salidaActiva: había algo que detener (lectura o respuesta activa o
 // recién interrumpida, o una solicitud en curso). Una parada aproximada solo
 // cuenta con ese contexto o seguida de otro comando local exacto.
-export type ContextoComandos = { salidaActiva?: boolean }
+// contexto.interrupcionConfirmada: ESTE turno interrumpió una salida (la voz
+// del docente empezó mientras sonaba una lectura). Solo entonces la última
+// cláusula puede traer un residuo inicial de una o dos palabras («Claro» por
+// «Alto») antes de una recuperación: si TODO lo que sigue es por sí solo una
+// recuperación válida, el residuo se trata como el resto de la interrupción.
+export type ContextoComandos = { salidaActiva?: boolean; interrupcionConfirmada?: boolean }
+const RESIDUO_MAXIMO_PALABRAS = 2
+function recuperacionTrasResiduo(clausula: string): string | null {
+  const palabras = clausula.split(/\s+/).filter(Boolean)
+  for (let n = 1; n <= RESIDUO_MAXIMO_PALABRAS && n < palabras.length; n++) {
+    const resto = palabras.slice(n).join(' ')
+    if (esRecuperacionDePregunta(resto)) return resto
+  }
+  return null
+}
 const esComandoExacto = (c: string, ultima: boolean) => esComandoDeParada(c) || (ultima && (!!detectarPeticionLectura(c) || esRecuperacionDePregunta(c)))
 function esParada(cs: { texto: string }[], i: number, contexto: ContextoComandos): boolean {
   if (esComandoDeParada(cs[i].texto)) return true
@@ -226,6 +242,8 @@ export function descomponerComandosLocales(texto: string, contexto: ContextoComa
     const lectura = ultima ? detectarPeticionLectura(c) : null
     if (lectura) { comandos.push({ tipo: 'lectura', texto: c, peticion: lectura }); continue }
     if (ultima && esRecuperacionDePregunta(c)) { comandos.push({ tipo: 'recuperacion', texto: c }); continue }
+    const trasResiduo = ultima && contexto.interrupcionConfirmada ? recuperacionTrasResiduo(c) : null
+    if (trasResiduo) { comandos.push({ tipo: 'recuperacion', texto: trasResiduo, original: c }); continue }
     return { comandos, resto: texto.slice(cs[i].inicio).trim() }
   }
   return { comandos, resto: '' }

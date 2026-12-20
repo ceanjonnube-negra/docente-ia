@@ -1319,6 +1319,9 @@ segmento sin speech_started registrado — métricas no_disponible`)
     this.transcripcionUsuarioAcumulada = ''
     this.segmentosTurno.clear()
     this.itemsCerrados.clear()
+    // El contexto de interrupción nunca sobrevive a la sesión de voz.
+    this.evidenciaTurno = []
+    this.salidaInterrumpida = false
     this.esperaSegmentos = null
     this.respondiendoActivo = false
     this.olvidarReproduccion()
@@ -1600,8 +1603,11 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // Punto de no retorno: desde aquí el turno sale (texto leído y limpiado
       // y enviarComoMensaje, sin más esperas de por medio).
       this.cierreAbierto = null
-      // Contexto operativo para comandos aproximados (antes de cerrar el turno).
-      const salidaActiva = this.salidaInterrumpida || this.entregaEnVuelo !== null || this.lecturaPendiente !== null || this.lectura !== null || this.respondiendoActivo
+      // Contexto operativo para comandos aproximados (antes de cerrar el turno):
+      // la interrupción confirmada es de ESTE turno y se consume aquí una sola
+      // vez (cerrarSegmentosTurno la borra).
+      const interrupcionConfirmada = this.salidaInterrumpida
+      const salidaActiva = interrupcionConfirmada || this.entregaEnVuelo !== null || this.lecturaPendiente !== null || this.lectura !== null || this.respondiendoActivo
       const segmentosDelTurno = this.segmentosOrdenados().filter((x) => x.final)
       const textoConsolidado = this.transcripcionUsuarioAcumulada.trim()
       this.transcripcionUsuarioAcumulada = ''
@@ -1624,7 +1630,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
       // descomponerComandosLocales): «Alto», «Léemelo», «contéstame la
       // pregunta», aunque Realtime los entregue juntos. Nunca van al Chat
       // como texto; lo que sigue a una parada sale como solicitud nueva.
-      const { comandos, resto } = descomponerComandosLocales(textoFinal, { salidaActiva })
+      const { comandos, resto } = descomponerComandosLocales(textoFinal, { salidaActiva, interrupcionConfirmada })
       const final = comandos.at(-1)
       let reenviada = false
       if (comandos.length) {
@@ -1657,7 +1663,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
         if (final?.tipo === 'recuperacion' && !resto) {
           const recuperacion = this.obtenerRecuperacion?.() ?? null
           if (recuperacion?.tipo === 'respondida') {
-            this.debug('turno-comando-local-recuperacion', 'ok', `reutilizada · mensaje=${recuperacion.mensajeId}`)
+            this.debug('turno-comando-local-recuperacion', 'ok', `reutilizada · mensaje=${recuperacion.mensajeId}${final.original ? ` · tras interrupción, residuo ignorado («${final.original.slice(0, 30)}»)` : ''}`)
             this.registrar('recuperacion', 'reutilizada: se vuelve a leer la respuesta anterior, sin servidor')
             this.emitir({ tipo: 'transcripcion-parcial', texto: '' })
             if (this.entregaEnVuelo) this.entregaEnVuelo.silenciada = true
@@ -1680,7 +1686,9 @@ segmento sin speech_started registrado — métricas no_disponible`)
         // artefacto: sale sola, sin las paradas que la precedían; la
         // recuperación la resuelve el Chat sin IA cuando ya hay respuesta.
         // Lo que sigue a una parada sale como solicitud nueva.
-        if (!reenviada) textoFinal = resto || (final?.tipo === 'parada' ? '' : final?.texto ?? '')
+        // Sin referente, la frase sale tal como se dijo (la original si se
+        // reconoció con tolerancia) por el flujo normal.
+        if (!reenviada) textoFinal = resto || (final?.tipo === 'parada' ? '' : final?.tipo === 'recuperacion' ? final.original ?? final.texto : final?.texto ?? '')
         if (!textoFinal) return
       }
       // Aceptación (lib/asistente/aceptacionVoz.ts): una intervención breve
