@@ -15,7 +15,7 @@
 import { CAMPOS_FORMATIVOS } from './tipos'
 import { ETIQUETA_NIVEL_CANONICO, ORDEN_NIVELES_CANONICOS, type NivelTextoCanonico } from './conversionCalificacion'
 import type { HistorialAcademicoAlumnoV1 } from './contratoHistorial'
-import { cumpleFiltro, type ConcentradoGrupo, type FiltroHistorial, type HistorialAlumno, type InscripcionEnHistorialAlumno, type PeriodoPresente, type ProyectoHistorialGrupo } from './historialGrupo'
+import { alumnosDelConcentrado, cumpleFiltro, textoAlumnosDelConcentrado, type ConcentradoGrupo, type FiltroHistorial, type HistorialAlumno, type InscripcionEnHistorialAlumno, type PeriodoPresente, type ProyectoHistorialGrupo } from './historialGrupo'
 
 const normalizar = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9ñ ]+/g, ' ').replace(/\s+/g, ' ').trim()
 
@@ -104,7 +104,7 @@ export function textoFiltro(filtro: FiltroHistorial, etiquetas: { periodo?: stri
 export function textoResultadosGrupo(c: ConcentradoGrupo, grupo: string | null, filtroTexto: string, voz = false): string {
   const titulo = `Resultados confirmados${grupo ? ` de ${grupo}` : ''}${filtroTexto}`
   if (!c.proyectos.length) return `${titulo}: todavía no hay proyectos con resultados confirmados${filtroTexto ? ' con ese criterio' : ''}. Los resultados aparecen aquí cuando confirmas una hoja de evaluación.`
-  const lineas = [`${titulo} — ${plural(c.proyectos.length, 'proyecto', 'proyectos')}, ${plural(c.alumnos.length, 'alumno', 'alumnos')}:`, `• Niveles: ${textoDistribucion(c.distribucion)}.`]
+  const lineas = [`${titulo} — ${plural(c.proyectos.length, 'proyecto', 'proyectos')}, ${textoAlumnosDelConcentrado(alumnosDelConcentrado(c))}:`, `• Niveles: ${textoDistribucion(c.distribucion)}.`]
   if (c.indicadoresRequierenApoyo === 0) lineas.push('• Ningún indicador confirmado en Requiere apoyo.')
   else {
     lineas.push(`• ${plural(c.indicadoresRequierenApoyo, 'indicador confirmado', 'indicadores confirmados')} en Requiere apoyo (${plural(c.alumnosConIndicadoresEnApoyo, 'alumno', 'alumnos')}):`)
@@ -167,7 +167,7 @@ export function lineasEvidenciaPorAlumno(c: ConcentradoGrupo): string[] {
 export function contextoOrientacionGrupo(c: ConcentradoGrupo, grupo: string | null, filtroTexto: string): string {
   if (!c.proyectos.length) return textoResultadosGrupo(c, grupo, filtroTexto)
   return [
-    `Resultados confirmados${grupo ? ` de ${grupo}` : ''}${filtroTexto} — ${plural(c.proyectos.length, 'proyecto', 'proyectos')}, ${plural(c.alumnos.length, 'alumno', 'alumnos')}. Niveles en el grupo (totales de todos los indicadores): ${textoDistribucion(c.distribucion)}.`,
+    `Resultados confirmados${grupo ? ` de ${grupo}` : ''}${filtroTexto} — ${plural(c.proyectos.length, 'proyecto', 'proyectos')}, ${textoAlumnosDelConcentrado(alumnosDelConcentrado(c))}. Niveles en el grupo (totales de todos los indicadores): ${textoDistribucion(c.distribucion)}.`,
     ...lineasEvidenciaPorAlumno(c),
   ].join('\n')
 }

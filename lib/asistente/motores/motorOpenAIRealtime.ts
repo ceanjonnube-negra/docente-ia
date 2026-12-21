@@ -2366,7 +2366,7 @@ segmento sin speech_started registrado — métricas no_disponible`)
         // trae algo después («Alto. Contéstame la pregunta.»), eso sigue
         // como el texto de este segmento.
         const hayQueDetener = this.salidaInterrumpida || this.entregaEnVuelo !== null || this.lecturaPendiente !== null || this.lectura !== null || this.respondiendoActivo
-        const paradaInicial = texto ? sinParadasIniciales(texto, { salidaActiva: hayQueDetener }) : { paradas: 0, resto: '' }
+        const paradaInicial = texto ? sinParadasIniciales(texto, { salidaActiva: hayQueDetener, interrupcionConfirmada: this.salidaInterrumpida }) : { paradas: 0, resto: '' }
         if (paradaInicial.paradas > 0 && paradaInicial.resto && !otrosSegmentos.trim() && !anteriorPendiente && hayQueDetener) {
           this.ejecutarParada(`${texto.slice(0, 20)} (inmediata; sigue «${paradaInicial.resto.slice(0, 30)}»)`)
           this.salidaInterrumpida = false

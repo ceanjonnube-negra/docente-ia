@@ -466,6 +466,73 @@ function verificar(ok: boolean, nombre: string) {
     }
   }
 
+  // ============================================================
+  // 11. Lectura unificada y residuos de otra escritura (pruebas reales en Production)
+  // ============================================================
+  {
+    const { contenidoParaLectura } = await import('../lib/asistente/artefactoLectura')
+    const { detectarPeticionLectura, descomponerComandosLocales, esResiduoNoLatino } = await import('../lib/asistente/deteccionFinTurno')
+    type M = import('../lib/asistente/tipos').MensajeConversacion
+    const doc: M = { id: 'doc', rol: 'asistente', texto: '📝 ACTIVIDAD: Fracciones', creadoEn: 1, contenidoDocumento: 'Actividad de fracciones completa.', archivo: { tipo: 'pdf', nombre: 'a.pdf', url: '/a' } }
+    const pregunta: M = { id: 'u', rol: 'usuario', texto: '¿Cómo van los resultados del grupo?', creadoEn: 2 }
+    const respuesta: M = { id: 'r', rol: 'asistente', texto: 'Resultados confirmados de 4° B: 110 Dominio destacado.', creadoEn: 3 }
+    const error: M = { id: 'e', rol: 'asistente', texto: 'Se perdió la conexión.', creadoEn: 4, errorTecnico: true }
+    const generico = contenidoParaLectura([doc, pregunta, respuesta, error], null)
+    verificar(generico?.mensajeId === 'r' && generico.texto.includes('110 Dominio destacado'), '11a. «Léemelo»: el último contenido válido (la respuesta reciente), nunca un documento anterior')
+    verificar(contenidoParaLectura([doc, pregunta, respuesta], 'documento')?.mensajeId === 'doc' && contenidoParaLectura([respuesta, doc], null)?.mensajeId === 'doc',
+      '11b. Referente explícito («léeme el documento») o documento más reciente: se lee el documento')
+    verificar(contenidoParaLectura([pregunta], null) === null && contenidoParaLectura([error], null) === null, '11c. Sin contenido válido: nada que leer (aviso de siempre)')
+    verificar(['Léemelo', 'Léemelo de nuevo', 'Vuelve a leerlo', 'Vuelve a leérmelo', 'Léelo otra vez'].every((t) => !!detectarPeticionLectura(t)) && A.esRecuperacionDePregunta('Repítemelo')
+      && !['Vuelve a leer el cuento de dinosaurios', 'Léeme un cuento de dinosaurios'].some((t) => !!detectarPeticionLectura(t)),
+      '11d. Expresiones naturales de relectura; con contenido nuevo siguen al Chat')
+    const conResiduo = descomponerComandosLocales('カイト。 ¿Cuántos alumnos tengo en total?', { interrupcionConfirmada: true, salidaActiva: true })
+    verificar(esResiduoNoLatino('カイト。') && !esResiduoNoLatino('Alto') && conResiduo.comandos.map((c) => c.tipo).join() === 'parada' && conResiduo.resto === '¿Cuántos alumnos tengo en total?',
+      '11e. Con interrupción confirmada, una cláusula inicial en otra escritura es residuo: la pregunta sale limpia')
+    verificar(descomponerComandosLocales('カイト。 ¿Cuántos alumnos tengo en total?', {}).comandos.length === 0 && descomponerComandosLocales('Ich möchte die Ergebnisse sehen.', { interrupcionConfirmada: true }).comandos.length === 0,
+      '11f. Sin interrupción no se filtra nada; un texto en otro idioma con letras latinas nunca es residuo')
+    verificar(descomponerComandosLocales('Alto。 Contesta la pregunta。').comandos.map((c) => c.tipo).join() === 'parada,recuperacion', '11g. Puntuación de ancho completo como cierre de oración')
+
+    const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const montar = () => {
+      const motor = new MotorOpenAIRealtime()
+      const m = motor as unknown as Record<string, unknown> & { manejarEventoServidor: (e: unknown) => void }
+      const enviados: { type: string; response?: { metadata?: Record<string, string>; input?: { content: { text: string }[] }[] } }[] = []
+      const alChat: string[] = []
+      m.canal = { readyState: 'open', send: (x: string) => enviados.push(JSON.parse(x)), close: () => {} }
+      motor.establecerCanalDeTexto(async (t) => { alChat.push(t) })
+      motor.establecerInterruptorTexto(() => {})
+      motor.establecerLectorArtefactos((tipo) => contenidoParaLectura([doc, pregunta, respuesta], tipo))
+      const srv = (type: string, extra: Record<string, unknown> = {}) => m.manejarEventoServidor({ type, ...extra })
+      const decir = (id: string, texto: string) => {
+        srv('input_audio_buffer.speech_started', { item_id: id, audio_start_ms: 0 })
+        srv('input_audio_buffer.speech_stopped', { item_id: id, audio_end_ms: 900 })
+        srv('conversation.item.input_audio_transcription.completed', { item_id: id, transcript: texto })
+      }
+      const lecturas = () => enviados.filter((e) => e.type === 'response.create' && e.response?.metadata?.lectura)
+      return { m, alChat, decir, lecturas }
+    }
+    {
+      const v = montar()
+      v.decir('l1', 'Léemelo de nuevo.')
+      await esperar(200)
+      const texto = v.lecturas()[0]?.response?.input?.[0]?.content?.[0]?.text ?? ''
+      verificar(v.alChat.length === 0 && texto.includes('110 Dominio destacado') && !texto.includes('fracciones'), '11h. «Léemelo de nuevo» lee localmente la respuesta reciente (sin Chat, sin IA, sin mensajes)')
+    }
+    {
+      const v = montar()
+      v.m.leyendoRespuestaClaude = true
+      v.decir('k1', 'カイト。 ¿Cuántos alumnos tengo en total?')
+      await esperar(200)
+      verificar(v.alChat.length === 1 && v.alChat[0] === '¿Cuántos alumnos tengo en total?', '11i. El caso real: interrupción con «カイト。»; la pregunta llega limpia al Chat (sin residuo en el historial)')
+    }
+    {
+      const v = montar()
+      v.decir('k2', 'カイト。 ¿Cuántos alumnos tengo en total?')
+      await esperar(200)
+      verificar(v.alChat[0] === 'カイト。 ¿Cuántos alumnos tengo en total?', '11j. Sin interrupción, el texto se conserva íntegro (no hay filtro global)')
+    }
+  }
+
   console.log('')
   if (fallos > 0) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }
   console.log('Todas las pruebas pasaron.')

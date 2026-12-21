@@ -14,7 +14,7 @@ import { CoordinadorOperaciones, type ProcesamientoOperacion } from './coordinad
 import { MENSAJE_CONVERSACION_ELIMINADA } from '@/lib/vinculoConversacion'
 import { MotorTextoClaude } from './motores/motorTextoClaude'
 import { textoParaLeerEnVoz, tipoArtefactoLectura } from './lecturaVoz'
-import { obtenerArtefactoParaLectura } from './artefactoLectura'
+import { contenidoParaLectura } from './artefactoLectura'
 import { hayPreguntaPendiente, solicitudParaRecuperar } from './aceptacionVoz'
 import { ConexionCanceladaError, MENSAJE_ERROR_VOZ, MotorOpenAIRealtime, motivoFalloArranqueVoz } from './motores/motorOpenAIRealtime'
 import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, nombraDocumentoAcademico, esConsultaDocumentoActual, esDocumentoFormal, pideOperacionDocumento, respuestaAclaracionDocumento, respuestaAclaracionVersion, tituloNombraTipo, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, identificadorDeDocumento, documentoTieneIdentificador, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
@@ -1562,7 +1562,7 @@ class AsistenteServiceImpl {
     motor.establecerLectorArtefactos((tipo) => {
       const ultimo = this.mensajes[this.mensajes.length - 1]
       const mensajes = this.generando && ultimo?.rol === 'asistente' ? this.mensajes.slice(0, -1) : this.mensajes
-      return obtenerArtefactoParaLectura(mensajes, tipo)
+      return contenidoParaLectura(mensajes, tipo)
     })
   }
 

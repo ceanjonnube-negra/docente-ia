@@ -322,9 +322,9 @@ async function main() {
         { proyecto: proyecto('Huerto'), distribucion: niveles(0, 0, 0, 0, 0), alumnosConResultados: 0, sinRegistro: 3, indicadoresRequierenApoyo: 0 },
       ],
       alumnos: [
-        { inscripcion: { nombre: 'Ana' }, proyectos: [{ estado: 'con_resultados', distribucion: niveles(2, 1, 0, 0, 1) }], sinRegistro: 1 },
-        { inscripcion: { nombre: 'Luis' }, proyectos: [{ estado: 'con_resultados', distribucion: niveles(0, 2, 1, 1, 0) }], sinRegistro: 1 },
-        { inscripcion: { nombre: 'Sofía' }, proyectos: [{ estado: 'sin_registro' }], sinRegistro: 2 },
+        { inscripcion: { nombre: 'Ana', estatus: 'activo' }, proyectos: [{ estado: 'con_resultados', distribucion: niveles(2, 1, 0, 0, 1) }], sinRegistro: 1 },
+        { inscripcion: { nombre: 'Luis', estatus: 'activo' }, proyectos: [{ estado: 'con_resultados', distribucion: niveles(0, 2, 1, 1, 0) }], sinRegistro: 1 },
+        { inscripcion: { nombre: 'Sofía', estatus: 'activo' }, proyectos: [{ estado: 'sin_registro' }], sinRegistro: 2 },
       ],
       distribucion: niveles(2, 3, 1, 1, 1), indicadoresRequierenApoyo: 1, alumnosConIndicadoresEnApoyo: 1,
     } as unknown as ConcentradoGrupo
@@ -347,6 +347,22 @@ async function main() {
     verificar(presentacionResultadosAlumno('Ana', { periodos: [{ periodo: null, proyectos: [{ estado: 'sin_registro', proyecto: proyecto('Huerto') }] }] } as unknown as InscripcionEnHistorialAlumno, {}, '') === null && presentacionResultadosAlumno('Ana', null, {}, '') === null,
       '7k. Alumno sin resultados confirmados: solo texto')
     verificar(!!g?.ok && g.valor.procedencia.clase === 'datos_internos' && (g.valor.procedencia as { herramienta: string }).herramienta === 'consultar_resultados_grupo', '7l. Procedencia interna fijada por el servidor con la herramienta que leyó los datos')
+
+    // Alumnos activos y de baja con resultados históricos: misma semántica en texto, contexto y gráfica.
+    {
+      const { textoResultadosGrupo, contextoOrientacionGrupo } = await import('../lib/seguimiento/consultaHistorial')
+      const conBaja = { ...c, proyectos: [c.proyectos[0]], alumnos: [...(c as unknown as { alumnos: unknown[] }).alumnos, { inscripcion: { nombre: 'Beto', estatus: 'baja' }, proyectos: [{ estado: 'con_resultados', distribucion: niveles(1, 0, 0, 0, 0) }], sinRegistro: 0, apoyo: [] }].map((a) => ({ apoyo: [], ...(a as object) })) } as unknown as ConcentradoGrupo
+      const esperado = '3 alumnos activos y 1 con baja que conserva resultados confirmados'
+      const texto = textoResultadosGrupo(conBaja, '4° B', '')
+      const contexto = contextoOrientacionGrupo(conBaja, '4° B', '')
+      const r = valida(presentacionResultadosGrupo(conBaja, '4° B', ''), 'consultar_resultados_grupo')
+      const dg = r?.ok && r.valor.tipo === 'distribucion' ? r.valor.datos : null
+      const ind = dg?.indicadores?.find((i) => i.clave === 'alumnos')
+      verificar(texto.includes(esperado) && contexto.includes(esperado) && !!r?.ok && r.valor.contenido.descripcion.includes(esperado) && ind?.valor === 4 && ind.detalle === '3 activos · 1 con baja',
+        '7o. Activos y bajas con resultados históricos: el texto, el contexto del modelo y la gráfica comparten la misma distinción')
+      verificar(!!dg && dg.filas.find((f) => f.etiqueta === 'Beto')?.detalle === 'Baja · resultados históricos' && JSON.stringify(dg.total) === JSON.stringify(c.distribucion),
+        '7p. La baja conserva sus resultados (fila marcada como histórica) y los totales de indicadores no cambian')
+    }
 
     // Render: barras y distribución
     const barras = valida(presentacionAsistenciaPeriodo({ periodo: { tipo: 'mes', desde: '2026-11-01', hasta: '2026-11-30', etiqueta: 'noviembre' } as AsistenciaPeriodo['periodo'], alumnos: Array.from({ length: 14 }, (_, i) => ({ alumnoId: `x${i}`, inscripcionId: `x${i}`, nombre: `Alumno ${i + 1}`, presentes: 5, faltas: i % 4, retardos: 0, justificadas: 0, dias: i === 13 ? 0 : 6 })), fechasConRegistro: ['2026-11-03'], cobertura: 'completa', alumnosIncompletos: 0, diasHabiles: null, ultimoRegistro: null, porDia: null }, { categoria: null, nivel: null, ranking: true }))

@@ -16,7 +16,7 @@
 
 import { calcularPorcentajeAsistencia } from '@/lib/motorContexto'
 import { ETIQUETA_NIVEL_CANONICO, ORDEN_NIVELES_CANONICOS, type NivelTextoCanonico } from '@/lib/seguimiento/conversionCalificacion'
-import { cumpleFiltro, type ConcentradoGrupo, type FiltroHistorial, type InscripcionEnHistorialAlumno } from '@/lib/seguimiento/historialGrupo'
+import { alumnosDelConcentrado, cumpleFiltro, textoAlumnosDelConcentrado, type ConcentradoGrupo, type FiltroHistorial, type InscripcionEnHistorialAlumno } from '@/lib/seguimiento/historialGrupo'
 import type { AsistenciaPeriodo } from '@/lib/asistencia/asistenciaPeriodo'
 import { cuando, notaCobertura, type ConsultaAsistenciaGrupo } from '@/lib/asistencia/textoAsistencia'
 import { LIMITES_PRESENTACION as L, type CategoriaBarras, type ConteoNiveles, type FilaDistribucion, type Indicador, type SerieBarras } from './contrato'
@@ -150,14 +150,16 @@ export function presentacionResultadosGrupo(c: ConcentradoGrupo, grupo: string |
       }))
     : c.alumnos.map((a, i) => {
         const celda = a.proyectos[0]
-        return { clave: `a${i + 1}`, etiqueta: corto(a.inscripcion.nombre), ...(celda?.estado === 'con_resultados' ? {} : { detalle: 'Sin registro en el proyecto' }), conteos: celda?.estado === 'con_resultados' ? celda.distribucion : null }
+        const historico = a.inscripcion.estatus !== 'activo' ? (a.inscripcion.estatus === 'baja' ? 'Baja · resultados históricos' : 'No activo · resultados históricos') : null
+        return { clave: `a${i + 1}`, etiqueta: corto(a.inscripcion.nombre), ...(celda?.estado === 'con_resultados' ? (historico ? { detalle: historico } : {}) : { detalle: 'Sin registro en el proyecto' }), conteos: celda?.estado === 'con_resultados' ? celda.distribucion : null }
       })
   const { filas, nota } = recorte(todas, L.distribucion.filas)
+  const alumnos = alumnosDelConcentrado(c)
   const alumnosConResultados = c.alumnos.filter((a) => a.proyectos.some((x) => x.estado === 'con_resultados')).length
   const sinRegistro = c.alumnos.filter((a) => a.sinRegistro > 0).length
   const indicadores: Indicador[] = [
     { clave: 'proyectos', etiqueta: 'Proyectos', valor: c.proyectos.length, formato: 'entero' },
-    { clave: 'alumnos', etiqueta: 'Alumnos con resultados', valor: alumnosConResultados, formato: 'entero' },
+    { clave: 'alumnos', etiqueta: 'Alumnos en los resultados', valor: alumnos.total, formato: 'entero', detalle: alumnos.historicos ? `${alumnos.activos} activos · ${alumnos.historicos} ${alumnos.historicosConBaja ? 'con baja' : 'no activos'}` : `${alumnos.activos} activos` },
     { clave: 'apoyo', etiqueta: 'En Requiere apoyo', valor: c.indicadoresRequierenApoyo, formato: 'entero', detalle: `indicadores de ${plural(c.alumnosConIndicadoresEnApoyo, 'alumno', 'alumnos')}` },
     { clave: 'sin-evaluar', etiqueta: 'Sin evaluar', valor: c.distribucion.no_evaluado, formato: 'entero', detalle: 'indicadores sin marca en la hoja' },
   ]
@@ -167,7 +169,7 @@ export function presentacionResultadosGrupo(c: ConcentradoGrupo, grupo: string |
     tipo: 'distribucion',
     contenido: {
       titulo: corto(`Resultados confirmados${grupo ? ` · ${grupo}` : ''}`, L.titulo),
-      descripcion: corto(`${plural(totalNiveles(c.distribucion), 'indicador confirmado', 'indicadores confirmados')}${filtroTexto}${unProyecto}, ${porProyecto ? `en ${plural(c.proyectos.length, 'proyecto', 'proyectos')}` : `de ${plural(alumnosConResultados, 'alumno', 'alumnos')}`}: ${textoNiveles(c.distribucion) || 'sin indicadores'}.`, L.descripcion),
+      descripcion: corto(`${plural(totalNiveles(c.distribucion), 'indicador confirmado', 'indicadores confirmados')}${filtroTexto}${unProyecto}, ${porProyecto ? `en ${plural(c.proyectos.length, 'proyecto', 'proyectos')}` : `de ${plural(alumnosConResultados, 'alumno', 'alumnos')}`} (${textoAlumnosDelConcentrado(alumnos)}): ${textoNiveles(c.distribucion) || 'sin indicadores'}.`, L.descripcion),
     },
     datos: { dimension: porProyecto ? 'Proyecto' : 'Alumno', unidad: 'indicadores', filas, total: c.distribucion, indicadores, notas },
     vista: { visibles: Math.min(10, filas.length) },

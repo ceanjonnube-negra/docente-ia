@@ -85,7 +85,7 @@ verificar(textoResultadosGrupo(real.c, '3° A', '', false) === esperado, '6. «�
 // 7. Integración: el contexto (no la respuesta) se usa al orientar y al reconstruir.
 const herr = readFileSync('lib/asistente/herramientasModulo.ts', 'utf-8')
 verificar(herr.includes("formatearContexto: (datos: DatosResultadosGrupo, _clasificacion, ctx) =>") && herr.includes('const textoContexto = definicion.formatearContexto ?')
-  && herr.includes("texto: contextoOrientacionGrupo(academico!, nombreGrupo(ctxTexto), etiquetasFiltro), fuente }") && herr.includes("texto: contextoApoyo({ necesidades, academico }), fuente }"),
+  && herr.includes("texto: contextoOrientacionGrupo(academico!, nombreGrupo(ctxTexto), etiquetasFiltro), fuente,") && herr.includes("texto: contextoApoyo({ necesidades, academico }), fuente }"),
   '7. Orientación y reconstrucción (continuidad) usan la representación por alumno; la respuesta directa sigue con textoResultadosGrupo')
 verificar(instruccionesOrientacion('prioridad').includes('Toma de los datos solo lo observable (en GRUPO: necesidades compartidas y la comparación)'), '8. Prioridad se apoya en los hechos observables de GRUPO')
 

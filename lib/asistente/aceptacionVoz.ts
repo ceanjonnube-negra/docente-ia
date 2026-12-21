@@ -15,7 +15,7 @@
 
 import type { ContextoSegmento, MetricasSegmento, ResumenFondo } from './telemetriaAcustica'
 
-const normal = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[¿?¡!.,;:«»"()]/g, ' ').replace(/\s+/g, ' ').trim()
+const normal = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[¿?¡!.,;:«»"()。、！？；：]/g, ' ').replace(/\s+/g, ' ').trim()
 export const palabrasDe = (texto: string) => (normal(texto) ? normal(texto).split(' ').length : 0)
 
 // Corrección intencional explícita: siempre puede sustituir lo que está en

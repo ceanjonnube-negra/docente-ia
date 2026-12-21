@@ -176,7 +176,8 @@ export type PeticionLectura = { tipo: TipoArtefactoLectura | null; ambigua: bool
 const RELLENO = '(?:por favor )?(?:me )?'
 const CIERRE = '(?: otra vez| de nuevo)?(?: por favor)?'
 const LEEMELO = 'lee ?me ?lo|lee ?lo|lee ?me ?la|lee ?la'
-const PETICION_LECTURA_CLARA = new RegExp(`^${RELLENO}(?:(?:${LEEMELO})(?: en voz alta)?|lee ?me (?:eso|esto|el contenido)|lee ?me (?:el|la) (examen|actividad|planeacion|documento)|quiero escucharlo|lee en voz alta)${CIERRE}$`)
+const VOLVER_A_LEER = '(?:vuelve|vuelva|puedes volver) a leer ?(?:me ?lo|lo|me ?la|la|me)?'
+const PETICION_LECTURA_CLARA = new RegExp(`^${RELLENO}(?:(?:${LEEMELO})(?: en voz alta)?|${VOLVER_A_LEER}|lee ?me (?:eso|esto|el contenido)|lee ?me (?:el|la) (examen|actividad|planeacion|documento)|quiero escucharlo|lee en voz alta)${CIERRE}$`)
 const PETICION_LECTURA_AMBIGUA = new RegExp(`^${RELLENO}(?:dimelo con tu voz|quiero escucharte)${CIERRE}$`)
 
 export function detectarPeticionLectura(texto: string): PeticionLectura | null {
@@ -201,7 +202,8 @@ export type ComandoLocal = { tipo: 'parada'; texto: string } | { tipo: 'lectura'
 
 function clausulasDe(texto: string): { texto: string; inicio: number }[] {
   const r: { texto: string; inicio: number }[] = []
-  const re = /[^.!?;…]+[.!?;…]*/g
+  // Cierres de oración, también los de ancho completo («。！？；»).
+  const re = /[^.!?;…。！？；]+[.!?;…。！？；]*/g
   let m: RegExpExecArray | null
   while ((m = re.exec(texto)) !== null) if (m[0].trim()) r.push({ texto: m[0].trim(), inicio: m.index })
   return r
@@ -226,8 +228,16 @@ function recuperacionTrasResiduo(clausula: string): string | null {
   return null
 }
 const esComandoExacto = (c: string, ultima: boolean) => esComandoDeParada(c) || (ultima && (!!detectarPeticionLectura(c) || esRecuperacionDePregunta(c)))
+// Residuo de una interrupción en otra escritura: una cláusula con letras pero
+// sin ninguna latina («カイト。» por «Alto»). Solo cuenta con interrupción
+// confirmada y al inicio del turno; fuera de ese contexto el texto en otros
+// idiomas se conserva tal cual.
+export function esResiduoNoLatino(texto: string): boolean {
+  return /\p{L}/u.test(texto) && !/\p{Script=Latin}/u.test(texto)
+}
 function esParada(cs: { texto: string }[], i: number, contexto: ContextoComandos): boolean {
   if (esComandoDeParada(cs[i].texto)) return true
+  if (contexto.interrupcionConfirmada && esResiduoNoLatino(cs[i].texto)) return true
   if (!esParadaAproximada(cs[i].texto)) return false
   return !!contexto.salidaActiva || (i + 1 < cs.length && esComandoExacto(cs[i + 1].texto, i + 1 === cs.length - 1))
 }

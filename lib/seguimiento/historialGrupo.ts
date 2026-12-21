@@ -518,6 +518,25 @@ export type ConcentradoGrupo = {
   entradasExcluidas: number
 }
 
+// Alumnos incluidos en un concentrado (fuente canónica para el texto, el
+// contexto del modelo y la presentación): los ACTIVOS del grupo y los que ya
+// no lo están (baja u otro estatus) pero conservan resultados confirmados en
+// esos proyectos. Nada se recalcula ni se excluye: solo se distingue.
+export type AlumnosDelConcentrado = { activos: number; historicos: number; total: number; historicosConBaja: boolean }
+export function alumnosDelConcentrado(c: ConcentradoGrupo): AlumnosDelConcentrado {
+  const activos = c.alumnos.filter((a) => a.inscripcion.estatus === 'activo')
+  const historicos = c.alumnos.filter((a) => a.inscripcion.estatus !== 'activo')
+  return { activos: activos.length, historicos: historicos.length, total: c.alumnos.length, historicosConBaja: historicos.every((a) => a.inscripcion.estatus === 'baja') }
+}
+const plural_ = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
+// «27 alumnos activos y 1 con baja que conserva resultados confirmados» (o
+// «27 alumnos» si no hay históricos).
+export function textoAlumnosDelConcentrado(a: AlumnosDelConcentrado): string {
+  if (!a.historicos) return plural_(a.activos, 'alumno', 'alumnos')
+  const etiqueta = a.historicosConBaja ? (a.historicos === 1 ? 'con baja que conserva' : 'con baja que conservan') : (a.historicos === 1 ? 'no activo que conserva' : 'no activos que conservan')
+  return `${plural_(a.activos, 'alumno activo', 'alumnos activos')} y ${a.historicos} ${etiqueta} resultados confirmados`
+}
+
 export function construirConcentradoGrupo(historial: HistorialGrupo, inscripciones: InscripcionDelGrupo[], filtro: FiltroHistorial = {}): ConcentradoGrupo {
   const proyectos = historial.proyectos.filter((p) => cumpleFiltro(p, filtro))
   const resultadosPorInscripcion = new Map(historial.alumnos.map((a) => [a.inscripcionId, a]))
