@@ -54,7 +54,7 @@ function Marco({ presentacion, tema, children }: { presentacion: Presentacion; t
   const idDescripcion = `${presentacion.id}-descripcion`
   return (
     <figure data-tema={tema} aria-labelledby={idTitulo} aria-describedby={idDescripcion}
-      className="mpi not-prose my-3 w-full min-w-0 overflow-hidden rounded-xl border border-(--mpi-borde) bg-(--mpi-superficie) text-(--mpi-texto)">
+      className="mpi not-prose my-3 [&_ol]:list-none! [&_ol]:pl-0! [&_ul]:list-none! [&_ul]:pl-0! w-full min-w-0 overflow-hidden rounded-xl border border-(--mpi-borde) bg-(--mpi-superficie) text-(--mpi-texto)">
       <figcaption className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-(--mpi-borde) px-3 py-2">
         <span id={idTitulo} className="text-[13px] font-semibold leading-snug">{presentacion.contenido.titulo}</span>
         <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${ESTILO_PROCEDENCIA[presentacion.procedencia.clase]}`}>{ETIQUETA_PROCEDENCIA[presentacion.procedencia.clase]}</span>

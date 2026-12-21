@@ -86,8 +86,8 @@ async function main() {
   // 2. Instrucción solo para el candidato, compacta
   // ============================================================
   const instr = instruccionVisual({ tipo: 'mapa_conceptual', motivo: 'explicito' })
-  verificar(instr.includes(INICIO_BLOQUE_VISUAL) && instr.includes(FIN_BLOQUE_VISUAL) && instr.length < 1500 && /alumnos/.test(instr),
-    `2a. Instrucción visual compacta (${instr.length} caracteres) con el formato del bloque y la prohibición de datos de alumnos`)
+  verificar(instr.includes(INICIO_BLOQUE_VISUAL) && instr.includes(FIN_BLOQUE_VISUAL) && instr.length < 2200 && /alumnos/.test(instr) && /desde" es quien realiza/.test(instr) && /si no tienes certeza de una fecha exacta/.test(instr) && /3 a 5 oraciones/.test(instr),
+    `2a. Instrucción visual compacta (${instr.length} caracteres) con el formato del bloque, la prohibición de datos de alumnos, la dirección de las relaciones, la precisión de fechas y una explicación pedagógica`)
 
   // ============================================================
   // 3. Filtro del stream: el bloque nunca se ve (cualquier corte)
@@ -161,8 +161,15 @@ async function main() {
     verificar(['Ciclo del agua', 'Evaporación', 'Energía solar', 'inicia con', 'requiere'].every((t) => hMapa.includes(t)) && !hMapa.includes('<svg') && !/overflow-x/.test(hMapa) && (hMapa.match(/min-h-11/g) ?? []).length === 5,
       '5a. Mapa: jerarquía desde el central, conectores visibles, 5 nodos seleccionables de 44 px, sin desplazamiento horizontal')
     const cruzado = presentacionDeBloqueModelo(bloque(conDatos(MAPA, { ...MAPA.datos, relaciones: [...rel, { desde: 'sol', hasta: 'prec', conector: 'influye en' }] })), [])
-    verificar(cruzado.ok && (html(MapaConceptualPresentacion, cruzado.presentacion).match(/Precipitación/g) ?? []).length === 1,
+    verificar(cruzado.ok && (html(MapaConceptualPresentacion, cruzado.presentacion).match(/min-w-0">Precipitación</g) ?? []).length === 1,
       '5b. Mapa con una relación cruzada: cada nodo se dibuja una sola vez (la relación queda en su detalle)')
+    // Prueba real de1d794: «Energía solar impulsa Evaporación» se leía al revés.
+    const inverso = presentacionDeBloqueModelo(bloque(conDatos(MAPA, { ...MAPA.datos, relaciones: rel.map((r) => (r.hasta === 'sol' ? { desde: 'sol', hasta: 'evap', conector: 'impulsa' } : r)) })), [])
+    const hInv = inverso.ok ? html(MapaConceptualPresentacion, inverso.presentacion) : ''
+    verificar(hInv.includes('↑ impulsa') && hInv.includes('Energía solar impulsa Evaporación') && hInv.includes('incluye ↓') && hInv.includes('Ciclo del agua incluye Condensación'),
+      '5b2. Dirección del conector: una relación hacia el padre se muestra «↑ impulsa» y se anuncia «Energía solar impulsa Evaporación»')
+    const bloquePres = readFileSync('components/Asistente/presentacion/BloquePresentacion.tsx', 'utf8')
+    verificar(bloquePres.includes('[&_ol]:list-none! [&_ol]:pl-0! [&_ul]:list-none! [&_ul]:pl-0!'), '5b3. Sin viñetas ni numeración heredadas del mensaje dentro de los visuales')
     const hLinea = html(LineaTiempoPresentacion, linea.presentacion)
     verificar(['1810', 'Grito de Dolores', '1821'].every((t) => hLinea.includes(t)) && (hLinea.match(/aria-expanded="false"/g) ?? []).length === 3 && !hLinea.includes('Inicio del movimiento'),
       '5c. Línea del tiempo: etapas en orden, desplegables (2 etapas + «Ver todos») con el detalle cerrado')

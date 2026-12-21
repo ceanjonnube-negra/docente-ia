@@ -15,7 +15,9 @@ import { useMemo, useState } from 'react'
 import type { DatosMapaConceptual, NodoMapa } from '@/lib/presentacion/contrato'
 import type { PropsRenderizador } from './registroRenderizadores'
 
-type Rama = { nodo: NodoMapa; conector: string; hijos: Rama[] }
+// haciaHijo: la relación va del padre a este nodo («incluye ↓»); si no, de
+// este nodo al padre («↑ impulsa»: Energía solar impulsa Evaporación).
+type Rama = { nodo: NodoMapa; conector: string; haciaHijo: boolean; hijos: Rama[] }
 type Cruzada = { otro: string; conector: string; saliente: boolean }
 
 function construirArbol(d: DatosMapaConceptual) {
@@ -27,7 +29,7 @@ function construirArbol(d: DatosMapaConceptual) {
   })
   const enArbol = new Set<number>()
   const visitado = new Set([d.central])
-  const raiz: Rama = { nodo: porClave.get(d.central)!, conector: '', hijos: [] }
+  const raiz: Rama = { nodo: porClave.get(d.central)!, conector: '', haciaHijo: true, hijos: [] }
   const cola: Rama[] = [raiz]
   while (cola.length) {
     const actual = cola.shift()!
@@ -35,7 +37,7 @@ function construirArbol(d: DatosMapaConceptual) {
       if (visitado.has(a.otro)) continue
       visitado.add(a.otro)
       enArbol.add(a.indice)
-      const hijo: Rama = { nodo: porClave.get(a.otro)!, conector: a.conector, hijos: [] }
+      const hijo: Rama = { nodo: porClave.get(a.otro)!, conector: a.conector, haciaHijo: a.saliente, hijos: [] }
       actual.hijos.push(hijo)
       cola.push(hijo)
     }
@@ -99,21 +101,30 @@ function Nodo({ nodo, nivel, ctx }: { nodo: NodoMapa; nivel: 0 | 1 | 2; ctx: Con
   )
 }
 
-const Conector = ({ texto }: { texto: string }) => (
-  <span className="inline-block max-w-full rounded-full border border-(--mpi-borde) bg-(--mpi-superficie) px-2 py-0.5 text-[10px] leading-tight text-(--mpi-texto-suave) break-words">{texto}</span>
-)
+// Conector con su dirección: «incluye ↓» (el padre incluye a este nodo) o
+// «↑ impulsa» (este nodo impulsa al padre). El lector de pantalla oye la
+// oración completa en el sentido real de la relación.
+const Conector = ({ rama, padre }: { rama: Rama; padre: NodoMapa }) => {
+  const [origen, destino] = rama.haciaHijo ? [padre, rama.nodo] : [rama.nodo, padre]
+  return (
+    <span className="inline-block max-w-full rounded-full border border-(--mpi-borde) bg-(--mpi-superficie) px-2 py-0.5 text-[10px] leading-tight text-(--mpi-texto-suave) break-words">
+      <span aria-hidden="true">{rama.haciaHijo ? `${rama.conector} ↓` : `↑ ${rama.conector}`}</span>
+      <span className="sr-only">{`${origen.etiqueta} ${rama.conector} ${destino.etiqueta}`}</span>
+    </span>
+  )
+}
 
 // Ramas de nivel 2 en adelante: lista con riel a la izquierda.
-function Subramas({ ramas, ctx, profundidad }: { ramas: Rama[]; ctx: Contexto; profundidad: number }) {
+function Subramas({ padre, ramas, ctx, profundidad }: { padre: NodoMapa; ramas: Rama[]; ctx: Contexto; profundidad: number }) {
   if (!ramas.length) return null
   return (
-    <ul className="mt-2 ml-3 space-y-2 border-l-2 border-(--mpi-borde) pl-3">
+    <ul className="mt-2 ml-3 space-y-2 border-l-2 border-(--mpi-borde)">
       {ramas.map((r) => (
-        <li key={r.nodo.clave} className="relative">
-          <span aria-hidden="true" className="absolute top-3 -left-3 h-0.5 w-3 bg-(--mpi-borde)" />
-          <div className="mb-1"><Conector texto={r.conector} /></div>
+        <li key={r.nodo.clave} className="relative pl-3">
+          <span aria-hidden="true" className="absolute top-3 left-0 h-0.5 w-2.5 bg-(--mpi-borde)" />
+          <div className="mb-1"><Conector rama={r} padre={padre} /></div>
           <Nodo nodo={r.nodo} nivel={2} ctx={ctx} />
-          {profundidad < 6 && <Subramas ramas={r.hijos} ctx={ctx} profundidad={profundidad + 1} />}
+          {profundidad < 6 && <Subramas padre={r.nodo} ramas={r.hijos} ctx={ctx} profundidad={profundidad + 1} />}
         </li>
       ))}
     </ul>
@@ -140,9 +151,9 @@ export default function MapaConceptualPresentacion({ presentacion }: PropsRender
       <ul className={`grid grid-cols-1 gap-3 border-t-2 border-(--mpi-acento) pt-3 ${columnas}`}>
         {raiz.hijos.map((r) => (
           <li key={r.nodo.clave} className="min-w-0">
-            <div className="mb-1 flex justify-center"><Conector texto={r.conector} /></div>
+            <div className="mb-1 flex justify-center"><Conector rama={r} padre={raiz.nodo} /></div>
             <Nodo nodo={r.nodo} nivel={1} ctx={ctx} />
-            <Subramas ramas={r.hijos} ctx={ctx} profundidad={2} />
+            <Subramas padre={r.nodo} ramas={r.hijos} ctx={ctx} profundidad={2} />
           </li>
         ))}
       </ul>
