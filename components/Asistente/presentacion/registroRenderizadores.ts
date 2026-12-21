@@ -15,4 +15,6 @@ export const RENDERIZADORES: { [T in TipoPresentacion]: LazyExoticComponent<Comp
   tabla: lazy(() => import('./TablaPresentacion')),
   barras: lazy(() => import('./BarrasPresentacion')),
   distribucion: lazy(() => import('./DistribucionPresentacion')),
+  mapa_conceptual: lazy(() => import('./MapaConceptualPresentacion')),
+  linea_tiempo: lazy(() => import('./LineaTiempoPresentacion')),
 }

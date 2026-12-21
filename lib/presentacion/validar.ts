@@ -25,6 +25,8 @@ import {
   type ConteoNiveles,
   type DatosBarras,
   type DatosDistribucion,
+  type DatosLineaTiempo,
+  type DatosMapaConceptual,
   type DatosTabla,
   type FilaDistribucion,
   type Indicador,
@@ -228,6 +230,56 @@ function datosDistribucion(v: unknown): DatosDistribucion {
 }
 const vistaDistribucion = (v: unknown, datos: DatosDistribucion): VistaDistribucion => visibles(objeto(v, 'vista', ['visibles']), datos.filas.length)
 
+// --- Tipo 'mapa_conceptual' ---
+function datosMapa(v: unknown): DatosMapaConceptual {
+  const d = objeto(v, 'datos', ['central', 'nodos', 'relaciones'], ['central', 'nodos', 'relaciones'])
+  const nodos = lista(d.nodos, 'datos.nodos', 2, L.mapa.nodos).map((x, i) => {
+    const o = objeto(x, `nodo ${i}`, ['clave', 'etiqueta', 'detalle'], ['clave', 'etiqueta'])
+    return { clave: clave(o.clave, `nodo ${i}.clave`), etiqueta: texto(o.etiqueta, `nodo ${i}.etiqueta`, L.mapa.etiqueta), ...('detalle' in o ? { detalle: texto(o.detalle, `nodo ${i}.detalle`, L.mapa.detalle) } : {}) }
+  })
+  sinDuplicados(nodos.map((n) => n.clave), 'datos.nodos')
+  const existe = new Set(nodos.map((n) => n.clave))
+  const central = clave(d.central, 'datos.central')
+  if (!existe.has(central)) fallar('datos.central: nodo inexistente')
+  const pares = new Set<string>()
+  const relaciones = lista(d.relaciones, 'datos.relaciones', 1, L.mapa.relaciones).map((x, i) => {
+    const o = objeto(x, `relación ${i}`, ['desde', 'hasta', 'conector'], ['desde', 'hasta', 'conector'])
+    const desde = clave(o.desde, `relación ${i}.desde`)
+    const hasta = clave(o.hasta, `relación ${i}.hasta`)
+    if (!existe.has(desde) || !existe.has(hasta)) fallar(`relación ${i}: nodo inexistente`)
+    if (desde === hasta) fallar(`relación ${i}: un nodo no se relaciona consigo mismo`)
+    const par = [desde, hasta].sort().join('|')
+    if (pares.has(par)) fallar(`relación ${i}: repetida`)
+    pares.add(par)
+    return { desde, hasta, conector: texto(o.conector, `relación ${i}.conector`, L.mapa.conector) }
+  })
+  // Conexo desde el concepto central: ningún nodo suelto.
+  const vecinos = new Map<string, string[]>()
+  for (const r of relaciones) {
+    vecinos.set(r.desde, [...(vecinos.get(r.desde) ?? []), r.hasta])
+    vecinos.set(r.hasta, [...(vecinos.get(r.hasta) ?? []), r.desde])
+  }
+  const vistos = new Set([central])
+  const cola = [central]
+  while (cola.length) for (const w of vecinos.get(cola.shift()!) ?? []) if (!vistos.has(w)) { vistos.add(w); cola.push(w) }
+  if (vistos.size !== nodos.length) fallar('datos: hay nodos sin conexión con el concepto central')
+  return { central, nodos, relaciones }
+}
+
+// Tipos sin opciones de vista: la distribución la decide el renderizador.
+const vistaVacia = (v: unknown): Record<string, never> => { objeto(v, 'vista', []); return {} }
+
+// --- Tipo 'linea_tiempo' ---
+function datosLinea(v: unknown): DatosLineaTiempo {
+  const d = objeto(v, 'datos', ['eventos'], ['eventos'])
+  const eventos = lista(d.eventos, 'datos.eventos', 2, L.linea.eventos).map((x, i) => {
+    const o = objeto(x, `evento ${i}`, ['clave', 'marca', 'titulo', 'detalle'], ['clave', 'marca', 'titulo'])
+    return { clave: clave(o.clave, `evento ${i}.clave`), marca: texto(o.marca, `evento ${i}.marca`, L.linea.marca), titulo: texto(o.titulo, `evento ${i}.titulo`, L.linea.titulo), ...('detalle' in o ? { detalle: texto(o.detalle, `evento ${i}.detalle`, L.linea.detalle) } : {}) }
+  })
+  sinDuplicados(eventos.map((e) => e.clave), 'datos.eventos')
+  return { eventos }
+}
+
 // Registro de validadores por tipo (uno por entrada de MapaTiposPresentacion).
 type ValidadorTipo<T extends TipoPresentacion> = {
   datos: (v: unknown) => MapaTiposPresentacion[T]['datos']
@@ -237,6 +289,8 @@ const VALIDADORES: { [T in TipoPresentacion]: ValidadorTipo<T> } = {
   tabla: { datos: datosTabla, vista: vistaTabla },
   barras: { datos: datosBarras, vista: vistaBarras },
   distribucion: { datos: datosDistribucion, vista: vistaDistribucion },
+  mapa_conceptual: { datos: datosMapa, vista: vistaVacia },
+  linea_tiempo: { datos: datosLinea, vista: vistaVacia },
 }
 
 // --- Presentación completa ---

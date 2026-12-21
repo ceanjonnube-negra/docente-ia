@@ -7,10 +7,15 @@
 // miden al menos 44 × 44 px (márgenes negativos: la fila sigue compacta). Ordenar es estado local de
 // la vista: nunca modifica los datos (congelados) ni llama al servidor. Una
 // celda sin dato se muestra «—», nunca un valor aproximado.
+//
+// Comparación (MPI-1D): una tabla elaborada por el asistente con solo
+// columnas de texto se muestra comparativa: celdas que se ajustan, sin
+// ordenar, y en pantallas angostas una tarjeta por aspecto comparado (sin
+// desplazamiento horizontal).
 
 import { useMemo, useState } from 'react'
 import { COLOR_NIVEL_CANONICO, ETIQUETA_NIVEL_CANONICO, ORDEN_NIVELES_CANONICOS, type NivelTextoCanonico } from '@/lib/seguimiento/conversionCalificacion'
-import type { CeldaTabla, ColumnaTabla } from '@/lib/presentacion/contrato'
+import type { CeldaTabla, ColumnaTabla, FilaTabla } from '@/lib/presentacion/contrato'
 import type { PropsRenderizador } from './registroRenderizadores'
 
 type Orden = { columna: number; direccion: 'asc' | 'desc' } | null
@@ -40,6 +45,45 @@ function comparar(a: CeldaTabla, b: CeldaTabla, columna: ColumnaTabla): number {
   return String(a).localeCompare(String(b), 'es-MX', { numeric: true, sensitivity: 'base' })
 }
 
+function Comparacion({ columnas, filas, titulo }: { columnas: ColumnaTabla[]; filas: FilaTabla[]; titulo: string }) {
+  return (
+    <>
+      <table className="hidden w-full table-fixed border-collapse text-[12px] leading-snug sm:table">
+        <caption className="sr-only">{titulo}</caption>
+        <thead>
+          <tr className="border-b-2 border-(--mpi-borde) text-(--mpi-texto-suave)">
+            {columnas.map((c, i) => <th key={c.clave} scope="col" className={`px-2.5 py-2 text-left align-bottom font-semibold ${i === 0 ? 'w-[26%]' : 'text-(--mpi-texto)'}`}>{c.etiqueta}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {filas.map((f) => (
+            <tr key={f.clave} className="border-b border-(--mpi-borde) last:border-b-0 even:bg-(--mpi-superficie-suave)">
+              {f.celdas.map((v, i) => i === 0
+                ? <th key={columnas[i].clave} scope="row" className="px-2.5 py-2 text-left align-top font-semibold break-words">{v ?? '—'}</th>
+                : <td key={columnas[i].clave} className="px-2.5 py-2 align-top break-words">{v ?? '—'}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <ul className="space-y-2 sm:hidden" aria-label={titulo}>
+        {filas.map((f) => (
+          <li key={f.clave} className="rounded-lg border border-(--mpi-borde) bg-(--mpi-superficie-suave) px-3 py-2">
+            <p className="text-[12px] font-semibold leading-snug break-words">{f.celdas[0] ?? '—'}</p>
+            <dl className="mt-1.5 space-y-1.5">
+              {columnas.slice(1).map((c, j) => (
+                <div key={c.clave}>
+                  <dt className="text-[10px] font-semibold tracking-wide text-(--mpi-acento) uppercase">{c.etiqueta}</dt>
+                  <dd className="text-[12px] leading-snug break-words">{f.celdas[j + 1] ?? '—'}</dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
 const alineada = (c: ColumnaTabla) => (c.tipo === 'numero' || c.tipo === 'porcentaje' ? 'text-right tabular-nums' : 'text-left')
 
 export default function TablaPresentacion({ presentacion }: PropsRenderizador<'tabla'>) {
@@ -62,6 +106,9 @@ export default function TablaPresentacion({ presentacion }: PropsRenderizador<'t
   const relleno = vista.densidad === 'compacta' ? 'px-2 py-1' : 'px-2.5 py-1.5'
 
   if (!filas.length) return <p className="text-xs text-(--mpi-texto-suave)">Sin registros para mostrar.</p>
+  if (presentacion.procedencia.clase !== 'datos_internos' && columnas.length >= 2 && columnas.every((c) => c.tipo === 'texto')) {
+    return <Comparacion columnas={columnas} filas={filas} titulo={presentacion.contenido.titulo} />
+  }
   return (
     <div className="-mx-3 overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label={`Tabla: ${presentacion.contenido.titulo}`}>
       <table className="w-full min-w-max border-collapse text-[12px] leading-snug">

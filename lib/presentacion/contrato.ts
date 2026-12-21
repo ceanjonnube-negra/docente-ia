@@ -107,6 +107,21 @@ export type FilaDistribucion = { clave: string; etiqueta: string; detalle?: stri
 export type DatosDistribucion = { dimension: string; unidad: string; filas: FilaDistribucion[]; total?: ConteoNiveles; indicadores?: Indicador[]; notas?: string[] }
 export type VistaDistribucion = { visibles?: number }
 
+// --- Tipo 'mapa_conceptual' (elaborado por el asistente, MPI-1D) ---
+// Un concepto central y sus relaciones con conector («incluye», «causa»…).
+// El grafo es conexo desde el central; la distribución visual la calcula el
+// cliente de forma determinista (nunca coordenadas del modelo).
+export type NodoMapa = { clave: string; etiqueta: string; detalle?: string }
+export type RelacionMapa = { desde: string; hasta: string; conector: string }
+export type DatosMapaConceptual = { central: string; nodos: NodoMapa[]; relaciones: RelacionMapa[] }
+export type VistaMapaConceptual = Record<string, never>
+
+// --- Tipo 'linea_tiempo' (elaborado por el asistente, MPI-1D) ---
+// Etapas en el orden dado; marca: fecha, periodo o etapa («1810», «Inicio»).
+export type EventoLinea = { clave: string; marca: string; titulo: string; detalle?: string }
+export type DatosLineaTiempo = { eventos: EventoLinea[] }
+export type VistaLineaTiempo = Record<string, never>
+
 // Registro de tipos: cada tipo nuevo agrega aquí sus datos y su vista, su
 // validador (validar.ts) y su componente (registroRenderizadores.ts); el
 // compilador exige los tres.
@@ -114,10 +129,12 @@ export type MapaTiposPresentacion = {
   tabla: { datos: DatosTabla; vista: VistaTabla }
   barras: { datos: DatosBarras; vista: VistaBarras }
   distribucion: { datos: DatosDistribucion; vista: VistaDistribucion }
+  mapa_conceptual: { datos: DatosMapaConceptual; vista: VistaMapaConceptual }
+  linea_tiempo: { datos: DatosLineaTiempo; vista: VistaLineaTiempo }
 }
 export type TipoPresentacion = keyof MapaTiposPresentacion
-export const TIPOS_PRESENTACION: readonly TipoPresentacion[] = ['tabla', 'barras', 'distribucion']
-export const NOMBRE_TIPO_PRESENTACION: Record<TipoPresentacion, string> = { tabla: 'tabla', barras: 'gráfica de barras', distribucion: 'distribución de niveles' }
+export const TIPOS_PRESENTACION: readonly TipoPresentacion[] = ['tabla', 'barras', 'distribucion', 'mapa_conceptual', 'linea_tiempo']
+export const NOMBRE_TIPO_PRESENTACION: Record<TipoPresentacion, string> = { tabla: 'tabla', barras: 'gráfica de barras', distribucion: 'distribución de niveles', mapa_conceptual: 'mapa conceptual', linea_tiempo: 'línea del tiempo' }
 
 export type PresentacionDe<T extends TipoPresentacion> = {
   v: typeof VERSION_CONTRATO_PRESENTACION
@@ -154,4 +171,6 @@ export const LIMITES_PRESENTACION = {
   notas: 3,
   barras: { series: 4, categorias: 40 },
   distribucion: { filas: 40 },
+  mapa: { nodos: 20, relaciones: 30, etiqueta: 40, detalle: 200, conector: 30 },
+  linea: { eventos: 12, marca: 30, titulo: 60, detalle: 240 },
 } as const

@@ -21,7 +21,10 @@ import { diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type Vinculo
 import { FiltroMarcadorPresentacion, neutralizarMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
 import { textoObservacionVoz } from '@/lib/asistente/aceptacionVoz'
 import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presentacion/emision'
-import type { Presentacion } from '@/lib/presentacion/contrato'
+import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentacion/bloqueModelo'
+import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
+import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
+import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
 import { archivoPedidoConAjuste, dependenciasArchivoVersion, obtenerArchivoDeVersion, respuestaArchivoVersion } from '@/lib/planeacion/archivosVersion'
@@ -2205,6 +2208,13 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   // global (caché compartida), semiestática del docente y grupo (caché
   // propia) y dinámica del turno. Mismo texto de siempre, reordenado.
   const datosDocente = separarDatosDocente(contextoDocenteBase, contextoEnriquecido)
+  // Presentación visual elaborada por el asistente (MPI-1D): solo en una
+  // respuesta conversacional que la pide, sin datos académicos canónicos en
+  // el turno (esos se presentan con las gráficas del servidor). La
+  // instrucción va en la capa dinámica: el prompt en caché no cambia.
+  const candidatoVisual = presentacionesActivas() && userId
+    ? candidatoVisualDelTurno(String(mensaje ?? ''), Boolean(presentacionDelTurno || normativaDelTurno || requiereConsultaOficial || esTurnoDeBorradorPlaneacion || edicionDelReferente || tipoHerramientaEfectivo || tieneImagenAdjunta || finalizarArchivo || esEdicionDocumento || nombreArchivo))
+    : null
   const sistemaChat = sistemaPorCapas({
     semiestatico: datosDocente.semiestatico,
     dinamico: [
@@ -2213,6 +2223,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
       orientacionDelTurno ? instruccionesOrientacion(orientacionDelTurno) : '',
       textoFechaHora(infoFechaHora),
       datosDocente.delTurno, contextoRAG, contextoProceso, bloqueVoz, bloqueConsultaOficial,
+      candidatoVisual ? instruccionVisual(candidatoVisual) : '',
     ],
   })
   const parametrosClaude = {
@@ -2482,7 +2493,11 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
     textoVisible += visible
     return visible
   }
-  const pasarTexto = (delta: string) => pasarFiltrado(filtroPresentacion.agregar(delta))
+  // Bloque visual del modelo (MPI-1D): se retira SIEMPRE del texto (completo,
+  // parcial, inválido o truncado); solo en un turno candidato se convierte
+  // en presentación al final.
+  const filtroVisual = new FiltroBloqueVisual()
+  const pasarTexto = (delta: string) => pasarFiltrado(filtroPresentacion.agregar(filtroVisual.agregar(delta)))
   const readable = new ReadableStream({
     async start(controladorStream) {
       const controller = controladorTolerante(controladorStream, cancelacion)
@@ -2596,7 +2611,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // procesa, guarda ni entrega como definitivo.
         if (!generacionCompleta && cancelacion.cancelada) throw new CancelacionChat('claude_stream')
         // Final retenido por el filtro de presentación (nunca una apertura completa).
-        const restoModelo = pasarFiltrado(filtroPresentacion.cerrar())
+        const restoModelo = pasarFiltrado(filtroPresentacion.agregar(filtroVisual.cerrar()) + filtroPresentacion.cerrar())
         if (restoModelo) controller.enqueue(encoder.encode(restoModelo))
         // Última línea retenida por el filtro de fuentes.
         const restoFuentes = filtroFuentes ? filtroFuentes.cerrar() : ''
@@ -2858,6 +2873,13 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         if (presentacionDelTurno && userId) {
           const marca = await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [presentacionDelTurno], fuentesDelTurno)
           if (marca) controller.enqueue(encoder.encode(marca))
+        }
+        else if (candidatoVisual) {
+          const bloque = filtroVisual.bloqueCompleto()
+          const resultado = bloque ? presentacionDeBloqueModelo(bloque, fuentesDelTurno) : null
+          const marca = resultado?.ok ? await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId!), [resultado.presentacion], fuentesDelTurno) : ''
+          if (marca) controller.enqueue(encoder.encode(marca))
+          console.log(`[MPI_MODELO] candidato=${candidatoVisual.tipo} motivo=${candidatoVisual.motivo} bloque=${bloque ? 'si' : 'no'} resultado=${!bloque ? 'sin_bloque' : resultado!.ok ? (marca ? 'emitida' : 'no_registrada') : `invalido:${resultado!.motivo}`} bytes=${bloque?.length ?? 0} salida=${usoDelTurno.salida} id=${resultado?.ok && marca ? resultado.presentacion.id : '-'}`)
         }
         // Edición del referente terminada (generación completa): solo un
         // documento distinto es versión nueva. Idéntico: la versión vigente se
