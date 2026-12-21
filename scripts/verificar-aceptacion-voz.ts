@@ -533,6 +533,36 @@ function verificar(ok: boolean, nombre: string) {
     }
   }
 
+  // ============================================================
+  // 12. Relectura por estructura (prueba real a737ed1: «Vuélvemelos a leer»)
+  // ============================================================
+  {
+    const { detectarPeticionLectura } = await import('../lib/asistente/deteccionFinTurno')
+    const { contenidoParaLectura } = await import('../lib/asistente/artefactoLectura')
+    const relecturas = ['Vuélvemelos a leer', 'Vuélvemelo a leer', 'Vuélvemela a leer', 'Vuelve a leerlos', 'Vuelve a leérmelos', 'Vuelve a leer eso', 'Léemelos', 'Léemelas otra vez', 'Léelos de nuevo', 'Lee eso otra vez', 'Léemelo todo otra vez', '¿Puedes volver a leerlo?', 'Vuélvelo a leer por favor', 'Léemelo nuevamente', 'Oye, léemelo completo', 'Léelo en voz alta']
+    const nuevas = ['Vuelve a leer el cuento de dinosaurios', 'Léeme un cuento', 'Léemelo y resúmelo', 'Vuelve a hacerlo más corto', 'Lee el plan de estudios', 'Léeme los resultados de noviembre', 'Vuélvemelos a escribir', 'Lee cuántos alumnos faltaron', 'Vuelve a leer la planeación de fracciones y corrígela', 'Leer es importante para los alumnos']
+    verificar(relecturas.every((t) => detectarPeticionLectura(t)?.tipo === null), '12a. Relectura en singular, plural y con pronombres pegados, sin frases literales')
+    verificar(!nuevas.some((t) => !!detectarPeticionLectura(t)) && detectarPeticionLectura('Léeme el examen')?.tipo === 'examen',
+      '12b. Ampliación, modificación o consulta nueva siguen al Chat; el referente explícito se conserva')
+    const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const motor = new MotorOpenAIRealtime()
+    const m = motor as unknown as Record<string, unknown> & { manejarEventoServidor: (e: unknown) => void }
+    const enviados: { type: string; response?: { metadata?: Record<string, string>; input?: { content: { text: string }[] }[] } }[] = []
+    const alChat: string[] = []
+    m.canal = { readyState: 'open', send: (x: string) => enviados.push(JSON.parse(x)), close: () => {} }
+    motor.establecerCanalDeTexto(async (t) => { alChat.push(t) })
+    motor.establecerInterruptorTexto(() => {})
+    const respuesta = { id: 'r', rol: 'asistente' as const, texto: 'Resultados confirmados de 4° B: 110 Dominio destacado.', creadoEn: 3 }
+    motor.establecerLectorArtefactos((tipo) => contenidoParaLectura([respuesta], tipo))
+    const srv = (type: string, extra: Record<string, unknown> = {}) => m.manejarEventoServidor({ type, ...extra })
+    srv('input_audio_buffer.speech_started', { item_id: 'v1', audio_start_ms: 0 })
+    srv('input_audio_buffer.speech_stopped', { item_id: 'v1', audio_end_ms: 900 })
+    srv('conversation.item.input_audio_transcription.completed', { item_id: 'v1', transcript: 'Vuélvemelos a leer.' })
+    await esperar(200)
+    const texto = enviados.find((e) => e.type === 'response.create' && e.response?.metadata?.lectura)?.response?.input?.[0]?.content?.[0]?.text ?? ''
+    verificar(alChat.length === 0 && texto.includes('110 Dominio destacado'), '12c. El caso real: «Vuélvemelos a leer» relee localmente la última respuesta (sin servidor, sin IA, sin mensajes)')
+  }
+
   console.log('')
   if (fallos > 0) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }
   console.log('Todas las pruebas pasaron.')

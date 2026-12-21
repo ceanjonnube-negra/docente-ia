@@ -180,10 +180,35 @@ const VOLVER_A_LEER = '(?:vuelve|vuelva|puedes volver) a leer ?(?:me ?lo|lo|me ?
 const PETICION_LECTURA_CLARA = new RegExp(`^${RELLENO}(?:(?:${LEEMELO})(?: en voz alta)?|${VOLVER_A_LEER}|lee ?me (?:eso|esto|el contenido)|lee ?me (?:el|la) (examen|actividad|planeacion|documento)|quiero escucharlo|lee en voz alta)${CIERRE}$`)
 const PETICION_LECTURA_AMBIGUA = new RegExp(`^${RELLENO}(?:dimelo con tu voz|quiero escucharte)${CIERRE}$`)
 
+// Relectura por ESTRUCTURA (no frases literales): el verbo «leer» o «volver a
+// leer», con cualquier combinación de pronombres pegados (me/te/nos +
+// lo/los/la/las: «léemelos», «vuélvemelos a leer», «vuelve a leérmela»),
+// seguido SOLO de una referencia deíctica («eso», «todo») y de modificadores
+// de repetición o forma («otra vez», «de nuevo», «nuevamente», «completo»,
+// «en voz alta», «por favor»). Cualquier sustantivo o petición nueva
+// («léeme el cuento…», «vuelve a hacerlo más corto», «léelo y resúmelo») la
+// convierte en una consulta normal.
+const CLITICOS = '(?:me|te|nos)?(?:lo|los|la|las)?'
+const VERBO_RELECTURA = new RegExp(`^(?:(?:puedes|podrias|quieres) )?(?:(?:vuelve|vuelva|vuelvas|volver)${CLITICOS} a leer${CLITICOS}|(?:lee|lea|leer)${CLITICOS})$`)
+const PERMITIDAS_RELECTURA = new Set(['eso', 'esto', 'todo', 'otra', 'vez', 'de', 'nuevo', 'nuevamente', 'completo', 'completa', 'completos', 'completas', 'en', 'voz', 'alta', 'por', 'favor', 'porfa', 'otravez'])
+const PREVIAS_RELECTURA = new Set(['oye', 'bueno', 'ya', 'por', 'favor', 'porfa', 'ahora'])
+function esRelecturaEstructural(normal: string): boolean {
+  const palabras = normal.split(' ').filter(Boolean)
+  let i = 0
+  while (i < palabras.length && PREVIAS_RELECTURA.has(palabras[i])) i++
+  // El verbo ocupa de 1 a 4 palabras («vuelve a leerlo», «puedes volver a leerlo»).
+  for (let n = Math.min(4, palabras.length - i); n >= 1; n--) {
+    if (!VERBO_RELECTURA.test(palabras.slice(i, i + n).join(' '))) continue
+    return palabras.slice(i + n).every((p) => PERMITIDAS_RELECTURA.has(p))
+  }
+  return false
+}
+
 export function detectarPeticionLectura(texto: string): PeticionLectura | null {
   const normal = normalizarComando(texto)
   const clara = PETICION_LECTURA_CLARA.exec(normal)
   if (clara) return { tipo: (clara[1] as TipoArtefactoLectura | undefined) ?? null, ambigua: false }
+  if (esRelecturaEstructural(normal)) return { tipo: null, ambigua: false }
   return PETICION_LECTURA_AMBIGUA.test(normal) ? { tipo: null, ambigua: true } : null
 }
 
