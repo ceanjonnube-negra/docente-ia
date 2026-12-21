@@ -563,6 +563,36 @@ function verificar(ok: boolean, nombre: string) {
     verificar(alChat.length === 0 && texto.includes('110 Dominio destacado'), '12c. El caso real: «Vuélvemelos a leer» relee localmente la última respuesta (sin servidor, sin IA, sin mensajes)')
   }
 
+  // ============================================================
+  // 13. Referencia nominal a lo ya dicho (prueba real c037472: «Vuélveme a leer este último reporte»)
+  // ============================================================
+  {
+    const { detectarPeticionLectura } = await import('../lib/asistente/deteccionFinTurno')
+    const { contenidoParaLectura } = await import('../lib/asistente/artefactoLectura')
+    const releer = ['Vuélveme a leer este último reporte', 'Léeme la respuesta anterior', 'Vuelve a leerme esos resultados', 'Léeme lo que me acabas de decir', 'Vuélveme a leer lo que me dijiste', 'Léeme otra vez el último resumen', 'Lee de nuevo ese mensaje', 'Vuelve a leer lo último']
+    const chat = ['Hazme un resumen y vuélvemelo a leer', 'Léeme los resultados', 'Léeme los resultados de noviembre', 'Léeme el resumen de fracciones', 'Vuelve a leer este reporte y corrígelo', 'Léeme el último reporte de Ana', 'Léeme ese cuento', 'Léeme la respuesta anterior y hazla más corta']
+    verificar(releer.every((t) => detectarPeticionLectura(t)?.tipo === null), '13a. Referencias nominales a lo ya dicho (demostrativo o «último/anterior», «lo que me acabas de decir»): relectura local')
+    verificar(!chat.some((t) => !!detectarPeticionLectura(t)) && detectarPeticionLectura('Léeme el documento')?.tipo === 'documento',
+      '13b. Peticiones compuestas, temas nuevos, artículos sin marca de lo ya dicho y modificaciones siguen al Chat; el documento explícito se conserva')
+    const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const motor = new MotorOpenAIRealtime()
+    const m = motor as unknown as Record<string, unknown> & { manejarEventoServidor: (e: unknown) => void }
+    const enviados: { type: string; response?: { metadata?: Record<string, string>; input?: { content: { text: string }[] }[] } }[] = []
+    const alChat: string[] = []
+    m.canal = { readyState: 'open', send: (x: string) => enviados.push(JSON.parse(x)), close: () => {} }
+    motor.establecerCanalDeTexto(async (t) => { alChat.push(t) })
+    motor.establecerInterruptorTexto(() => {})
+    const reporte = { id: 'r', rol: 'asistente' as const, texto: 'Los dos alumnos de 3° A trabajaron el proyecto de cuentos.', creadoEn: 3 }
+    motor.establecerLectorArtefactos((tipo) => contenidoParaLectura([reporte], tipo))
+    const srv = (type: string, extra: Record<string, unknown> = {}) => m.manejarEventoServidor({ type, ...extra })
+    srv('input_audio_buffer.speech_started', { item_id: 'w1', audio_start_ms: 0 })
+    srv('input_audio_buffer.speech_stopped', { item_id: 'w1', audio_end_ms: 1200 })
+    srv('conversation.item.input_audio_transcription.completed', { item_id: 'w1', transcript: 'Vuélveme a leer este último reporte.' })
+    await esperar(200)
+    const texto = enviados.find((e) => e.type === 'response.create' && e.response?.metadata?.lectura)?.response?.input?.[0]?.content?.[0]?.text ?? ''
+    verificar(alChat.length === 0 && texto.includes('trabajaron el proyecto de cuentos'), '13c. El caso real: relectura local del último reporte, sin servidor, sin modelo y sin mensaje nuevo')
+  }
+
   console.log('')
   if (fallos > 0) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }
   console.log('Todas las pruebas pasaron.')

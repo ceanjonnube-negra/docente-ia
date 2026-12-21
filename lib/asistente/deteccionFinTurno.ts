@@ -192,6 +192,31 @@ const CLITICOS = '(?:me|te|nos)?(?:lo|los|la|las)?'
 const VERBO_RELECTURA = new RegExp(`^(?:(?:puedes|podrias|quieres) )?(?:(?:vuelve|vuelva|vuelvas|volver)${CLITICOS} a leer${CLITICOS}|(?:lee|lea|leer)${CLITICOS})$`)
 const PERMITIDAS_RELECTURA = new Set(['eso', 'esto', 'todo', 'otra', 'vez', 'de', 'nuevo', 'nuevamente', 'completo', 'completa', 'completos', 'completas', 'en', 'voz', 'alta', 'por', 'favor', 'porfa', 'otravez'])
 const PREVIAS_RELECTURA = new Set(['oye', 'bueno', 'ya', 'por', 'favor', 'porfa', 'ahora'])
+// Referencia nominal a lo YA dicho (no a un tema): un sintagma corto marcado
+// como existente —demostrativo («este reporte», «esos resultados») o «último»/
+// «anterior» («la respuesta anterior», «el último resumen»)— sobre un
+// sustantivo que designa la propia respuesta; o «lo que me acabas de decir».
+// Un artículo solo («léeme los resultados») o un tema añadido («…de
+// noviembre») no es una referencia: sigue al Chat.
+const DEMOSTRATIVOS = new Set(['este', 'esta', 'estos', 'estas', 'ese', 'esa', 'esos', 'esas', 'aquel', 'aquella'])
+const ARTICULOS = new Set(['el', 'la', 'los', 'las', 'tu', 'mi'])
+const CALIFICA_PREVIO = new Set(['ultimo', 'ultima', 'ultimos', 'ultimas', 'anterior', 'anteriores', 'mismo', 'misma', 'mismos', 'mismas'])
+const DESIGNA_RESPUESTA = new Set(['reporte', 'reportes', 'resumen', 'resumenes', 'resultado', 'resultados', 'respuesta', 'respuestas', 'mensaje', 'mensajes', 'texto', 'informe', 'explicacion', 'datos', 'contenido'])
+const LO_DICHO = /^lo (?:ultimo|anterior|que (?:me |nos )?(?:acabas de |has )?(?:decir|dicho|dijiste|leer|leido|leiste|mostrar|mostrado|mostraste|responder|respondido|respondiste|contestar|contestado|contestaste))$/
+// Devuelve cuántas palabras ocupa la referencia que empieza en i (0 si no hay).
+function referenciaALoDicho(palabras: string[], i: number): number {
+  for (let n = Math.min(7, palabras.length - i); n >= 2; n--) if (LO_DICHO.test(palabras.slice(i, i + n).join(' '))) return n
+  const det = palabras[i]
+  if (!DEMOSTRATIVOS.has(det) && !ARTICULOS.has(det)) return 0
+  let j = i + 1
+  let previo = DEMOSTRATIVOS.has(det)
+  if (CALIFICA_PREVIO.has(palabras[j])) { previo = true; j++ }
+  if (!DESIGNA_RESPUESTA.has(palabras[j])) return 0
+  j++
+  if (CALIFICA_PREVIO.has(palabras[j])) { previo = true; j++ }
+  return previo ? j - i : 0
+}
+
 function esRelecturaEstructural(normal: string): boolean {
   const palabras = normal.split(' ').filter(Boolean)
   let i = 0
@@ -199,7 +224,17 @@ function esRelecturaEstructural(normal: string): boolean {
   // El verbo ocupa de 1 a 4 palabras («vuelve a leerlo», «puedes volver a leerlo»).
   for (let n = Math.min(4, palabras.length - i); n >= 1; n--) {
     if (!VERBO_RELECTURA.test(palabras.slice(i, i + n).join(' '))) continue
-    return palabras.slice(i + n).every((p) => PERMITIDAS_RELECTURA.has(p))
+    // Después: modificadores y, como mucho, UNA referencia a lo ya dicho.
+    let j = i + n
+    let referencia = false
+    while (j < palabras.length) {
+      if (PERMITIDAS_RELECTURA.has(palabras[j])) { j++; continue }
+      const largo = referencia ? 0 : referenciaALoDicho(palabras, j)
+      if (!largo) return false
+      referencia = true
+      j += largo
+    }
+    return true
   }
   return false
 }
