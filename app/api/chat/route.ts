@@ -24,6 +24,8 @@ import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presen
 import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentacion/bloqueModelo'
 import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
+import { acervoActivo, bloqueEvidenciaAcervo, prepararEvidenciaAcervo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, type Cita } from '@/lib/acervo/citas'
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -1080,6 +1082,16 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   const fuentesReferidasLeidas = leerFuentesConfirmadas(fuentesReferidas)
   const referenteAnterior: FuenteDeModulo | null = fuentesReferidasLeidas.find(esFuenteDeModulo) ?? null
   let fuentesDelTurno: FuenteConfirmada[] = []
+  // Acervo educativo (F2): evidencia del turno y presentación de sus fuentes
+  // citadas (solo las que pasan las comprobaciones deterministas).
+  let evidenciaAcervo: EvidenciaAcervo | null = null
+  const presentarCitasAcervo = (citas: Cita[]) => {
+    if (!evidenciaAcervo?.piezas.length) return
+    const { validas, descartadas } = validarCitas(citas, evidenciaAcervo.piezas)
+    const fuentes = fuentesDeCitas(validas, evidenciaAcervo.cicloVigente, new Date().toISOString())
+    fuentesDelTurno = [...fuentesDelTurno, ...fuentes]
+    console.log(`[ACERVO] citas=${citas.length} claves_validas=${[...validas.keys()].join(',') || '-'} fuentes=${fuentes.length} descartadas=${descartadas.map((d) => `${d.clave}:${d.motivo}`).join(' | ') || '-'}`)
+  }
   // Presentación de la evidencia canónica en que se basa una respuesta del
   // modelo (continuidad u orientación): se emite al cierre, tras las fuentes.
   let presentacionDelTurno: Presentacion | null = null
@@ -1673,6 +1685,26 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           }
         } catch (e) {
           console.error('[REFERENCIAS] no se pudo consultar el catálogo:', (e as Error).message)
+        }
+      }
+      // Acervo educativo (F2): ANTES de generar, evidencia verificada para una
+      // respuesta educativa (conversación, planeación o material) con tema.
+      // Fase: la explícita del mensaje o la del grupo activo. Sin IA; una
+      // consulta sin términos de tema o sin fragmentos pertinentes no añade
+      // nada y el asistente responde con su conocimiento general.
+      if (acervoActivo() && userId && !normativaDelTurno && !tieneImagenAdjunta && !edicionDelReferente && !esEdicionDocumento
+        && (clasificacion.intencion_principal === 'conversacion_general'
+          || (clasificacion.intencion_principal === 'planeacion_generar' && clasificacion.accion_planeacion_generar !== 'aprobar')
+          || (clasificacion.intencion_principal === 'consultar_documentos' && !!accionDocumental))) {
+        try {
+          const perfilAcervo = await cargarPerfilEntrega(supabaseUser, userId)
+          evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, String(mensaje ?? ''), { faseGrupo: faseDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado), curricular: true })
+          const bloqueAcervo = evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : ''
+          if (bloqueAcervo) contextoEnriquecido += `\n\n${bloqueAcervo}`
+          console.log(`[ACERVO] intencion=${clasificacion.intencion_principal} fase=${evidenciaAcervo?.fase ?? '-'} terminos=${evidenciaAcervo?.terminos.join(',') ?? '-'} recuperados=${evidenciaAcervo?.recuperados ?? 0} piezas=${evidenciaAcervo?.piezas.map((x) => `${x.clave}:${x.fragmento.identidad}${x.fragmento.pagina ? `@${x.fragmento.pagina}` : ''}`).join(',') || '-'} caracteres=${bloqueAcervo.length} ms=${evidenciaAcervo?.ms ?? 0}`)
+        } catch (e) {
+          evidenciaAcervo = null
+          console.error('[ACERVO] sin evidencia (falla de recuperación):', (e as Error).message)
         }
       }
       // La asistencia siempre se vuelve a consultar con su periodo (nuevo o
@@ -2344,7 +2376,12 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           progreso('redaccion', TIMEOUT_ANTHROPIC_DOCUMENTO_MS)
           return medirCliente(client, telemetriaUso, 'respuesta').messages.create({ ...parametrosClaude, system: systemCaso3, stream: false }, { timeout: TIMEOUT_ANTHROPIC_DOCUMENTO_MS, signal: cancelacion.señal, maxRetries: 0 })
         }, 'claude-documento-combinado', cancelacion.señal)
-        const texto = respuestaCompleta.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+        const textoModelo = respuestaCompleta.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+        // Acervo: claves retiradas del documento; fuentes citadas validadas.
+        const citasDocumento = evidenciaAcervo?.piezas.length ? quitarCitasAcervo(textoModelo) : null
+        const texto = citasDocumento ? citasDocumento.texto : textoModelo
+        if (citasDocumento) presentarCitasAcervo(citasDocumento.citas)
+        const marcaFuentesAcervo = fuentesDelTurno.some((f) => f.tipo === 'acervo') ? marcadorFuentesConfirmadas(fuentesDelTurno.filter((f) => f.tipo === 'acervo')) : ''
         // Documento nuevo con formato explícito, confirmado de forma
         // determinista: la entrega no depende del emoji ni del estilo del
         // título que eligió el modelo (p. ej. "📢 AVISO…"), solo de que haya
@@ -2402,9 +2439,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
               return `${confirmacionFinalOperacion({ resultado: 'sin_cambios', formato: formatoFinal, documento: tipoDelDocumento(texto) })}\n${marcador}${marcadorDerivadoDe(edicionDelReferente)}`
             }
             vincularResultado({ versionDe: edicionDelReferente })
-            return `${confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}`
+            return `${confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}${marcaFuentesAcervo}`
           }
-          return `${confirmacionFinalOperacion({ resultado: 'nuevo', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}`
+          return `${confirmacionFinalOperacion({ resultado: 'nuevo', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcaFuentesAcervo}`
         }
         console.log(`[PIPELINE ${etiquetaCaso3}:contenido] Claude no produjo un documento formal — se entrega como respuesta normal`)
         // Claude no produjo un documento formal (era más bien una consulta
@@ -2497,7 +2534,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   // parcial, inválido o truncado); solo en un turno candidato se convierte
   // en presentación al final.
   const filtroVisual = new FiltroBloqueVisual()
-  const pasarTexto = (delta: string) => pasarFiltrado(filtroPresentacion.agregar(filtroVisual.agregar(delta)))
+  // Claves del acervo ([E1], [C2]): retiradas del texto, registradas con su oración.
+  const filtroCitas = evidenciaAcervo?.piezas.length ? new FiltroCitasAcervo() : null
+  const sinCitas = (t: string) => (filtroCitas ? filtroCitas.agregar(t) : t)
+  const pasarTexto = (delta: string) => pasarFiltrado(filtroPresentacion.agregar(sinCitas(filtroVisual.agregar(delta))))
   const readable = new ReadableStream({
     async start(controladorStream) {
       const controller = controladorTolerante(controladorStream, cancelacion)
@@ -2611,7 +2651,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // procesa, guarda ni entrega como definitivo.
         if (!generacionCompleta && cancelacion.cancelada) throw new CancelacionChat('claude_stream')
         // Final retenido por el filtro de presentación (nunca una apertura completa).
-        const restoModelo = pasarFiltrado(filtroPresentacion.agregar(filtroVisual.cerrar()) + filtroPresentacion.cerrar())
+        const restoModelo = pasarFiltrado(filtroPresentacion.agregar(sinCitas(filtroVisual.cerrar()) + (filtroCitas ? filtroCitas.cerrar() : '')) + filtroPresentacion.cerrar())
         if (restoModelo) controller.enqueue(encoder.encode(restoModelo))
         // Última línea retenida por el filtro de fuentes.
         const restoFuentes = filtroFuentes ? filtroFuentes.cerrar() : ''
@@ -2869,6 +2909,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         console.log(`[USO_CHAT] ruta=${rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno} llamadas=${usoDelTurno.llamadas} entrada=${usoDelTurno.entrada} salida=${usoDelTurno.salida} cache_lectura=${usoDelTurno.cacheLectura} cache_escritura=${usoDelTurno.cacheEscritura} busquedas=${usoDelTurno.busquedas} fuentes_externas=${fuentesDelTurno.filter((f) => f.tipo === 'oficial_externa').length} duracion_ms=${Date.now() - inicioRequestMs}`)
         agregarReferenciasMencionadas(textoVisible)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
+        if (filtroCitas) presentarCitasAcervo(filtroCitas.citas)
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcadorFuentesConfirmadas(fuentesDelTurno)))
         if (presentacionDelTurno && userId) {
           const marca = await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [presentacionDelTurno], fuentesDelTurno)
@@ -2876,7 +2917,8 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         }
         else if (candidatoVisual) {
           const bloque = filtroVisual.bloqueCompleto()
-          const resultado = bloque ? presentacionDeBloqueModelo(bloque, fuentesDelTurno) : null
+          // Las claves del acervo nunca forman parte de un visual.
+          const resultado = bloque ? presentacionDeBloqueModelo(bloque.replace(/\s*\[[EC]\d{1,2}(?:\s*[,;]\s*[EC]\d{1,2})*\]/g, ''), fuentesDelTurno) : null
           const marca = resultado?.ok ? await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId!), [resultado.presentacion], fuentesDelTurno) : ''
           if (marca) controller.enqueue(encoder.encode(marca))
           console.log(`[MPI_MODELO] candidato=${candidatoVisual.tipo} motivo=${candidatoVisual.motivo} bloque=${bloque ? 'si' : 'no'} resultado=${!bloque ? 'sin_bloque' : resultado!.ok ? (marca ? 'emitida' : 'no_registrada') : `invalido:${resultado!.motivo}`} bytes=${bloque?.length ?? 0} salida=${usoDelTurno.salida} id=${resultado?.ok && marca ? resultado.presentacion.id : '-'}`)

@@ -33,6 +33,13 @@ export type FuenteConfirmada =
   | FuenteOficialExterna
   | FuenteOpcionesNormativas
   | FuenteReferenciaOficial
+  | FuenteAcervo
+
+// Acervo educativo (F2): fragmento de un documento verificado del acervo que
+// la respuesta citó y cuya cita pasó las comprobaciones deterministas
+// (lib/acervo/citas.ts). titulo, url (con #page=N) y nota (página y
+// edición) son metadata del servidor, nunca del modelo.
+export type FuenteAcervo = { tipo: 'acervo'; identidad: string; autoridad: 'curricular' | 'factual'; titulo: string; url: string; pagina: number | null; ciclo: string | null; edicionAnterior: boolean; nota: string | null; consultadoEn: string }
 
 // Consulta normativa fundamentada (3B-3b): referencia a la evidencia usada
 // de la memoria normativa central. No depende de un grupo: la versión
@@ -60,8 +67,8 @@ export type FuenteOpcionesNormativas = { tipo: 'normativa_opciones'; opciones: {
 
 // Las fuentes de módulo (datos del grupo) se reconstruyen con herramientas
 // de módulo; la normativa y las externas, nunca por ese camino.
-export type FuenteDeModulo = Exclude<FuenteConfirmada, FuenteNormativa | FuenteOficialExterna | FuenteOpcionesNormativas | FuenteReferenciaOficial>
-export const esFuenteDeModulo = (f: FuenteConfirmada): f is FuenteDeModulo => f.tipo !== 'normativa' && f.tipo !== 'oficial_externa' && f.tipo !== 'normativa_opciones' && f.tipo !== 'referencia_oficial'
+export type FuenteDeModulo = Exclude<FuenteConfirmada, FuenteNormativa | FuenteOficialExterna | FuenteOpcionesNormativas | FuenteReferenciaOficial | FuenteAcervo>
+export const esFuenteDeModulo = (f: FuenteConfirmada): f is FuenteDeModulo => f.tipo !== 'normativa' && f.tipo !== 'oficial_externa' && f.tipo !== 'normativa_opciones' && f.tipo !== 'referencia_oficial' && f.tipo !== 'acervo'
 
 // Enlaces verificados: solo https; las externas, solo dominios oficiales.
 const enlaceSeguro = (v: unknown): v is string => { if (typeof v !== 'string' || v.length > 600) return false; try { return new URL(v).protocol === 'https:' } catch { return false } }
@@ -209,6 +216,7 @@ export function fuentesConEnlace(fuentes: FuenteConfirmada[] | undefined): Enlac
   const enlaces = (fuentes ?? []).flatMap((f): EnlaceFuente[] => {
     if ((f.tipo === 'normativa' && f.url && f.titulo) || f.tipo === 'oficial_externa') return [{ titulo: f.titulo!, url: f.url!, clase: 'consultada' }]
     if (f.tipo === 'referencia_oficial') return [{ titulo: f.titulo, url: f.url, clase: f.consultada ? 'consultada' : 'mencionada', ...(NOTA_VIGENCIA[f.vigencia] ? { nota: NOTA_VIGENCIA[f.vigencia] } : {}), ...(f.sucesor ? { sucesor: f.sucesor } : {}) }]
+    if (f.tipo === 'acervo') return [{ titulo: f.titulo, url: f.url, clase: 'consultada', ...(f.nota ? { nota: f.nota } : {}) }]
     return []
   })
   // Una misma URL consultada prevalece sobre su mención.
@@ -285,6 +293,12 @@ export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
       unidades: f.unidades as string[], sucesor: s ? { titulo: s.titulo as string, url: s.url as string } : null, consultadoEn: f.consultadoEn }
   }
   if (f.tipo === 'normativa_opciones') return leerFuenteOpciones(f)
+  if (f.tipo === 'acervo') {
+    if (typeof f.identidad !== 'string' || !/^(edu|ref):[a-z0-9:._-]{3,120}$/.test(f.identidad) || !['curricular', 'factual'].includes(f.autoridad as string) || !tituloSeguro(f.titulo) || !enlaceSeguro(f.url)
+      || !(f.pagina === null || (Number.isInteger(f.pagina) && (f.pagina as number) > 0)) || !(f.ciclo === null || (typeof f.ciclo === 'string' && /^20\d{2}-20\d{2}$/.test(f.ciclo)))
+      || typeof f.edicionAnterior !== 'boolean' || !(f.nota === null || (typeof f.nota === 'string' && f.nota.length <= 160)) || !esFecha(f.consultadoEn)) return null
+    return { tipo: 'acervo', identidad: f.identidad, autoridad: f.autoridad as FuenteAcervo['autoridad'], titulo: f.titulo, url: f.url, pagina: f.pagina as number | null, ciclo: f.ciclo as string | null, edicionAnterior: f.edicionAnterior, nota: f.nota as string | null, consultadoEn: f.consultadoEn }
+  }
   if (!esId(f.grupoId) || !esFecha(f.consultadoEn)) return null
   const base = { grupoId: f.grupoId, consultadoEn: f.consultadoEn }
   if (f.tipo === 'resultados_grupo' || f.tipo === 'resultados_alumno') {

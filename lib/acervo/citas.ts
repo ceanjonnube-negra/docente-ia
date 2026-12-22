@@ -1,0 +1,135 @@
+// lib/acervo/citas.ts
+//
+// Citas del acervo en la respuesta del modelo (F2), sin IA:
+//   - FiltroCitasAcervo retira las claves ([E1], [C2], [E1, E3]) del stream
+//     (nunca se ven ni se guardan) y registra cada una con la oración que
+//     acompaña. quitarCitasAcervo hace lo mismo con un texto completo
+//     (documentos).
+//   - validarCitas: una fuente se presenta solo si el modelo la citó Y la cita
+//     pasa comprobaciones deterministas: la clave existe en el paquete del
+//     turno; cada fecha, año o cifra de la oración citada aparece en UNA
+//     MISMA ORACIÓN del fragmento que comparte con la afirmación al menos dos
+//     palabras de contenido (un dato de otro hecho del mismo fragmento no
+//     cuenta: «1820» de otra oración no respalda «Plan de Iguala, 1820»); y
+//     la oración comparte con el fragmento al menos dos palabras de
+//     contenido. Estas comprobaciones son NECESARIAS, no suficientes: la
+//     correspondencia de sentido la juzga el modelo al citar; el sistema
+//     nunca rotula una afirmación como «comprobada».
+//   - fuentesDeCitas: una fuente por documento y página, con enlace directo.
+
+import type { FuenteAcervo } from '@/lib/asistente/fuentesConfirmadas'
+import { rotuloEdicion, type PiezaEvidencia } from './evidencia'
+
+export type Cita = { clave: string; oracion: string }
+const MARCA = /\s*\[((?:[EC]\d{1,2})(?:\s*[,;]\s*[EC]\d{1,2})*)\]/g
+// Final que podría ser el inicio de una clave (o espacios que la precedan).
+const INICIO_POSIBLE = /(?:\s*\[(?:[EC](?:\d{1,2}(?:\s*[,;]\s*(?:[EC]\d{0,2})?)*)?)?|\s+)$/
+
+function clavesDe(grupo: string): string[] { return grupo.split(/\s*[,;]\s*/).filter(Boolean) }
+
+export class FiltroCitasAcervo {
+  private pendiente = ''
+  private oracion = ''
+  private anterior = ''
+  readonly citas: Cita[] = []
+
+  private registrar(visible: string) {
+    for (const ch of visible) {
+      this.oracion += ch
+      if (/[.!?…\n]/.test(ch) && this.oracion.trim().length > 3) { this.anterior = this.oracion; this.oracion = '' }
+    }
+  }
+  private citar(claves: string[]) {
+    // La clave acompaña a la oración en curso; si va después del punto, a la anterior.
+    const oracion = this.oracion.trim().length > 3 ? this.oracion : this.anterior
+    for (const clave of claves) this.citas.push({ clave, oracion: oracion.trim() })
+  }
+
+  agregar(fragmento: string): string {
+    const texto = this.pendiente + fragmento
+    this.pendiente = ''
+    let salida = ''
+    let ultimo = 0
+    for (const m of texto.matchAll(MARCA)) {
+      const previo = texto.slice(ultimo, m.index)
+      this.registrar(previo)
+      salida += previo
+      this.citar(clavesDe(m[1]))
+      ultimo = m.index! + m[0].length
+    }
+    let resto = texto.slice(ultimo)
+    // Retiene un posible inicio de clave (o espacio previo) partido entre fragmentos.
+    const p = resto.match(INICIO_POSIBLE)
+    if (p && p[0].length) { this.pendiente = p[0]; resto = resto.slice(0, resto.length - p[0].length) }
+    this.registrar(resto)
+    return salida + resto
+  }
+
+  cerrar(): string {
+    const resto = this.pendiente
+    this.pendiente = ''
+    this.registrar(resto)
+    return resto
+  }
+}
+
+export function quitarCitasAcervo(texto: string): { texto: string; citas: Cita[] } {
+  const f = new FiltroCitasAcervo()
+  const limpio = f.agregar(texto) + f.cerrar()
+  return { texto: limpio, citas: f.citas }
+}
+
+const normal = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const MESES = 'enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre'
+// Datos verificables de una oración: «24 de febrero», años y cifras.
+export function datosVerificables(oracion: string): string[] {
+  const n = normal(oracion)
+  const fechas = [...n.matchAll(new RegExp(`\\b(\\d{1,2}) de (${MESES})\\b`, 'g'))].map((m) => `${Number(m[1])} de ${m[2]}`)
+  const sinFechas = n.replace(new RegExp(`\\b\\d{1,2} de (${MESES})\\b`, 'g'), ' ')
+  const cifras = (sinFechas.match(/\b\d+(?:[.,]\d+)?\b/g) ?? []).filter((c) => !/^[0-9]$/.test(c))
+  return [...new Set([...fechas, ...cifras])]
+}
+const VACIAS = new Set('el la los las un una unos unas de del al y o u e a en con por para que se su sus es son fue fueron como mas pero sin sobre entre este esta estos estas ese esa eso lo le les ya muy tambien cuando donde porque hay ser estar tiene tienen'.split(' '))
+const palabras = (t: string) => new Set(normal(t).match(/[a-zñ]{4,}/g)?.filter((w) => !VACIAS.has(w)) ?? [])
+const raiz = (w: string) => w.slice(0, 5)
+
+export type ResultadoCitas = { fuentes: FuenteAcervo[]; validas: string[]; descartadas: { clave: string; motivo: string }[] }
+
+export function validarCitas(citas: Cita[], piezas: PiezaEvidencia[]): { validas: Map<string, PiezaEvidencia>; descartadas: { clave: string; motivo: string }[] } {
+  const porClave = new Map(piezas.map((p) => [p.clave, p]))
+  const validas = new Map<string, PiezaEvidencia>()
+  const descartadas: { clave: string; motivo: string }[] = []
+  const fallidas = new Set<string>()
+  for (const c of citas) {
+    const pieza = porClave.get(c.clave)
+    if (!pieza) { descartadas.push({ clave: c.clave, motivo: 'clave inexistente' }); continue }
+    const fuente = normal(`${pieza.fragmento.encabezado} ${pieza.fragmento.texto}`).replace(/\s+/g, ' ')
+    const propias = [...palabras(c.oracion)].map(raiz)
+    const oracionesFuente = fuente.split(/(?<=[.!?;])\s+/)
+    const respaldaDato = (d: string) => oracionesFuente.some((o) => o.includes(d) && new Set([...palabras(o)].map(raiz)).size > 0 && propias.filter((w) => [...palabras(o)].some((x) => raiz(x) === w)).length >= Math.min(2, propias.length))
+    const ausente = datosVerificables(c.oracion).find((d) => !respaldaDato(d))
+    if (ausente) { fallidas.add(c.clave); descartadas.push({ clave: c.clave, motivo: `dato sin respaldo en una misma oración del fragmento: ${ausente}` }); continue }
+    const enFuente = new Set([...palabras(fuente)].map(raiz))
+    const comunes = [...palabras(c.oracion)].filter((w) => enFuente.has(raiz(w)))
+    if (comunes.length < 2) { fallidas.add(c.clave); descartadas.push({ clave: c.clave, motivo: 'oración sin relación con el fragmento' }); continue }
+    validas.set(c.clave, pieza)
+  }
+  // Una clave con alguna cita fallida no se presenta (no se respalda a medias).
+  for (const k of fallidas) validas.delete(k)
+  return { validas, descartadas }
+}
+
+export function fuentesDeCitas(validas: Map<string, PiezaEvidencia>, cicloVigente: string, consultadoEn: string): FuenteAcervo[] {
+  const vistas = new Map<string, FuenteAcervo>()
+  for (const { fragmento: f } of [...validas.values()].sort((a, b) => a.clave.localeCompare(b.clave))) {
+    const k = `${f.identidad}|${f.pagina ?? ''}`
+    if (vistas.has(k)) continue
+    const institucion = f.institucion.replace(/\s*\(.*\)$/, '')
+    vistas.set(k, {
+      tipo: 'acervo', identidad: f.identidad, autoridad: f.autoridad, titulo: `${f.titulo} — ${institucion}`.slice(0, 400), url: f.url,
+      pagina: f.pagina, ciclo: f.ciclo, edicionAnterior: !!f.ciclo && f.ciclo < cicloVigente, nota: [f.pagina ? `p. ${f.pagina}` : '', rotuloEdicion(f.ciclo, cicloVigente)].filter(Boolean).join(' · ') || null,
+      consultadoEn,
+    })
+  }
+  return [...vistas.values()].slice(0, 6)
+}

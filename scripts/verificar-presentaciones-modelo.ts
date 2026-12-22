@@ -185,7 +185,7 @@ async function main() {
   const capaDinamica = ruta.slice(ruta.indexOf('const sistemaChat = sistemaPorCapas'), ruta.indexOf('const parametrosClaude'))
   verificar(capaDinamica.includes("candidatoVisual ? instruccionVisual(candidatoVisual) : ''") && !ruta.slice(ruta.indexOf('semiestatico:'), ruta.indexOf('dinamico:')).includes('Visual'),
     '6a. La instrucción visual va solo en la capa dinámica (el prompt en caché no cambia)')
-  verificar(/pasarTexto = \(delta: string\) => pasarFiltrado\(filtroPresentacion\.agregar\(filtroVisual\.agregar\(delta\)\)\)/.test(ruta) && ruta.includes('filtroVisual.cerrar()'),
+  verificar(/pasarTexto = \(delta: string\) => pasarFiltrado\(filtroPresentacion\.agregar\((?:sinCitas\()?filtroVisual\.agregar\(delta\)\)?\)\)/.test(ruta) && ruta.includes('filtroVisual.cerrar()'),
     '6b. El filtro del bloque se aplica a todo turno del modelo, antes del filtro de marcadores')
   verificar(/presentacionDelTurno \|\| normativaDelTurno \|\| requiereConsultaOficial \|\| esTurnoDeBorradorPlaneacion \|\| edicionDelReferente \|\| tipoHerramientaEfectivo/.test(ruta) && /else if \(candidatoVisual\)/.test(ruta),
     '6c. Datos académicos canónicos, normativa, consulta oficial, planeación, edición y documentos excluyen el visual; la presentación canónica tiene prioridad')

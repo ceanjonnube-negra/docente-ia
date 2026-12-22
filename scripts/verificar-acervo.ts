@@ -18,6 +18,10 @@ import { esIpNoPublica } from '../lib/vigilancia/descargaSegura'
 import { AUTORIDADES_TLS } from '../lib/vigilancia/intermediosTls'
 import tls from 'node:tls'
 import { X509Certificate } from 'node:crypto'
+import { descargarSeguro, lookupSeguro, type RespuestaCruda } from '../lib/vigilancia/descargaSegura'
+import { bloqueEvidenciaAcervo, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
+import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, datosVerificables } from '../lib/acervo/citas'
+import { fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
 
 let fallos = 0
 function verificar(ok: boolean, nombre: string) { console.log(`${ok ? '✓' : '✗'} ${nombre}`); if (!ok) fallos++ }
@@ -84,6 +88,84 @@ const m = readFileSync('supabase/migrations/20261224000000_acervo_educativo.sql'
 verificar(/enable row level security/.test(m) && /revoke all on public\.acervo_documentos, public\.fragmentos_acervo from anon, authenticated/.test(m) && /grant execute on function public\.buscar_acervo\([^)]*\) to service_role/.test(m) && !/novedades_oficiales|insert into public\.documentos_oficiales/.test(m),
   '7a. Tablas solo del servidor; sin novedades ni escritura en la memoria normativa')
 
+// ============================================================
+// 8. F2: fase, términos, citas, validación y fuentes (puro)
+// ============================================================
+verificar(faseExplicita('Examen para quinto de primaria') === 5 && faseExplicita('para 2° de primaria') === 3 && faseExplicita('3er grado de secundaria') === 6 && faseExplicita('niños de preescolar') === 2 && faseExplicita('Explícame la fotosíntesis') === null,
+  '8a. Fase explícita del mensaje (prioridad sobre la del grupo)')
+verificar(cicloEscolarVigente(new Date('2026-12-21')) === '2026-2027' && cicloEscolarVigente(new Date('2027-03-01')) === '2026-2027' && cicloEscolarVigente(new Date('2027-08-20')) === '2027-2028', '8b. Ciclo escolar vigente (agosto a julio)')
+verificar(JSON.stringify(terminosDeConsulta('Hazme un mapa conceptual del ciclo del agua para tercero')) === JSON.stringify(['ciclo', 'agua']) && JSON.stringify(terminosDeConsulta('Hazme un examen de 5 preguntas sobre la Independencia de México')) === JSON.stringify(['independencia', 'mexico']),
+  '8c. Las palabras de la tarea (mapa, examen, preguntas…) no recuperan evidencia; las del tema sí')
+const pieza = (clave: string, texto: string, extra: Partial<PiezaEvidencia['fragmento']> = {}): PiezaEvidencia => ({ clave, extracto: texto, fragmento: { fragmento_id: 1, identidad: 'edu:sep:nuestros-saberes-5', titulo: 'Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado', institucion: 'Secretaría de Educación Pública (Dirección General de Materiales Educativos)', autoridad: 'factual', ciclo: '2023-2024', pagina: 220, encabezado: 'Nuestros saberes 5°, p. 220', texto, url: 'https://conocetuslibros.sep.gob.mx/x.pdf#page=220', puntaje: 5, ...extra } })
+const IGUALA = 'El México independiente El 24 de febrero del año 1821, Agustín de Iturbide promulgó el Plan de Iguala para declarar la Independencia.'
+const piezas = [pieza('E1', IGUALA), pieza('E2', 'Los aerosoles son diminutas partículas sólidas o gotas de líquido suspendidas en el aire.', { identidad: 'edu:nasa:calendario-ciencia-2027', ciclo: null, pagina: 7, url: 'https://assets.science.nasa.gov/x.pdf#page=7', institucion: 'NASA (Administración Nacional de Aeronáutica y el Espacio)', titulo: 'Ciencia de la NASA 2027' })]
+const respuesta = 'El Plan de Iguala se proclamó el 24 de febrero de 1821 [E1]. El humo contiene partículas sólidas suspendidas en el aire, llamadas aerosoles. [E2] Es un buen tema para tu clase.'
+const salidas = [1, 2, 3, 5, 7, 11, 1000].map((paso) => { const f = new FiltroCitasAcervo(); let t = ''; for (let i = 0; i < respuesta.length; i += paso) t += f.agregar(respuesta.slice(i, i + paso)); t += f.cerrar(); return { t, c: f.citas } })
+const esperado = 'El Plan de Iguala se proclamó el 24 de febrero de 1821. El humo contiene partículas sólidas suspendidas en el aire, llamadas aerosoles. Es un buen tema para tu clase.'
+verificar(salidas.every((x) => x.t === esperado && x.c.length === 2 && x.c[0].clave === 'E1' && /Plan de Iguala/.test(x.c[0].oracion) && x.c[1].clave === 'E2' && /aerosoles/.test(x.c[1].oracion)),
+  '8d. Claves retiradas del texto en cualquier corte; cada una con su oración (también si va después del punto)')
+verificar(quitarCitasAcervo('Texto sin claves [nota] y [E] suelto.').texto === 'Texto sin claves [nota] y [E] suelto.' && quitarCitasAcervo('Dos fuentes [E1, E2].').citas.length === 2, '8e. Texto sin claves intacto; varias claves en un corchete')
+const v1 = validarCitas([{ clave: 'E1', oracion: 'El Plan de Iguala se proclamó el 24 de febrero de 1821.' }], piezas)
+const v2 = validarCitas([{ clave: 'E1', oracion: 'El Plan de Iguala se firmó en 1820.' }], piezas)
+const v3 = validarCitas([{ clave: 'E1', oracion: 'La fotosíntesis ocurre en las hojas de las plantas.' }, { clave: 'E9', oracion: 'x y z' }], piezas)
+const otroHecho = [pieza('E1', 'En 1820 se restableció la Constitución de Cádiz en la Nueva España. En 1821, Agustín de Iturbide proclamó el Plan de Iguala.')]
+const v4 = validarCitas([{ clave: 'E1', oracion: 'El Plan de Iguala se proclamó en 1820.' }], otroHecho)
+const v5 = validarCitas([{ clave: 'E1', oracion: 'Iturbide proclamó el Plan de Iguala en 1821.' }], otroHecho)
+verificar(!v4.validas.size && /misma oración/.test(v4.descartadas[0].motivo) && v5.validas.has('E1'), '8f2. Un dato de otro hecho del mismo fragmento no respalda la afirmación (coocurrencia por oración)')
+verificar(v1.validas.has('E1') && !v2.validas.has('E1') && /1820/.test(v2.descartadas[0].motivo) && !v3.validas.size && v3.descartadas.some((d) => /sin relación/.test(d.motivo)) && v3.descartadas.some((d) => /inexistente/.test(d.motivo)),
+  '8f. Cita válida (fecha y año en el fragmento); 1820 citado → descartado; oración ajena o clave inventada → descartadas')
+verificar(JSON.stringify(datosVerificables('El 24 de febrero de 1821 y el 5% de 3 grupos')) === JSON.stringify(['24 de febrero', '1821']) , '8g. Datos verificables: fechas y cifras (no dígitos sueltos)')
+const fuentes = fuentesDeCitas(validarCitas([{ clave: 'E1', oracion: IGUALA }, { clave: 'E2', oracion: 'Los aerosoles son partículas sólidas suspendidas en el aire.' }], piezas).validas, '2026-2027', '2026-12-21T12:00:00.000Z')
+verificar(fuentes.length === 2 && fuentes[0].url.endsWith('#page=220') && fuentes[0].edicionAnterior && /p\. 220 · edición del ciclo 2023-2024 \(anterior al ciclo vigente 2026-2027\)/.test(fuentes[0].nota ?? '') && fuentes[1].nota === 'p. 7',
+  '8h. Fuentes con enlace a la página y edición anterior rotulada como tal')
+const releida = fuentes.map((f) => leerFuenteConfirmada(JSON.parse(JSON.stringify(f))))
+const enlaces = fuentesConEnlace(releida.filter(Boolean) as never)
+verificar(releida.every(Boolean) && enlaces.length === 2 && enlaces.every((e) => e.clase === 'consultada' && !!e.nota) && leerFuenteConfirmada({ ...fuentes[0], url: 'http://x' }) === null && leerFuenteConfirmada({ ...fuentes[0], identidad: 'x' }) === null,
+  '8i. Persistencia: la fuente se relee validada (enlace https, identidad) y se presenta con su nota')
+const ev: EvidenciaAcervo = { piezas, terminos: ['plan', 'iguala'], fase: 5, cicloVigente: '2026-2027', ms: 1, recuperados: 2 }
+const bloque = bloqueEvidenciaAcervo(ev)
+verificar(bloque.includes('[E1] Secretaría de Educación Pública') && bloque.includes('anterior al ciclo vigente') && /no basta con que comparta palabras/.test(bloque) && /nunca justifica un error/.test(bloque) && /fuente factual nunca los sustituye/.test(bloque) && !/https?:\/\//.test(bloque),
+  '8j. Paquete: claves, edición y ciclo, reglas de respaldo, ejemplos correctos y autoridad curricular; sin URLs para el modelo')
+verificar(terminosPresentes('Caras planas iguales en un prisma', ['plan', 'iguala']).length === 0 && terminosPresentes(IGUALA, ['plan', 'iguala']).length === 2, '8k. Pertinencia por palabras exactas: «planas iguales» no es «Plan de Iguala»')
+const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
+verificar(/acervoActivo\(\) && userId && !normativaDelTurno && !tieneImagenAdjunta && !edicionDelReferente && !esEdicionDocumento/.test(ruta) && /filtroCitas = evidenciaAcervo\?\.piezas\.length \? new FiltroCitasAcervo\(\) : null/.test(ruta) && /quitarCitasAcervo\(textoModelo\)/.test(ruta) && /bloque\.replace\(\/\\s\*\\\[\[EC\]/.test(ruta),
+  '8l. Ruta: evidencia solo en turnos educativos (no normativa, imágenes ni ediciones); claves filtradas en stream, documentos y visuales')
+
+// ============================================================
+// 9. Descarga segura: SSRF, TLS y redirecciones (tras los cambios de F1)
+// ============================================================
+;(async () => {
+const falso = (pasos: { estado: number; location?: string; tipo?: string }[]) => { let i = 0; return async (): Promise<RespuestaCruda> => { const p = pasos[Math.min(i++, pasos.length - 1)]; return { estado: p.estado, encabezados: { location: p.location, 'content-type': p.tipo ?? 'text/html' }, cuerpo: [Buffer.from('ok')], cancelar: () => {} } } }
+const error = async (f: () => Promise<unknown>) => { try { await f(); return 'sin_error' } catch (e) { return (e as { codigo?: string; code?: string }).codigo ?? (e as Error).message } }
+const opc = { hosts: new Set(['conocetuslibros.sep.gob.mx']), tiposPermitidos: /html|pdf/ }
+const resultados = await Promise.all([
+  error(() => descargarSeguro('https://conocetuslibros.sep.gob.mx/a', opc, falso([{ estado: 302, location: 'https://evil.example.com/x' }]))),
+  error(() => descargarSeguro('https://conocetuslibros.sep.gob.mx/a', opc, falso([{ estado: 302, location: 'http://conocetuslibros.sep.gob.mx/x' }]))),
+  error(() => descargarSeguro('https://conocetuslibros.sep.gob.mx/a', opc, falso([{ estado: 302, location: '/b' }, { estado: 302, location: '/c' }, { estado: 302, location: '/d' }, { estado: 302, location: '/e' }]))),
+  error(() => descargarSeguro('https://usuario:clave@conocetuslibros.sep.gob.mx/a', opc, falso([{ estado: 200 }]))),
+  error(() => descargarSeguro('https://conocetuslibros.sep.gob.mx:8443/a', opc, falso([{ estado: 200 }]))),
+  error(() => descargarSeguro('https://conocetuslibros.sep.gob.mx/a', opc, falso([{ estado: 302, location: '/b' }, { estado: 200, tipo: 'text/html' }]))),
+])
+verificar(resultados[0] === 'host_no_permitido' && resultados[1] === 'protocolo' && resultados[2] === 'redireccion' && resultados[3] === 'url_invalida' && resultados[4] === 'url_invalida' && resultados[5] === 'sin_error',
+  `9a. Redirecciones: otro host, http, exceso de saltos, credenciales y puerto rechazados; redirección interna permitida (${resultados.join(', ')})`)
+const resolver = (ips: string[]) => (_h: string, cb: (e: NodeJS.ErrnoException | null, d: { address: string; family: number }[]) => void) => cb(null, ips.map((address) => ({ address, family: 4 })))
+const consulta = (ips: string[]) => new Promise<string>((r) => lookupSeguro(resolver(ips) as never)('x.gob.mx', { all: true }, (e) => r(e ? (e.code ?? 'error') : 'ok')))
+const ssrf = await Promise.all([consulta(['10.0.0.5']), consulta(['200.57.1.1', '127.0.0.1']), consulta(['192.0.0.9']), consulta(['192.0.66.161']), consulta(['169.254.169.254'])])
+verificar(JSON.stringify(ssrf) === JSON.stringify(['ESSRF', 'ESSRF', 'ESSRF', 'ok', 'ESSRF']), `9b. SSRF: privada, mezcla pública+loopback, 192.0.0.0/24 y metadatos de nube bloqueados; 192.0.66.161 permitido (${ssrf.join(', ')})`)
+// En secuencia (badssl reinicia conexiones simultáneas).
+const tlsReal: string[] = []
+for (const u of ['https://expired.badssl.com/', 'https://self-signed.badssl.com/']) {
+  // Un reinicio de conexión del servidor de prueba no es un resultado TLS: se reintenta.
+  let r = 'red'
+  for (let intento = 0; intento < 3 && r === 'red'; intento++) r = await error(() => descargarSeguro(u, { hosts: new Set([new URL(u).hostname]), tiposPermitidos: /./, tiempoMs: 20000 }))
+  tlsReal.push(r)
+}
+const fuenteDescarga = readFileSync('lib/vigilancia/descargaSegura.ts', 'utf8')
+const tlsSep = await error(() => descargarSeguro('https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/YQGBsyYbcl-FA_N2_G2_Nuestros_Saberes.pdf', { hosts: new Set(['conocetuslibros.sep.gob.mx']), tiposPermitidos: /pdf/, maxBytes: 5e6, tiempoMs: 60000 }))
+verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejectUnauthorized|checkServerIdentity|NODE_TLS_REJECT/.test(fuenteDescarga),
+  `9c. TLS real: certificado vencido y autofirmado rechazados; la SEP (cadena completada) aceptada; nunca se desactiva la verificación ni la del nombre del servidor (${tlsReal.join(', ')} | sep=${tlsSep})`)
+
 console.log('')
 if (fallos) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }
 console.log('Todas las pruebas pasaron.')
+})()
