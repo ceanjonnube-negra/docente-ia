@@ -24,7 +24,7 @@ import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presen
 import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentacion/bloqueModelo'
 import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
-import { acervoActivo, bloqueEvidenciaAcervo, prepararEvidenciaAcervo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import { acervoActivo, bloqueEvidenciaAcervo, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, type Cita } from '@/lib/acervo/citas'
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
@@ -1691,7 +1691,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       // respuesta educativa (conversación, planeación o material) con tema.
       // Fase: la explícita del mensaje o la del grupo activo. Sin IA; una
       // consulta sin términos de tema o sin fragmentos pertinentes no añade
-      // nada y el asistente responde con su conocimiento general.
+      // evidencia y el asistente responde con su conocimiento general, con la
+      // instrucción de precisión educativa de todo turno educativo con tema.
       if (acervoActivo() && userId && !normativaDelTurno && !tieneImagenAdjunta && !edicionDelReferente && !esEdicionDocumento
         && (clasificacion.intencion_principal === 'conversacion_general'
           || (clasificacion.intencion_principal === 'planeacion_generar' && clasificacion.accion_planeacion_generar !== 'aprobar')
@@ -1700,6 +1701,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           const perfilAcervo = await cargarPerfilEntrega(supabaseUser, userId)
           evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, String(mensaje ?? ''), { faseGrupo: faseDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado), curricular: true })
           const bloqueAcervo = evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : ''
+          // Turno educativo con tema: precisión siempre; evidencia si la hay.
+          if (evidenciaAcervo) contextoEnriquecido += `\n\n${INSTRUCCION_PRECISION_EDUCATIVA}`
           if (bloqueAcervo) contextoEnriquecido += `\n\n${bloqueAcervo}`
           console.log(`[ACERVO] intencion=${clasificacion.intencion_principal} fase=${evidenciaAcervo?.fase ?? '-'} terminos=${evidenciaAcervo?.terminos.join(',') ?? '-'} recuperados=${evidenciaAcervo?.recuperados ?? 0} piezas=${evidenciaAcervo?.piezas.map((x) => `${x.clave}:${x.fragmento.identidad}${x.fragmento.pagina ? `@${x.fragmento.pagina}` : ''}`).join(',') || '-'} caracteres=${bloqueAcervo.length} ms=${evidenciaAcervo?.ms ?? 0}`)
         } catch (e) {

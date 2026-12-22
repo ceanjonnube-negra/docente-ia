@@ -7,7 +7,8 @@
 //     tarea —mapa, examen, actividad…— no cuentan); factual y, con fase,
 //     curricular (contenidos, PDA, campos formativos de ESA fase).
 //   - pertinencia: un fragmento entra solo si contiene al menos dos términos
-//     de la consulta como palabras exactas; una consulta de un solo término
+//     de la consulta como palabras completas (misma normalización que la
+//     consulta: singular y plural regulares; nunca raíces parciales); una consulta de un solo término
 //     solo recupera si es un concepto específico (8 letras o más:
 //     «fotosíntesis»), nunca con palabras cortas («hola»).
 //   - paquete con claves: [E1…] factual, [C1…] curricular; extracto
@@ -15,7 +16,7 @@
 //     edición anterior al ciclo vigente se rotula como tal.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { buscarAcervo, terminosDeConsulta, type FragmentoAcervo } from './recuperar'
+import { buscarAcervo, coinciden, terminosDeConsulta, type FragmentoAcervo } from './recuperar'
 
 export type PiezaEvidencia = { clave: string; fragmento: FragmentoAcervo; extracto: string }
 export type EvidenciaAcervo = { piezas: PiezaEvidencia[]; terminos: string[]; fase: number | null; cicloVigente: string; ms: number; recuperados: number }
@@ -44,10 +45,9 @@ export function cicloEscolarVigente(fecha = new Date()): string {
   return fecha.getUTCMonth() >= 7 ? `${a}-${a + 1}` : `${a - 1}-${a}`
 }
 
-const contiene = (texto: string, termino: string) => new RegExp(`(^|[^a-zñ0-9])${termino}([^a-zñ0-9]|$)`).test(texto)
 export function terminosPresentes(fragmento: string, terminos: string[]): string[] {
-  const t = normal(fragmento)
-  return terminos.filter((x) => contiene(t, x))
+  const palabras = new Set(normal(fragmento).match(/[a-zñ]+|\d+/g) ?? [])
+  return terminos.filter((x) => palabras.has(x) || [...palabras].some((p) => coinciden(x, p)))
 }
 
 // Extracto de hasta 900 caracteres alrededor del primer término pertinente.
@@ -55,7 +55,7 @@ export function extracto(texto: string, terminos: string[], maximo = 900): strin
   const plano = texto.replace(/\s+/g, ' ').trim()
   if (plano.length <= maximo) return plano
   const n = normal(plano)
-  const pos = Math.min(...terminos.map((x) => n.search(new RegExp(`(^|[^a-zñ0-9])${x}`))).filter((i) => i >= 0), plano.length)
+  const pos = Math.min(...terminos.map((x) => n.search(new RegExp(`(^|[^a-zñ0-9])${x.length > 4 ? x.slice(0, -1) : x}`))).filter((i) => i >= 0), plano.length)
   const inicio = Math.max(0, Math.min(pos - 250, plano.length - maximo))
   return `${inicio > 0 ? '…' : ''}${plano.slice(inicio, inicio + maximo).trim()}${inicio + maximo < plano.length ? '…' : ''}`
 }
@@ -85,6 +85,10 @@ export function rotuloEdicion(ciclo: string | null, vigente: string): string {
   return anterior(ciclo, vigente) ? `edición del ciclo ${ciclo} (anterior al ciclo vigente ${vigente})` : `edición del ciclo ${ciclo}`
 }
 
+// Precisión en todo turno educativo con tema, haya o no evidencia: claridad
+// donde el conocimiento está bien establecido; matices solo donde existen.
+export const INSTRUCCION_PRECISION_EDUCATIVA = 'PRECISIÓN EDUCATIVA: lo que está bien establecido, dilo con claridad y naturalidad, sin muletillas de duda. Evita reglas absolutas o atajos («si pasa X, siempre es Y») cuando tienen excepciones conocidas; si una generalización tiene una excepción relevante para el tema, menciónala en pocas palabras. No inventes reglas para recordar ni detalles técnicos de los que no estés seguro.'
+
 export function bloqueEvidenciaAcervo(e: EvidenciaAcervo): string {
   if (!e.piezas.length) return ''
   const lineas = e.piezas.map(({ clave, fragmento: f, extracto: x }) => {
@@ -95,12 +99,11 @@ export function bloqueEvidenciaAcervo(e: EvidenciaAcervo): string {
     'EVIDENCIA EDUCATIVA DEL ACERVO VERIFICADO (fragmentos recuperados para este turno):',
     lineas.join('\n\n'),
     'Cómo usarla:',
-    '1. Escribe la clave ([E1], [C2]…) inmediatamente después de una afirmación SOLO si ese fragmento dice lo mismo que afirmas (no basta con que comparta palabras).',
-    '2. Fechas, cifras, nombres y clasificaciones que acompañes de una clave deben estar en ese fragmento. Si el fragmento no lo dice, no pongas la clave.',
-    '3. Lo que no esté en los fragmentos es conocimiento general: puedes usarlo sin clave, con precisión; si no tienes certeza de un dato, no lo afirmes o dilo.',
-    '4. Los ejemplos, aunque sean ilustrativos, deben ser correctos: un ejemplo didáctico nunca justifica un error.',
-    '5. Contenidos, PDA, campos formativos y fase: de los datos del docente y de los fragmentos curriculares [C…]; una fuente factual nunca los sustituye.',
-    '6. Una edición anterior al ciclo vigente es referencia, no la edición vigente: no la presentes como vigente.',
-    '7. No menciones el acervo, las claves como tales ni enlaces: el sistema presenta las fuentes debajo de tu respuesta.',
+    '1. Apóyate en estos fragmentos para lo que afirmes del tema. Cuando uses información de un fragmento, escribe su clave ([E1], [C2]…) al final de la oración, del párrafo o del reactivo que se apoya en él; en exámenes, actividades y otros materiales, en el reactivo o la sección correspondiente. El sistema retira las claves del texto y presenta las fuentes debajo.',
+    '2. Cita un fragmento solo donde dice lo mismo que afirmas (no basta con que comparta palabras): las fechas, cifras, nombres y clasificaciones de esa oración, párrafo o reactivo deben estar en él.',
+    '3. Si un fragmento pertinente contradice lo que sabes, prevalece el fragmento, dentro de su contexto (tema, grado y edición). En contenidos, PDA, campos formativos y fase manda la autoridad curricular SEP [C…] y los datos del docente; una fuente factual nunca los sustituye.',
+    '4. Lo que no esté en los fragmentos es conocimiento general: úsalo sin clave y con la misma precisión. Los ejemplos, aunque sean ilustrativos, deben ser correctos: un ejemplo didáctico nunca justifica un error.',
+    '5. Una edición anterior al ciclo vigente es referencia, no la edición vigente: no la presentes como vigente.',
+    '6. No menciones el acervo, las claves como tales ni enlaces.',
   ].join('\n')
 }

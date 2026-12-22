@@ -2,14 +2,17 @@
 //
 // Citas del acervo en la respuesta del modelo (F2), sin IA:
 //   - FiltroCitasAcervo retira las claves ([E1], [C2], [E1, E3]) del stream
-//     (nunca se ven ni se guardan) y registra cada una con la oración que
-//     acompaña. quitarCitasAcervo hace lo mismo con un texto completo
+//     (nunca se ven ni se guardan) y registra cada una con la UNIDAD que
+//     respalda: el texto desde el inicio del renglón (párrafo, reactivo) o
+//     desde la clave anterior hasta la clave; una clave al inicio de un
+//     renglón respalda la unidad anterior. quitarCitasAcervo hace lo mismo con un texto completo
 //     (documentos).
 //   - validarCitas: una fuente se presenta solo si el modelo la citó Y la cita
 //     pasa comprobaciones deterministas: la clave existe en el paquete del
-//     turno; cada fecha, año o cifra de la oración citada aparece en UNA
-//     MISMA ORACIÓN del fragmento que comparte con la afirmación al menos dos
-//     palabras de contenido (un dato de otro hecho del mismo fragmento no
+//     turno; cada fecha, año o cifra de CADA oración de la unidad citada
+//     aparece en UNA MISMA ORACIÓN del fragmento que comparte con esa oración
+//     al menos dos palabras de contenido (citar un párrafo nunca respalda un
+//     dato del párrafo que el fragmento no contiene) (un dato de otro hecho del mismo fragmento no
 //     cuenta: «1820» de otra oración no respalda «Plan de Iguala, 1820»); y
 //     la oración comparte con el fragmento al menos dos palabras de
 //     contenido. Estas comprobaciones son NECESARIAS, no suficientes: la
@@ -29,20 +32,21 @@ function clavesDe(grupo: string): string[] { return grupo.split(/\s*[,;]\s*/).fi
 
 export class FiltroCitasAcervo {
   private pendiente = ''
-  private oracion = ''
+  private unidad = ''
   private anterior = ''
   readonly citas: Cita[] = []
 
   private registrar(visible: string) {
     for (const ch of visible) {
-      this.oracion += ch
-      if (/[.!?…\n]/.test(ch) && this.oracion.trim().length > 3) { this.anterior = this.oracion; this.oracion = '' }
+      if (ch === '\n') { if (this.unidad.trim()) this.anterior = this.unidad; this.unidad = ''; continue }
+      this.unidad += ch
     }
   }
   private citar(claves: string[]) {
-    // La clave acompaña a la oración en curso; si va después del punto, a la anterior.
-    const oracion = this.oracion.trim().length > 3 ? this.oracion : this.anterior
-    for (const clave of claves) this.citas.push({ clave, oracion: oracion.trim() })
+    // Unidad en curso (renglón desde la clave anterior); vacía → la anterior.
+    const unidad = this.unidad.trim().length > 3 ? this.unidad : this.anterior
+    for (const clave of claves) this.citas.push({ clave, oracion: unidad.trim() })
+    if (this.unidad.trim().length > 3) { this.anterior = this.unidad; this.unidad = '' }
   }
 
   agregar(fragmento: string): string {
@@ -104,10 +108,14 @@ export function validarCitas(citas: Cita[], piezas: PiezaEvidencia[]): { validas
     const pieza = porClave.get(c.clave)
     if (!pieza) { descartadas.push({ clave: c.clave, motivo: 'clave inexistente' }); continue }
     const fuente = normal(`${pieza.fragmento.encabezado} ${pieza.fragmento.texto}`).replace(/\s+/g, ' ')
-    const propias = [...palabras(c.oracion)].map(raiz)
-    const oracionesFuente = fuente.split(/(?<=[.!?;])\s+/)
-    const respaldaDato = (d: string) => oracionesFuente.some((o) => o.includes(d) && new Set([...palabras(o)].map(raiz)).size > 0 && propias.filter((w) => [...palabras(o)].some((x) => raiz(x) === w)).length >= Math.min(2, propias.length))
-    const ausente = datosVerificables(c.oracion).find((d) => !respaldaDato(d))
+    const oracionesFuente = fuente.split(/(?<=[.!?;])\s+/).map((o) => ({ texto: o, raices: new Set([...palabras(o)].map(raiz)) }))
+    // Cada oración de la unidad con datos: respaldo en una misma oración del fragmento.
+    let ausente: string | undefined
+    for (const oracion of c.oracion.split(/(?<=[.!?;…])\s+/)) {
+      const propias = [...palabras(oracion)].map(raiz)
+      ausente = datosVerificables(oracion).find((d) => !oracionesFuente.some((o) => o.texto.includes(d) && propias.filter((w) => o.raices.has(w)).length >= Math.min(2, propias.length)))
+      if (ausente) break
+    }
     if (ausente) { fallidas.add(c.clave); descartadas.push({ clave: c.clave, motivo: `dato sin respaldo en una misma oración del fragmento: ${ausente}` }); continue }
     const enFuente = new Set([...palabras(fuente)].map(raiz))
     const comunes = [...palabras(c.oracion)].filter((w) => enFuente.has(raiz(w)))

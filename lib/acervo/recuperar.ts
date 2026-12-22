@@ -23,13 +23,33 @@ const VACIAS = new Set(('a al algo algun alguna algunos ante antes aqui asi aun 
   'primer primero segundo tercer tercero cuarto quinto sexto primaria secundaria preescolar escuela salon grupo nivel docente ninos ninas cuando donde').split(' '))
 const normal = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
+// Formas de una palabra para comparar consulta y fragmentos con la MISMA
+// normalización: la palabra y su singular regular («humos» → humo, «gases»
+// → gas, «luces» → luz). Dos palabras coinciden si comparten una forma. No
+// es lematización: «planas» no es «plan» ni «iguales» es «iguala».
+export function formas(palabra: string): string[] {
+  const w = palabra
+  const salida = [w]
+  if (w.length > 4 && w.endsWith('ces')) salida.push(`${w.slice(0, -3)}z`)
+  else if (w.length > 4 && /[^aeiou]es$/.test(w)) salida.push(w.slice(0, -2))
+  else if (w.length > 3 && /[aeiou]s$/.test(w)) salida.push(w.slice(0, -1))
+  return salida
+}
+export const coinciden = (a: string, b: string) => { const fa = formas(a); return formas(b).some((x) => fa.includes(x)) }
+
+// Verbos conversacionales con pronombres pegados («explícamelo», «cuéntame»,
+// «muéstrame»): piden la tarea, no nombran el tema. Solo con pronombre:
+// «muestra», «cuenta» o «ayuda» solos pueden ser sustantivos y se conservan.
+const VERBO_CONVERSACIONAL = /^(?:explica|cuenta|ensena|muestra|ayuda|haz|da|di|pon|lee|resume|describe|aclara|repite|define|platica|detalla|desarrolla|elabora|genera|prepara|crea|redacta|escribe|dibuja|compara|traduce|pasa|manda|envia)(?:(?:me|te|nos|le|les|se)(?:lo|la|los|las)?|lo|la|los|las)$/
+export const esVerboConversacional = (p: string) => VERBO_CONVERSACIONAL.test(p)
+
 // Términos en el orden de la consulta (el orden permite las frases: «plan de
 // iguala» → plan, iguala). Años y cifras de 3–4 dígitos se conservan.
 export function terminosDeConsulta(consulta: string, maximo = 8): string[] {
   const vistos = new Set<string>()
   const salida: string[] = []
   for (const p of normal(consulta).match(/[a-zñ]+|\d{3,4}/g) ?? []) {
-    if ((p.length < 3 && !/^\d/.test(p)) || VACIAS.has(p) || vistos.has(p)) continue
+    if ((p.length < 3 && !/^\d/.test(p)) || VACIAS.has(p) || esVerboConversacional(p) || vistos.has(p)) continue
     vistos.add(p)
     salida.push(p)
     if (salida.length >= maximo) break

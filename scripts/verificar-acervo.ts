@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { CATALOGO_ACERVO, LIMITACIONES_ACERVO, faseDeGrado } from '../lib/acervo/catalogo'
 import { esPaginaDeIndice, fragmentosDePaginas, VERSION_FRAGMENTACION } from '../lib/acervo/fragmentar'
 import { edicionYCiclo, planificar, sqlDelLote, type ResultadoEntrada } from '../lib/acervo/ingestar'
-import { terminosDeConsulta } from '../lib/acervo/recuperar'
+import { terminosDeConsulta, formas, coinciden, esVerboConversacional } from '../lib/acervo/recuperar'
 import { CATALOGO_REFERENCIAS } from '../lib/vigilancia/referencias/catalogo'
 import { identificar } from '../lib/vigilancia/referencias/verificar'
 import { esIpNoPublica } from '../lib/vigilancia/descargaSegura'
@@ -19,7 +19,7 @@ import { AUTORIDADES_TLS } from '../lib/vigilancia/intermediosTls'
 import tls from 'node:tls'
 import { X509Certificate } from 'node:crypto'
 import { descargarSeguro, lookupSeguro, type RespuestaCruda } from '../lib/vigilancia/descargaSegura'
-import { bloqueEvidenciaAcervo, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
+import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, datosVerificables } from '../lib/acervo/citas'
 import { fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
 
@@ -130,6 +130,46 @@ verificar(terminosPresentes('Caras planas iguales en un prisma', ['plan', 'igual
 const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
 verificar(/acervoActivo\(\) && userId && !normativaDelTurno && !tieneImagenAdjunta && !edicionDelReferente && !esEdicionDocumento/.test(ruta) && /filtroCitas = evidenciaAcervo\?\.piezas\.length \? new FiltroCitasAcervo\(\) : null/.test(ruta) && /quitarCitasAcervo\(textoModelo\)/.test(ruta) && /bloque\.replace\(\/\\s\*\\\[\[EC\]/.test(ruta),
   '8l. Ruta: evidencia solo en turnos educativos (no normativa, imágenes ni ediciones); claves filtradas en stream, documentos y visuales')
+
+// ============================================================
+// 10. Ajuste tras la prueba real en iPhone: normalización, unidades de cita
+//     e instrucciones (generales, sin reglas por tema)
+// ============================================================
+const iphone: [string, string[]][] = [
+  ['¿Cuándo se proclamó el Plan de Iguala?', ['proclamo', 'plan', 'iguala']],
+  ['¿El humo es un gas? Explícamelo para secundaria.', ['humo', 'gas']],
+  ['Explícame la compresibilidad de sólidos, líquidos y gases.', ['compresibilidad', 'solidos', 'liquidos', 'gases']],
+  ['Hazme un examen de 5 preguntas sobre la Independencia de México para quinto de primaria.', ['independencia', 'mexico']],
+  ['Explícame cómo funciona la blockchain.', ['blockchain']],
+]
+const malTerminos = iphone.filter(([m, t]) => JSON.stringify(terminosDeConsulta(m)) !== JSON.stringify(t)).map(([m]) => `${m} → ${terminosDeConsulta(m).join(',')}`)
+verificar(!malTerminos.length, `10a. Redacciones reales del iPhone: términos de tema correctos («explícamelo» ya no es un término)${malTerminos.length ? ` — ${malTerminos.join(' | ')}` : ''}`)
+const conservar = ['chocolate', 'importante', 'diente', 'cometa', 'muestra', 'cuenta', 'ayuda', 'lectura', 'cuento', 'presente']
+verificar(conservar.every((w) => !esVerboConversacional(w)) && ['cuentame', 'ensenamelo', 'muestrame', 'hazlo', 'dimelo', 'explicale', 'resumelo'].every(esVerboConversacional)
+  && terminosDeConsulta('Cuéntame sobre la muestra de suelo y la cuenta regresiva').join() === 'muestra,suelo,cuenta,regresiva',
+  '10b. Verbos conversacionales con pronombre se descartan; sustantivos homógrafos («muestra», «cuenta», «ayuda») y palabras terminadas en -te/-me se conservan')
+verificar(coinciden('humo', 'humos') && coinciden('gas', 'gases') && coinciden('pais', 'paises') && coinciden('luz', 'luces') && coinciden('animal', 'animales')
+  && !coinciden('plan', 'planas') && !coinciden('iguala', 'iguales') && !coinciden('sol', 'solidos') && !coinciden('mes', 'me') && formas('gas').length === 1,
+  '10c. Misma normalización en consulta y fragmentos: singular y plural regulares; sin coincidencias falsas por raíz')
+verificar(terminosPresentes('Contaminantes: polvo, humos y gases ajenos a la atmósfera.', ['humo', 'gas']).length === 2 && terminosPresentes('Caras planas iguales en un prisma', ['plan', 'iguala']).length === 0 && terminosPresentes('El Sol ilumina los sólidos', ['sol']).join() === 'sol',
+  '10d. Pertinencia con plurales («humos y gases» respalda humo + gas) y sin falsos positivos')
+const unidades = (t: string) => quitarCitasAcervo(t).citas
+const parrafo = unidades('La compresibilidad es mayor en los gases. Los líquidos también pueden comprimirse, aunque en menor medida. [E1]\nOtro párrafo.')
+const reactivos = unidades('1. ¿Quién promulgó el Plan de Iguala en 1821? [E1]\n2. ¿En qué año inició la guerra de Independencia?\n')
+const enRenglon = unidades('Iturbide proclamó el Plan de Iguala en 1821.\n[E1]')
+verificar(/compresibilidad[\s\S]*menor medida/.test(parrafo[0].oracion) && reactivos.length === 1 && /Plan de Iguala en 1821/.test(reactivos[0].oracion) && !/guerra/.test(reactivos[0].oracion) && /Iguala en 1821/.test(enRenglon[0].oracion),
+  '10e. Unidades de cita: párrafo completo, solo su reactivo y, con la clave en el renglón siguiente, la unidad anterior')
+const frag = [pieza('E1', 'Compresibilidad. Es la disminución del volumen de la materia al someterla a una presión. Esta propiedad se presenta sobre todo en los gases. Los líquidos también pueden comprimirse, aunque en menor medida.')]
+const pOk = validarCitas([{ clave: 'E1', oracion: 'La compresibilidad se presenta sobre todo en los gases. Los líquidos también pueden comprimirse, aunque en menor medida.' }], frag)
+const pMal = validarCitas([{ clave: 'E1', oracion: 'Los gases se comprimen fácilmente. El gas LP se comprime 250 veces para guardarlo en tanques.' }], frag)
+const rMal = validarCitas([{ clave: 'E1', oracion: '1. ¿Quién promulgó el Plan de Iguala en 1820?' }], [pieza('E1', IGUALA)])
+verificar(pOk.validas.has('E1') && !pMal.validas.size && /250/.test(pMal.descartadas[0].motivo) && !rMal.validas.size,
+  '10f. Un párrafo citado se valida oración por oración: un dato de otra oración del párrafo sin respaldo descarta la cita; un reactivo con año erróneo también')
+verificar(/Cuando uses información de un fragmento, escribe su clave/.test(bloque) && /al final de la oración, del párrafo o del reactivo/.test(bloque) && /prevalece el fragmento, dentro de su contexto/.test(bloque) && !/SOLO si/.test(bloque),
+  '10g. Instrucción de cita en positivo (oración, párrafo o reactivo) y prioridad de la evidencia pertinente, con la autoridad curricular SEP')
+verificar(/con claridad y naturalidad, sin muletillas de duda/.test(INSTRUCCION_PRECISION_EDUCATIVA) && /excepción relevante/.test(INSTRUCCION_PRECISION_EDUCATIVA) && INSTRUCCION_PRECISION_EDUCATIVA.length < 500
+  && /if \(evidenciaAcervo\) contextoEnriquecido \+= `\\n\\n\$\{INSTRUCCION_PRECISION_EDUCATIVA\}`/.test(readFileSync('app/api/chat/route.ts', 'utf8')),
+  '10h. Precisión en todo turno educativo con tema (con o sin evidencia), breve y sin volver inseguro al asistente')
 
 // ============================================================
 // 9. Descarga segura: SSRF, TLS y redirecciones (tras los cambios de F1)
