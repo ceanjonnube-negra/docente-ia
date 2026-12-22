@@ -13,6 +13,12 @@ const nextConfig: NextConfig = {
   // node_modules en el servidor (no se empaquetan) para que el binario
   // nativo esté disponible en Vercel.
   serverExternalPackages: ["pdf-parse", "@napi-rs/canvas"],
+  // V3-B (reparación localizada): el mismo interruptor del servidor decide en
+  // el cliente si se muestra la advertencia de errores residuales de un
+  // material (lib/verificacion/advertencia.ts). Se fija en el build.
+  env: {
+    CORRECCION_REPARACION: process.env.CORRECCION_REPARACION ?? "",
+  },
   // /dashboard/chat es un alias heredado (varios enlaces existentes,
   // ej. el ícono central de Inicio, todavía apuntan aquí) — la decisión
   // de a dónde va vive en la configuración de rutas, no en un

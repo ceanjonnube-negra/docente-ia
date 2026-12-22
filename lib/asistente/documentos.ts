@@ -45,10 +45,41 @@ export function documentoTrasPreambulo(texto: string): string | null {
 // examen). Sin un tipo nombrado, «ACTIVIDAD».
 export type TituloMaterial = 'EXAMEN' | 'CUESTIONARIO' | 'ACTIVIDAD'
 export function tituloDeMaterialSolicitado(mensaje: string): TituloMaterial {
-  const n = mensaje.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-  if (/\b(?:examen|examenes|evaluacion)\b/.test(n)) return 'EXAMEN'
-  if (/\bcuestionarios?\b/.test(n)) return 'CUESTIONARIO'
-  return 'ACTIVIDAD'
+  return tipoMaterialExplicito(mensaje) ?? 'ACTIVIDAD'
+}
+
+// Identidad documental EXPLÍCITA de un material: el tipo que el docente
+// nombra (examen, cuestionario, actividad/ejercicios/hoja de trabajo). Si
+// nombra más de uno («una actividad para repasar antes del examen»), no hay
+// intención inequívoca: null. En una modificación solo cuenta una
+// conversión explícita («conviértelo en examen», «que sea un cuestionario»):
+// «agrégale dos ejercicios» no cambia el tipo del documento.
+const TIPOS_NOMBRADOS: [TituloMaterial, RegExp][] = [
+  ['EXAMEN', /\b(?:examen|examenes|evaluacion|prueba escrita)\b/],
+  ['CUESTIONARIO', /\bcuestionarios?\b/],
+  ['ACTIVIDAD', /\b(?:actividad|actividades|ejercicios|hoja de trabajo|hojas de trabajo)\b/],
+]
+export function tipoMaterialExplicito(mensaje: string, o: { modificacion?: boolean } = {}): TituloMaterial | null {
+  const n = mensaje.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  const base = o.modificacion ? n.match(/\b(?:conviertelo|convierte(?:lo)?|transformalo|cambialo|pasalo|hazlo|que sea|como)\s+(?:a|en)?\s*(?:un|una)?\s*(examen|cuestionario|actividad|hoja de trabajo)\b/)?.[1] ?? '' : n
+  const tipos = TIPOS_NOMBRADOS.filter(([, r]) => r.test(base)).map(([t]) => t)
+  return tipos.length === 1 ? tipos[0] : null
+}
+
+// Tipo de material que declara el título de un documento («📝 CUESTIONARIO»).
+const TITULO_MATERIAL = /^(\s*📝\s*)(EXAMEN|CUESTIONARIO|ACTIVIDAD)\b/u
+export function tipoMaterialDelTexto(texto: string): TituloMaterial | null {
+  return (texto.match(TITULO_MATERIAL)?.[2] as TituloMaterial | undefined) ?? null
+}
+
+// El texto canónico con la identidad indicada: solo cambia el tipo de un
+// título de material (📝 EXAMEN/CUESTIONARIO/ACTIVIDAD); cualquier otro
+// documento o texto queda igual. Como respuesta, tarjeta, mensaje guardado,
+// versión, voz y archivos salen de este mismo texto, todos comparten el tipo.
+export function conIdentidadMaterial(texto: string, tipo: TituloMaterial | null): string {
+  if (!tipo) return texto
+  const m = texto.match(TITULO_MATERIAL)
+  return m && m[2] !== tipo ? texto.replace(TITULO_MATERIAL, `$1${tipo}`) : texto
 }
 
 export function documentoCanonicoDeMaterial(texto: string, o: { titulo: TituloMaterial; fase: number | null; inicioMaterial: number }): string | null {

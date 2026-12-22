@@ -157,7 +157,7 @@ CRITERIO 2: [nombre del criterio]
 ✍️ OBSERVACIONES DEL DOCENTE
 _______________________________________________
 
-EXÁMENES Y ACTIVIDADES — son dos documentos distintos: usa el que el maestro pidió; el título es uno solo (EXAMEN o ACTIVIDAD), nunca uno que combine los dos.
+EXÁMENES, CUESTIONARIOS Y ACTIVIDADES — son documentos distintos: usa el que el maestro pidió; el título es uno solo (EXAMEN, CUESTIONARIO o ACTIVIDAD), nunca uno que combine dos.
 EXAMEN (pidió un examen, una prueba o reactivos para evaluar) — usa este formato:
 📝 EXAMEN
 Fase: [fase según el grado, ver MARCO CURRICULAR VIGENTE]
@@ -204,6 +204,8 @@ Fecha: [dejar en blanco para llenar]
 
 💬 CIERRE (opcional, solo si aporta valor)
 [reflexión o pregunta breve de cierre]
+
+CUESTIONARIO (pidió un cuestionario) — usa el mismo formato que ACTIVIDAD, con el título 📝 CUESTIONARIO y la sección ✏️ PREGUNTAS en lugar de ✏️ EJERCICIOS. No es un examen: no lleva puntaje salvo que el maestro lo pida.
 
 CITATORIOS — cuando el maestro pida un citatorio, usa este formato:
 📨 CITATORIO

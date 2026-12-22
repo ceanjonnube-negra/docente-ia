@@ -119,7 +119,7 @@ function esEncabezadoDuplicado(linea: string, enc: EncabezadoDocumento): boolean
 // el tipo con el que EMPIEZA ("EXAMEN DE FRACCIONES"). Una palabra que solo
 // es el tema ("AVISO … LECTURA DIARIA") no lo convierte en pedagógico.
 const PREFIJO_PEDAGOGICO = /^(📋|📊|📝|📖)/u
-const TIPO_PEDAGOGICO = /^(planeacion|rubrica|examen|actividad|evaluacion|lectura|cuento|fabula|guia|ejercicios|practica|secuencia didactica|proyecto|ficha descriptiva)\b/
+const TIPO_PEDAGOGICO = /^(planeacion|rubrica|examen|cuestionario|actividad|evaluacion|lectura|cuento|fabula|guia|ejercicios|practica|secuencia didactica|proyecto|ficha descriptiva)\b/
 function esDocumentoPedagogico(titulo: string): boolean {
   const sinSimbolos = normalizarDato(titulo).replace(/^[^a-z0-9]+/, '')
   return PREFIJO_PEDAGOGICO.test(titulo.trim()) || TIPO_PEDAGOGICO.test(sinSimbolos)

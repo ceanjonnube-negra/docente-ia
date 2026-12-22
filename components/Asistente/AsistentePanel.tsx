@@ -23,6 +23,7 @@ import { useAsistente } from '@/lib/asistente/hooks'
 import { enviarFormularioPost, modosRecuperacion, obtenerTextoAcademico, recuperarArchivo, tokenSesionVigente, type ModoRecuperacion } from '@/lib/asistente/recuperacionArchivo'
 import { AsistenteService, ELIMINAR_CONVERSACION_DISPONIBLE, TEXTO_REINTENTO_TURNO } from '@/lib/asistente/AsistenteService'
 import { esAvisoTecnicoDeArchivo, esDocumentoFormal } from '@/lib/asistente/documentos'
+import { advertenciaActiva, advertenciaMaterial } from '@/lib/verificacion/advertencia'
 import { copiarAlPortapapeles, copiarTextoDiferido, textoParaCopiar } from '@/lib/asistente/copiarRespuesta'
 import { analizarContenido, extraerTitulo } from '@/lib/documentGen/parseContenido'
 import { formatearFecha, obtenerFechaHora, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
@@ -1182,6 +1183,12 @@ export default function AsistentePanel() {
                       resaltado={asistente.archivoReutilizadoId === m.id}
                     />
                   )}
+                  {/* Errores objetivos que el material conserva (V3-B): fuera
+                      de la tarjeta, derivados del mismo texto definitivo. */}
+                  {esDoc && !esUltimoGenerando && advertenciaActiva() && (() => {
+                    const advertencia = advertenciaMaterial(m.texto)
+                    return advertencia ? <p role="note" className="w-full px-1 text-xs text-amber-700">⚠️ {advertencia}</p> : null
+                  })()}
                   {/* Un mensaje puede traer archivo (ej. el respaldo del
                       calendario, ver confirmarAccionCalendario) SIN ser un
                       documento formal con título — esDoc solo cubre el

@@ -16,6 +16,12 @@
 //     reactivo debe quedar sin problemas (si hay más de un error, no se toca);
 //   - puntaje total: «Cada pregunta vale N puntos» × reactivos numerados 1..R
 //     sin huecos ≠ «Total: M puntos» (un solo total);
+//   - escala de rúbrica: SOLO sus extremos globales. Con criterios de 1 a 4
+//     puntos × 6, el rango posible es 6–24; si el nivel inferior dice «1-8»
+//     y los demás niveles son contiguos (sin huecos ni traslapes entre sí),
+//     el límite inferior pasa a 6 (igual el superior con el máximo). Nunca se
+//     redistribuyen niveles ni se tocan criterios o ponderaciones; si hay
+//     huecos o traslapes internos (varias reparaciones posibles), no se toca;
 //   - metadatos: el encabezado declara otra fase que la del contexto canónico.
 //     DESACTIVADA por configuración (CONFIG_CORRECCION.metadatos): ninguna
 //     señal determinista establece que el contenido esté adaptado al grado,
@@ -37,7 +43,7 @@ import { auditarReactivos, coherenciaDelMaterial, evaluarReactivo, iguales, oper
 export const correccionActiva = (env = process.env) => env.CORRECCION_DETERMINISTA === '1'
 export const CONFIG_CORRECCION = { metadatos: false }
 
-export type TipoCorreccion = 'clave' | 'resultado_operacion' | 'puntaje_total' | 'metadatos_fase'
+export type TipoCorreccion = 'clave' | 'resultado_operacion' | 'puntaje_total' | 'escala_rubrica' | 'metadatos_fase'
 export type ResultadoCorreccion = 'aplicada' | 'revertida' | 'rechazada'
 export type CorreccionDeterminista = { tipo: TipoCorreccion; reactivo: number | null; resultado: ResultadoCorreccion; motivo: string }
 export type TipoHallazgoV3B = 'multiples_correctas' | 'opciones_equivalentes' | 'sin_opcion_correcta' | 'explicacion_contradictoria' | 'escala_incoherente' | 'contenido_incompatible' | 'metadatos_incoherentes' | 'operacion_incorrecta'
@@ -58,8 +64,8 @@ function formatear(v: Q, original: string): string {
   return v[1] === 1 ? String(v[0]) : `${v[0]}/${v[1]}`
 }
 
-const PREFIJO_CLAVE = /^(\s*(?:(?:_{2,}|\.{3,}|\(\s*\)|\[\s*\]|[☐□▢◻⬜])\s*)?(?:(?:pregunta|reactivo|ejercicio|problema)\s+)?\d{1,2}\s*(?:[—–\-.):]\s*|\s+)|\s*(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*:\s*)/i
-const reemplazar = (texto: string, inicio: number, fin: number, nuevo: string) => texto.slice(0, inicio) + nuevo + texto.slice(fin)
+export const PREFIJO_CLAVE = /^(\s*(?:(?:_{2,}|\.{3,}|\(\s*\)|\[\s*\]|[☐□▢◻⬜])\s*)?(?:(?:pregunta|reactivo|ejercicio|problema)\s+)?\d{1,2}\s*(?:[—–\-.):]\s*|\s+)|\s*(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*:\s*)/i
+export const reemplazar = (texto: string, inicio: number, fin: number, nuevo: string) => texto.slice(0, inicio) + nuevo + texto.slice(fin)
 
 // Problemas del material (claves comparables entre auditorías).
 const firma = (texto: string) => new Set([...auditarReactivos(texto).problemas.map((p) => `r${p.numero}.${p.problema}`), ...auditarReactivos(texto).material])
@@ -85,6 +91,20 @@ function corregirClave(texto: string, r: Reactivo): { nuevo: string | null; moti
   if (escritos.length && esperado && escritos.some((v) => !iguales(v, esperado))) return { nuevo: null, motivo: 'explicacion_contradictoria' }
   // Una explicación que nombra otra letra («la respuesta es la c») tampoco
   // se puede dejar contradiciendo la clave corregida: no se corrige a medias.
+  if (explicacionNombraOtraLetra(texto, r, letra)) return { nuevo: null, motivo: 'explicacion_contradictoria' }
+  let nuevo = texto
+  for (const c of [...r.claves].filter((x) => x.letra).sort((a, b) => b.inicio - a.inicio)) {
+    const linea = nuevo.slice(c.inicio, c.fin)
+    const prefijo = linea.match(PREFIJO_CLAVE)?.[0]
+    if (!prefijo) return { nuevo: null, motivo: 'formato_no_reconocido' }
+    nuevo = reemplazar(nuevo, c.inicio, c.fin, `${prefijo}${letra}) ${opcion.texto}`)
+  }
+  return { nuevo, motivo: 'unica_correcta' }
+}
+
+// Renglones de explicación de un reactivo (ni enunciado, ni opción, ni clave)
+// que nombran una letra distinta de la indicada.
+export function explicacionNombraOtraLetra(texto: string, r: Reactivo, letra: string): boolean {
   const renglonesClave = new Set(r.claves.map((c) => c.inicio))
   const renglonesOpcion = new Set([...r.opciones.values()].map((o) => o.inicio))
   let pos = r.inicio
@@ -94,16 +114,9 @@ function corregirClave(texto: string, r: Reactivo): { nuevo: string | null; moti
     if (!esExplicacion) continue
     const n = linea.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     const letras = [...n.matchAll(/\b(?:opcion|inciso|letra)\s*\(?([a-e])\)?(?![a-z])|\b(?:respuesta|clave)(?:\s+correcta)?\s+es\s+(?:la\s+)?(?:opcion\s+|inciso\s+|letra\s+)?\(?([a-e])\)?(?![a-z])|(?:^|[\s(])([a-e])\)\s+es\s+(?:la\s+)?(?:correcta|respuesta)/g)].map((m) => m[1] ?? m[2] ?? m[3])
-    if (letras.some((l) => l !== letra)) return { nuevo: null, motivo: 'explicacion_contradictoria' }
+    if (letras.some((l) => l !== letra)) return true
   }
-  let nuevo = texto
-  for (const c of [...r.claves].filter((x) => x.letra).sort((a, b) => b.inicio - a.inicio)) {
-    const linea = nuevo.slice(c.inicio, c.fin)
-    const prefijo = linea.match(PREFIJO_CLAVE)?.[0]
-    if (!prefijo) return { nuevo: null, motivo: 'formato_no_reconocido' }
-    nuevo = reemplazar(nuevo, c.inicio, c.fin, `${prefijo}${letra}) ${opcion.texto}`)
-  }
-  return { nuevo, motivo: 'unica_correcta' }
+  return false
 }
 
 function corregirResultado(texto: string, r: Reactivo): { nuevo: string | null; motivo: string } {
@@ -130,6 +143,33 @@ function corregirPuntaje(texto: string, reactivos: Reactivo[]): { nuevo: string 
   const t = totales[0]
   const inicio = t.index! + t[1].length
   return { nuevo: reemplazar(texto, inicio, inicio + t[2].length, Number.isInteger(correcto) ? String(correcto) : String(correcto).replace('.', ',')), motivo: 'valor_por_reactivo' }
+}
+
+const RANGO_ESCALA = /^(\s*)(\d+)(\s*(?:-|–|—|a)\s*)(\d+)(?=\s*(?:puntos?)?\s*[:=—–-])/gim
+function corregirEscala(texto: string): { nuevo: string | null; motivo: string } {
+  const { incoherencias, rubrica } = coherenciaDelMaterial(texto, 0)
+  if (!rubrica || !incoherencias.some((i) => i.startsWith('escala_'))) return { nuevo: null, motivo: 'no_aplica' }
+  if (!Number.isInteger(rubrica.minimo) || !Number.isInteger(rubrica.maximo)) return { nuevo: null, motivo: 'ambigua' }
+  // Rangos con la posición de cada límite (escritos «a-b» o «b-a»).
+  const rangos = [...texto.matchAll(RANGO_ESCALA)].map((m) => {
+    const p1 = m.index! + m[1].length
+    const p2 = p1 + m[2].length + m[3].length
+    const a = { valor: Number(m[2]), inicio: p1, fin: p1 + m[2].length }
+    const b = { valor: Number(m[4]), inicio: p2, fin: p2 + m[4].length }
+    return a.valor <= b.valor ? { bajo: a, alto: b } : { bajo: b, alto: a }
+  }).sort((x, y) => x.bajo.valor - y.bajo.valor)
+  if (rangos.length !== rubrica.rangos || rangos.length < 2) return { nuevo: null, motivo: 'formato_no_reconocido' }
+  // Niveles internos contiguos: si no, hay más de una reparación posible.
+  if (rangos.some((r, i) => i > 0 && r.bajo.valor !== rangos[i - 1].alto.valor + 1)) return { nuevo: null, motivo: 'ambigua' }
+  const primero = rangos[0]
+  const ultimo = rangos[rangos.length - 1]
+  if (primero.alto.valor < rubrica.minimo || ultimo.bajo.valor > rubrica.maximo) return { nuevo: null, motivo: 'ambigua' }
+  const cambios = [
+    ...(primero.bajo.valor !== rubrica.minimo ? [{ ...primero.bajo, nuevo: String(rubrica.minimo) }] : []),
+    ...(ultimo.alto.valor !== rubrica.maximo ? [{ ...ultimo.alto, nuevo: String(rubrica.maximo) }] : []),
+  ].sort((x, y) => y.inicio - x.inicio)
+  if (!cambios.length) return { nuevo: null, motivo: 'ambigua' }
+  return { nuevo: cambios.reduce((t, c) => reemplazar(t, c.inicio, c.fin, c.nuevo), texto), motivo: 'extremos_del_rango_posible' }
 }
 
 const GRADOS_FASE: Record<number, string> = { 2: 'preescolar', 3: '1° y 2° de primaria', 4: '3° y 4° de primaria', 5: '5° y 6° de primaria', 6: 'secundaria' }
@@ -173,6 +213,7 @@ export function corregirMaterial(texto: string, opciones: { destino?: ContextoEd
     if (r2) registrar('resultado_operacion', numero, corregirResultado(actual, r2), (t) => { const x = reactivosDe(t).find((y) => y.numero === numero); return !!x && evaluarReactivo(x).problemas.length === 0 })
   }
   registrar('puntaje_total', null, corregirPuntaje(actual, reactivosDe(actual)), (t) => !coherenciaDelMaterial(t, reactivosDe(t).length).incoherencias.includes('puntaje_incoherente'))
+  registrar('escala_rubrica', null, corregirEscala(actual), (t) => !coherenciaDelMaterial(t, 0).incoherencias.some((i) => i.startsWith('escala_')))
   registrar('metadatos_fase', null, corregirMetadatos(actual, opciones.destino ?? null), (t) => !compararContexto(t, opciones.destino!).discrepancias.includes('encabezado_incorrecto'))
   // V3-B: lo que exige reescribir contenido, agrupado por material.
   const auditoria = auditarReactivos(actual)

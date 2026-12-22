@@ -11,15 +11,15 @@
 
 import type { FormatoOperacion, IntencionOperacion } from './progresoOperacion'
 
-export type TipoDocumentoOperacion = 'actividad' | 'examen' | 'planeacion' | 'rubrica' | 'citatorio' | 'documento'
-export const TIPOS_DOCUMENTO_OPERACION: readonly TipoDocumentoOperacion[] = ['actividad', 'examen', 'planeacion', 'rubrica', 'citatorio', 'documento']
+export type TipoDocumentoOperacion = 'actividad' | 'examen' | 'cuestionario' | 'planeacion' | 'rubrica' | 'citatorio' | 'documento'
+export const TIPOS_DOCUMENTO_OPERACION: readonly TipoDocumentoOperacion[] = ['actividad', 'examen', 'cuestionario', 'planeacion', 'rubrica', 'citatorio', 'documento']
 
 const NOMBRE_TIPO: Record<TipoDocumentoOperacion, string> = {
-  actividad: 'actividad', examen: 'examen', planeacion: 'planeación', rubrica: 'rúbrica', citatorio: 'citatorio', documento: 'documento',
+  actividad: 'actividad', examen: 'examen', cuestionario: 'cuestionario', planeacion: 'planeación', rubrica: 'rúbrica', citatorio: 'citatorio', documento: 'documento',
 }
 const NOMBRE_FORMATO: Record<FormatoOperacion, string> = { word: 'Word', pdf: 'PDF', powerpoint: 'PowerPoint', excel: 'Excel' }
 const ETIQUETA_PREPARANDO: Record<TipoDocumentoOperacion, string> = {
-  actividad: 'Preparando la actividad', examen: 'Preparando el examen', planeacion: 'Preparando la planeación',
+  actividad: 'Preparando la actividad', examen: 'Preparando el examen', cuestionario: 'Preparando el cuestionario', planeacion: 'Preparando la planeación',
   rubrica: 'Preparando la rúbrica', citatorio: 'Preparando el citatorio', documento: 'Preparando el documento',
 }
 
@@ -31,6 +31,7 @@ export function tipoDelDocumento(texto: string): TipoDocumentoOperacion {
   const t = quitarAcentos(titulo.replace(/^[^A-Za-zÁÉÍÓÚÑáéíóúñ]+/u, '')).toUpperCase()
   if (t.startsWith('EXAMEN')) return 'examen'
   if (t.startsWith('ACTIVIDAD')) return 'actividad'
+  if (t.startsWith('CUESTIONARIO')) return 'cuestionario'
   if (t.startsWith('PLANEACION')) return 'planeacion'
   if (t.startsWith('RUBRICA')) return 'rubrica'
   if (t.startsWith('CITATORIO')) return 'citatorio'
@@ -41,7 +42,7 @@ export function tipoDelDocumento(texto: string): TipoDocumentoOperacion {
 // numeración es 1..N sin saltos ni reinicios (la clave de respuestas no
 // cuenta). Cualquier duda: null (no se menciona ninguna cantidad).
 export function cantidadConfirmada(texto: string, tipo: TipoDocumentoOperacion): number | null {
-  if (tipo !== 'examen' && tipo !== 'actividad') return null
+  if (tipo !== 'examen' && tipo !== 'actividad' && tipo !== 'cuestionario') return null
   let lineas = texto.split('\n')
   if (tipo === 'actividad') {
     const inicio = lineas.findIndex((l) => /EJERCICIOS/i.test(l))
@@ -61,7 +62,7 @@ export function cantidadConfirmada(texto: string, tipo: TipoDocumentoOperacion):
 }
 
 const tu = (tipo: TipoDocumentoOperacion) => `tu ${NOMBRE_TIPO[tipo]}`
-const unidad = (tipo: TipoDocumentoOperacion, n: number) => tipo === 'examen' ? (n === 1 ? 'reactivo' : 'reactivos') : (n === 1 ? 'ejercicio' : 'ejercicios')
+const unidad = (tipo: TipoDocumentoOperacion, n: number) => tipo === 'examen' ? (n === 1 ? 'reactivo' : 'reactivos') : tipo === 'cuestionario' ? (n === 1 ? 'pregunta' : 'preguntas') : (n === 1 ? 'ejercicio' : 'ejercicios')
 
 // Aviso al comenzar una operación larga (redacción + archivo). Solo con lo
 // que el servidor ya decidió: intención, formato y, si edita, el tipo del

@@ -53,11 +53,12 @@ export function limpiarTextoParaVoz(texto: string): string {
 // conversación ya no se decide por longitud (ver modoLecturaVoz).
 export const UMBRAL_LECTURA_COMPLETA = 450
 
-type TipoLecturaBreve = 'actividad' | 'examen' | 'planeacion' | 'documento' | null
+type TipoLecturaBreve = 'actividad' | 'examen' | 'cuestionario' | 'planeacion' | 'documento' | null
 
 const FRASES_LECTURA_BREVE: Record<NonNullable<TipoLecturaBreve> | 'contenido', string> = {
   actividad: 'Listo, te dejé la actividad completa en pantalla.',
   examen: 'Listo, te dejé el examen completo en pantalla.',
+  cuestionario: 'Listo, te dejé el cuestionario completo en pantalla.',
   planeacion: 'Listo, te dejé la planeación completa en pantalla.',
   documento: 'Listo, te dejé el documento completo en pantalla.',
   contenido: 'Listo, te dejé el contenido completo en pantalla.',
@@ -70,6 +71,7 @@ function tipoDeTitulo(texto: string): TipoLecturaBreve {
   if (titulo.startsWith('PLANEACIÓN')) return 'planeacion'
   if (titulo === 'EXAMEN') return 'examen'
   if (titulo === 'ACTIVIDAD') return 'actividad'
+  if (titulo === 'CUESTIONARIO') return 'cuestionario'
   return null
 }
 
@@ -151,8 +153,9 @@ export function avisoSinArtefacto(tipo: TipoArtefactoLectura | null): string {
 }
 
 export function tipoArtefactoLectura(texto: string, archivos: { tipoDocumento?: string }[] = []): TipoArtefactoLectura | null {
+  // El cuestionario se lee como documento (la voz no lo pide por su tipo).
   const delTitulo = tipoDeTitulo(texto)
-  if (delTitulo) return delTitulo
+  if (delTitulo) return delTitulo === 'cuestionario' ? 'documento' : delTitulo
   if (esBorradorPlaneacion(texto) || (archivos.length > 0 && archivos.every((a) => a.tipoDocumento === 'planeacion'))) return 'planeacion'
   if (esDocumentoFormal(texto) || archivos.length > 0) return 'documento'
   return null

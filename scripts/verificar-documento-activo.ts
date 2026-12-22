@@ -62,6 +62,10 @@ let llamadas: Cuerpo[] = []
 let rpcs: { nombre: string; cuerpo: unknown }[] = []
 // Copia canónica del documento activo (mensajes_chat).
 let canonico = ''
+// V3-B: respuesta simulada de la llamada de reparación (cuerpo JSON o estado HTTP).
+let reparacionRuta: { reparaciones: unknown[]; no_reparables?: number[] } | number | null = null
+let llamadasReparacion: string[] = []
+let retrasoReparacion = 0
 const clasif = (o: Record<string, unknown>) => JSON.stringify({ nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, ...o })
 
 globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
@@ -71,6 +75,12 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('api.anthropic.com')) {
     const cuerpo = JSON.parse(String(init?.body)) as Cuerpo
     llamadas.push(cuerpo)
+    if (!cuerpo.stream && String(cuerpo.system ?? '').includes('Reparas reactivos')) {
+      llamadasReparacion.push(String(cuerpo.messages[0].content))
+      if (retrasoReparacion) await new Promise((fin) => setTimeout(fin, retrasoReparacion))
+      if (typeof reparacionRuta === 'number' || !reparacionRuta) return json({ type: 'error', error: { type: 'api_error', message: 'falla simulada' } }, typeof reparacionRuta === 'number' ? reparacionRuta : 500)
+      return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify({ no_reparables: [], ...reparacionRuta }) }], stop_reason: 'end_turn', usage: { input_tokens: 3000, output_tokens: 900 } })
+    }
     if (!cuerpo.stream) {
       const texto = nivel0.length ? nivel0.shift()! : clasif({ intencion_principal: 'conversacion_general' })
       return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: texto }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
@@ -370,6 +380,78 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   generado = 'Aquí está tu cuestionario:\n\n1. ¿Cuánto es 2 + 2?\na) 4\nb) 5\n\n2. ¿Cuánto es 3 + 3?\na) 6\nb) 7\n\n3. ¿Cuánto es 1 + 1?\na) 2\nb) 3'
   r = await enviar('Hazme un cuestionario de opción múltiple de sumas', { documentoReferente: undefined })
   verificar((extraerTextoFinal(r.texto).textoFinal ?? '').startsWith('📝 CUESTIONARIO'), '12d. Identidad: la intención explícita del docente («cuestionario») prevalece sobre la estructura de opción múltiple (no se convierte en examen)')
+
+  // 13. Defectos de la ronda real (ab18b90) y V3-B en la ruta, con IA simulada
+  const { auditarReactivos } = await import('../lib/verificacion/reactivos')
+  const { advertenciaMaterial } = await import('../lib/verificacion/advertencia')
+  const T1 = readFileSync('scripts/fixtures/materiales-reales/r4-t1-examen-suma-5.txt', 'utf8')
+  const T2 = readFileSync('scripts/fixtures/materiales-reales/r4-t2-cuestionario-multiplicacion-6.txt', 'utf8')
+  const T3 = readFileSync('scripts/fixtures/materiales-reales/r4-t3-cuestionario-editado.txt', 'utf8')
+  const T5 = readFileSync('scripts/fixtures/materiales-reales/r4-t5-actividad-resta-4.txt', 'utf8')
+  const op = (pares: [string, string][]) => pares.map(([letra, texto]) => ({ letra, texto }))
+  const REP_T1 = [
+    { reactivo: 1, opciones: op([['a', '2/6'], ['b', '2/4'], ['c', '3/4'], ['d', '2/8']]), clave: 'c', procedimiento: '' },
+    { reactivo: 2, opciones: op([['a', '2/9'], ['b', '1/2'], ['c', '2/3'], ['d', '2/6']]), clave: 'b', procedimiento: '' },
+    { reactivo: 3, opciones: op([['a', '4/12'], ['b', '4/8'], ['c', '5/8'], ['d', '3/4']]), clave: 'c', procedimiento: '' },
+    { reactivo: 4, opciones: op([['a', '3/15'], ['b', '3/10'], ['c', '5/10'], ['d', '3/5']]), clave: 'c', procedimiento: '' },
+  ]
+  const REP_R6 = { reactivo: 6, opciones: op([['a', '1/2 × 1/2'], ['b', '1/3 × 1/4'], ['c', '2/4 × 1/4'], ['d', '1/8 × 1/2']]), clave: 'a', procedimiento: '' }
+  const MATERIAL = { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' }
+  process.env.CORRECCION_DETERMINISTA = '1'
+  process.env.CORRECCION_REPARACION = '1'
+  canonico = ''
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+  generado = T1; reparacionRuta = { reparaciones: REP_T1 }; llamadasReparacion = []
+  r = await enviar('Hazme un examen de 8 preguntas de opción múltiple sobre suma de fracciones con distinto denominador para 5° de primaria, con respuestas correctas.', { documentoReferente: undefined })
+  const t1Final = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  verificar(llamadasReparacion.length === 1 && t1Final.startsWith('📝 EXAMEN') && auditarReactivos(t1Final).problemas.length === 0 && !r.texto.includes('c) 3/6') && !r.texto.includes('d) 1/3\nRespuesta') && r.texto.includes('[[LATIDO]]')
+    && sinMarcadoresDeOperacion(r.texto).trim() === t1Final.trim() && !extraerTextoFinal(r.texto).textoFinal && registro.some((l) => l.startsWith('[REPARACION] ruta=chat estado=reparado llamadas=1 solicitados=4 aplicadas=4')),
+    '13a. T1: una sola reparación con R1–R4; nada provisional transmitido (solo latidos); lo visible = lo guardado = lo recuperado, sin defectos y sin TEXTO_FINAL')
+  verificar(!llamadasReparacion[0].includes('REACTIVO 5') && advertenciaMaterial(t1Final) === null, '13b. T1 R5 (denominador común) no se envía a reparar; el material reparado no lleva advertencia')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+  generado = T2; reparacionRuta = { reparaciones: [REP_R6] }; llamadasReparacion = []
+  r = await enviar('Ahora hazme un cuestionario de 6 preguntas de opción múltiple sobre multiplicación de fracciones para 6°.', { documentoReferente: undefined })
+  const t2Final = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  verificar(t2Final.startsWith('📝 CUESTIONARIO\nFase: Fase 5') && auditarReactivos(t2Final).problemas.length === 0 && llamadasReparacion.length === 1 && llamadasReparacion[0].includes('primaria · 6° · fase 5') && registro.some((l) => l.includes('[CONTEXTO_EDUCATIVO] origen=explicito nivel=primaria grado=6 fase=5')),
+    '13c. T2: «para 6°» → contexto canónico 6°/F5 (generación y reparación); identidad CUESTIONARIO aunque el generador escribió ACTIVIDAD; R6 reparado')
+  canonico = t2Final
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: MATERIAL })]
+  generado = T3; reparacionRuta = { reparaciones: [REP_R6] }; llamadasReparacion = []
+  r = await enviar('Agrégale dos preguntas más.', { historial: [{ role: 'user', content: 'Hazme un cuestionario' }, { role: 'assistant', content: t2Final }], documentoReferente: { id: 'msg-cuestionario', texto: t2Final } })
+  const t3Final = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  verificar(t3Final.startsWith('📝 CUESTIONARIO') && auditarReactivos(t3Final).reactivos === 8 && auditarReactivos(t3Final).problemas.length === 0 && r.versionDe === 'msg-cuestionario' && (r.texto.match(/\[\[VERSION_DE:/g) ?? []).length === 1
+    && !r.texto.includes('c) 2/4 × 2/4') && llamadasReparacion.length === 1 && registro.some((l) => l.startsWith('[REPARACION] ruta=edicion estado=reparado')),
+    '13d. T3 (edición): defecto heredado reparado DENTRO de la misma versión (una sola), identidad CUESTIONARIO conservada, sin texto provisional')
+  canonico = ''
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+  generado = T5; reparacionRuta = { reparaciones: [] }; llamadasReparacion = []
+  r = await enviar('Hazme una actividad de 6 ejercicios de resta de fracciones con respuestas para 4°.', { documentoReferente: undefined })
+  verificar(llamadasReparacion.length === 0 && (mensajeDeRespuesta(r.texto)?.texto ?? '').trim() === T5.trim() && registro.some((l) => l.includes('[CONTEXTO_EDUCATIVO] origen=explicito nivel=primaria grado=4 fase=4')),
+    '13e. T5 (correcto): intacto y CERO llamadas de reparación; «para 4°» → 4°/F4')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+  generado = T1; reparacionRuta = 500; llamadasReparacion = []
+  r = await enviar('Hazme un examen de 8 preguntas de suma de fracciones para 5° de primaria', { documentoReferente: undefined })
+  const conFalla = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  verificar(llamadasReparacion.length === 1 && conFalla.trim() === T1.trim() && !r.texto.includes('[[ERROR') && registro.some((l) => /^\[REPARACION\] ruta=chat estado=error motivo=api:500/.test(l)) && (advertenciaMaterial(conFalla) ?? '').includes('el reactivo 2 tiene más de una opción correcta'),
+    '13f. Falla de la reparación: se entrega el texto de V3-A (sin reintentos) y la advertencia específica señala los errores residuales')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+  generado = T1; reparacionRuta = { reparaciones: REP_T1 }; llamadasReparacion = []; retrasoReparacion = 5_600
+  r = await enviar('Hazme un examen de 8 preguntas de suma de fracciones para 5° de primaria', { documentoReferente: undefined })
+  retrasoReparacion = 0
+  const antesDelMaterial = r.texto.slice(0, r.texto.indexOf('📝'))
+  verificar((antesDelMaterial.match(/\[\[LATIDO\]\]/g) ?? []).length >= 2 && antesDelMaterial.replace(/\[\[LATIDO\]\]/g, '').trim() === '' && auditarReactivos(mensajeDeRespuesta(r.texto)?.texto ?? '').problemas.length === 0,
+    '13i. Reparación lenta (5.6 s): los latidos siguen durante la espera y antes del material definitivo no se transmite nada más')
+  delete process.env.CORRECCION_REPARACION
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+  generado = T1; reparacionRuta = { reparaciones: REP_T1 }; llamadasReparacion = []
+  r = await enviar('Hazme un examen de 8 preguntas de suma de fracciones para 5° de primaria', { documentoReferente: undefined })
+  verificar(llamadasReparacion.length === 0 && (mensajeDeRespuesta(r.texto)?.texto ?? '').trim() === T1.trim() && !registro.some((l) => l.includes('[REPARACION]')), '13g. V3-B apagado: ninguna llamada de reparación (comportamiento de V3-A)')
+  delete process.env.CORRECCION_DETERMINISTA
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+  generado = T1
+  r = await enviar('Hazme un examen de 8 preguntas de suma de fracciones para 5° de primaria', { documentoReferente: undefined })
+  verificar(r.texto.startsWith('📝 EXAMEN') && !r.texto.includes('[[LATIDO]]') && llamadasReparacion.length === 0 && !registro.some((l) => /\[(CORRECCION|REPARACION)\]/.test(l)), '13h. Ambos interruptores apagados: streaming y contenido como antes')
+  reparacionRuta = null
 
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   verificar(/generaContenidoEducativo\(\{ intencion: clasificacion\.intencion_principal/.test(ruta) && /observacionDelTurno = \{ texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo/.test(ruta) && !/if \(!evidenciaAcervo\) return\n/.test(ruta),

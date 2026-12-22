@@ -10,7 +10,7 @@ import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesd
 import { MENSAJE_AJUSTE_SIN_IDENTIDAD } from '@/lib/planeacion/aprobarAjuste'
 import { alcanceDeInstruccion, mencionaCurricular, baseVigente, construirBorradorAjustado, contextoParaAjuste, continuarAjuste, huellaBorrador, registrarAjuste, ETIQUETA_AJUSTE, type BaseAjuste } from '@/lib/planeacion/modificarPlaneacion'
 import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferenciaPlaneacion, pideModificar, resolverModificacionGuardada, ultimaRespuestaEsPregunta, versionConsultada } from '@/lib/planeacion/consultaPlaneaciones'
-import { MARCADOR_DOCUMENTO_RECUPERADO, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
+import { MARCADOR_DOCUMENTO_RECUPERADO, conIdentidadMaterial, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tipoMaterialDelTexto, tipoMaterialExplicito, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
@@ -31,6 +31,7 @@ import { observacionActiva, observarVerificacion, type SolicitudObservacion } fr
 import { reactivosDe } from '@/lib/verificacion/reactivos'
 import { ajustarCitas, correccionActiva, corregirMaterial, lineaCorreccion } from '@/lib/verificacion/correccion'
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
+import { LIMITES_REPARACION, lineaReparacion, repararMaterial, reparacionActiva } from '@/lib/verificacion/reparacion'
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -1127,19 +1128,52 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       })
     } catch { /* sin alcance de solicitud */ }
   }
-  // V3-A (interruptor CORRECCION_DETERMINISTA, apagado por defecto): solo en
-  // generaciones educativas, con el contexto canónico; registra cada
-  // corrección (tipo, reactivo, resultado, motivo) y lo pendiente para V3-B.
-  const corregirDefinitivo = (texto: string, ruta: 'chat' | 'documento' | 'edicion') => {
-    if (!correccionActiva() || !contextoEducativoDelTurno) return null
-    try {
-      const r = corregirMaterial(texto, { destino: contextoEducativoDelTurno })
-      if (r.correcciones.length || r.reparacion.hallazgos.length) console.log(lineaCorreccion(r, ruta))
-      return r
-    } catch (e) {
-      console.error(`[CORRECCION] sin corrección (${(e as Error).name}); se entrega el texto generado`)
-      return null
+  // Consolidación ÚNICA del material antes del texto definitivo (respuesta,
+  // tarjeta, mensaje guardado, recuperación, versión y archivos salen de aquí):
+  //   1. identidad documental: el tipo que el docente nombró (o, en una
+  //      modificación, el del documento) prevalece sobre el título generado;
+  //   2. V3-A (CORRECCION_DETERMINISTA): correcciones deterministas;
+  //   3. V3-B (CORRECCION_REPARACION): UNA llamada de reparación localizada,
+  //      solo si quedan defectos elegibles y el material no se mostró
+  //      provisional (reparar), con latidos mientras se espera (latir).
+  // Solo en generaciones educativas con contexto canónico. Cualquier falla
+  // conserva el texto del paso anterior.
+  const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[] }> => {
+    const original = texto
+    if (!contextoEducativoDelTurno) return { texto, cambio: false, cambios: [] }
+    let actual = conIdentidadMaterial(texto, o.tipo)
+    if (actual !== texto) console.log(`[DOCUMENTO] identidad explícita · ${tipoMaterialDelTexto(texto)} → ${o.tipo} · ruta=${ruta}`)
+    let reparacion: ReturnType<typeof corregirMaterial>['reparacion'] | null = null
+    if (correccionActiva()) {
+      try {
+        const r = corregirMaterial(actual, { destino: contextoEducativoDelTurno })
+        if (r.correcciones.length || r.reparacion.hallazgos.length) console.log(lineaCorreccion(r, ruta))
+        actual = r.texto
+        reparacion = r.reparacion
+      } catch (e) {
+        console.error(`[CORRECCION] sin corrección (${(e as Error).name}); se entrega el texto generado`)
+      }
     }
+    if (reparacionActiva() && o.reparar) {
+      if (!reparacion) { try { reparacion = corregirMaterial(actual, { destino: contextoEducativoDelTurno }).reparacion } catch { reparacion = null } }
+      if (reparacion?.requiereLlamada) {
+        o.antesDeReparar?.()
+        const latido = o.latir ? setInterval(o.latir, 5_000) : null
+        try {
+          const r = await repararMaterial(medirCliente(client, telemetriaUso, 'herramienta'), actual, reparacion, { destino: contextoEducativoDelTurno, senal: cancelacion.señal })
+          if (r.llamadas) console.log(lineaReparacion(r, ruta))
+          actual = r.texto
+        } catch (e) {
+          console.error(`[REPARACION] sin reparación (${(e as Error).name}); se entrega el texto de V3-A`)
+        } finally {
+          if (latido) clearInterval(latido)
+        }
+      }
+    }
+    // Las correcciones nunca agregan ni quitan renglones: cambios por renglón.
+    const a = original.split('\n')
+    const b = actual.split('\n')
+    return { texto: actual, cambio: actual !== original, cambios: a.length === b.length ? a.flatMap((l, i) => (l !== b[i] ? [{ antes: l, despues: b[i] }] : [])) : [] }
   }
   // Renglones que cambió la corrección: las citas que los respaldaban se
   // vuelven a validar sobre el texto definitivo (validación determinista).
@@ -2480,9 +2514,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // V3-A: el archivo, su contenido guardado y la confirmación salen del
         // texto ya corregido (una sola fuente de verdad).
         const textoGenerado = citasDocumento ? citasDocumento.texto : textoModelo
-        const correccionDocumento = corregirDefinitivo(textoGenerado, 'documento')
-        if (correccionDocumento) cambiosDefinitivos = correccionDocumento.cambios
-        const texto = correccionDocumento?.texto ?? textoGenerado
+        const consolidadoDocumento = await consolidarMaterial(textoGenerado, 'documento', { tipo: edicionDelReferente && referente ? tipoMaterialExplicito(String(mensaje ?? ''), { modificacion: true }) ?? tipoMaterialDelTexto(referente.texto) : tipoMaterialExplicito(String(mensaje ?? '')), reparar: true, antesDeReparar: () => progreso('redaccion', LIMITES_REPARACION.tiempoMs) })
+        cambiosDefinitivos = consolidadoDocumento.cambios
+        const texto = consolidadoDocumento.texto
         observarPrecision(texto, citasDefinitivas(citasDocumento?.citas ?? []), citasDocumento ? presentarCitasAcervo(citasDefinitivas(citasDocumento.citas)) : new Set(), 'documento')
         const marcaFuentesAcervo = fuentesDelTurno.some((f) => f.tipo === 'acervo') ? marcarFuentesDelTurno(fuentesDelTurno.filter((f) => f.tipo === 'acervo')) : ''
         // Documento nuevo con formato explícito, confirmado de forma
@@ -2648,7 +2682,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   // texto se retiene (la conexión sigue viva con [[LATIDO]] al ritmo de la
   // generación) y se entrega una sola vez, ya corregido y validado. Las
   // respuestas conversacionales se transmiten como siempre.
-  const retenerMaterial = correccionActiva() && !!contextoEducativoDelTurno && !normativaDelTurno && !esTurnoDeBorradorPlaneacion
+  const retenerMaterial = (correccionActiva() || reparacionActiva()) && !!contextoEducativoDelTurno && !normativaDelTurno && !esTurnoDeBorradorPlaneacion
     && !!perfilContenidoDelTurno?.tipos.some((t) => t === 'evaluacion_con_claves' || t === 'operaciones_verificables')
   const readable = new ReadableStream({
     async start(controladorStream) {
@@ -2662,6 +2696,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         retenido = true
         if (Date.now() - ultimoLatido > 5_000) { ultimoLatido = Date.now(); controller.enqueue(encoder.encode(marcadorLatido())) }
       }
+      // Espera de la reparación (sin texto que transmitir): la conexión sigue
+      // viva con los mismos latidos.
+      const latirRetenido = () => { ultimoLatido = Date.now(); controller.enqueue(encoder.encode(marcadorLatido())) }
       // El SDK termina el for-await SIN error cuando su señal se aborta: solo
       // message_stop distingue una generación completa de una cortada.
       let generacionCompleta = false
@@ -3039,9 +3076,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // definitivo (texto final → vista previa, mensaje del turno,
           // recuperación y archivos posteriores salen de aquí).
           const baseDefinitiva = documentoSinPreambulo ?? materialCanonico ?? textoVisible
-          const correccion = corregirDefinitivo(baseDefinitiva, 'chat')
-          if (correccion) cambiosDefinitivos = correccion.cambios
-          const desenlazado = desenlazarNoVerificadas(correccion?.texto ?? baseDefinitiva, new Set(resultadosOficiales.keys()))
+          const consolidado = await consolidarMaterial(baseDefinitiva, 'chat', { tipo: tipoMaterialExplicito(String(mensaje ?? '')), reparar: retenido, latir: latirRetenido })
+          cambiosDefinitivos = consolidado.cambios
+          const desenlazado = desenlazarNoVerificadas(consolidado.texto, new Set(resultadosOficiales.keys()))
           const saneado = requiereConsultaOficial ? `${desenlazado.replace(/\s+$/, '')}${avisoVersion ? `\n\n${avisoVersion}` : ''}` : desenlazado
           // Retenido: el definitivo se entrega una sola vez, como el texto del
           // mensaje. Transmitido: el texto final reemplaza al provisional.
@@ -3055,15 +3092,17 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         let textoEdicionDefinitivo: string | null = null
         if (edicionDelReferente && referente) {
           const editado = quitarCitasAcervo(textoEdicionReferente).texto
-          const correccionEdicion = corregirDefinitivo(editado, 'edicion')
-          if (correccionEdicion) cambiosDefinitivos = correccionEdicion.cambios
+          // La modificación conserva la identidad del documento salvo una
+          // conversión explícita («conviértelo en examen»).
+          const consolidadoEdicion = await consolidarMaterial(editado, 'edicion', { tipo: tipoMaterialExplicito(String(mensaje ?? ''), { modificacion: true }) ?? tipoMaterialDelTexto(referente.texto), reparar: retenido, latir: latirRetenido })
+          cambiosDefinitivos = consolidadoEdicion.cambios
           if (retenido) {
-            textoEdicionDefinitivo = textoEntregado = correccionEdicion?.texto ?? editado
+            textoEdicionDefinitivo = textoEntregado = consolidadoEdicion.texto
             definitivoEmitido = true
             controller.enqueue(encoder.encode(textoEntregado))
-          } else if (correccionEdicion?.cambio) {
-            textoEdicionDefinitivo = textoEntregado = correccionEdicion.texto
-            controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(correccionEdicion.texto, 'utf-8').toString('base64')}]]`))
+          } else if (consolidadoEdicion.cambio) {
+            textoEdicionDefinitivo = textoEntregado = consolidadoEdicion.texto
+            controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(consolidadoEdicion.texto, 'utf-8').toString('base64')}]]`))
           }
         }
         // Retenido sin paso por la consolidación anterior: se entrega lo generado

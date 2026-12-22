@@ -1,0 +1,45 @@
+📝 ACTIVIDAD
+Fase: Fase 4
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Resta de fracciones
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que el alumno resuelva restas de fracciones con el mismo denominador y con denominadores múltiplos, comprendiendo el procedimiento para obtener fracciones equivalentes cuando sea necesario.
+
+📋 INSTRUCCIONES
+Resuelve cada resta de fracciones y escribe el resultado en el espacio indicado. Cuando sea posible, simplifica tu respuesta.
+
+✏️ EJERCICIOS
+
+1. Resta fracciones con el mismo denominador:
+5/8 − 2/8 = _______________
+Respuesta: 3/8
+
+2. Resta fracciones con el mismo denominador:
+7/10 − 3/10 = _______________
+Respuesta: 4/10 (equivalente a 2/5)
+
+3. Resta fracciones con denominadores múltiplos:
+3/4 − 1/8 = _______________
+Pista: convierte 3/4 en una fracción equivalente con denominador 8.
+Respuesta: 6/8 − 1/8 = 5/8
+
+4. Resta fracciones con denominadores múltiplos:
+5/6 − 1/3 = _______________
+Pista: convierte 1/3 en una fracción equivalente con denominador 6.
+Respuesta: 5/6 − 2/6 = 3/6 (equivalente a 1/2)
+
+5. Problema de contexto:
+Una jarra tenía 7/8 de litro de agua. Se usaron 3/8 de litro para preparar una bebida. ¿Cuánta agua queda en la jarra?
+7/8 − 3/8 = _______________
+Respuesta: 4/8 (equivalente a 1/2 de litro)
+
+6. Problema de contexto:
+Luis tenía 3/4 de metro de listón. Usó 1/8 de metro para decorar un cuaderno. ¿Cuánto listón le sobró?
+3/4 − 1/8 = _______________
+Pista: convierte 3/4 en una fracción equivalente con denominador 8.
+Respuesta: 6/8 − 1/8 = 5/8 de metro
+
+💬 CIERRE
+Comenta con un compañero: ¿cuándo es necesario buscar una fracción equivalente antes de restar? ¿Cuándo no hace falta?

@@ -101,15 +101,29 @@ export function valorDe(texto: string, unidad = ''): Q | null {
 }
 const normal = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 // Unidad común a todas las opciones («60 metros», «3/8 de taza»…), si la hay.
-function unidadComun(textos: string[]): string {
+export function unidadComun(textos: string[]): string {
   const sufijos = textos.map((t) => normal(sinAclaraciones(t).trim().replace(/[.;,]$/, '')).match(/[\d)]\s+([^\d()]+?)$/)?.[1]?.trim() ?? null)
   return sufijos.length && sufijos.every((u) => u && u === sufijos[0]) ? sufijos[0]! : ''
 }
 // Valor objetivo de un reactivo inverso: el único número del enunciado.
-function objetivoDe(enunciado: string): Q | null {
+export function objetivoDe(enunciado: string): Q | null {
   const sin = enunciado.replace(/^\s*\d{1,2}\s*[.)]\s*/, '')
   const numeros = plano(sin).match(/\d+\s*\/\s*\d+|\d+(?:[.,]\d+)?/g) ?? []
   return numeros.length === 1 ? racional(numeros[0]) : null
+}
+
+// Objetivo matemático del reactivo. Una operación en el enunciado NO implica
+// que se pregunte por su resultado: «Para sumar 1/3 + 1/4, ¿cuál es el
+// denominador común?» pregunta por una PROPIEDAD. Solo se compara contra el
+// valor de la operación cuando el enunciado no pregunta por otra cosa
+// (denominador, numerador, múltiplo, procedimiento, paso, operación, error,
+// comparación, estimación, forma equivalente o simplificada…): la igualdad
+// de valores no distingue esas propiedades (9/12 y 3/4 valen lo mismo, pero
+// «simplifica» solo acepta una). Con duda → propiedad (no verificable).
+export type Objetivo = 'resultado' | 'propiedad'
+const PROPIEDAD = /\b(?:denominador|numerador|multiplo|m\.?\s?c\.?\s?m\b|minimo comun|divisor|factor comun|procedimiento|pasos?\b|primero\b|despues\b|estrategia|que operacion|cual operacion|que se hace|como se\b|por que\b|error|equivoca|mayor\b|menor\b|compar|orden|aproxima|estima|redonde|equivalen|simplific|minima expresion|irreducible|representa|se lee\b)/
+export function objetivoDelEnunciado(enunciado: string): Objetivo {
+  return PROPIEDAD.test(normal(sinAclaraciones(enunciado))) ? 'propiedad' : 'resultado'
 }
 
 export type Clave = { letra: string | null; valor: string; inicio: number; fin: number; seccion: 'respuesta' | 'clave' }
@@ -281,6 +295,9 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
     resultadoEscrito = p.final
   }
   const base: EstadoReactivo = { numero: r.numero, verificable: false, tipo: null, correctas: [], letraClave, operaciones, problemas }
+  // Pregunta por una propiedad (no por el valor): no verificable, y la
+  // igualdad de valores entre opciones tampoco es un defecto demostrable.
+  if (objetivoDelEnunciado(r.enunciado) === 'propiedad') return { ...base, problemas: [...new Set(problemas)] }
   if (r.opciones.size) {
     const textos = [...r.opciones.values()].map((o) => o.texto)
     const unidad = unidadComun(textos)

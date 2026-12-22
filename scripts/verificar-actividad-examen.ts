@@ -19,13 +19,13 @@ function verificar(ok: boolean, nombre: string) {
 }
 
 const ruta = readFileSync('app/api/chat/route.ts', 'utf-8') + readFileSync('lib/asistente/sistemaChat.ts', 'utf-8')
-const inicio = ruta.indexOf('EXÁMENES Y ACTIVIDADES —')
+const inicio = ruta.indexOf('EXÁMENES, CUESTIONARIOS Y ACTIVIDADES —')
 const bloque = ruta.slice(inicio, ruta.indexOf('CITATORIOS —', inicio))
 const examen = bloque.slice(bloque.indexOf('EXAMEN (pidió'), bloque.indexOf('ACTIVIDAD (pidió'))
 const actividad = bloque.slice(bloque.indexOf('ACTIVIDAD (pidió'))
 
 // D/E. Nunca un título combinado.
-verificar(!ruta.includes('EXAMEN / ACTIVIDAD') && bloque.includes('el título es uno solo (EXAMEN o ACTIVIDAD), nunca uno que combine los dos'),
+verificar(!ruta.includes('EXAMEN / ACTIVIDAD') && bloque.includes('el título es uno solo (EXAMEN, CUESTIONARIO o ACTIVIDAD), nunca uno que combine dos') && bloque.includes('con el título 📝 CUESTIONARIO'),
   'D/E. El prompt ya no contiene el título combinado y ordena un solo título según lo pedido')
 
 // A. Actividad.

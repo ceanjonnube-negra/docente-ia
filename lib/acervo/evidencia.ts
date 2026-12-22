@@ -59,6 +59,23 @@ export function contextoExplicito(mensaje: string): ContextoEducativo {
   return { nivel: 'primaria', grado: g, fase: g <= 2 ? 3 : g <= 4 ? 4 : 5 }
 }
 
+// Grado que el docente indica SIN nivel («para 6°», «para sexto», «de 4to»,
+// «quinto grado»). Solo formas inequívocas de grado: número con marca de
+// ordinal pegada (6°, 4to, 3er, 5o) o seguido de «grado», u ordinal en letra
+// tras «para/de/en» o seguido de «grado». Nunca cantidades («6 ejercicios»),
+// números de reactivo («pregunta 5»), fracciones («un cuarto») ni fechas.
+export function gradoExplicito(mensaje: string): number | null {
+  const n = normal(mensaje)
+  const m = n.match(/(?:^|[^\d/])([1-6])(?:\s*(?:°|º)|(?:o|to|er|ro|do)\b)(?!\s*(?:\/|lugar|puesto|parte|de\s+(?:litro|hora|metro|kilo|taza|pastel)))/)
+    ?? n.match(/(?:^|[^\d/])([1-6])\s+grado\b/)
+    ?? n.match(/\b(?:para|de|en)\s+(?:el\s+|los\s+de\s+)?(primer|primero|segundo|tercer|tercero|cuarto|quinto|sexto)\b(?!\s+de\s)(?!\s+(?:parte|lugar|litro|hora|metro|dia|semana|mes|periodo|bimestre|trimestre))/)
+    ?? n.match(/\b(primer|primero|segundo|tercer|tercero|cuarto|quinto|sexto)\s+grado\b/)
+  if (!m) return null
+  return /^\d$/.test(m[1]) ? Number(m[1]) : ORDINALES[m[1]]
+}
+const GRADOS_DEL_NIVEL: Record<'preescolar' | 'primaria' | 'secundaria', number> = { preescolar: 3, primaria: 6, secundaria: 3 }
+const faseDe = (nivel: 'preescolar' | 'primaria' | 'secundaria', g: number) => (nivel === 'preescolar' ? 2 : nivel === 'secundaria' ? 6 : g <= 2 ? 3 : g <= 4 ? 4 : 5)
+
 // Contexto declarado por un documento (su encabezado: «Fase: Fase 4»,
 // «5° de primaria»), para una edición que no indica otro grado. null si el
 // documento no declara nivel ni fase.
@@ -77,10 +94,17 @@ export function contextoDelDocumento(texto: string): ContextoEducativo | null {
 // el docente pide explícitamente (nivel, grado o fase); el documento SOLO si
 // el turno lo está modificando; el grupo activo para un material
 // independiente. Nunca se hereda el grado de un documento ajeno.
+// Grado explícito sin nivel: se completa con el nivel confirmado del grupo
+// activo solo si el grado existe en ese nivel (6° no existe en secundaria);
+// sin nivel del grupo, 4° a 6° solo pueden ser de primaria. Si no es
+// compatible, no se adivina: sigue la prioridad (documento, grupo).
 export type ContextoDestino = ContextoEducativo & { origen: 'explicito' | 'documento' | 'grupo' }
 export function contextoDeDestino(t: { mensaje: string; documentoEditado: string | null; grupo: ContextoEducativo }): ContextoDestino {
   const explicito = contextoExplicito(t.mensaje)
   if (explicito.nivel || explicito.fase) return { ...explicito, origen: 'explicito' }
+  const grado = gradoExplicito(t.mensaje)
+  const nivel = grado ? (t.grupo.nivel ? (grado <= GRADOS_DEL_NIVEL[t.grupo.nivel] ? t.grupo.nivel : null) : grado >= 4 ? 'primaria' : null) : null
+  if (grado && nivel) return { nivel, grado, fase: faseDe(nivel, grado), origen: 'explicito' }
   const documento = t.documentoEditado ? contextoDelDocumento(t.documentoEditado) : null
   if (documento) return { ...documento, origen: 'documento' }
   return { ...t.grupo, origen: 'grupo' }
