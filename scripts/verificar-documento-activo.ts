@@ -100,7 +100,8 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const { contextoDelDocumento, contextoDeDestino, generaContenidoEducativo, priorizarPorNivel } = await import('../lib/acervo/evidencia')
   const { fuentesDeCitas } = await import('../lib/acervo/citas')
   const { esPedidoDocumentoNuevo, documentoTrasPreambulo, esDocumentoFormal } = await import('../lib/asistente/documentos')
-  const { extraerTextoFinal } = await import('../lib/asistente/textoFinalChat')
+  const { extraerTextoFinal, mensajeDeRespuesta } = await import('../lib/asistente/textoFinalChat')
+  const { sinMarcadoresDeOperacion } = await import('../lib/asistente/progresoOperacion')
   const { recomendarPorPerfil } = await import('../lib/verificacion/seleccion')
   const chat = await import('../app/api/chat/route')
 
@@ -334,6 +335,41 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   r = await enviar('Dame un par de ejemplos de suma', { documentoReferente: undefined })
   verificar(!conceptual?.startsWith('📝') && !extraerTextoFinal(r.texto).textoFinal?.startsWith('📝'),
     '11b. Sin perfil de material, o con menos de 3 reactivos, la respuesta conversacional se conserva')
+
+  // 12. V3-A: corrección determinista con interruptor (apagado por defecto)
+  const SUMA_ERR = readFileSync('scripts/fixtures/materiales-reales/actividad-suma-fracciones-con-errores.txt', 'utf8')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' } })]
+  generado = SUMA_ERR
+  r = await enviar('Hazme 6 ejercicios de suma de fracciones con opciones y respuestas', { documentoReferente: undefined })
+  verificar(!extraerTextoFinal(r.texto).textoFinal && !registro.some((l) => l.includes('[CORRECCION]')), '12a. Interruptor apagado (por defecto): el material se entrega como se generó, sin corrección')
+  process.env.CORRECCION_DETERMINISTA = '1'
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' } })]
+  r = await enviar('Hazme 6 ejercicios de suma de fracciones con opciones y respuestas', { documentoReferente: undefined })
+  const persistido = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  const visibleCliente = sinMarcadoresDeOperacion(r.texto)
+  verificar(persistido.includes('5 — b) 9/12') && !r.texto.includes('5 — c) 7/12') && r.texto.includes('[[LATIDO]]') && !extraerTextoFinal(r.texto).textoFinal && visibleCliente.trim() === persistido.trim() && registro.some((l) => l.startsWith('[CORRECCION] ruta=chat aplicadas=1')),
+    '12b. Encendido: el material NUNCA se transmite provisional (solo latidos); se entrega una vez, corregido; lo que ve el docente, la tarjeta, lo guardado y lo recuperado coinciden')
+  canonico = SUMA_ERR
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' } })]
+  generado = `${SUMA_ERR}\n\n7. ¿Cuánto es 1/5 + 2/5?\na) 3/5\nb) 3/10`
+  r = await enviar('Agrégale un ejercicio más', { historial: [{ role: 'user', content: 'Hazme ejercicios' }, { role: 'assistant', content: SUMA_ERR }], documentoReferente: { id: 'msg-suma', texto: SUMA_ERR } })
+  const editadoFinal = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  verificar(editadoFinal.includes('5 — b) 9/12') && !r.texto.includes('5 — c) 7/12') && r.versionDe === 'msg-suma' && (r.texto.match(/\[\[VERSION_DE:/g) ?? []).length === 1 && registro.some((l) => l.startsWith('[CORRECCION] ruta=edicion aplicadas=1')),
+    '12c. Edición: la corrección queda DENTRO de la misma versión (una sola versión, texto final corregido)')
+  canonico = ''
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['conceptual'], riesgo: 'medio' } })]
+  generado = 'La fotosíntesis transforma la luz en energía química.'
+  r = await enviar('Explícame la fotosíntesis', { documentoReferente: undefined })
+  verificar(r.texto.startsWith('La fotosíntesis transforma') && !r.texto.includes('[[LATIDO]]'), '12e. Encendido, respuesta conversacional: se transmite en streaming como siempre (sin retención)')
+  delete process.env.CORRECCION_DETERMINISTA
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' } })]
+  generado = SUMA_ERR
+  r = await enviar('Hazme 6 ejercicios de suma de fracciones con opciones y respuestas', { documentoReferente: undefined })
+  verificar(r.texto.includes('5 — c) 7/12') && !r.texto.includes('[[LATIDO]]') && !registro.some((l) => l.includes('[CORRECCION]')), '12f. Interruptor apagado: streaming y contenido exactamente como antes')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves'], riesgo: 'alto' } })]
+  generado = 'Aquí está tu cuestionario:\n\n1. ¿Cuánto es 2 + 2?\na) 4\nb) 5\n\n2. ¿Cuánto es 3 + 3?\na) 6\nb) 7\n\n3. ¿Cuánto es 1 + 1?\na) 2\nb) 3'
+  r = await enviar('Hazme un cuestionario de opción múltiple de sumas', { documentoReferente: undefined })
+  verificar((extraerTextoFinal(r.texto).textoFinal ?? '').startsWith('📝 CUESTIONARIO'), '12d. Identidad: la intención explícita del docente («cuestionario») prevalece sobre la estructura de opción múltiple (no se convierte en examen)')
 
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   verificar(/generaContenidoEducativo\(\{ intencion: clasificacion\.intencion_principal/.test(ruta) && /observacionDelTurno = \{ texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo/.test(ruta) && !/if \(!evidenciaAcervo\) return\n/.test(ruta),

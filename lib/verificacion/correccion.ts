@@ -1,0 +1,209 @@
+// lib/verificacion/correccion.ts
+//
+// V3-A: corrección AUTOMÁTICA estrictamente determinista de un material, en
+// el servidor, después de generar y antes de consolidar el texto definitivo
+// (respuesta final, vista previa, mensaje persistido, versión documental y
+// archivos derivados salen de este mismo texto). Interruptor independiente,
+// desactivado por defecto (CORRECCION_DETERMINISTA=1).
+//
+// Solo reparaciones inequívocas y comprobables:
+//   - clave: reactivo verificable con EXACTAMENTE una opción correcta y la
+//     clave en otra; todas sus claves (en línea y en la sección final) se
+//     corrigen juntas o ninguna; si su explicación o procedimiento llega a
+//     otro resultado, no se corrige (contradicción → V3-B);
+//   - resultado de una operación: respuesta abierta de un reactivo cuyo
+//     enunciado ES la operación; solo se reescribe el resultado final y el
+//     reactivo debe quedar sin problemas (si hay más de un error, no se toca);
+//   - puntaje total: «Cada pregunta vale N puntos» × reactivos numerados 1..R
+//     sin huecos ≠ «Total: M puntos» (un solo total);
+//   - metadatos: el encabezado declara otra fase que la del contexto canónico.
+//     DESACTIVADA por configuración (CONFIG_CORRECCION.metadatos): ninguna
+//     señal determinista establece que el contenido esté adaptado al grado,
+//     así que hay incertidumbre y la discrepancia va a V3-B (adaptar, no
+//     reetiquetar). Si se activa: mismo nivel y sin señales de incompatibilidad.
+// Cada corrección se aplica sola y se vuelve a auditar el material: si
+// aparece un problema nuevo, se revierte SOLO esa corrección. Una pasada, sin
+// bucles. Idempotente: corregir un texto ya corregido no cambia nada.
+//
+// V3-B (contrato, sin llamada todavía): lo que exige reescribir contenido
+// (varias correctas, distractores equivalentes, sin opción correcta,
+// explicación contradictoria, escala incoherente, contenido incompatible) se
+// devuelve como hallazgos agrupados por material para UNA sola llamada
+// acotada futura, cuyo resultado deberá pasar otra vez por este motor.
+
+import { compararContexto, type ContextoEducativo } from '@/lib/acervo/evidencia'
+import { auditarReactivos, coherenciaDelMaterial, evaluarReactivo, iguales, operacionDe, racional, reactivosDe, resultadosEscritos, type Problema, type Reactivo } from './reactivos'
+
+export const correccionActiva = (env = process.env) => env.CORRECCION_DETERMINISTA === '1'
+export const CONFIG_CORRECCION = { metadatos: false }
+
+export type TipoCorreccion = 'clave' | 'resultado_operacion' | 'puntaje_total' | 'metadatos_fase'
+export type ResultadoCorreccion = 'aplicada' | 'revertida' | 'rechazada'
+export type CorreccionDeterminista = { tipo: TipoCorreccion; reactivo: number | null; resultado: ResultadoCorreccion; motivo: string }
+export type TipoHallazgoV3B = 'multiples_correctas' | 'opciones_equivalentes' | 'sin_opcion_correcta' | 'explicacion_contradictoria' | 'escala_incoherente' | 'contenido_incompatible' | 'metadatos_incoherentes' | 'operacion_incorrecta'
+export type HallazgoV3B = { tipo: TipoHallazgoV3B; reactivo: number | null }
+// Contrato de la reparación localizada futura: UNA solicitud por material con
+// todos los reactivos afectados; su resultado se acepta solo si el motor
+// determinista no encuentra problemas nuevos.
+export type SolicitudReparacion = { hallazgos: HallazgoV3B[]; reactivos: number[]; requiereLlamada: boolean }
+// cambios: renglones modificados (antes → después), para revalidar las citas
+// que los respaldaban con la validación determinista de siempre.
+export type ResultadoCorreccionMaterial = { texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; correcciones: CorreccionDeterminista[]; reparacion: SolicitudReparacion }
+
+type Q = [number, number]
+// Formato de un valor con el denominador del texto original si es posible.
+function formatear(v: Q, original: string): string {
+  const d = Number(original.match(/\/\s*(\d+)/)?.[1])
+  if (d && (v[0] * d) % v[1] === 0) return `${(v[0] * d) / v[1]}/${d}`
+  return v[1] === 1 ? String(v[0]) : `${v[0]}/${v[1]}`
+}
+
+const PREFIJO_CLAVE = /^(\s*(?:(?:_{2,}|\.{3,}|\(\s*\)|\[\s*\]|[☐□▢◻⬜])\s*)?(?:(?:pregunta|reactivo|ejercicio|problema)\s+)?\d{1,2}\s*(?:[—–\-.):]\s*|\s+)|\s*(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*:\s*)/i
+const reemplazar = (texto: string, inicio: number, fin: number, nuevo: string) => texto.slice(0, inicio) + nuevo + texto.slice(fin)
+
+// Problemas del material (claves comparables entre auditorías).
+const firma = (texto: string) => new Set([...auditarReactivos(texto).problemas.map((p) => `r${p.numero}.${p.problema}`), ...auditarReactivos(texto).material])
+
+// Aplica UNA corrección y vuelve a auditar: sin problemas nuevos y con el
+// objetivo resuelto, se conserva; si no, se revierte solo esa.
+export function aplicarConValidacion(texto: string, nuevo: string, resuelto: (t: string) => boolean): { texto: string; resultado: ResultadoCorreccion } {
+  const antes = firma(texto)
+  const despues = firma(nuevo)
+  const nuevos = [...despues].filter((p) => !antes.has(p))
+  return nuevos.length || !resuelto(nuevo) ? { texto, resultado: 'revertida' } : { texto: nuevo, resultado: 'aplicada' }
+}
+
+function corregirClave(texto: string, r: Reactivo): { nuevo: string | null; motivo: string } {
+  const e = evaluarReactivo(r)
+  if (!e.verificable || !e.problemas.includes('clave_incorrecta')) return { nuevo: null, motivo: 'no_aplica' }
+  if (e.correctas.length !== 1 || e.problemas.some((p) => p === 'multiples_correctas' || p === 'sin_opcion_correcta' || p === 'opciones_equivalentes')) return { nuevo: null, motivo: 'ambigua' }
+  const letra = e.correctas[0]
+  const opcion = r.opciones.get(letra)!
+  const esperado = racional(opcion.texto.replace(/\([^)]*\p{L}[^)]*\)/gu, '').trim()) ?? null
+  // La explicación o el procedimiento no pueden contradecir la clave corregida.
+  const escritos = resultadosEscritos(r)
+  if (escritos.length && esperado && escritos.some((v) => !iguales(v, esperado))) return { nuevo: null, motivo: 'explicacion_contradictoria' }
+  // Una explicación que nombra otra letra («la respuesta es la c») tampoco
+  // se puede dejar contradiciendo la clave corregida: no se corrige a medias.
+  const renglonesClave = new Set(r.claves.map((c) => c.inicio))
+  const renglonesOpcion = new Set([...r.opciones.values()].map((o) => o.inicio))
+  let pos = r.inicio
+  for (const linea of texto.slice(r.inicio, r.fin).split('\n')) {
+    const esExplicacion = pos !== r.inicio && !renglonesClave.has(pos) && !renglonesOpcion.has(pos)
+    pos += linea.length + 1
+    if (!esExplicacion) continue
+    const n = linea.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    const letras = [...n.matchAll(/\b(?:opcion|inciso|letra)\s*\(?([a-e])\)?(?![a-z])|\b(?:respuesta|clave)(?:\s+correcta)?\s+es\s+(?:la\s+)?(?:opcion\s+|inciso\s+|letra\s+)?\(?([a-e])\)?(?![a-z])|(?:^|[\s(])([a-e])\)\s+es\s+(?:la\s+)?(?:correcta|respuesta)/g)].map((m) => m[1] ?? m[2] ?? m[3])
+    if (letras.some((l) => l !== letra)) return { nuevo: null, motivo: 'explicacion_contradictoria' }
+  }
+  let nuevo = texto
+  for (const c of [...r.claves].filter((x) => x.letra).sort((a, b) => b.inicio - a.inicio)) {
+    const linea = nuevo.slice(c.inicio, c.fin)
+    const prefijo = linea.match(PREFIJO_CLAVE)?.[0]
+    if (!prefijo) return { nuevo: null, motivo: 'formato_no_reconocido' }
+    nuevo = reemplazar(nuevo, c.inicio, c.fin, `${prefijo}${letra}) ${opcion.texto}`)
+  }
+  return { nuevo, motivo: 'unica_correcta' }
+}
+
+function corregirResultado(texto: string, r: Reactivo): { nuevo: string | null; motivo: string } {
+  const e = evaluarReactivo(r)
+  const esperado = operacionDe(r.enunciado)
+  if (r.opciones.size || !esperado || !e.verificable || !e.problemas.includes('respuesta_incorrecta')) return { nuevo: null, motivo: 'no_aplica' }
+  const respuestas = r.claves.filter((c) => c.valor)
+  if (respuestas.length !== 1) return { nuevo: null, motivo: 'ambigua' }
+  const c = respuestas[0]
+  const linea = texto.slice(c.inicio, c.fin)
+  const ultimo = [...linea.matchAll(/\d+\s*\/\s*\d+|\d+(?:[.,]\d+)?/g)].pop()
+  if (!ultimo || ultimo.index === undefined) return { nuevo: null, motivo: 'formato_no_reconocido' }
+  const inicio = c.inicio + ultimo.index
+  return { nuevo: reemplazar(texto, inicio, inicio + ultimo[0].length, formatear(esperado, ultimo[0])), motivo: 'resultado_de_la_operacion' }
+}
+
+function corregirPuntaje(texto: string, reactivos: Reactivo[]): { nuevo: string | null; motivo: string } {
+  if (!coherenciaDelMaterial(texto, reactivos.length).incoherencias.includes('puntaje_incoherente')) return { nuevo: null, motivo: 'no_aplica' }
+  if (reactivos.some((r, i) => r.numero !== i + 1)) return { nuevo: null, motivo: 'numeracion_con_huecos' }
+  const valor = texto.match(/cada\s+(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)(?:\s+correcta)?\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?/i)
+  const totales = [...texto.matchAll(/(total\s*:?\s*)(\d+(?:[.,]\d+)?)(\s*puntos?)/gi)]
+  if (!valor || totales.length !== 1 || totales[0].index === undefined) return { nuevo: null, motivo: 'ambigua' }
+  const correcto = reactivos.length * Number(valor[1].replace(',', '.'))
+  const t = totales[0]
+  const inicio = t.index! + t[1].length
+  return { nuevo: reemplazar(texto, inicio, inicio + t[2].length, Number.isInteger(correcto) ? String(correcto) : String(correcto).replace('.', ',')), motivo: 'valor_por_reactivo' }
+}
+
+const GRADOS_FASE: Record<number, string> = { 2: 'preescolar', 3: '1° y 2° de primaria', 4: '3° y 4° de primaria', 5: '5° y 6° de primaria', 6: 'secundaria' }
+function corregirMetadatos(texto: string, destino: ContextoEducativo | null): { nuevo: string | null; motivo: string } {
+  if (!destino?.fase || !destino.nivel || !CONFIG_CORRECCION.metadatos) return { nuevo: null, motivo: 'no_aplica' }
+  const { declarado, discrepancias } = compararContexto(texto, destino)
+  if (!discrepancias.includes('encabezado_incorrecto')) return { nuevo: null, motivo: 'no_aplica' }
+  if (discrepancias.includes('contenido_posiblemente_incompatible') || !declarado || (declarado.nivel && declarado.nivel !== destino.nivel)) return { nuevo: null, motivo: 'contenido_posiblemente_incompatible' }
+  const lineas = texto.split('\n')
+  const indices = lineas.slice(0, 15).map((l, i) => (/^\s*fase\s*:/i.test(l) ? i : -1)).filter((i) => i >= 0)
+  if (indices.length !== 1) return { nuevo: null, motivo: 'ambigua' }
+  const i = indices[0]
+  lineas[i] = lineas[i].replace(/^(\s*fase\s*:\s*).*$/i, `$1Fase ${destino.fase} (${GRADOS_FASE[destino.fase]})`)
+  const nuevo = lineas.join('\n')
+  return { nuevo, motivo: 'contexto_canonico' }
+}
+
+const HALLAZGOS_V3B: Partial<Record<Problema, TipoHallazgoV3B>> = { multiples_correctas: 'multiples_correctas', opciones_equivalentes: 'opciones_equivalentes', sin_opcion_correcta: 'sin_opcion_correcta', operacion_incorrecta: 'operacion_incorrecta', respuesta_inconsistente_con_operacion: 'operacion_incorrecta' }
+
+export function corregirMaterial(texto: string, opciones: { destino?: ContextoEducativo | null } = {}): ResultadoCorreccionMaterial {
+  const correcciones: CorreccionDeterminista[] = []
+  const pendientesExtra: HallazgoV3B[] = []
+  let actual = texto
+  const registrar = (tipo: TipoCorreccion, reactivo: number | null, intento: { nuevo: string | null; motivo: string }, resuelto: (t: string) => boolean) => {
+    if (intento.motivo === 'no_aplica') return
+    if (!intento.nuevo) {
+      correcciones.push({ tipo, reactivo, resultado: 'rechazada', motivo: intento.motivo })
+      if (intento.motivo === 'explicacion_contradictoria') pendientesExtra.push({ tipo: 'explicacion_contradictoria', reactivo })
+      return
+    }
+    const r = aplicarConValidacion(actual, intento.nuevo, resuelto)
+    actual = r.texto
+    correcciones.push({ tipo, reactivo, resultado: r.resultado, motivo: r.resultado === 'aplicada' ? intento.motivo : 'introduce_inconsistencia' })
+  }
+  const sinProblema = (n: number, problema: Problema) => (t: string) => !auditarReactivos(t).problemas.some((p) => p.numero === n && p.problema === problema)
+  // Una pasada por reactivo (las posiciones se recalculan tras cada cambio).
+  for (const numero of reactivosDe(actual).map((r) => r.numero)) {
+    const r = reactivosDe(actual).find((x) => x.numero === numero)
+    if (r) registrar('clave', numero, corregirClave(actual, r), sinProblema(numero, 'clave_incorrecta'))
+    const r2 = reactivosDe(actual).find((x) => x.numero === numero)
+    if (r2) registrar('resultado_operacion', numero, corregirResultado(actual, r2), (t) => { const x = reactivosDe(t).find((y) => y.numero === numero); return !!x && evaluarReactivo(x).problemas.length === 0 })
+  }
+  registrar('puntaje_total', null, corregirPuntaje(actual, reactivosDe(actual)), (t) => !coherenciaDelMaterial(t, reactivosDe(t).length).incoherencias.includes('puntaje_incoherente'))
+  registrar('metadatos_fase', null, corregirMetadatos(actual, opciones.destino ?? null), (t) => !compararContexto(t, opciones.destino!).discrepancias.includes('encabezado_incorrecto'))
+  // V3-B: lo que exige reescribir contenido, agrupado por material.
+  const auditoria = auditarReactivos(actual)
+  const hallazgos: HallazgoV3B[] = [
+    ...auditoria.problemas.flatMap((p) => (HALLAZGOS_V3B[p.problema] ? [{ tipo: HALLAZGOS_V3B[p.problema]!, reactivo: p.numero }] : [])),
+    ...pendientesExtra,
+    ...(auditoria.material.some((m) => m.startsWith('escala_')) ? [{ tipo: 'escala_incoherente' as const, reactivo: null }] : []),
+    ...(opciones.destino && compararContexto(actual, opciones.destino).discrepancias.includes('contenido_posiblemente_incompatible') ? [{ tipo: 'contenido_incompatible' as const, reactivo: null }] : []),
+    ...(opciones.destino && compararContexto(actual, opciones.destino).discrepancias.includes('encabezado_incorrecto') ? [{ tipo: 'metadatos_incoherentes' as const, reactivo: null }] : []),
+  ].filter((h, i, todos) => todos.findIndex((x) => x.tipo === h.tipo && x.reactivo === h.reactivo) === i)
+  const reactivos = [...new Set(hallazgos.map((h) => h.reactivo).filter((n): n is number => n !== null))]
+  // Renglones cambiados (las correcciones nunca agregan ni quitan renglones).
+  const a = texto.split('\n')
+  const b = actual.split('\n')
+  const cambios = a.length === b.length ? a.flatMap((l, i) => (l !== b[i] ? [{ antes: l, despues: b[i] }] : [])) : []
+  return { texto: actual, cambio: actual !== texto, cambios, correcciones, reparacion: { hallazgos, reactivos, requiereLlamada: hallazgos.length > 0 } }
+}
+
+// Citas sobre el texto definitivo: la unidad que respaldaba un renglón
+// corregido pasa a decir lo corregido; después se valida con validarCitas
+// como siempre (si el fragmento no respalda lo nuevo, la fuente no se
+// presenta). Las demás citas no cambian.
+export function ajustarCitas<T extends { oracion: string }>(citas: T[], cambios: { antes: string; despues: string }[]): T[] {
+  if (!cambios.length) return citas
+  return citas.map((c) => ({ ...c, oracion: cambios.reduce((o, x) => (x.antes.trim() && o.includes(x.antes.trim()) ? o.replace(x.antes.trim(), x.despues.trim()) : o), c.oracion) }))
+}
+
+// Telemetría sin contenido: tipo, reactivo, resultado y motivo.
+export function lineaCorreccion(r: ResultadoCorreccionMaterial, ruta: string): string {
+  const c = r.correcciones.map((x) => `${x.reactivo ? `r${x.reactivo}` : '-'}.${x.tipo}.${x.resultado}.${x.motivo}`).join(';') || '-'
+  const v3b = r.reparacion.hallazgos.map((h) => `${h.reactivo ? `r${h.reactivo}` : '-'}.${h.tipo}`).join('|') || '-'
+  return `[CORRECCION] ruta=${ruta} aplicadas=${r.correcciones.filter((x) => x.resultado === 'aplicada').length} revertidas=${r.correcciones.filter((x) => x.resultado === 'revertida').length} rechazadas=${r.correcciones.filter((x) => x.resultado === 'rechazada').length} detalle=${c} v3b=${v3b} cambio=${r.cambio ? 'si' : 'no'}`
+}
+

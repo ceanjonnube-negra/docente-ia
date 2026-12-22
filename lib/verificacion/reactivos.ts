@@ -251,6 +251,12 @@ function procedimiento(valor: string): { final: Q | null; correcto: boolean; igu
   return { final, correcto, igualdades }
 }
 
+// Resultados finales escritos en las explicaciones y procedimientos de un
+// reactivo (para comprobar que una clave corregida no los contradiga).
+export function resultadosEscritos(r: Reactivo): Q[] {
+  return r.operaciones.map((op) => procedimiento(op).final).filter((v): v is Q => !!v)
+}
+
 // Número final de una respuesta redactada («El perímetro es de 60 metros.»).
 function numeroFinal(valor: string): Q | null {
   const m = plano(valor.replace(/\([^)]*\)/g, ' ')).match(/(\d+\s*\/\s*\d+|\d+(?:[.,]\d+)?)(?!.*\d)/)

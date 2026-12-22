@@ -40,7 +40,18 @@ export function documentoTrasPreambulo(texto: string): string | null {
 // generador escriba «📝 ACTIVIDAD»: se presenta con el encabezado canónico
 // (tipo según su estructura, fase de destino) y el mismo cuerpo, sin el
 // preámbulo breve. null si ya es un documento formal o el preámbulo no es breve.
-export function documentoCanonicoDeMaterial(texto: string, o: { titulo: 'EXAMEN' | 'ACTIVIDAD'; fase: number | null; inicioMaterial: number }): string | null {
+// Tipo del material según la intención EXPLÍCITA del docente (no según la
+// estructura: un cuestionario o una actividad de opción múltiple no es un
+// examen). Sin un tipo nombrado, «ACTIVIDAD».
+export type TituloMaterial = 'EXAMEN' | 'CUESTIONARIO' | 'ACTIVIDAD'
+export function tituloDeMaterialSolicitado(mensaje: string): TituloMaterial {
+  const n = mensaje.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  if (/\b(?:examen|examenes|evaluacion)\b/.test(n)) return 'EXAMEN'
+  if (/\bcuestionarios?\b/.test(n)) return 'CUESTIONARIO'
+  return 'ACTIVIDAD'
+}
+
+export function documentoCanonicoDeMaterial(texto: string, o: { titulo: TituloMaterial; fase: number | null; inicioMaterial: number }): string | null {
   if (esDocumentoFormal(texto)) return null
   const preambulo = texto.slice(0, o.inicioMaterial).trim()
   if (preambulo && (preambulo.split('\n').filter((l) => l.trim()).length > 2 || preambulo.length > 300)) return null

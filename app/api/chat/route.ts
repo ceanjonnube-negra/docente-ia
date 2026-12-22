@@ -10,7 +10,7 @@ import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesd
 import { MENSAJE_AJUSTE_SIN_IDENTIDAD } from '@/lib/planeacion/aprobarAjuste'
 import { alcanceDeInstruccion, mencionaCurricular, baseVigente, construirBorradorAjustado, contextoParaAjuste, continuarAjuste, huellaBorrador, registrarAjuste, ETIQUETA_AJUSTE, type BaseAjuste } from '@/lib/planeacion/modificarPlaneacion'
 import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferenciaPlaneacion, pideModificar, resolverModificacionGuardada, ultimaRespuestaEsPregunta, versionConsultada } from '@/lib/planeacion/consultaPlaneaciones'
-import { MARCADOR_DOCUMENTO_RECUPERADO, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
+import { MARCADOR_DOCUMENTO_RECUPERADO, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
@@ -29,6 +29,8 @@ import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, typ
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { reactivosDe } from '@/lib/verificacion/reactivos'
+import { ajustarCitas, correccionActiva, corregirMaterial, lineaCorreccion } from '@/lib/verificacion/correccion'
+import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -1125,6 +1127,24 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       })
     } catch { /* sin alcance de solicitud */ }
   }
+  // V3-A (interruptor CORRECCION_DETERMINISTA, apagado por defecto): solo en
+  // generaciones educativas, con el contexto canónico; registra cada
+  // corrección (tipo, reactivo, resultado, motivo) y lo pendiente para V3-B.
+  const corregirDefinitivo = (texto: string, ruta: 'chat' | 'documento' | 'edicion') => {
+    if (!correccionActiva() || !contextoEducativoDelTurno) return null
+    try {
+      const r = corregirMaterial(texto, { destino: contextoEducativoDelTurno })
+      if (r.correcciones.length || r.reparacion.hallazgos.length) console.log(lineaCorreccion(r, ruta))
+      return r
+    } catch (e) {
+      console.error(`[CORRECCION] sin corrección (${(e as Error).name}); se entrega el texto generado`)
+      return null
+    }
+  }
+  // Renglones que cambió la corrección: las citas que los respaldaban se
+  // vuelven a validar sobre el texto definitivo (validación determinista).
+  let cambiosDefinitivos: { antes: string; despues: string }[] = []
+  const citasDefinitivas = (citas: Cita[]) => ajustarCitas(citas, cambiosDefinitivos)
   const observarPrecision = (texto: string, citas: Cita[], aceptadas: Set<string>, ruta: 'documento' | 'chat') => {
     if (evidenciaAcervo) {
       try { console.log(lineaPrecision(metricasPrecision(analizarRiesgo(texto, citas, aceptadas)), { ruta, evidencia: evidenciaAcervo.piezas.length })) } catch { /* observación: nunca afecta el turno */ }
@@ -2457,8 +2477,13 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         const textoModelo = respuestaCompleta.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
         // Acervo: claves retiradas del documento; fuentes citadas validadas.
         const citasDocumento = evidenciaAcervo?.piezas.length ? quitarCitasAcervo(textoModelo) : null
-        const texto = citasDocumento ? citasDocumento.texto : textoModelo
-        observarPrecision(texto, citasDocumento?.citas ?? [], citasDocumento ? presentarCitasAcervo(citasDocumento.citas) : new Set(), 'documento')
+        // V3-A: el archivo, su contenido guardado y la confirmación salen del
+        // texto ya corregido (una sola fuente de verdad).
+        const textoGenerado = citasDocumento ? citasDocumento.texto : textoModelo
+        const correccionDocumento = corregirDefinitivo(textoGenerado, 'documento')
+        if (correccionDocumento) cambiosDefinitivos = correccionDocumento.cambios
+        const texto = correccionDocumento?.texto ?? textoGenerado
+        observarPrecision(texto, citasDefinitivas(citasDocumento?.citas ?? []), citasDocumento ? presentarCitasAcervo(citasDefinitivas(citasDocumento.citas)) : new Set(), 'documento')
         const marcaFuentesAcervo = fuentesDelTurno.some((f) => f.tipo === 'acervo') ? marcarFuentesDelTurno(fuentesDelTurno.filter((f) => f.tipo === 'acervo')) : ''
         // Documento nuevo con formato explícito, confirmado de forma
         // determinista: la entrega no depende del emoji ni del estilo del
@@ -2618,9 +2643,25 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   const filtroCitas = evidenciaAcervo?.piezas.length ? new FiltroCitasAcervo() : null
   const sinCitas = (t: string) => (filtroCitas ? filtroCitas.agregar(t) : t)
   const pasarTexto = (delta: string) => pasarFiltrado(filtroPresentacion.agregar(sinCitas(filtroVisual.agregar(delta))))
+  // V3-A: un material educativo sujeto a corrección (interruptor activo,
+  // generación educativa y perfil de material) NO se muestra provisional: su
+  // texto se retiene (la conexión sigue viva con [[LATIDO]] al ritmo de la
+  // generación) y se entrega una sola vez, ya corregido y validado. Las
+  // respuestas conversacionales se transmiten como siempre.
+  const retenerMaterial = correccionActiva() && !!contextoEducativoDelTurno && !normativaDelTurno && !esTurnoDeBorradorPlaneacion
+    && !!perfilContenidoDelTurno?.tipos.some((t) => t === 'evaluacion_con_claves' || t === 'operaciones_verificables')
   const readable = new ReadableStream({
     async start(controladorStream) {
       const controller = controladorTolerante(controladorStream, cancelacion)
+      let retenido = false
+      let definitivoEmitido = false
+      let ultimoLatido = 0
+      const emitirVisible = (t: string) => {
+        if (!t) return
+        if (!retenerMaterial) { controller.enqueue(encoder.encode(t)); return }
+        retenido = true
+        if (Date.now() - ultimoLatido > 5_000) { ultimoLatido = Date.now(); controller.enqueue(encoder.encode(marcadorLatido())) }
+      }
       // El SDK termina el for-await SIN error cuando su señal se aborta: solo
       // message_stop distingue una generación completa de una cortada.
       let generacionCompleta = false
@@ -2642,7 +2683,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
             // Turno normativo: solo se transmiten unidades completas ya
             // validadas (lib/vigilancia/consultaNormativa.ts → FiltroNormativo).
             const visible = pasarTexto(event.delta.text)
-            if (visible) controller.enqueue(encoder.encode(visible))
+            emitirVisible(visible)
             if (esTurnoDeBorradorPlaneacion) textoBorradorAcumulado += event.delta.text
             if (edicionDelReferente) textoEdicionReferente += event.delta.text
           }
@@ -2693,7 +2734,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
                 if (eventoContinuacion.type === 'content_block_delta' && eventoContinuacion.delta.type === 'text_delta') {
                   textoDelModelo += eventoContinuacion.delta.text
                   const visibleContinuacion = pasarTexto(eventoContinuacion.delta.text)
-                  if (visibleContinuacion) controller.enqueue(encoder.encode(visibleContinuacion))
+                  emitirVisible(visibleContinuacion)
                 }
               }
               if (!continuacionCompleta && cancelacion.cancelada) throw new CancelacionChat('continuacion')
@@ -2732,10 +2773,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         if (!generacionCompleta && cancelacion.cancelada) throw new CancelacionChat('claude_stream')
         // Final retenido por el filtro de presentación (nunca una apertura completa).
         const restoModelo = pasarFiltrado(filtroPresentacion.agregar(sinCitas(filtroVisual.cerrar()) + (filtroCitas ? filtroCitas.cerrar() : '')) + filtroPresentacion.cerrar())
-        if (restoModelo) controller.enqueue(encoder.encode(restoModelo))
+        emitirVisible(restoModelo)
         // Última línea retenida por el filtro de fuentes.
         const restoFuentes = filtroFuentes ? filtroFuentes.cerrar() : ''
-        if (restoFuentes && !normativaDelTurno) { textoVisible += restoFuentes; controller.enqueue(encoder.encode(restoFuentes)) }
+        if (restoFuentes && !normativaDelTurno) { textoVisible += restoFuentes; emitirVisible(restoFuentes) }
         if (normativaDelTurno) {
           // Cierre: última unidad validada, aviso de omisiones y fuente oficial.
           const n = normativaDelTurno
@@ -2991,17 +3032,46 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // Material pedido (perfil de Nivel0) y estructurado (reactivos) sin
           // encabezado formal: identidad documental canónica, no la del texto.
           const reactivosVisibles = !documentoSinPreambulo && contextoEducativoDelTurno && perfilContenidoDelTurno?.tipos.some((t) => t === 'evaluacion_con_claves' || t === 'operaciones_verificables') ? reactivosDe(textoVisible) : []
-          const materialCanonico = reactivosVisibles.length >= 3 ? documentoCanonicoDeMaterial(textoVisible, { titulo: reactivosVisibles.some((r) => r.opciones.size >= 2) ? 'EXAMEN' : 'ACTIVIDAD', fase: contextoEducativoDelTurno?.fase ?? null, inicioMaterial: reactivosVisibles[0].inicio }) : null
+          // Tipo: la intención explícita del docente (no la estructura).
+          const materialCanonico = reactivosVisibles.length >= 3 ? documentoCanonicoDeMaterial(textoVisible, { titulo: tituloDeMaterialSolicitado(String(mensaje ?? '')), fase: contextoEducativoDelTurno?.fase ?? null, inicioMaterial: reactivosVisibles[0].inicio }) : null
           if (materialCanonico) console.log(`[DOCUMENTO] material sin encabezado formal · identidad canónica (${reactivosVisibles.length} reactivos)`)
-          const desenlazado = desenlazarNoVerificadas(documentoSinPreambulo ?? materialCanonico ?? textoVisible, new Set(resultadosOficiales.keys()))
+          // V3-A: corrección determinista ANTES de consolidar el texto
+          // definitivo (texto final → vista previa, mensaje del turno,
+          // recuperación y archivos posteriores salen de aquí).
+          const baseDefinitiva = documentoSinPreambulo ?? materialCanonico ?? textoVisible
+          const correccion = corregirDefinitivo(baseDefinitiva, 'chat')
+          if (correccion) cambiosDefinitivos = correccion.cambios
+          const desenlazado = desenlazarNoVerificadas(correccion?.texto ?? baseDefinitiva, new Set(resultadosOficiales.keys()))
           const saneado = requiereConsultaOficial ? `${desenlazado.replace(/\s+$/, '')}${avisoVersion ? `\n\n${avisoVersion}` : ''}` : desenlazado
-          if (saneado !== textoVisible) { textoEntregado = saneado; controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(saneado, 'utf-8').toString('base64')}]]`)) }
+          // Retenido: el definitivo se entrega una sola vez, como el texto del
+          // mensaje. Transmitido: el texto final reemplaza al provisional.
+          if (retenido) { textoEntregado = saneado; definitivoEmitido = true; controller.enqueue(encoder.encode(saneado)) }
+          else if (saneado !== textoVisible) { textoEntregado = saneado; controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(saneado, 'utf-8').toString('base64')}]]`)) }
         }
         telemetriaUso.fijarRuta(rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno)
         console.log(`[USO_CHAT] ruta=${rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno} llamadas=${usoDelTurno.llamadas} entrada=${usoDelTurno.entrada} salida=${usoDelTurno.salida} cache_lectura=${usoDelTurno.cacheLectura} cache_escritura=${usoDelTurno.cacheEscritura} busquedas=${usoDelTurno.busquedas} fuentes_externas=${fuentesDelTurno.filter((f) => f.tipo === 'oficial_externa').length} duracion_ms=${Date.now() - inicioRequestMs}`)
+        // V3-A en una edición: la corrección queda DENTRO de la misma versión
+        // (texto final corregido; nunca una versión adicional).
+        let textoEdicionDefinitivo: string | null = null
+        if (edicionDelReferente && referente) {
+          const editado = quitarCitasAcervo(textoEdicionReferente).texto
+          const correccionEdicion = corregirDefinitivo(editado, 'edicion')
+          if (correccionEdicion) cambiosDefinitivos = correccionEdicion.cambios
+          if (retenido) {
+            textoEdicionDefinitivo = textoEntregado = correccionEdicion?.texto ?? editado
+            definitivoEmitido = true
+            controller.enqueue(encoder.encode(textoEntregado))
+          } else if (correccionEdicion?.cambio) {
+            textoEdicionDefinitivo = textoEntregado = correccionEdicion.texto
+            controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(correccionEdicion.texto, 'utf-8').toString('base64')}]]`))
+          }
+        }
+        // Retenido sin paso por la consolidación anterior: se entrega lo generado
+        // (nunca un mensaje vacío).
+        if (retenido && !definitivoEmitido) { definitivoEmitido = true; controller.enqueue(encoder.encode(textoEntregado)) }
         agregarReferenciasMencionadas(textoVisible)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
-        observarPrecision(textoEntregado, filtroCitas?.citas ?? [], filtroCitas ? presentarCitasAcervo(filtroCitas.citas) : new Set(), 'chat')
+        observarPrecision(textoEntregado, citasDefinitivas(filtroCitas?.citas ?? []), filtroCitas ? presentarCitasAcervo(citasDefinitivas(filtroCitas.citas)) : new Set(), 'chat')
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcarFuentesDelTurno(fuentesDelTurno)))
         if (presentacionDelTurno && userId) {
           const marca = await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [presentacionDelTurno], fuentesDelTurno)
@@ -3020,7 +3090,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // conserva y el turno queda como aviso breve (texto final). Una
         // respuesta que no es documento no versiona nada.
         if (edicionDelReferente && referente) {
-          const resultado = resultadoEdicionReferente(quitarCitasAcervo(textoEdicionReferente).texto, referente)
+          const resultado = resultadoEdicionReferente(textoEdicionDefinitivo ?? quitarCitasAcervo(textoEdicionReferente).texto, referente)
           console.log(`[REFERENTE] resultado de la edición: ${resultado}`)
           // 'documento_distinto': se queda como documento nuevo, sin versión.
           if (resultado === 'version') {
