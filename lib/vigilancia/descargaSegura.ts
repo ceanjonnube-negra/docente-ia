@@ -13,6 +13,7 @@
 import dns from 'node:dns'
 import https from 'node:https'
 import net from 'node:net'
+import { AUTORIDADES_TLS } from './intermediosTls'
 
 export type CodigoErrorDescarga = 'url_invalida' | 'protocolo' | 'host_no_permitido' | 'ip_privada' | 'redireccion' | 'tamano' | 'tiempo' | 'tipo_contenido' | 'http' | 'red' | 'tls'
 export class ErrorDescarga extends Error {
@@ -47,10 +48,10 @@ const AGENTE = 'DocenteIA-Vigilancia/1.0 (+https://docente-ia-gules.vercel.app)'
 export function esIpNoPublica(ip: string): boolean {
   const v4 = ip.startsWith('::ffff:') && net.isIPv4(ip.slice(7)) ? ip.slice(7) : ip
   if (net.isIPv4(v4)) {
-    const [a, b] = v4.split('.').map(Number)
+    const [a, b, c] = v4.split('.').map(Number)
     return a === 0 || a === 10 || a === 127 || a >= 224
       || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19))
+      || (a === 192 && b === 168) || (a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 198 && (b === 18 || b === 19))
   }
   if (net.isIPv6(v4)) {
     const s = v4.toLowerCase()
@@ -79,7 +80,7 @@ export function lookupSeguro(resolver: Resolutor = resolutorDns) {
 const transporteHttps: Transporte = (url, init) => new Promise((resolver, rechazar) => {
   const req = https.request({
     protocol: 'https:', hostname: url.hostname, port: url.port || 443, path: `${url.pathname}${url.search}`,
-    method: init.metodo, servername: url.hostname, lookup: lookupSeguro() as never, signal: init.senal,
+    method: init.metodo, servername: url.hostname, lookup: lookupSeguro() as never, signal: init.senal, ca: AUTORIDADES_TLS as string[],
     headers: {
       'user-agent': AGENTE, accept: '*/*',
       ...(init.cuerpo !== undefined ? { 'content-type': 'application/x-www-form-urlencoded', 'content-length': Buffer.byteLength(init.cuerpo) } : {}),

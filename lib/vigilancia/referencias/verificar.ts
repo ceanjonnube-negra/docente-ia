@@ -34,7 +34,7 @@ export function fechaPublicacionEnTexto(normalizado: string): string | null {
   return m ? iso(Number(m[3]), MESES.indexOf(m[2]) + 1, Number(m[1])) : null
 }
 
-export function identificar(texto: string, e: EntradaCatalogo): Identificacion {
+export function identificar(texto: string, e: Pick<EntradaCatalogo, 'marcas' | 'titulo' | 'fechaPublicacion' | 'url'>): Identificacion {
   const t = normalizarOficial(texto)
   if (t.length < 500) return { ok: false, motivo: 'contenido insuficiente' }
   const faltantes = e.marcas.filter((m) => !t.includes(normalizarOficial(m)))
