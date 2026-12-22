@@ -57,6 +57,19 @@ export function contextoExplicito(mensaje: string): ContextoEducativo {
   return { nivel: 'primaria', grado: g, fase: g <= 2 ? 3 : g <= 4 ? 4 : 5 }
 }
 
+// Contexto declarado por un documento (su encabezado: «Fase: Fase 4»,
+// «5° de primaria»), para una edición que no indica otro grado. null si el
+// documento no declara nivel ni fase.
+export function contextoDelDocumento(texto: string): ContextoEducativo | null {
+  const encabezado = texto.split('\n').slice(0, 15).join('\n')
+  const explicito = contextoExplicito(encabezado)
+  if (explicito.nivel) return explicito
+  const fase = Number(normal(encabezado).match(/\bfase\s*:?\s*(?:fase\s*)?([2-6])\b/)?.[1]) || null
+  if (!fase) return null
+  const grado = Number(normal(encabezado).match(/\bgrado\s*:?\s*([1-6])/)?.[1]) || null
+  return { nivel: fase === 2 ? 'preescolar' : fase === 6 ? 'secundaria' : 'primaria', grado, fase }
+}
+
 // Contexto del grupo activo: nivel único del docente y grado de la sesión.
 export function contextoDelGrupo(niveles: string[], grado: string | null | undefined, fase: number | null): ContextoEducativo {
   const n = [...new Set(niveles)].filter((x) => x === 'preescolar' || x === 'primaria' || x === 'secundaria')
@@ -103,17 +116,21 @@ export function extracto(texto: string, terminos: string[], maximo = 900): strin
 // menos dos fragmentos con la máxima pertinencia encontrada (nunca se
 // descarta un fragmento más pertinente por ser de otro nivel cuando el
 // propio no alcanza esa pertinencia).
-export function priorizarPorNivel(fragmentos: FragmentoAcervo[], terminos: string[], c: ContextoEducativo, n: number): FragmentoAcervo[] {
+// preferidas: fuentes que ya respaldaron la versión anterior del documento
+// («identidad@página»); a igual pertinencia van primero, pero solo se
+// presentan si el modelo vuelve a citarlas y la cita se valida.
+export function priorizarPorNivel(fragmentos: FragmentoAcervo[], terminos: string[], c: ContextoEducativo, n: number, preferidas?: ReadonlySet<string>): FragmentoAcervo[] {
   const cobertura = (f: FragmentoAcervo) => terminosPresentes(`${f.encabezado} ${f.texto}`, terminos).length
   const delNivel = (f: FragmentoAcervo) => !c.nivel || !f.niveles?.length || f.niveles.includes(c.nivel)
   const cercania = (f: FragmentoAcervo) => (c.grado && delNivel(f) && f.grados?.includes(c.grado) ? 3 : 0) + (c.fase && f.fases?.includes(c.fase) ? 2 : 0) + (delNivel(f) ? 1 : 0)
-  const ordenados = [...fragmentos].sort((a, b) => cobertura(b) - cobertura(a) || cercania(b) - cercania(a) || b.puntaje - a.puntaje)
+  const previa = (f: FragmentoAcervo) => (preferidas?.has(`${f.identidad}@${f.pagina ?? ''}`) ? 1 : 0)
+  const ordenados = [...fragmentos].sort((a, b) => cobertura(b) - cobertura(a) || previa(b) - previa(a) || cercania(b) - cercania(a) || b.puntaje - a.puntaje)
   const maxima = ordenados.length ? cobertura(ordenados[0]) : 0
   const propios = ordenados.filter(delNivel)
   return (propios.filter((f) => cobertura(f) === maxima).length >= 2 ? propios : ordenados).slice(0, n)
 }
 
-export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: string, opciones: { faseGrupo: number | null; contextoGrupo?: ContextoEducativo; curricular: boolean; ahora?: Date }): Promise<EvidenciaAcervo | null> {
+export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: string, opciones: { faseGrupo: number | null; contextoGrupo?: ContextoEducativo; curricular: boolean; ahora?: Date; preferidas?: ReadonlySet<string> }): Promise<EvidenciaAcervo | null> {
   const t0 = Date.now()
   const terminos = terminosDeConsulta(mensaje)
   if (!terminos.length || (terminos.length === 1 && terminos[0].length < 8)) return null
@@ -129,7 +146,7 @@ export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: strin
   const minimo = Math.min(2, terminos.length)
   const pertinentes = (lista: FragmentoAcervo[], n: number) => lista.filter((f) => terminosPresentes(`${f.encabezado} ${f.texto}`, terminos).length >= minimo).slice(0, n)
   const piezas: PiezaEvidencia[] = [
-    ...priorizarPorNivel(pertinentes(factual, 12), terminos, contexto, 4).map((f, i) => ({ clave: `E${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos)) })),
+    ...priorizarPorNivel(pertinentes(factual, 12), terminos, contexto, 4, opciones.preferidas).map((f, i) => ({ clave: `E${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos)) })),
     ...pertinentes(curricular, 2).map((f, i) => ({ clave: `C${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos), 1200) })),
   ]
   const recuperados = factual.length + curricular.length

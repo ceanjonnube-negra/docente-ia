@@ -22,6 +22,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Cita } from '@/lib/acervo/citas'
 import type { ContextoEducativo, EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import type { PerfilContenido } from '@/lib/clasificadorNivel0'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { buscadorDelAcervo } from './evidenciaBajoDemanda'
 import { esMaterial, verificarMaterial } from './seleccion'
@@ -39,6 +40,8 @@ export type SolicitudObservacion = {
   // Contexto de la generación educativa del turno (null: no es educativa).
   contexto: ContextoEducativo | null
   evidencia: EvidenciaAcervo | null
+  // Perfil semántico declarado por Nivel0 (regla 27), si lo hubo.
+  perfil?: PerfilContenido | null
   citas: Cita[]
   aceptadas: ReadonlySet<string>
   turno: { turnoId: string; ejecucionId: string } | null
@@ -66,12 +69,14 @@ export async function observarVerificacion(cliente: Cliente, sb: SupabaseClient,
   try {
     const { resultado, seleccion, respaldoTecnico, previo } = await verificarMaterial(cliente, {
       texto: s.texto, tipo: 'material', evidencia: s.evidencia?.piezas ?? [], buscarEvidencia: buscadorDelAcervo(sb, s.contexto!, env),
-    }, { citas: s.citas, aceptadas: s.aceptadas })
+    }, { citas: s.citas, aceptadas: s.aceptadas, perfil: s.perfil ?? null })
     if (!resultado) return `[VERIFICACION] ruta=${s.ruta} turno=${s.turno!.turnoId} omitido=${seleccion.regla}`
     // Consumo de TODAS las llamadas (con respaldo técnico, también la fallida).
     const costo = [previo, resultado].reduce((t, r) => t + (r ? costoEstimadoUsd(r.modelo, { entrada: r.uso.entrada, salida: r.uso.salida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) : 0), 0)
     const anterior = previo ? ` previo=${previo.modelo}:${previo.motivoError ?? previo.estado}:${previo.uso.entrada}/${previo.uso.salida}:${previo.ms}ms` : ''
-    return `${lineaVerificacion(resultado, s.ruta, { regla: seleccion.regla, respaldoTecnico })}${anterior} llamadas=${previo ? 2 : 1} costo_usd=${Math.round(costo * 1e6) / 1e6} turno=${s.turno!.turnoId}`
+    const r = seleccion.recomendacion
+    const perfil = ` perfil=${r.perfil ? `${r.perfil.tipos.join('+')}:${r.perfil.riesgo}` : '-'} recomendado=${r.modelo}:${r.controles}`
+    return `${lineaVerificacion(resultado, s.ruta, { regla: seleccion.regla, respaldoTecnico })}${perfil}${anterior} llamadas=${previo ? 2 : 1} costo_usd=${Math.round(costo * 1e6) / 1e6} turno=${s.turno!.turnoId}`
   } catch (e) {
     return `[VERIFICACION] ruta=${s.ruta} turno=${s.turno!.turnoId} estado=error motivo=excepcion:${(e as Error).name.slice(0, 40)}`
   }

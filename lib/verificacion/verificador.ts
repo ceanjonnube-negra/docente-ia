@@ -34,6 +34,9 @@
 
 import { datosVerificables, palabras, raiz } from '@/lib/acervo/citas'
 import type { PiezaEvidencia } from '@/lib/acervo/evidencia'
+import { auditarReactivos, evaluarReactivo, reactivosDe, tramosDe, ubicar, type Auditoria, type Reactivo, type Seccion } from './reactivos'
+
+export { claveCalculada } from './reactivos'
 
 export const MODELO_VERIFICADOR = 'claude-haiku-5-5'
 export const MODELO_VERIFICADOR_REFORZADO = 'claude-sonnet-5-5'
@@ -49,8 +52,8 @@ export const LIMITES_VERIFICACION = {
 export const UMBRALES_EVASIVA = { general: 0.5, quitaDato: 0.6, focoMinimo: 2 }
 
 export type TipoCorreccion = 'incorrecta' | 'imprecisa' | 'presuposicion_falsa' | 'incoherencia'
-export type Correccion = { original: string; reemplazo: string; tipo: TipoCorreccion; motivo: string; reemplazo_sin_dato?: string; consulta?: string }
-export type MotivoRechazo = 'no_encontrado' | 'ambiguo' | 'protegido' | 'dato_sin_evidencia' | 'nombre_sin_evidencia' | 'clave_sin_respaldo' | 'clave_incorrecta' | 'evasiva' | 'contenido_prohibido' | 'limite' | 'longitud' | 'sin_cambio'
+export type Correccion = { original: string; reemplazo: string; tipo: TipoCorreccion; motivo: string; reemplazo_sin_dato?: string; consulta?: string; reactivo?: number }
+export type MotivoRechazo = 'no_encontrado' | 'ambiguo' | 'protegido' | 'dato_sin_evidencia' | 'nombre_sin_evidencia' | 'clave_sin_respaldo' | 'clave_incorrecta' | 'calculo_inconsistente' | 'evasiva' | 'contenido_prohibido' | 'limite' | 'longitud' | 'sin_cambio'
 export type Rechazo = { correccion: Correccion; motivo: MotivoRechazo }
 // Evidencia del verificador: texto libre (sin fuente atribuible) o pieza del acervo.
 export type Pieza = { clave: string; texto: string; fuente?: PiezaEvidencia }
@@ -62,6 +65,11 @@ export type ResultadoVerificacion = {
   texto: string
   aplicadas: (Correccion & { variante: 'con_dato' | 'sin_dato' })[]
   rechazadas: Rechazo[]
+  // Ubicación estructural de cada propuesta (sin contenido): reactivo,
+  // sección y resultado, para contrastar detecciones reales.
+  detalle: { reactivo: number | null; seccion: Seccion; tipo: TipoCorreccion; resultado: string }[]
+  // Validación determinista de los reactivos (sin IA, independiente del modelo).
+  auditoria: Auditoria
   respaldos: RespaldoCorreccion[]
   consultas: number
   abstenciones: number
@@ -151,67 +159,12 @@ function oracionLocal(texto: string, inicio: number, fin: number): string {
   return texto.slice(a, despues === -1 ? texto.length : fin + despues + 1)
 }
 
-// Reactivo de una clave de respuesta: pregunta y opciones de los renglones
-// anteriores (hasta un renglón vacío u otra clave).
-const CLAVE = /^\s*respuesta(?:\s+(?:correcta|esperada))?\s*:\s*(.*?)\s*$/i
-const OPCION = /^\s*\(?([a-e])[).]\s*(.+?)\s*$/i
-export function reactivoDe(texto: string, inicio: number): { pregunta: string; opciones: Map<string, string> } | null {
-  const lineas = texto.slice(0, inicio).split('\n').slice(0, -1)
-  const opciones = new Map<string, string>()
-  let pregunta = ''
-  for (let i = lineas.length - 1; i >= 0 && i >= lineas.length - 15; i--) {
-    const l = lineas[i]
-    if (!l.trim() || CLAVE.test(l)) break
-    const o = l.match(OPCION)
-    if (o) { opciones.set(o[1].toLowerCase(), o[2]); continue }
-    if (/^\s*\d{1,2}[.)]\s|[¿?]/.test(l)) { pregunta = l.trim(); break }
-  }
-  return pregunta ? { pregunta, opciones } : null
-}
-
-// Validación determinista: operación aritmética exacta (enteros, decimales y
-// fracciones; + − × ÷) en la pregunta y opciones numéricas. Devuelve la letra
-// correcta, null si ninguna opción es correcta o undefined si no aplica.
-type Q = [number, number]
-const mcd = (a: number, b: number): number => (b ? mcd(b, a % b) : Math.abs(a) || 1)
-const q = (n: number, d: number): Q => { const g = mcd(n, d) * Math.sign(d); return [n / g, d / g] }
-function racional(s: string): Q | null {
-  const t = s.trim().replace(',', '.')
-  let m = t.match(/^(-?\d+)\/(\d+)$/)
-  if (m) return Number(m[2]) ? q(Number(m[1]), Number(m[2])) : null
-  m = t.match(/^-?\d+(?:\.(\d+))?$/)
-  if (!m) return null
-  const e = 10 ** (m[1]?.length ?? 0)
-  return q(Math.round(Number(t) * e), e)
-}
-function evaluar(expr: string): Q | null {
-  const fichas = expr.match(/-?\d+\/\d+|\d+(?:[.,]\d+)?|[-+×x*÷:]/g)
-  if (!fichas || fichas.length < 3 || fichas.length % 2 === 0) return null
-  const sumandos: Q[] = []
-  const signos: number[] = [1]
-  let actual = racional(fichas[0])
-  for (let i = 1; i < fichas.length; i += 2) {
-    const op = fichas[i]
-    const v = racional(fichas[i + 1])
-    if (!actual || !v) return null
-    if (/[×x*]/.test(op)) actual = q(actual[0] * v[0], actual[1] * v[1])
-    else if (/[÷:]/.test(op)) { if (!v[0]) return null; actual = q(actual[0] * v[1], actual[1] * v[0]) }
-    else { sumandos.push(actual); signos.push(op === '-' ? -1 : 1); actual = v }
-  }
-  if (!actual) return null
-  sumandos.push(actual)
-  return sumandos.reduce<Q>((a, v, i) => q(a[0] * v[1] + signos[i] * v[0] * a[1], a[1] * v[1]), [0, 1])
-}
-export function claveCalculada(pregunta: string, opciones: ReadonlyMap<string, string>): string | null | undefined {
-  const expr = pregunta.match(/\d+(?:\/\d+|[.,]\d+)?(?:\s*[-+×x*÷:]\s*\d+(?:\/\d+|[.,]\d+)?)+/)?.[0]
-  const valor = expr ? evaluar(expr) : null
-  const vals = [...opciones].map(([letra, texto]) => [letra, racional(texto)] as const)
-  if (!valor || !vals.length || vals.some(([, v]) => !v)) return undefined
-  return vals.find(([, v]) => v![0] === valor[0] && v![1] === valor[1])?.[0] ?? null
-}
-
 // Datos del texto: cifras, fechas y nombres propios (normalizados).
-const datosDe = (t: string) => [...datosVerificables(t), ...nombresPropios(t)]
+// Las fracciones («3/6», «7/12») son un dato completo aunque sus términos
+// tengan un dígito.
+const fraccionesDe = (t: string) => [...new Set([...t.matchAll(/(\d+)\s*\/\s*(\d+)/g)].map((m) => `${m[1]}/${m[2]}`))]
+const cifrasDe = (t: string) => [...new Set([...datosVerificables(t.replace(/\d+\s*\/\s*\d+/g, ' ')), ...fraccionesDe(t)])]
+const datosDe = (t: string) => [...cifrasDe(t), ...nombresPropios(t)]
 
 // Evasiva: el reemplazo pierde el foco educativo del original.
 export function esEvasiva(original: string, reemplazo: string): boolean {
@@ -224,16 +177,32 @@ export function esEvasiva(original: string, reemplazo: string): boolean {
   return foco.filter((w) => conservadas.has(w)).length / foco.length < (quitados.length ? UMBRALES_EVASIVA.quitaDato : UMBRALES_EVASIVA.general)
 }
 
-export type RegistroControl = { piezas?: Pieza[]; via?: 'evidencia' | 'calculo' }
+export type RegistroControl = { piezas?: Pieza[]; via?: 'evidencia' | 'calculo'; indice?: number; reactivo?: number | null; seccion?: Seccion }
+
+// Posición del fragmento: única en el texto o, si se repite, única dentro del
+// reactivo que indicó el modelo (su bloque y su renglón de clave).
+function posicionDe(c: Correccion, texto: string, reactivos: Reactivo[]): number | 'no_encontrado' | 'ambiguo' {
+  const posiciones: number[] = []
+  for (let i = texto.indexOf(c.original); i !== -1; i = texto.indexOf(c.original, i + 1)) posiciones.push(i)
+  if (!posiciones.length) return 'no_encontrado'
+  if (posiciones.length === 1) return posiciones[0]
+  const r = c.reactivo ? reactivos.find((x) => x.numero === c.reactivo) : undefined
+  if (!r) return 'ambiguo'
+  const dentro = posiciones.filter((i) => tramosDe(r).some(([a, b]) => i >= a && i + c.original.length <= b))
+  return dentro.length === 1 ? dentro[0] : 'ambiguo'
+}
+
 export function controlar(c: Correccion, texto: string, contexto: { protegidos: string[]; evidencia: string | readonly Pieza[] }, aplicadas: number, registro: RegistroControl = {}): MotivoRechazo | null {
   if (aplicadas >= LIMITES_VERIFICACION.correcciones) return 'limite'
   if (!c.original || c.original.length > LIMITES_VERIFICACION.caracteresCorreccion || c.reemplazo.length > LIMITES_VERIFICACION.caracteresCorreccion) return 'longitud'
   if (c.original.trim() === c.reemplazo.trim()) return 'sin_cambio'
-  const veces = texto.split(c.original).length - 1
-  if (veces === 0) return 'no_encontrado'
-  if (veces > 1) return 'ambiguo'
-  const inicio = texto.indexOf(c.original)
+  const reactivos = reactivosDe(texto)
+  const posicion = posicionDe(c, texto, reactivos)
+  if (typeof posicion !== 'number') { registro.reactivo = c.reactivo || null; return posicion }
+  const inicio = posicion
   const fin = inicio + c.original.length
+  const lugar = ubicar(reactivos, inicio)
+  Object.assign(registro, { indice: inicio, reactivo: lugar.reactivo?.numero ?? (c.reactivo || null), seccion: lugar.seccion })
   for (const p of contexto.protegidos) {
     let i = texto.indexOf(p)
     while (i !== -1) { if (i < fin && inicio < i + p.length) return 'protegido'; i = texto.indexOf(p, i + 1) }
@@ -241,20 +210,33 @@ export function controlar(c: Correccion, texto: string, contexto: { protegidos: 
   if (/https?:\/\/|www\.|\[\[|\[[EC]\d{1,2}\]|\]\]/i.test(c.reemplazo)) return 'contenido_prohibido'
   const piezas = typeof contexto.evidencia === 'string' ? piezasDe([contexto.evidencia]) : contexto.evidencia
 
-  // Claves de respuesta: cálculo exacto o respaldo de la evidencia.
-  const claveNueva = c.reemplazo.match(CLAVE)
-  if (claveNueva && CLAVE.test(c.original)) {
-    const reactivo = reactivoDe(texto, inicio)
-    if (!reactivo) return 'clave_sin_respaldo'
-    const respuesta = claveNueva[1].replace(/[().\s]/g, '').toLowerCase()
-    const opcion = /^[a-e]$/.test(respuesta) ? reactivo.opciones.get(respuesta) : undefined
-    if (opcion !== undefined) {
-      const calculada = claveCalculada(reactivo.pregunta, reactivo.opciones)
-      if (calculada !== undefined) { if (calculada !== respuesta) return 'clave_incorrecta'; registro.via = 'calculo'; return null }
+  // Reactivo verificable (operación exacta): la corrección se juzga por el
+  // estado del reactivo antes y después. Nunca puede introducir un problema
+  // nuevo; si los reduce, queda validada por cálculo; si no cambia nada
+  // verificable, siguen los demás controles (una clave que no mejora se rechaza)
+  // con sus números ya validados por el cálculo.
+  let numerosValidados = false
+  if (lugar.reactivo) {
+    const antes = evaluarReactivo(lugar.reactivo)
+    if (antes.verificable) {
+      const despues = reactivosDe(texto.slice(0, inicio) + c.reemplazo + texto.slice(fin)).find((r) => r.numero === lugar.reactivo!.numero)
+      const estado = despues ? evaluarReactivo(despues) : null
+      if (!estado?.verificable || estado.problemas.some((p) => !antes.problemas.includes(p))) return 'calculo_inconsistente'
+      if (estado.problemas.length < antes.problemas.length) { registro.via = 'calculo'; return [...nombresPropios(c.reemplazo)].some((n) => !contiene(normal(oracionLocal(texto, inicio, fin)), n)) ? 'nombre_sin_evidencia' : null }
+      if (lugar.seccion === 'clave' || lugar.seccion === 'respuesta') return 'clave_incorrecta'
+      numerosValidados = true
     }
-    const afirmada = opcion ?? claveNueva[1]
+  }
+
+  // Clave o respuesta de un reactivo no verificable por cálculo: elegir una
+  // opción existente no basta; se necesita respaldo de la evidencia para la
+  // pregunta y la respuesta.
+  if (lugar.reactivo && (lugar.seccion === 'clave' || lugar.seccion === 'respuesta')) {
+    const nueva = c.reemplazo.replace(/^\s*(?:\d{1,2}\s*[—–\-.):]\s*|(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*:\s*)/i, '').trim()
+    const letra = nueva.match(/^\(?([a-eA-E])\)?(?:[\s.:]|$)/)?.[1]?.toLowerCase()
+    const afirmada = (letra && lugar.reactivo.opciones.get(letra)?.texto) || nueva
     const datos = datosDe(afirmada)
-    const r = datos.length ? respaldoEnEvidencia(`${reactivo.pregunta} ${afirmada}`, datos, piezas) : respaldoConceptual(reactivo.pregunta, afirmada, piezas)
+    const r = datos.length ? respaldoEnEvidencia(`${lugar.reactivo.enunciado} ${afirmada}`, datos, piezas) : respaldoConceptual(lugar.reactivo.enunciado, afirmada, piezas)
     if (!r) return 'clave_sin_respaldo'
     Object.assign(registro, { via: 'evidencia', piezas: r })
     return null
@@ -264,7 +246,7 @@ export function controlar(c: Correccion, texto: string, contexto: { protegidos: 
   if (esEvasiva(c.original, c.reemplazo)) return 'evasiva'
   // Datos nuevos (fuera de la misma oración del original): solo con respaldo.
   const local = normal(oracionLocal(texto, inicio, fin))
-  const cifras = datosVerificables(c.reemplazo).filter((d) => !contiene(local, d))
+  const cifras = numerosValidados ? [] : cifrasDe(c.reemplazo).filter((d) => !contiene(local, d))
   const nombres = [...nombresPropios(c.reemplazo)].filter((n) => !contiene(local, n))
   if (cifras.length || nombres.length) {
     const r = respaldoEnEvidencia(c.reemplazo, [...cifras, ...nombres], piezas)
@@ -290,8 +272,9 @@ const ESQUEMA = {
           consulta: { type: 'string', description: 'Si el reemplazo introduce un dato nuevo: 2 a 4 palabras para buscar su respaldo (por ejemplo «capital Nayarit Tepic»). Si no, cadena vacía.' },
           tipo: { type: 'string', enum: ['incorrecta', 'imprecisa', 'presuposicion_falsa', 'incoherencia'] },
           motivo: { type: 'string', description: 'Motivo breve (12 palabras como máximo).' },
+          reactivo: { type: 'integer', description: 'Número del reactivo al que pertenece el fragmento (su pregunta, opciones o clave); 0 si no pertenece a un reactivo.' },
         },
-        required: ['original', 'reemplazo', 'reemplazo_sin_dato', 'consulta', 'tipo', 'motivo'],
+        required: ['original', 'reemplazo', 'reemplazo_sin_dato', 'consulta', 'tipo', 'motivo', 'reactivo'],
         additionalProperties: false,
       },
     },
@@ -305,7 +288,7 @@ export function instruccionesVerificador(tipo: 'material' | 'explicacion'): stri
   return [
     `Eres el verificador factual de ${tipo === 'material' ? 'materiales educativos (exámenes, actividades, ejercicios)' : 'explicaciones educativas'} para docentes de educación básica en México. Revisa el contenido completo: afirmaciones, preguntas, opciones, respuestas esperadas y claves.`,
     'Reporta SOLO problemas reales: afirmaciones científica, histórica o técnicamente incorrectas; generalizaciones falsas; reactivos con presuposiciones falsas; incoherencias entre pregunta, opciones y respuesta. No corrijas estilo, redacción, nivel de dificultad ni opiniones pedagógicas. Lo correcto se deja intacto.',
-    'Cada corrección: copia el fragmento original EXACTO y propone el reemplazo mínimo. En un reactivo con presuposición falsa, reformula la pregunta para que sea verdadera; en una clave de respuesta errónea, corrige solo la clave.',
+    'Cada corrección: copia el fragmento original EXACTO, indica su número de reactivo (0 si no pertenece a uno) y propone el reemplazo mínimo. En un reactivo con presuposición falsa, reformula la pregunta para que sea verdadera; en una clave de respuesta errónea, corrige solo la clave.',
     'No modifiques encabezados ni datos institucionales, del grupo o del docente, ni el contenido curricular oficial (fase, campo formativo, contenidos, PDA).',
     'Si la corrección necesita una cifra, fecha o nombre que no está en la EVIDENCIA AUTORIZADA, escríbelo en reemplazo, añade en consulta 2 a 4 palabras para buscar su respaldo y en reemplazo_sin_dato una alternativa correcta sin ese dato que conserve el propósito educativo. Nunca sustituyas un dato por una afirmación genérica que pierda lo que se enseña.',
     'Si no puedes confirmar una afirmación (datos locales, de la escuela o de la comunidad, o hechos dudosos), no la corrijas: inclúyela en abstenciones.',
@@ -318,7 +301,10 @@ const requiereEvidencia = (m: MotivoRechazo | null) => m === 'dato_sin_evidencia
 export async function verificarContenido(cliente: ClienteMensajes, entrada: { texto: string; tipo: 'material' | 'explicacion'; evidencia?: readonly (string | PiezaEvidencia)[]; buscarEvidencia?: (consulta: string) => Promise<PiezaEvidencia[]>; protegidosExtra?: string[]; senal?: AbortSignal; modelo?: string }): Promise<ResultadoVerificacion> {
   const t0 = Date.now()
   const modelo = entrada.modelo ?? MODELO_VERIFICADOR
-  const base: ResultadoVerificacion = { estado: 'sin_cambios', modelo, texto: entrada.texto, aplicadas: [], rechazadas: [], respaldos: [], consultas: 0, abstenciones: 0, uso: { entrada: 0, salida: 0 }, ms: 0 }
+  // La validación determinista de los reactivos no depende del modelo: se
+  // registra también ante un error técnico.
+  const auditoria = auditarReactivos(entrada.texto)
+  const base: ResultadoVerificacion = { estado: 'sin_cambios', modelo, texto: entrada.texto, aplicadas: [], rechazadas: [], detalle: [], auditoria, respaldos: [], consultas: 0, abstenciones: 0, uso: { entrada: 0, salida: 0 }, ms: 0 }
   if (!entrada.texto.trim() || entrada.texto.length > LIMITES_VERIFICACION.caracteresEntrada) return { ...base, estado: 'omitido', motivoError: 'longitud', ms: Date.now() - t0 }
   let piezas = piezasDe(entrada.evidencia ?? [])
   const evidencia = (entrada.evidencia ?? []).map((e) => typeof e === 'string' ? e : e.extracto).filter(Boolean).join('\n\n').slice(0, 12_000)
@@ -346,7 +332,7 @@ export async function verificarContenido(cliente: ClienteMensajes, entrada: { te
   if (!datos || !Array.isArray(datos.correcciones) || !Array.isArray(datos.abstenciones)) return { ...base, estado: 'error', motivoError: 'json_invalido', uso, ms: Date.now() - t0 }
   const texto0 = (v: unknown) => typeof v === 'string' ? v : ''
   const propuestas: Correccion[] = datos.correcciones.filter((c): c is Correccion => !!c && typeof c === 'object' && typeof (c as Correccion).original === 'string' && typeof (c as Correccion).reemplazo === 'string' && ['incorrecta', 'imprecisa', 'presuposicion_falsa', 'incoherencia'].includes((c as Correccion).tipo))
-    .map((c) => ({ ...c, motivo: texto0(c.motivo), reemplazo_sin_dato: texto0(c.reemplazo_sin_dato).trim(), consulta: texto0(c.consulta).trim() }))
+    .map((c) => ({ ...c, motivo: texto0(c.motivo), reemplazo_sin_dato: texto0(c.reemplazo_sin_dato).trim(), consulta: texto0(c.consulta).trim(), reactivo: Number.isInteger(c.reactivo) && c.reactivo! > 0 && c.reactivo! < 100 ? c.reactivo : 0 }))
 
   // Evidencia bajo demanda (sin IA): solo para correcciones cuyo dato no
   // tiene respaldo; consultas distintas, en paralelo y con tope.
@@ -366,29 +352,42 @@ export async function verificarContenido(cliente: ClienteMensajes, entrada: { te
   const aplicadas: ResultadoVerificacion['aplicadas'] = []
   const rechazadas: Rechazo[] = []
   const respaldos: RespaldoCorreccion[] = []
+  const detalle: ResultadoVerificacion['detalle'] = []
   for (const c of propuestas) {
     let registro: RegistroControl = {}
     let motivo = controlar(c, texto, { protegidos, evidencia: piezas }, aplicadas.length, registro)
     let usada: Correccion & { variante: 'con_dato' | 'sin_dato' } = { ...c, variante: 'con_dato' }
     // Sin respaldo para el dato: alternativa sin dato (también controlada, incluida la evasiva).
-    if (requiereEvidencia(motivo) && c.reemplazo_sin_dato && !CLAVE.test(c.original)) {
+    if (requiereEvidencia(motivo) && c.reemplazo_sin_dato && registro.seccion !== 'clave' && registro.seccion !== 'respuesta') {
       const alterna = { ...c, reemplazo: c.reemplazo_sin_dato }
       const registroAlterno: RegistroControl = {}
       if (!controlar(alterna, texto, { protegidos, evidencia: piezas }, aplicadas.length, registroAlterno)) { motivo = null; usada = { ...alterna, variante: 'sin_dato' }; registro = registroAlterno }
     }
+    detalle.push({ reactivo: registro.reactivo ?? null, seccion: registro.seccion ?? 'texto', tipo: c.tipo, resultado: motivo ?? (registro.via === 'calculo' ? 'aceptada_calculo' : 'aceptada') })
     if (motivo) { rechazadas.push({ correccion: c, motivo }); continue }
-    texto = texto.replace(usada.original, () => usada.reemplazo)
+    // Se aplica en la posición resuelta (única, o única dentro de su reactivo).
+    const i = registro.indice ?? texto.indexOf(usada.original)
+    texto = texto.slice(0, i) + usada.reemplazo + texto.slice(i + usada.original.length)
     aplicadas.push(usada)
     if (registro.via) respaldos.push({ original: c.original, via: registro.via, claves: (registro.piezas ?? []).map((p) => p.clave), fuentes: (registro.piezas ?? []).filter((p) => p.fuente).map((p) => ({ identidad: p.fuente!.fragmento.identidad, pagina: p.fuente!.fragmento.pagina })) })
   }
   // Integridad final: los datos protegidos siguen intactos; si no, nada se aplica.
-  if (protegidos.some((p) => !texto.includes(p))) return { ...base, estado: 'error', motivoError: 'integridad', uso, consultas, ms: Date.now() - t0 }
-  return { estado: aplicadas.length ? 'corregido' : 'sin_cambios', modelo, texto, aplicadas, rechazadas, respaldos, consultas, abstenciones: datos.abstenciones.length, uso, ms: Date.now() - t0 }
+  if (protegidos.some((p) => !texto.includes(p))) return { ...base, estado: 'error', motivoError: 'integridad', detalle, uso, consultas, ms: Date.now() - t0 }
+  return { estado: aplicadas.length ? 'corregido' : 'sin_cambios', modelo, texto, aplicadas, rechazadas, detalle, auditoria, respaldos, consultas, abstenciones: datos.abstenciones.length, uso, ms: Date.now() - t0 }
+}
+
+// Validación determinista: reactivos, verificables, problemas por reactivo y
+// cuántos de esos reactivos también tocó alguna propuesta del modelo.
+export function lineaAuditoria(r: Pick<ResultadoVerificacion, 'auditoria' | 'detalle'>): string {
+  const a = r.auditoria
+  const conProblema = [...new Set(a.problemas.map((p) => p.numero))]
+  const tocados = new Set(r.detalle.map((d) => d.reactivo).filter((n): n is number => n !== null))
+  return `deterministico=reactivos:${a.reactivos},verificables:${a.verificables},problemas:${a.problemas.map((p) => `r${p.numero}.${p.problema}`).join('|') || '-'},coinciden:${conProblema.filter((n) => tocados.has(n)).length}/${conProblema.length}`
 }
 
 // Telemetría compacta (solo conteos y tipos; nunca contenido). sin_corregir:
 // errores detectados que no se corrigieron, por motivo.
 export function lineaVerificacion(r: ResultadoVerificacion, ruta: string, seleccion?: { regla: string; respaldoTecnico?: boolean }): string {
   const cuenta = (xs: string[]) => Object.entries(xs.reduce<Record<string, number>>((a, k) => ({ ...a, [k]: (a[k] ?? 0) + 1 }), {})).map(([k, v]) => `${k}:${v}`).join(',') || '-'
-  return `[VERIFICACION] ruta=${ruta} modelo=${r.modelo}${seleccion ? ` regla=${seleccion.regla}${seleccion.respaldoTecnico ? ' respaldo_tecnico=si' : ''}` : ''} estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} propuestas=${r.aplicadas.length + r.rechazadas.length} aplicadas=${r.aplicadas.length} tipos=${cuenta(r.aplicadas.map((c) => c.tipo))} sin_dato=${r.aplicadas.filter((c) => c.variante === 'sin_dato').length} respaldos=${r.respaldos.length} consultas=${r.consultas} sin_corregir=${r.rechazadas.length} motivos=${cuenta(r.rechazadas.map((x) => x.motivo))} tipos_sin_corregir=${cuenta(r.rechazadas.map((x) => x.correccion.tipo))} abstenciones=${r.abstenciones} entrada=${r.uso.entrada} salida=${r.uso.salida}${r.uso.razonamiento !== undefined ? ` razonamiento=${r.uso.razonamiento}` : ''} ms=${r.ms}`
+  return `[VERIFICACION] ruta=${ruta} modelo=${r.modelo}${seleccion ? ` regla=${seleccion.regla}${seleccion.respaldoTecnico ? ' respaldo_tecnico=si' : ''}` : ''} estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} propuestas=${r.aplicadas.length + r.rechazadas.length} aplicadas=${r.aplicadas.length} tipos=${cuenta(r.aplicadas.map((c) => c.tipo))} sin_dato=${r.aplicadas.filter((c) => c.variante === 'sin_dato').length} respaldos=${r.respaldos.length} consultas=${r.consultas} sin_corregir=${r.rechazadas.length} motivos=${cuenta(r.rechazadas.map((x) => x.motivo))} tipos_sin_corregir=${cuenta(r.rechazadas.map((x) => x.correccion.tipo))} abstenciones=${r.abstenciones} detalle=${r.detalle.slice(0, LIMITES_VERIFICACION.correcciones + 4).map((d) => `${d.reactivo ? `r${d.reactivo}` : '-'}.${d.seccion}.${d.tipo}.${d.resultado}`).join(';') || '-'} ${lineaAuditoria(r)} entrada=${r.uso.entrada} salida=${r.uso.salida}${r.uso.razonamiento !== undefined ? ` razonamiento=${r.uso.razonamiento}` : ''} ms=${r.ms}`
 }

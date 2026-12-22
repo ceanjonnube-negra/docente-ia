@@ -14,8 +14,13 @@
 //     inválido en un material de evaluación, UNA llamada a Sonnet. Nunca se
 //     encadenan modelos por desacuerdo ni por baja confianza.
 // Los umbrales son iniciales y configurables, no reglas definitivas.
+// Perfil semántico del contenido (Nivel0, regla 27, misma llamada): por ahora
+// solo RECOMIENDA modelo y controles (se registra para medir); no activa
+// Sonnet como verificador general. Los reactivos con operaciones siempre
+// pasan por la validación determinista (reactivos.ts), sin costo.
 
 import type { Cita } from '@/lib/acervo/citas'
+import type { PerfilContenido } from '@/lib/clasificadorNivel0'
 import { afirmacionesDe, analizarRiesgo } from '@/lib/acervo/riesgo'
 import { MODELO_VERIFICADOR, MODELO_VERIFICADOR_REFORZADO, verificarContenido, type ResultadoVerificacion } from './verificador'
 
@@ -32,6 +37,18 @@ export type Seleccion = {
   modelo: string
   regla: ReglaSeleccion
   metricas: { afirmaciones: number; reactivos: number; evaluacion: boolean; riesgoSinRespaldo: number; densidadTecnica: number }
+  // Recomendación por el perfil semántico (registrada, no aplicada todavía).
+  recomendacion: { perfil: PerfilContenido | null; modelo: string; controles: 'determinista' | 'evidencia' | 'ligero' }
+}
+
+// Contenido de alto riesgo cuyo error no lo detecta el cálculo (hechos,
+// conceptos o ciencia) → verificador reforzado; operaciones → determinista.
+export function recomendarPorPerfil(perfil: PerfilContenido | null | undefined): Seleccion['recomendacion'] {
+  if (!perfil) return { perfil: null, modelo: MODELO_VERIFICADOR, controles: 'evidencia' }
+  const noCalculable = perfil.tipos.some((t) => t === 'factual' || t === 'conceptual' || t === 'tecnico_cientifico')
+  const modelo = perfil.riesgo === 'alto' && noCalculable ? MODELO_VERIFICADOR_REFORZADO : MODELO_VERIFICADOR
+  const controles = perfil.tipos.includes('operaciones_verificables') ? 'determinista' : perfil.tipos.every((t) => t === 'creativo_bajo_riesgo') ? 'ligero' : 'evidencia'
+  return { perfil, modelo, controles }
 }
 
 const CLAVE_RESPUESTA = /^\s*respuesta(?:\s+(?:correcta|esperada))?\s*:/im
@@ -39,7 +56,7 @@ const REACTIVO = /^\s*\d{1,2}[.)]\s.*|^.*¿[^?\n]+\?/gm
 // Material (examen, cuestionario, ejercicios): claves de respuesta o al menos dos reactivos.
 export const esMaterial = (texto: string) => CLAVE_RESPUESTA.test(texto) || (texto.match(REACTIVO) ?? []).length >= 2
 
-export function seleccionarModelo(texto: string, opciones: { peticionExplicita?: boolean; usoSonnetHoy?: number; citas?: Cita[]; aceptadas?: ReadonlySet<string>; config?: ConfigSeleccion } = {}): Seleccion {
+export function seleccionarModelo(texto: string, opciones: { peticionExplicita?: boolean; usoSonnetHoy?: number; citas?: Cita[]; aceptadas?: ReadonlySet<string>; config?: ConfigSeleccion; perfil?: PerfilContenido | null } = {}): Seleccion {
   const cfg = opciones.config ?? CONFIG_SELECCION
   const analisis = analizarRiesgo(texto, opciones.citas ?? [], opciones.aceptadas ?? new Set())
   const afirmaciones = afirmacionesDe(texto).length
@@ -49,14 +66,15 @@ export function seleccionarModelo(texto: string, opciones: { peticionExplicita?:
   const tecnicas = analisis.filter((a) => a.senales.some((s) => s === 'tecnico' || s === 'condicional' || s === 'absoluto')).length
   const densidadTecnica = afirmaciones ? tecnicas / afirmaciones : 0
   const metricas = { afirmaciones, reactivos, evaluacion, riesgoSinRespaldo, densidadTecnica: Number(densidadTecnica.toFixed(2)) }
-  if (!afirmaciones && !reactivos && !evaluacion) return { verificar: false, modelo: MODELO_VERIFICADOR, regla: 'sin_contenido_verificable', metricas }
+  const recomendacion = recomendarPorPerfil(opciones.perfil)
+  if (!afirmaciones && !reactivos && !evaluacion) return { verificar: false, modelo: MODELO_VERIFICADOR, regla: 'sin_contenido_verificable', metricas, recomendacion }
   const regla: ReglaSeleccion | null = opciones.peticionExplicita ? 'peticion_docente'
     : evaluacion && riesgoSinRespaldo >= cfg.afirmacionesRiesgoEvaluacion ? 'evaluacion_con_riesgo'
     : afirmaciones >= cfg.afirmacionesMinimasDensidad && densidadTecnica >= cfg.densidadTecnica ? 'densidad_tecnica'
     : null
-  if (!regla) return { verificar: true, modelo: MODELO_VERIFICADOR, regla: 'predeterminada', metricas }
-  if (!cuotaDisponible(opciones.usoSonnetHoy, cfg)) return { verificar: true, modelo: MODELO_VERIFICADOR, regla: 'cuota_agotada', metricas }
-  return { verificar: true, modelo: MODELO_VERIFICADOR_REFORZADO, regla, metricas }
+  if (!regla) return { verificar: true, modelo: MODELO_VERIFICADOR, regla: 'predeterminada', metricas, recomendacion }
+  if (!cuotaDisponible(opciones.usoSonnetHoy, cfg)) return { verificar: true, modelo: MODELO_VERIFICADOR, regla: 'cuota_agotada', metricas, recomendacion }
+  return { verificar: true, modelo: MODELO_VERIFICADOR_REFORZADO, regla, metricas, recomendacion }
 }
 
 const cuotaDisponible = (uso: number | undefined, cfg: ConfigSeleccion) => cfg.cuotaDiariaSonnet === null || (uso ?? 0) < cfg.cuotaDiariaSonnet

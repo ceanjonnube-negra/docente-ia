@@ -174,6 +174,29 @@ function terminosDeTema(texto: string): Set<string> {
   const contenido = normal(texto).split('\n').filter((l) => !ETIQUETA_FORMULARIO.test(l)).join('\n')
   return new Set(terminosDeConsulta(contenido, 400).map((t) => formas(t).at(-1)!))
 }
+// Tema semántico del documento para recuperar evidencia en una edición (los
+// títulos suelen ser genéricos: «📝 ACTIVIDAD»): su campo estructurado
+// «Tema:» (o, sin él, su título) y los términos más frecuentes de su CONTENIDO
+// (enunciados, opciones y párrafos), por estructura: sin títulos de sección,
+// rótulos de formulario ni renglones de respuesta o clave.
+const TITULO_SECCION = /^\s*(?:#{1,6}\s|[\p{Extended_Pictographic}])|^[^a-zñáéíóú]*[A-ZÑÁÉÍÓÚ]{4}[^a-zñáéíóú]*$/u
+const RENGLON_RESPUESTA = /^\s*(?:[✅✔️☑️]\s*)?(?:respuestas?|claves?|soluci[oó]n(?:es)?)\b[^:\n]{0,20}:|^\s*\d{1,2}\s*[—–]/i
+export function temaDelDocumento(texto: string, maximo = 4): { tema: string; frecuentes: string } {
+  // Sin campo «Tema:», el título: uno genérico («📝 ACTIVIDAD») no aporta
+  // términos (las palabras de la tarea no cuentan como tema).
+  const tema = texto.match(/^\s*tema\s*:\s*(.+?)\s*$/im)?.[1] ?? describirDocumento(texto).titulo.replace(/^[^\p{L}\d]+/u, '')
+  const frecuencia = new Map<string, number>()
+  let enClaves = false
+  for (const linea of texto.split('\n')) {
+    if (TITULO_SECCION.test(linea)) { enClaves = /respuesta|clave|soluci/i.test(linea); continue }
+    if (enClaves || ETIQUETA_FORMULARIO.test(linea) || RENGLON_RESPUESTA.test(linea) || /^\s*tema\s*:/i.test(linea)) continue
+    for (const t of new Set(terminosDeConsulta(normal(linea), 40).map((x) => formas(x).at(-1)!))) frecuencia.set(t, (frecuencia.get(t) ?? 0) + 1)
+  }
+  const deTema = new Set(terminosDeConsulta(normal(tema), 20).map((x) => formas(x).at(-1)!))
+  const frecuentes = [...frecuencia].filter(([t, n]) => n > 1 && !deTema.has(t) && !/^\d/.test(t)).sort((a, b) => b[1] - a[1]).slice(0, maximo).map(([t]) => t)
+  return { tema, frecuentes: frecuentes.join(' ') }
+}
+
 export function conservaIdentidad(base: string, generado: string): boolean {
   const a = terminosDeTema(base)
   const b = terminosDeTema(generado)

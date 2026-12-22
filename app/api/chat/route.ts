@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import Anthropic from '@anthropic-ai/sdk'
 import { createClient } from '@supabase/supabase-js'
-import { clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaCanonica, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico } from '@/lib/clasificadorNivel0'
+import { clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaCanonica, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico, type PerfilContenido } from '@/lib/clasificadorNivel0'
 import { aprobarAjusteSiCorresponde, avisoAjustePublicado, cicloDelAjuste, mensajeAjusteObsoleto, ordenAprobarDesdeEdicion } from '@/lib/planeacion/aprobarAjuste'
 import { ajusteDesdeConsultada, anotarFormatoPendiente, decidirEdicionGuardada, guardarReferenciaPlaneacion, resolverAjustePendiente, resolverVersionPedida, type ResolucionAjuste } from '@/lib/planeacion/consultaPlaneaciones'
 import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesdeResumen, sinPeticionDeFormato, soloPideFormato, type AjusteRegistrado, type FormatoAjuste, type ReferenciaAjuste } from '@/lib/planeacion/modificarPlaneacion'
@@ -24,7 +24,7 @@ import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presen
 import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentacion/bloqueModelo'
 import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
-import { acervoActivo, bloqueEvidenciaAcervo, contextoDelGrupo, generaContenidoEducativo, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import { acervoActivo, bloqueEvidenciaAcervo, contextoDelDocumento, contextoDelGrupo, generaContenidoEducativo, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, type Cita } from '@/lib/acervo/citas'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
@@ -58,7 +58,7 @@ import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeRef
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
-import { archivosDerivadosCanonicos, compactarHistorialConReferente, describirDocumento, leerReferente, referentePermiteEditar, resultadoEdicionReferente, validarReferente } from '@/lib/chat/referenteDocumento'
+import { archivosDerivadosCanonicos, compactarHistorialConReferente, describirDocumento, leerReferente, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
@@ -1092,6 +1092,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // edición que cambia contenido; nunca una entrega o conversión sin cambios.
   // Con ella: evidencia (si la hay), precisión y observación del verificador.
   let contextoEducativoDelTurno: ContextoEducativo | null = null
+  // Perfil semántico del contenido declarado por Nivel0 (regla 27).
+  let perfilContenidoDelTurno: PerfilContenido | null = null
   const presentarCitasAcervo = (citas: Cita[]): Set<string> => {
     if (!evidenciaAcervo?.piezas.length) return new Set()
     const { validas, descartadas } = validarCitas(citas, evidenciaAcervo.piezas)
@@ -1118,7 +1120,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     if (evidenciaAcervo) {
       try { console.log(lineaPrecision(metricasPrecision(analizarRiesgo(texto, citas, aceptadas)), { ruta, evidencia: evidenciaAcervo.piezas.length })) } catch { /* observación: nunca afecta el turno */ }
     }
-    if (observacionActiva() && !observacionDelTurno) observacionDelTurno = { texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo, citas, aceptadas, turno: identidadTurno ? { turnoId: identidadTurno.turnoId, ejecucionId: identidadTurno.ejecucionId } : null }
+    if (observacionActiva() && !observacionDelTurno) observacionDelTurno = { texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo, perfil: perfilContenidoDelTurno, citas, aceptadas, turno: identidadTurno ? { turnoId: identidadTurno.turnoId, ejecucionId: identidadTurno.ejecucionId } : null }
   }
   // Presentación de la evidencia canónica en que se basa una respuesta del
   // modelo (continuidad u orientación): se emite al cierre, tras las fuentes.
@@ -1396,6 +1398,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       if (identidadContinuacion) console.log('[NIVEL0] continuación de aclaración de cantidad — sin clasificador')
       if (consultaCanonica) console.log(`[CONSULTA_CANONICA] ${consultaCanonica.tipo} — sin clasificador`)
       marcarTelemetria('intent:classification_finished')
+      perfilContenidoDelTurno = clasificacion.perfil_contenido ?? null
       telemetriaUso.fijarClasificacion(clasificacion.intencion_principal,
         clasificacion.fallo_tecnico ? 'fallback' : ajusteDelTurno || ordenAprobarPlaneacion || consultaPlaneacion || preguntaContenido || identidadContinuacion || consultaCanonica ? 'determinista' : 'modelo')
       // Fallo técnico del clasificador (no una conversación general válida):
@@ -1737,9 +1740,17 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         try {
           const perfilAcervo = await cargarPerfilEntrega(supabaseUser, userId)
           const faseGrupoAcervo = faseDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado)
-          contextoEducativoDelTurno = contextoDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado, faseGrupoAcervo)
-          const consultaAcervo = edicionDelReferente && referente ? `${describirDocumento(referente.texto).titulo} ${String(mensaje ?? '')}` : String(mensaje ?? '')
-          evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, consultaAcervo, { faseGrupo: faseGrupoAcervo, contextoGrupo: contextoEducativoDelTurno, curricular: true })
+          // Edición: tema real del documento (campo «Tema:» y términos de su
+          // contenido) + la instrucción; contexto = el grado que pida la
+          // instrucción (lo aplica prepararEvidenciaAcervo), si no el que
+          // declara el documento, si no el del grupo. Sus fuentes anteriores
+          // solo se prefieren; se presentan únicamente si se vuelven a citar.
+          const edicionConContenido = edicionDelReferente && referente ? referente : null
+          contextoEducativoDelTurno = (edicionConContenido && contextoDelDocumento(edicionConContenido.texto)) || contextoDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado, faseGrupoAcervo)
+          const temaEdicion = edicionConContenido ? temaDelDocumento(edicionConContenido.texto) : null
+          const consultaAcervo = temaEdicion ? `${temaEdicion.tema} ${String(mensaje ?? '')} ${temaEdicion.frecuentes}` : String(mensaje ?? '')
+          const preferidas = edicionConContenido ? new Set(fuentesReferidasLeidas.filter((f) => f.tipo === 'acervo').map((f) => `${f.identidad}@${f.pagina ?? ''}`)) : undefined
+          evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, consultaAcervo, { faseGrupo: contextoEducativoDelTurno.fase, contextoGrupo: contextoEducativoDelTurno, curricular: true, preferidas })
           if (evidenciaAcervo) contextoEducativoDelTurno = evidenciaAcervo.contexto
           const bloqueAcervo = evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : ''
           // Turno educativo con tema: precisión siempre; evidencia si la hay.

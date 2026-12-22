@@ -60,6 +60,8 @@ let nivel0: string[] = []
 let generado = ''
 let llamadas: Cuerpo[] = []
 let rpcs: { nombre: string; cuerpo: unknown }[] = []
+// Copia canónica del documento activo (mensajes_chat).
+let canonico = ''
 const clasif = (o: Record<string, unknown>) => JSON.stringify({ nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, ...o })
 
 globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
@@ -86,7 +88,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('api.openai.com')) return json({ error: { message: 'sin red' } }, 400)
   if (url.includes('/rest/v1/rpc/buscar_acervo')) { rpcs.push({ nombre: 'buscar_acervo', cuerpo: JSON.parse(String(init?.body ?? '{}')) }); return json([]) }
   if (url.includes('/rest/v1/conversaciones_chat')) { const fila = { id: CONV, grupo_contexto_version: 0, grupo_id: null, eliminada_en: null }; return json(objeto ? fila : [fila]) }
-  if (url.includes('/rest/v1/mensajes_chat')) { const fila = { rol: 'asistente', texto: EXAMEN, contenido: {} }; return json(objeto ? fila : [fila]) }
+  if (url.includes('/rest/v1/mensajes_chat')) { const fila = { rol: 'asistente', texto: canonico || EXAMEN, contenido: {} }; return json(objeto ? fila : [fila]) }
   if (url.includes('prueba.supabase.co')) return json(objeto ? null : [])
   return json({}, 404)
 }) as typeof fetch
@@ -94,8 +96,10 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
 ;(async () => {
   const { extraerVersionDe } = await import('../lib/asistente/textoFinalChat')
   const { conciliarDocumentoActivo, clasificarNivel0, normalizarClasificacion } = await import('../lib/clasificadorNivel0')
-  const { conservaIdentidad, resultadoEdicionReferente } = await import('../lib/chat/referenteDocumento')
-  const { generaContenidoEducativo } = await import('../lib/acervo/evidencia')
+  const { conservaIdentidad, resultadoEdicionReferente, temaDelDocumento } = await import('../lib/chat/referenteDocumento')
+  const { contextoDelDocumento, generaContenidoEducativo, priorizarPorNivel } = await import('../lib/acervo/evidencia')
+  const { esPedidoDocumentoNuevo } = await import('../lib/asistente/documentos')
+  const { recomendarPorPerfil } = await import('../lib/verificacion/seleccion')
   const chat = await import('../app/api/chat/route')
 
   async function enviar(mensaje: string, extra: Record<string, unknown> = {}) {
@@ -206,10 +210,62 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   generado = FRACCIONES
   r = await enviar('Hazme una actividad nueva de suma de fracciones')
   verificar(rpcs.length > 0, '5c. Material nuevo con documento activo: también recupera evidencia (antes el turno mal clasificado la perdía)')
+  // 6. Contexto educativo en ediciones: tema real, grado y fuentes previas
+  const LUNA_GENERICA = ['📝 ACTIVIDAD', 'Fase: Fase 4', 'Campo Formativo: Saberes y Pensamiento Científico', 'Tema: Fases de la Luna', 'Fecha: ________', '', '✏️ EJERCICIOS', '',
+    '1. ¿Cuáles son las fases principales de la Luna?', 'Respuesta: luna nueva, cuarto creciente, luna llena y cuarto menguante.', '', '2. ¿Por qué cambia la forma de la Luna vista desde la Tierra?', 'Respuesta: porque la Luna refleja la luz del Sol mientras gira alrededor de la Tierra.', '', '3. ¿Qué astro ilumina a la Luna y a la Tierra?', 'Respuesta: el Sol.', '',
+    '🔑 RESPUESTAS CORRECTAS', '1 — luna nueva, cuarto creciente, luna llena y cuarto menguante'].join('\n')
+  const t = temaDelDocumento(LUNA_GENERICA)
+  verificar(t.tema === 'Fases de la Luna' && /tierra/.test(t.frecuentes) && !/respuesta|correcta|actividad/.test(t.frecuentes),
+    '6a. Tema de un documento de título genérico: campo «Tema:» y términos de su contenido, sin títulos, rótulos ni renglones de respuesta')
+  verificar(JSON.stringify(contextoDelDocumento(LUNA_GENERICA)) === JSON.stringify({ nivel: 'primaria', grado: null, fase: 4 }) && contextoDelDocumento('📝 EXAMEN\nFase: Fase 6\nTema: Compresibilidad')?.nivel === 'secundaria' && contextoDelDocumento('Hola') === null,
+    '6b. Contexto declarado por el documento (fase y nivel de su encabezado); sin declaración → null')
+  canonico = LUNA_GENERICA
+  const edicionLuna = { historial: [{ role: 'user', content: 'Hazme un cuestionario de la Luna' }, { role: 'assistant', content: LUNA_GENERICA }], documentoReferente: { id: 'msg-luna', texto: LUNA_GENERICA } }
+  process.env.ACERVO_EDUCATIVO = '1'
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica' })]
+  generado = `${LUNA_GENERICA}\n\n3. ¿Cuánto dura el ciclo de fases?`
+  await enviar('Agrégale dos preguntas más.', edicionLuna)
+  const llamadasRpc = rpcs.map((x) => x.cuerpo as { p_terminos: string[]; p_fase: number | null })
+  verificar(llamadasRpc.some((x) => x.p_terminos.includes('luna') && x.p_terminos.includes('fases')) && llamadasRpc.every((x) => x.p_fase === 4),
+    '6c. Edición sin tema en la instrucción («Agrégale dos preguntas»): recupera con el tema real del documento y su fase (4)')
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica' })]
+  await enviar('Hazlo para 5° de primaria.', edicionLuna)
+  verificar(rpcs.length > 0 && rpcs.every((x) => (x.cuerpo as { p_fase: number }).p_fase === 5), '6d. Cambio de grado en la instrucción: el contexto de recuperación se actualiza a la fase 5')
   delete process.env.ACERVO_EDUCATIVO
+  canonico = ''
+  const frag = (id: string, pagina: number) => ({ fragmento_id: pagina, identidad: id, titulo: '', institucion: '', autoridad: 'factual', ciclo: null, pagina, encabezado: '', texto: 'fases luna tierra', url: '', niveles: ['primaria'], grados: [3], fases: [4], puntaje: 1 }) as never
+  const orden = priorizarPorNivel([frag('a', 1), frag('b', 2), frag('c', 3)], ['fases', 'luna'], { nivel: 'primaria', grado: 3, fase: 4 }, 3, new Set(['c@3']))
+  verificar((orden[0] as { identidad: string }).identidad === 'c', '6e. Fuentes de la versión anterior: a igual pertinencia van primero (solo se presentan si se vuelven a citar y la cita se valida)')
+
+  // 7. Perfil semántico del contenido (Nivel0, misma llamada)
+  const perfil = (v: unknown) => normalizarClasificacion({ intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, perfil_contenido: v } as never).perfil_contenido
+  verificar(JSON.stringify(perfil({ tipos: ['tecnico_cientifico', 'evaluacion_con_claves', 'inventado'], riesgo: 'alto' })) === JSON.stringify({ tipos: ['tecnico_cientifico', 'evaluacion_con_claves'], riesgo: 'alto' })
+    && perfil({ tipos: [], riesgo: 'alto' }) === null && perfil({ tipos: ['factual'], riesgo: 'enorme' }) === null && perfil('alto') === null,
+    '7a. Perfil del contenido: catálogo cerrado y extensible; valores desconocidos se descartan')
+  verificar(recomendarPorPerfil({ tipos: ['tecnico_cientifico', 'evaluacion_con_claves'], riesgo: 'alto' }).modelo === 'claude-sonnet-5-5' && recomendarPorPerfil({ tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' }).controles === 'determinista'
+    && recomendarPorPerfil({ tipos: ['operaciones_verificables'], riesgo: 'alto' }).modelo === 'claude-haiku-5-5' && recomendarPorPerfil({ tipos: ['creativo_bajo_riesgo'], riesgo: 'bajo' }).controles === 'ligero' && recomendarPorPerfil(null).modelo === 'claude-haiku-5-5',
+    '7b. Recomendación por perfil: reforzado para alto riesgo no calculable; determinista para operaciones; ligero para creativo')
+  const sel = readFileSync('lib/verificacion/seleccion.ts', 'utf8')
+  verificar(/if \(!regla\) return \{ verificar: true, modelo: MODELO_VERIFICADOR, regla: 'predeterminada', metricas, recomendacion \}/.test(sel) && !/recomendacion\.modelo\s*[,)]/.test(sel.split('export function seleccionarModelo')[1]),
+    '7c. La recomendación se registra pero NO activa Sonnet como verificador general (el modelo efectivo sigue las reglas de siempre)')
+  verificar(readFileSync('lib/clasificadorNivel0.ts', 'utf8').includes('Decide por la naturaleza del contenido, nunca por el tema concreto'), '7d. Regla 27: el perfil se decide por la naturaleza del contenido, no por temas')
+
+  // 8. Relación «nuevo» del servidor sin depender del filtro del cliente
+  const frase = 'Ahora una actividad de fracciones para 4°'
+  verificar(!esPedidoDocumentoNuevo(frase), '8a. Frase que el filtro del cliente NO descarta (envía el referente): ejercita el camino del servidor')
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'nuevo' })]
+  generado = FRACCIONES
+  r = await enviar(frase)
+  verificar(!esEdicion(r.mensajeGenerado) && !r.versionDe, '8b. Con referente enviado, relación «nuevo»: material nuevo, el documento activo intacto')
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica' })]
+  r = await enviar(frase)
+  verificar(esEdicion(r.mensajeGenerado) && !r.versionDe && registro.some((l) => l.includes('resultado de la edición: documento_distinto')),
+    '8c. Con referente enviado y relación equivocada («modifica»): la identidad documental impide la versión ajena')
+
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   verificar(/generaContenidoEducativo\(\{ intencion: clasificacion\.intencion_principal/.test(ruta) && /observacionDelTurno = \{ texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo/.test(ruta) && !/if \(!evidenciaAcervo\) return\n/.test(ruta),
     '5d. La observación del verificador se programa en toda generación educativa (con o sin evidencia), no solo cuando hubo acervo')
+  verificar(/perfil: perfilContenidoDelTurno/.test(ruta) && /perfilContenidoDelTurno = clasificacion\.perfil_contenido/.test(ruta), '5e. El perfil del contenido llega a la observación desde la misma clasificación')
 
   console.info('')
   if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }

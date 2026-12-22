@@ -12,7 +12,8 @@
 import { readFileSync } from 'node:fs'
 import type { EvidenciaAcervo, PiezaEvidencia } from '../lib/acervo/evidencia'
 import type { FragmentoAcervo } from '../lib/acervo/recuperar'
-import { claveCalculada, controlar, esEvasiva, lineaVerificacion, nombresPropios, renglonesProtegidos, verificarContenido, type Correccion } from '../lib/verificacion/verificador'
+import { claveCalculada, controlar, esEvasiva, lineaVerificacion, nombresPropios, renglonesProtegidos, verificarContenido, type Correccion, type RegistroControl } from '../lib/verificacion/verificador'
+import { auditarReactivos } from '../lib/verificacion/reactivos'
 import { CONFIG_SELECCION, seleccionarModelo, verificarMaterial } from '../lib/verificacion/seleccion'
 import { motivoOmision, observacionActiva, observarVerificacion, type SolicitudObservacion } from '../lib/verificacion/observacion'
 
@@ -132,7 +133,7 @@ async function main() {
   // 8. Telemetría
   const conRazonamiento = await verificarContenido(cliente(respuesta(propuestas, { usage: { input_tokens: 1000, output_tokens: 200, output_tokens_details: { thinking_tokens: 50 } } })), { texto: TEXTO, tipo: 'material', buscarEvidencia: buscar })
   const linea = lineaVerificacion(flujo, 'material', { regla: 'predeterminada' })
-  verificar(/^\[VERIFICACION\] ruta=material modelo=claude-haiku-5-5 regla=predeterminada estado=corregido propuestas=3 aplicadas=2 tipos=incorrecta:2 sin_dato=1 respaldos=1 consultas=2 sin_corregir=1 motivos=protegido:1 tipos_sin_corregir=incorrecta:1 abstenciones=1 entrada=1000 salida=200 ms=\d+$/.test(linea) && !/Nayarit|Tepic|Plut|Zapata/.test(linea),
+  verificar(/^\[VERIFICACION\] ruta=material modelo=claude-haiku-5-5 regla=predeterminada estado=corregido propuestas=3 aplicadas=2 tipos=incorrecta:2 sin_dato=1 respaldos=1 consultas=2 sin_corregir=1 motivos=protegido:1 tipos_sin_corregir=incorrecta:1 abstenciones=1 detalle=-\.texto\.incorrecta\.aceptada;-\.texto\.incorrecta\.aceptada;-\.encabezado\.incorrecta\.protegido deterministico=reactivos:2,verificables:0,problemas:-,coinciden:0\/0 entrada=1000 salida=200 ms=\d+$/.test(linea) && !/Nayarit|Tepic|Plut|Zapata/.test(linea),
     '8a. Telemetría con detectados sin corregir por motivo y tipo, sin contenido; sin razonamiento si la API no lo reporta')
   verificar(conRazonamiento.uso.razonamiento === 50 && / razonamiento=50 /.test(lineaVerificacion(conRazonamiento, 'material')) && flujo.uso.razonamiento === undefined,
     '8b. Tokens de razonamiento solo cuando la API los reporta (nunca estimados)')
@@ -156,6 +157,45 @@ async function main() {
   const sinRespaldo = await verificarMaterial(fallaHaiku, { texto: simple, tipo: 'material' })
   verificar(conRespaldo.respaldoTecnico && modelos.slice(0, 2).join() === 'claude-haiku-5-5,claude-sonnet-5-5' && !sinRespaldo.respaldoTecnico && modelos.length === 3,
     '9c. Respaldo técnico excepcional: Haiku truncado en una evaluación → UNA llamada a Sonnet; en otro material, no')
+
+  // 11. Reactivos: validación determinista, ubicación y consistencia por cálculo
+  const SUMA = ['📝 ACTIVIDAD', 'Fase: Fase 4', 'Tema: Suma de fracciones', 'Fecha: ________', '', '✏️ EJERCICIOS', '',
+    '1. ¿Cuánto es 1/2 + 3/8?', 'a) 4/10', 'b) 7/8', 'c) 4/8', '', '2. ¿Cuánto es 1/3 + 1/6?', 'a) 2/9', 'b) 2/6', 'c) 3/6', 'd) 1/2', '',
+    '3. ¿Cuánto es 1/3 + 5/12?', 'a) 6/15', 'b) 9/12', 'c) 7/12', 'd) 8/12', '', '4. ¿Cuánto es 1/4 + 1/4?', 'a) 2/8', 'b) 1/2', 'c) 1/4', '',
+    '🔑 RESPUESTAS CORRECTAS', '1 — b) 7/8', '2 — c) 3/6 (equivalente a 1/2)', '3 — c) 7/12', '4 — b) 1/2'].join('\n')
+  const a = auditarReactivos(SUMA)
+  verificar(a.reactivos === 4 && a.verificables === 4 && a.problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r2.multiples_correctas,r3.clave_incorrecta',
+    '11a. Clave en sección final («N — x) valor»): opciones equivalentes (varias correctas) y clave incorrecta, con aritmética exacta')
+  const RESTA = ['✏️ EJERCICIOS', '', '1. 3/4 − 1/8 = ________', '', 'Respuesta: 3/4 = 6/8, entonces 6/8 − 1/8 = 5/8', '', '2. 1/2 × 3/4 = ________', '', 'Respuesta: 1 × 3 = 3 y 2 × 4 = 8, entonces el resultado es 3/8.', '',
+    '3. 5/6 − 1/3 = ________', '', 'Respuesta: 1/3 = 2/6, entonces 5/6 − 2/6 = 4/6', '', '4. 2/5 + 1/5 = ________', '', 'Respuesta: 2/5 + 1/5 = 3/10'].join('\n')
+  const ar = auditarReactivos(RESTA)
+  verificar(ar.verificables === 4 && ar.problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r3.procedimiento_incorrecto,r3.respuesta_incorrecta,r4.procedimiento_incorrecto,r4.respuesta_incorrecta',
+    '11b. Respuestas abiertas: procedimiento encadenado (− × ·, «y», resultado en prosa) y resultado final, exactos')
+  const HISTORIA = ['1. ¿En qué año se consumó la Independencia?', 'a) 1810', 'b) 1821', '', '2. ¿Cuánto es 1/2 + 1/2?', 'a) un entero', 'b) 2/4', '', '🔑 RESPUESTAS', '1 — b) 1821', '2 — a) un entero'].join('\n')
+  const ah = auditarReactivos(HISTORIA)
+  verificar(ah.reactivos === 2 && ah.verificables === 0 && ah.problemas.length === 0, '11c. Sin operación, o con una opción no numérica: NO verificable (nunca correcto por defecto)')
+  const ctxS = ctx('', SUMA)
+  const reg: RegistroControl = {}
+  verificar(controlar(c('3 — c) 7/12', '3 — b) 9/12'), SUMA, ctxS, 0, reg) === null && reg.via === 'calculo' && reg.reactivo === 3 && reg.seccion === 'clave'
+    && controlar(c('3 — c) 7/12', '3 — d) 8/12'), SUMA, ctxS, 0) === 'clave_incorrecta',
+    '11d. Corrección de clave: aceptada por cálculo solo si deja la clave correcta; otra clave errónea se rechaza')
+  verificar(controlar(c('d) 1/2', 'd) 5/9', { reactivo: 2 }), SUMA, ctxS, 0) === null && controlar(c('a) 4/10', 'a) 7/8', { reactivo: 1 }), SUMA, ctxS, 0) === 'calculo_inconsistente' && controlar(c('b) 7/8', 'b) 6/8', { reactivo: 1 }), SUMA, ctxS, 0) === 'ambiguo',
+    '11e. Opciones: quitar la opción equivalente se valida por cálculo; introducir una segunda correcta se rechaza; opción y clave iguales dentro del reactivo → rechazo seguro')
+  verificar(controlar(c('b) 1/2', 'b) 2/4'), SUMA, ctxS, 0) === 'ambiguo' && controlar(c('b) 1/2', 'b) 2/4', { reactivo: 9 }), SUMA, ctxS, 0) === 'ambiguo'
+    && controlar(c('c) 1/4', 'c) 1/3', { reactivo: 4 }), SUMA, ctxS, 0) === null,
+    '11f. Fragmento repetido: se resuelve por su reactivo solo si es único dentro de él; si no, rechazo seguro')
+  const repetido = SUMA.replace('c) 1/4', 'c) 1/2')
+  const regRep: RegistroControl = {}
+  verificar(controlar(c('c) 1/2', 'c) 1/3', { reactivo: 4 }), repetido, ctx('', repetido), 0, regRep) === null && regRep.indice === repetido.indexOf('c) 1/2', repetido.indexOf('4. ¿Cuánto')),
+    '11g. Con el reactivo indicado, la posición resuelta es la de ESE reactivo (no la primera aparición)')
+  verificar(controlar(c('La Revolución Mexicana inició en 1920.', 'La Revolución Mexicana inició hace 1/2 siglo.'), TEXTO, ctx(), 0) === 'dato_sin_evidencia',
+    '11h. Una fracción nueva fuera de un reactivo verificable es un dato: necesita evidencia')
+  const audit = await verificarContenido(cliente(respuesta({ correcciones: [c('3 — c) 7/12', '3 — b) 9/12', { tipo: 'incoherencia', reactivo: 3 }), c('b) 1/2', 'b) 2/4', { reactivo: 0 })], abstenciones: [] })), { texto: SUMA, tipo: 'material' })
+  const lineaA = lineaVerificacion(audit, 'chat')
+  verificar(audit.texto.includes('3 — b) 9/12') && / detalle=r3\.clave\.incoherencia\.aceptada_calculo;-\.texto\.incorrecta\.ambiguo deterministico=reactivos:4,verificables:4,problemas:r2\.multiples_correctas\|r3\.clave_incorrecta,coinciden:1\/2 /.test(lineaA) && !/7\/12|9\/12|fracciones/i.test(lineaA),
+    '11i. Telemetría: ubicación estructural de cada propuesta y validación determinista (coincidencias con el modelo), sin contenido')
+  const caida2 = await verificarContenido(cliente(async () => { throw new Error('x') }), { texto: SUMA, tipo: 'material' })
+  verificar(caida2.estado === 'error' && caida2.auditoria.problemas.length === 2, '11j. La validación determinista se registra aunque el modelo falle')
 
   // 10. V2: observación en el Chat IA (bandera, una ejecución, sin cambiar lo entregado)
   const PREVIEW = { VERIFICACION_OBSERVACION: '1', VERCEL_ENV: 'preview' } as unknown as NodeJS.ProcessEnv
