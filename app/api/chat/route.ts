@@ -24,7 +24,7 @@ import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presen
 import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentacion/bloqueModelo'
 import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
-import { acervoActivo, bloqueEvidenciaAcervo, contextoDelGrupo, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import { acervoActivo, bloqueEvidenciaAcervo, contextoDelGrupo, generaContenidoEducativo, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, type Cita } from '@/lib/acervo/citas'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
@@ -1087,6 +1087,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Acervo educativo (F2): evidencia del turno y presentación de sus fuentes
   // citadas (solo las que pasan las comprobaciones deterministas).
   let evidenciaAcervo: EvidenciaAcervo | null = null
+  // Generación educativa elegible (por lo que el turno GENERA, no por una
+  // etiqueta): material o explicación nuevos, planeación, documento o una
+  // edición que cambia contenido; nunca una entrega o conversión sin cambios.
+  // Con ella: evidencia (si la hay), precisión y observación del verificador.
+  let contextoEducativoDelTurno: ContextoEducativo | null = null
   const presentarCitasAcervo = (citas: Cita[]): Set<string> => {
     if (!evidenciaAcervo?.piezas.length) return new Set()
     const { validas, descartadas } = validarCitas(citas, evidenciaAcervo.piezas)
@@ -1110,9 +1115,10 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     } catch { /* sin alcance de solicitud */ }
   }
   const observarPrecision = (texto: string, citas: Cita[], aceptadas: Set<string>, ruta: 'documento' | 'chat') => {
-    if (!evidenciaAcervo) return
-    try { console.log(lineaPrecision(metricasPrecision(analizarRiesgo(texto, citas, aceptadas)), { ruta, evidencia: evidenciaAcervo.piezas.length })) } catch { /* observación: nunca afecta el turno */ }
-    if (observacionActiva() && !observacionDelTurno) observacionDelTurno = { texto, ruta, evidencia: evidenciaAcervo, citas, aceptadas, turno: identidadTurno ? { turnoId: identidadTurno.turnoId, ejecucionId: identidadTurno.ejecucionId } : null }
+    if (evidenciaAcervo) {
+      try { console.log(lineaPrecision(metricasPrecision(analizarRiesgo(texto, citas, aceptadas)), { ruta, evidencia: evidenciaAcervo.piezas.length })) } catch { /* observación: nunca afecta el turno */ }
+    }
+    if (observacionActiva() && !observacionDelTurno) observacionDelTurno = { texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo, citas, aceptadas, turno: identidadTurno ? { turnoId: identidadTurno.turnoId, ejecucionId: identidadTurno.ejecucionId } : null }
   }
   // Presentación de la evidencia canónica en que se basa una respuesta del
   // modelo (continuidad u orientación): se emite al cierre, tras las fuentes.
@@ -1416,6 +1422,15 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         // y el archivo sale del resultado (CASO 3, más abajo).
         if (clasificacion.formato_documento_activo) tipoHerramientaEfectivo = clasificacion.formato_documento_activo
       }
+      // Material NUEVO con un documento activo (relación explícita de Nivel0):
+      // se genera por el flujo de siempre y el documento activo queda intacto.
+      // Su formato de archivo, si lo pidió («…en Word»), lo detecta el mismo
+      // detector que sin documento activo (con referente estaba apagado para
+      // que ninguna palabra convirtiera el documento activo).
+      if (referente && clasificacion.relacion_documento_activo === 'nuevo' && !tipoHerramientaEfectivo) {
+        tipoHerramientaEfectivo = tipoArchivoSolicitado({ mensaje: mensaje || '', esEdicionDocumento: false, formatoEntrega: null, finalizarArchivo: null })
+        console.log(`[REFERENTE] material nuevo con documento activo · formato=${tipoHerramientaEfectivo ?? 'vista_previa'}`)
+      }
       // Nivel0 decidió ENTREGAR o CONVERTIR el documento tal como está: el
       // archivo sale de su contenido canónico, sin el modelo grande y sin
       // versión nueva (archivo derivado, [[DERIVADO_DE]]). Un archivo ya
@@ -1715,14 +1730,17 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       // consulta sin términos de tema o sin fragmentos pertinentes no añade
       // evidencia y el asistente responde con su conocimiento general, con la
       // instrucción de precisión educativa de todo turno educativo con tema.
-      if (acervoActivo() && userId && !normativaDelTurno && !tieneImagenAdjunta && !edicionDelReferente && !esEdicionDocumento
-        && (clasificacion.intencion_principal === 'conversacion_general'
-          || (clasificacion.intencion_principal === 'planeacion_generar' && clasificacion.accion_planeacion_generar !== 'aprobar')
-          || (clasificacion.intencion_principal === 'consultar_documentos' && !!accionDocumental))) {
+      // Una edición del documento activo que cambia su contenido también es
+      // educativa: su tema sale del título del documento más la instrucción.
+      if (acervoActivo() && userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocumento
+        && generaContenidoEducativo({ intencion: clasificacion.intencion_principal, accionPlaneacion: clasificacion.accion_planeacion_generar, accionDocumental: !!accionDocumental, edicionDelReferente: !!edicionDelReferente })) {
         try {
           const perfilAcervo = await cargarPerfilEntrega(supabaseUser, userId)
           const faseGrupoAcervo = faseDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado)
-          evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, String(mensaje ?? ''), { faseGrupo: faseGrupoAcervo, contextoGrupo: contextoDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado, faseGrupoAcervo), curricular: true })
+          contextoEducativoDelTurno = contextoDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado, faseGrupoAcervo)
+          const consultaAcervo = edicionDelReferente && referente ? `${describirDocumento(referente.texto).titulo} ${String(mensaje ?? '')}` : String(mensaje ?? '')
+          evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, consultaAcervo, { faseGrupo: faseGrupoAcervo, contextoGrupo: contextoEducativoDelTurno, curricular: true })
+          if (evidenciaAcervo) contextoEducativoDelTurno = evidenciaAcervo.contexto
           const bloqueAcervo = evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : ''
           // Turno educativo con tema: precisión siempre; evidencia si la hay.
           if (evidenciaAcervo) contextoEnriquecido += `\n\n${INSTRUCCION_PRECISION_EDUCATIVA}`
@@ -2457,13 +2475,15 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // Edición del referente con entrega: un documento distinto es versión
           // nueva y el archivo sale de ella; idéntico, el archivo es un derivado
           // de la versión vigente (sin versión redundante ni documento nuevo).
-          if (edicionDelReferente && referente) {
-            const resultado = resultadoEdicionReferente(texto, referente)
-            console.log(`[REFERENTE] resultado de la edición: ${resultado} · formato=${tipoCaso3}`)
-            if (resultado === 'sin_cambios') {
-              vincularResultado({ documentoOrigenId: edicionDelReferente })
-              return `${confirmacionFinalOperacion({ resultado: 'sin_cambios', formato: formatoFinal, documento: tipoDelDocumento(texto) })}\n${marcador}${marcadorDerivadoDe(edicionDelReferente)}`
-            }
+          // Un documento de otro tema ('documento_distinto') es un documento
+          // NUEVO: sin vínculo con el referente (su historial no se toca).
+          const resultadoEdicion = edicionDelReferente && referente ? resultadoEdicionReferente(texto, referente) : null
+          if (resultadoEdicion) console.log(`[REFERENTE] resultado de la edición: ${resultadoEdicion} · formato=${tipoCaso3}`)
+          if (edicionDelReferente && resultadoEdicion === 'sin_cambios') {
+            vincularResultado({ documentoOrigenId: edicionDelReferente })
+            return `${confirmacionFinalOperacion({ resultado: 'sin_cambios', formato: formatoFinal, documento: tipoDelDocumento(texto) })}\n${marcador}${marcadorDerivadoDe(edicionDelReferente)}`
+          }
+          if (edicionDelReferente && resultadoEdicion === 'version') {
             vincularResultado({ versionDe: edicionDelReferente })
             return `${confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}${marcaFuentesAcervo}`
           }
@@ -2954,8 +2974,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // conserva y el turno queda como aviso breve (texto final). Una
         // respuesta que no es documento no versiona nada.
         if (edicionDelReferente && referente) {
-          const resultado = resultadoEdicionReferente(textoEdicionReferente, referente)
+          const resultado = resultadoEdicionReferente(quitarCitasAcervo(textoEdicionReferente).texto, referente)
           console.log(`[REFERENTE] resultado de la edición: ${resultado}`)
+          // 'documento_distinto': se queda como documento nuevo, sin versión.
           if (resultado === 'version') {
             vincularResultado({ versionDe: edicionDelReferente })
             controller.enqueue(encoder.encode(marcadorVersionDe(edicionDelReferente)))

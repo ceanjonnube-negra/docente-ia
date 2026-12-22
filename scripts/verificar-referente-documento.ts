@@ -333,7 +333,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   // 10. Regla 24: autorización, no tema.
   {
     const nivel0 = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
-    verificar(/CONSULTAR \(conversacion_general\)[\s\S]*NO autoriza ningún cambio/.test(nivel0) && /que NO cambie o NO convierta todavía[\s\S]*se respeta: nunca es edición ni entrega/.test(nivel0) && /VARIAS alternativas y la respuesta no elige una sin ambigüedad, no asumas ninguna/.test(nivel0) && /SOLO si ese turno propuso o preguntó por UNA modificación concreta/.test(nivel0),
+    verificar(/"sin_relacion": [\s\S]*ideas, sugerencias, opiniones o propuestas SOBRE el documento[\s\S]*eso no autoriza ningún cambio/.test(nivel0) && /que NO cambie o NO convierta todavía[\s\S]*se respeta/.test(nivel0) && /VARIAS alternativas y la respuesta no elige una sin ambigüedad, o si no propuso ninguna acción, es "sin_relacion"/.test(nivel0) && /SOLO si ese turno propuso o preguntó por UNA modificación concreta/.test(nivel0),
       '10. Regla 24: ideas/sugerencias no autorizan edición; una negativa explícita se respeta; una confirmación solo vale para UNA modificación concreta propuesta; alternativas ambiguas → conversación')
   }
 
@@ -391,7 +391,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       '13b. El referente es solo identidad y contenido: formato previo e ids de archivo enviados por el cliente se descartan (no son evidencia)')
     const nivel0 = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
     const { normalizarClasificacion } = await import('../lib/clasificadorNivel0')
-    verificar(nivel0.includes('"entregar_documento_activo"') && nivel0.includes('"formato_documento_activo": "word" | "pdf" | "powerpoint" | "excel" | null') && /ENTREGAR O CONVERTIR \(intencion_principal="entregar_documento_activo"/.test(nivel0) && /nombrar "documento", "archivo", "Word" o "PDF" no autoriza nada por sí solo/.test(nivel0) && /capacidades de la aplicación[\s\S]*tampoco autoriza una conversión/.test(nivel0) && /NO convierta todavía/.test(nivel0) && /sigue siendo "editar_documento_activo" con "formato_documento_activo"/.test(nivel0),
+    verificar(nivel0.includes('"entregar_documento_activo"') && nivel0.includes('"formato_documento_activo": "word" | "pdf" | "powerpoint" | "excel" | null') && /"entrega": pide recibir, descargar, enviar o convertir ESTE documento tal como está[\s\S]*→ intencion_principal="entregar_documento_activo"/.test(nivel0) && /nombrar "documento", "archivo", "examen", "Word" o "PDF" no decide nada por sí solo/.test(nivel0) && /capacidades de la aplicación[\s\S]*tampoco autoriza una conversión/.test(nivel0) && /NO convierta todavía/.test(nivel0) && /"modifica":[\s\S]*→ intencion_principal="editar_documento_activo"[\s\S]*"formato_documento_activo" = ese formato/.test(nivel0),
       '13c. Regla 24: entregar/convertir solo si se autoriza; mencionar un formato, preguntar capacidades o negarse no convierte; editar y entregar = edición con formato')
     verificar(normalizarClasificacion({ intencion_principal: 'entregar_documento_activo', formato_documento_activo: 'imagen' } as never).formato_documento_activo === null && normalizarClasificacion({ intencion_principal: 'entregar_documento_activo', formato_documento_activo: 'pdf' } as never).formato_documento_activo === 'pdf' && normalizarClasificacion({ intencion_principal: 'conversacion_general' } as never).formato_documento_activo === null,
       '13d. Un formato fuera de los soportados nunca pasa del clasificador')

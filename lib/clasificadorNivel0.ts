@@ -193,6 +193,11 @@ export type ClasificacionNivel0 = {
   // documento activo (entregar_documento_activo) o el resultado de su
   // edición (editar_documento_activo). null = sin formato nombrado.
   formato_documento_activo?: FormatoDocumentoActivo | null;
+  // Regla 24: relación EXPLÍCITA de la solicitud con el documento activo
+  // (nuevo, modifica, entrega o sin_relacion). Gobierna las intenciones
+  // editar/entregar_documento_activo (ver conciliarDocumentoActivo); null sin
+  // documento activo.
+  relacion_documento_activo?: RelacionDocumentoActivo | null;
   // Hito 4d-2 — solo para ficha_descriptiva y reportes de evaluación: el
   // periodo tal como lo dijo el docente ("primer trimestre"); la
   // resolución exacta contra los periodos reales la hace el código. Y si
@@ -222,6 +227,8 @@ export type ClasificacionNivel0 = {
 export const PROPOSITOS_RESPUESTA = ['dato', 'orientacion', 'actividad', 'prioridad'] as const;
 export const FORMATOS_DOCUMENTO_ACTIVO = ['word', 'pdf', 'powerpoint', 'excel'] as const;
 export type FormatoDocumentoActivo = (typeof FORMATOS_DOCUMENTO_ACTIVO)[number];
+export const RELACIONES_DOCUMENTO_ACTIVO = ['nuevo', 'modifica', 'entrega', 'sin_relacion'] as const;
+export type RelacionDocumentoActivo = (typeof RELACIONES_DOCUMENTO_ACTIVO)[number];
 export type PropositoRespuesta = (typeof PROPOSITOS_RESPUESTA)[number];
 
 const FALLBACK: ClasificacionNivel0 = {
@@ -265,6 +272,7 @@ const FALLBACK: ClasificacionNivel0 = {
   consulta_normativa: false,
   referencia_normativa: null,
   formato_documento_activo: null,
+  relacion_documento_activo: null,
   periodo_documento_academico: null,
   con_informacion_disponible: false,
   instruccion_ajuste: null,
@@ -401,6 +409,7 @@ Formato exacto de salida:
   "consulta_normativa": boolean,
   "referencia_normativa": {"tipo": "ordinal", "n": number} | {"tipo": "anafora"} | {"tipo": "nombre", "texto": string} | null,
   "formato_documento_activo": "word" | "pdf" | "powerpoint" | "excel" | null,
+  "relacion_documento_activo": "nuevo" | "modifica" | "entrega" | "sin_relacion" | null,
   "periodo_documento_academico": string | null,
   "con_informacion_disponible": boolean,
   "instruccion_ajuste": string | null,
@@ -411,7 +420,7 @@ Formato exacto de salida:
   "cantidad_ajuste": number | null
 }
 
-SALIDA COMPACTA (obligatorio): incluye SIEMPRE "intencion_principal", "nivel_ejecucion", "requiere_ia" y "requiere_contexto_memoria". Todos los demás campos inclúyelos SOLO si tienen un valor que aplique a este mensaje: OMITE (no escribas) cualquier campo cuyo valor sería null, false, [] o, en "entidades_resueltas" y "preferencias_redaccion", un objeto sin ningún valor aplicable. Omitir un campo significa exactamente lo mismo que darle null/false/[]; el código lo completa. "proposito_respuesta" se omite cuando es "dato". Ej.: "¿Qué grupo tengo?" → {"intencion_principal": "conversacion_general", "nivel_ejecucion": 3, "requiere_ia": true, "requiere_contexto_memoria": true}.
+SALIDA COMPACTA (obligatorio): incluye SIEMPRE "intencion_principal", "nivel_ejecucion", "requiere_ia" y "requiere_contexto_memoria". Todos los demás campos inclúyelos SOLO si tienen un valor que aplique a este mensaje: OMITE (no escribas) cualquier campo cuyo valor sería null, false, [] o, en "entidades_resueltas" y "preferencias_redaccion", un objeto sin ningún valor aplicable. Omitir un campo significa exactamente lo mismo que darle null/false/[]; el código lo completa. "proposito_respuesta" se omite cuando es "dato". Si el contexto incluye «DOCUMENTO ACTIVO», "relacion_documento_activo" es obligatorio (nunca lo omitas); sin documento activo, omítelo. Ej.: "¿Qué grupo tengo?" → {"intencion_principal": "conversacion_general", "nivel_ejecucion": 3, "requiere_ia": true, "requiere_contexto_memoria": true}.
 
 REGLAS:
 1. Si el mensaje pregunta por faltas/asistencia/retardos de un alumno específico, en cualquier periodo (el sistema lee el periodo del mensaje) → intencion_principal="consultar_asistencia", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false.
@@ -468,12 +477,14 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
    Si el propósito NO es "dato" y la petición trata de sus alumnos o su grupo, intencion_principal es la consulta cuyos datos necesita la respuesta (con su nivel_ejecucion, requiere_ia y requiere_contexto_memoria de siempre): resultados, indicadores, qué trabajar o reforzar con el grupo → "consultar_resultados_grupo"; lo mismo de un alumno o cómo apoyarlo → "consultar_resultados_alumno"; faltas o asistencia de un alumno → "consultar_asistencia"; asistencia del grupo → "consultar_asistencia_grupo"; incidencias de un alumno → "consultar_incidencias_alumno"; necesidades de apoyo registradas → "consultar_apoyo"; documentos o planeaciones ya guardados → "consultar_documentos" o "planeacion_consultar". Una fecha que solo dice CUÁNDO aplicar lo que pide ("para mañana", "el lunes") no lo convierte en consultar_calendario. Una pregunta pedagógica general que no depende de los datos de su grupo ("¿qué estrategias de lectura recomiendas para tercero?") → "conversacion_general" con su propósito.
 23. REFERENCIA AL TURNO ANTERIOR: si el mensaje no nombra la fuente de datos pero se refiere EXPLÍCITAMENTE a lo que se acaba de mostrar ("con esos resultados", "con eso", "según lo anterior", "a partir de lo que me dijiste", "entonces, ¿qué me recomiendas?", "¿y qué hago con eso?") Y el último turno del ASISTENTE en ÚLTIMOS TURNOS mostró datos de una consulta (resultados o evaluación, asistencia, incidencias, apoyo, documentos, planeaciones): usa la MISMA intención de consulta de ese turno y, si era de un alumno, el mismo alumno con su alumno_id tal como aparece en alumnos_del_grupo_activo. Solo eliges la fuente: los datos los vuelve a leer la aplicación. Si no hay un referente claro (el último turno no mostró datos de una consulta, o hay más de un alumno posible), NO heredes nada y aplica las demás reglas. Nunca inventes un alumno ni una fuente.
    referencia_turno_anterior=true cuando el mensaje CONTINÚA lo que el asistente acaba de decir sobre esos datos, aunque no nombre la fuente: se refiere a ellos ("con esos resultados", "con eso", "según lo anterior") o pide explicarlo, repetirlo, justificarlo, ampliarlo o elegir entre lo propuesto ("¿por qué?", "dímelo", "dime más", "¿cuál me sugieres?", "¿y qué hago con eso?"). También true si pide una ACCIÓN que continúa ese foco inmediato sin nombrar un tema nuevo ("hazme una actividad con 10 ejercicios", "prepárame unos ejercicios", "hazme algo para practicarlo", "hazme otra actividad sobre eso"), con proposito_respuesta="actividad". Un tema NUEVO explícito siempre gana: "hazme una actividad de fracciones" o "de la Revolución Mexicana" después de hablar de evaluación → false. false si pide una consulta NUEVA de datos actuales, aunque sea del mismo tema ("¿cómo va mi grupo ahora?", "vuelve a revisar los resultados", "¿cuántas faltas tiene hoy?"): una consulta explícita siempre tiene prioridad. false también si no hay un turno anterior del asistente con datos.
-24. DOCUMENTO ACTIVO (solo si el contexto incluye «DOCUMENTO ACTIVO»; si no lo incluye, nunca uses "editar_documento_activo" ni "entregar_documento_activo"): el documento es el REFERENTE de la conversación, no un modo — la mayoría de los mensajes no lo modifican ni lo convierten. Decide por lo que el docente AUTORIZA, no por las palabras que menciona (nombrar "documento", "archivo", "Word" o "PDF" no autoriza nada por sí solo):
-   - MODIFICAR (intencion_principal="editar_documento_activo", nivel_ejecucion=4, requiere_ia=true, requiere_contexto_memoria=true): el mensaje ordena o pide un cambio concreto del documento, explícito o implícito, sobre su contenido, extensión, nivel, redacción o destinatarios ("agrégale tres ejercicios", "que tenga cinco preguntas", "para tercer grado", "hazlo más corto", "quita la pregunta 2"). Pedir que se HAGA un cambio es autorizarlo. Si además pide recibir el resultado en un formato de archivo ("agrégale una conclusión y guárdalo en PDF"), sigue siendo "editar_documento_activo" con "formato_documento_activo" = ese formato.
-   - ENTREGAR O CONVERTIR (intencion_principal="entregar_documento_activo", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false): el mensaje pide recibir, descargar, enviar o convertir ESTE documento tal como está ("pásalo a Word", "mándame el archivo", "lo quiero en PDF", "descárgalo"). "formato_documento_activo" = el formato que nombró ("word", "pdf", "powerpoint" o "excel"), o null si no nombró ninguno (se entrega en el formato habitual del documento).
-   - CONSULTAR (conversacion_general): pedir ideas, sugerencias, recomendaciones, opiniones, evaluación o propuestas sobre el documento ("¿qué le agregarías?", "¿cómo lo reforzarías?", "¿qué opinas?", "¿le falta algo?") NO autoriza ningún cambio, aunque mencione qué podría agregarse: se responde con la propuesta y el documento queda igual. Preguntar por las capacidades de la aplicación ("¿puedes generar documentos en PDF?", "¿en qué formatos puedes entregarlo?") tampoco autoriza una conversión. Si el docente dice explícitamente que NO cambie o NO convierta todavía, que solo quiere verlo, pensarlo o decidir después ("no lo agregues todavía", "no lo conviertas a Word aún", "solo dime", "no modifiques el documento"), se respeta: nunca es edición ni entrega.
-   - CONFIRMAR: una respuesta afirmativa breve ("sí", "hazlo", "adelante", "agrégalo") se interpreta con el ÚLTIMO turno del ASISTENTE en ÚLTIMOS TURNOS (o el cierre del documento activo, si ese fue su último turno): es "editar_documento_activo" SOLO si ese turno propuso o preguntó por UNA modificación concreta de este documento, y "entregar_documento_activo" SOLO si ofreció UNA entrega o conversión concreta. Si propuso VARIAS alternativas y la respuesta no elige una sin ambigüedad, no asumas ninguna: "conversacion_general". Si ese turno no propuso ninguna acción (o la pregunta era de otro tema), tampoco es edición ni entrega. Una pregunta que forma parte del CONTENIDO del documento (un ejercicio, una pregunta de comprensión, una actividad para los alumnos) NUNCA es una propuesta del asistente.
-   - Ninguna de las dos: preguntar por datos escolares (usa su regla), conversar, saludar, agradecer o rechazar ("no", "gracias", "así está bien"); o pedir un documento NUEVO u otro distinto. Las reglas 3 (AJUSTE de fichas y reportes) y 4 (borrador de planeación) tienen prioridad. "formato_documento_activo" solo acompaña a estas dos intenciones; en cualquier otra omítelo. Ante la duda, conversa: "conversacion_general".
+24. DOCUMENTO ACTIVO (solo si el contexto incluye «DOCUMENTO ACTIVO»; si no lo incluye, nunca uses "editar_documento_activo" ni "entregar_documento_activo" y omite "relacion_documento_activo"): el documento es el REFERENTE de la conversación, no un modo — su existencia no hace que un mensaje sea una edición. PRIMERO decide "relacion_documento_activo" (qué pide el mensaje respecto de ESE documento) y la intención se sigue de ella. Decide por lo que el docente pide y autoriza, no por las palabras que menciona (nombrar "documento", "archivo", "examen", "Word" o "PDF" no decide nada por sí solo):
+   - "nuevo": pide CREAR un material propio (otro examen, una actividad, un cuestionario, un documento) con su propio objeto —tipo, tema o grado—, aunque se parezca al documento activo o sea del mismo tipo. El documento activo se conserva intacto. La intención es la que corresponda a esa solicitud (de ordinario "conversacion_general", o la regla específica que aplique); NUNCA "editar_documento_activo" ni "entregar_documento_activo". Si pide el material nuevo en un formato de archivo, ese formato lo detecta la aplicación: no uses "formato_documento_activo".
+   - "modifica": pide transformar ESTE documento: cambiar, agregar o quitar partes, ajustar su extensión, grado, nivel o destinatarios, o reformularlo por completo. La instrucción solo tiene sentido aplicada a este documento ("agrégale tres ejercicios", "hazlo para tercer grado", "reformúlalo completo", "quita la pregunta 2"). → intencion_principal="editar_documento_activo", nivel_ejecucion=4, requiere_ia=true, requiere_contexto_memoria=true. Si además pide recibir el resultado en un formato de archivo ("agrégale una conclusión y guárdalo en PDF"), "formato_documento_activo" = ese formato.
+   - "entrega": pide recibir, descargar, enviar o convertir ESTE documento tal como está, sin cambiar su contenido ("pásalo a Word", "mándame el archivo", "lo quiero en PDF", "descárgalo"). → intencion_principal="entregar_documento_activo", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false; "formato_documento_activo" = el formato que nombró ("word", "pdf", "powerpoint" o "excel"), o null si no nombró ninguno.
+   - "sin_relacion": conversar, consultar, saludar, agradecer, rechazar ("no", "gracias", "así está bien"), preguntar por datos escolares (usa su regla) o pedir ideas, sugerencias, opiniones o propuestas SOBRE el documento ("¿qué le agregarías?", "¿cómo lo reforzarías?", "¿le falta algo?"): eso no autoriza ningún cambio y el documento queda igual. Preguntar por las capacidades de la aplicación ("¿puedes generar PDF?") tampoco autoriza una conversión. Si el docente dice explícitamente que NO cambie o NO convierta todavía ("no lo agregues todavía", "solo dime"), se respeta.
+   - CREAR o MODIFICAR lo decide el OBJETO de la petición, no su parecido con el documento: si el mensaje nombra un material a crear con su propio tipo, tema o grado, es "nuevo"; es "modifica" solo si la instrucción se refiere a este documento. Si dudas entre "nuevo" y "modifica", elige "nuevo": crear conserva el documento intacto; modificarlo sin que lo pida lo altera. Convertir sin cambios es "entrega"; reformular por completo el MISMO documento es "modifica".
+   - CONFIRMAR: una respuesta afirmativa breve ("sí", "hazlo", "adelante", "agrégalo") se interpreta con el ÚLTIMO turno del ASISTENTE en ÚLTIMOS TURNOS (o el cierre del documento activo, si ese fue su último turno): es "modifica" SOLO si ese turno propuso o preguntó por UNA modificación concreta de este documento, y "entrega" SOLO si ofreció UNA entrega o conversión concreta. Si propuso VARIAS alternativas y la respuesta no elige una sin ambigüedad, o si no propuso ninguna acción, es "sin_relacion" con "conversacion_general". Una pregunta que forma parte del CONTENIDO del documento (un ejercicio, una pregunta de comprensión) NUNCA es una propuesta del asistente.
+   Las reglas 3 (AJUSTE de fichas y reportes) y 4 (borrador de planeación) tienen prioridad. "formato_documento_activo" solo acompaña a "modifica" o "entrega"; en cualquier otra relación omítelo.
 26. consulta_normativa=true SOLO cuando el mensaje pregunta por el contenido, efectos, requisitos, beneficios, población, plazos, vigencia o aplicabilidad de una publicación oficial CONCRETA: una novedad oficial que ya apareció en la conversación ("¿qué significa la primera novedad?", "¿qué requisitos establece ese acuerdo?", "¿cómo me beneficia?" justo después de una novedad) o una publicación identificable por su nombre o número ("el Programa de Vivienda para el Bienestar del FOVISSSTE", "el acuerdo 16 del ISSSTE", "¿qué dice la Ley de Aguas Nacionales?", "el reglamento de la Escuela Normal"), aunque no haya aparecido antes en la conversación: el servidor la busca primero en la memoria normativa y, si no está, en fuentes oficiales. Va con intencion_principal="conversacion_general"; si el docente pide además generar algo (planeación, documento, registro), esa intención gana. referencia_normativa describe a cuál se refiere: {"tipo":"ordinal","n":N} para "la primera/segunda… novedad o publicación"; {"tipo":"anafora"} para "ese acuerdo", "ese programa", "lo anterior" o una pregunta que continúa la publicación recién tratada; {"tipo":"nombre","texto":"…"} con el nombre o tema mencionado; null si no hay. consulta_normativa=false para: preguntas generales sin una publicación concreta (esas usan requiere_consulta_oficial), datos internos del grupo, documentos del docente y conversación casual. Cuando consulta_normativa=true, requiere_consulta_oficial=false.`;
 
 // Contexto variable del turno (grupo, ciclo, alumnos y últimos turnos):
@@ -596,7 +607,9 @@ export async function clasificarNivel0(
       if (!(await esperarCancelable(espera, señal))) throw new CancelacionChat('nivel0_reintento');
     }
   }
-  return resultado;
+  const { clasificacion, ajuste } = conciliarDocumentoActivo(resultado, Boolean(documentoActivo));
+  if (documentoActivo || ajuste) console.log(`[NIVEL0] relacion_documento=${clasificacion.relacion_documento_activo ?? '-'} intencion=${clasificacion.intencion_principal}${ajuste ? ` conciliada=${ajuste}` : ''}`);
+  return clasificacion;
 }
 
 async function intentarClasificacion(parametros: Anthropic.MessageCreateParamsNonStreaming, cliente: ClienteClasificador, intento: number, señal: AbortSignal | undefined, timeout: number): Promise<Intento> {
@@ -664,5 +677,32 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
   r.consulta_normativa = r.consulta_normativa === true;
   r.referencia_normativa = referenciaNormativaValida(r.referencia_normativa);
   if (!(FORMATOS_DOCUMENTO_ACTIVO as readonly unknown[]).includes(r.formato_documento_activo)) r.formato_documento_activo = null;
+  if (!(RELACIONES_DOCUMENTO_ACTIVO as readonly unknown[]).includes(r.relacion_documento_activo)) r.relacion_documento_activo = null;
   return r as unknown as ClasificacionNivel0;
+}
+
+// Conciliación determinista de la regla 24 (sin IA): la relación explícita
+// con el documento activo gobierna las intenciones editar/entregar; la sola
+// existencia de un documento activo nunca convierte un mensaje en edición.
+//   - Sin documento activo: nunca editar ni entregar (→ conversación).
+//   - Relación "nuevo" o "sin_relacion": nunca editar ni entregar.
+//   - "modifica" con intención de entregar → editar; "entrega" con intención
+//     de editar → entregar (la relación explícita decide).
+//   - Relación omitida con documento activo: se deriva de la intención.
+// Las demás intenciones no se tocan: una relación nunca escala hacia una
+// edición. ajuste: motivo de la corrección (para el registro) o null.
+const esIntencionDocumentoActivo = (i: string) => i === 'editar_documento_activo' || i === 'entregar_documento_activo';
+export function conciliarDocumentoActivo(c: ClasificacionNivel0, hayDocumentoActivo: boolean): { clasificacion: ClasificacionNivel0; ajuste: string | null } {
+  if (c.fallo_tecnico) return { clasificacion: c, ajuste: null };
+  const conversar = (relacion: RelacionDocumentoActivo | null): ClasificacionNivel0 => ({ ...c, intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, formato_documento_activo: null, relacion_documento_activo: relacion });
+  if (!hayDocumentoActivo) {
+    if (esIntencionDocumentoActivo(c.intencion_principal)) return { clasificacion: conversar(null), ajuste: 'sin_documento_activo' };
+    return { clasificacion: { ...c, relacion_documento_activo: null, formato_documento_activo: null }, ajuste: null };
+  }
+  const relacion = c.relacion_documento_activo ?? (c.intencion_principal === 'editar_documento_activo' ? 'modifica' : c.intencion_principal === 'entregar_documento_activo' ? 'entrega' : 'sin_relacion');
+  if ((relacion === 'nuevo' || relacion === 'sin_relacion') && esIntencionDocumentoActivo(c.intencion_principal)) return { clasificacion: conversar(relacion), ajuste: `relacion_${relacion}` };
+  if (relacion === 'modifica' && c.intencion_principal === 'entregar_documento_activo') return { clasificacion: { ...c, intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, relacion_documento_activo: relacion }, ajuste: 'entrega_a_modifica' };
+  if (relacion === 'entrega' && c.intencion_principal === 'editar_documento_activo') return { clasificacion: { ...c, intencion_principal: 'entregar_documento_activo', nivel_ejecucion: 1, requiere_ia: false, requiere_contexto_memoria: false, relacion_documento_activo: relacion }, ajuste: 'modifica_a_entrega' };
+  const formato = esIntencionDocumentoActivo(c.intencion_principal) ? c.formato_documento_activo : null;
+  return { clasificacion: { ...c, relacion_documento_activo: relacion, formato_documento_activo: formato }, ajuste: null };
 }

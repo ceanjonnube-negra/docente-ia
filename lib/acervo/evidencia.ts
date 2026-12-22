@@ -22,6 +22,19 @@ export type PiezaEvidencia = { clave: string; fragmento: FragmentoAcervo; extrac
 export type ContextoEducativo = { nivel: 'preescolar' | 'primaria' | 'secundaria' | null; grado: number | null; fase: number | null }
 export type EvidenciaAcervo = { piezas: PiezaEvidencia[]; terminos: string[]; fase: number | null; contexto: ContextoEducativo; cicloVigente: string; ms: number; recuperados: number }
 
+// Generación educativa del turno (por lo que GENERA, no por quién la pidió):
+// conversación o material nuevo, planeación (no su aprobación), documento
+// solicitado o una edición del documento activo que cambia su contenido.
+// Una entrega o conversión sin cambios no genera nada: no se repite la
+// recuperación, la generación ni la verificación.
+export function generaContenidoEducativo(t: { intencion: string; accionPlaneacion?: string | null; accionDocumental?: boolean; edicionDelReferente?: boolean }): boolean {
+  if (t.intencion === 'conversacion_general') return true
+  if (t.intencion === 'planeacion_generar') return t.accionPlaneacion !== 'aprobar'
+  if (t.intencion === 'consultar_documentos') return !!t.accionDocumental
+  if (t.intencion === 'editar_documento_activo') return !!t.edicionDelReferente
+  return false
+}
+
 // Activo en Preview (E2E, donde existe el acervo) o con ACERVO_EDUCATIVO=1;
 // ACERVO_EDUCATIVO=0 lo apaga. Production no lo tiene hasta su promoción.
 export const acervoActivo = (env = process.env) => env.ACERVO_EDUCATIVO !== '0' && (env.VERCEL_ENV === 'preview' || env.ACERVO_EDUCATIVO === '1')

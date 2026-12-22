@@ -1,0 +1,218 @@
+// Documento activo: relación explícita con la solicitud, identidad documental
+// e integridad del historial — sin red ni IA real (Nivel0 y la generación son
+// simulados; la ruta /api/chat es la real).
+//   - Nivel0 declara relacion_documento_activo (nuevo, modifica, entrega,
+//     sin_relacion) y conciliarDocumentoActivo la hace cumplir en código.
+//   - Una edición solo es versión si conserva la identidad del documento base;
+//     un resultado de otro tema se entrega como documento nuevo, sin vínculo.
+//   - La recuperación educativa depende de lo que el turno genera, no de la
+//     etiqueta; una entrega o conversión sin cambios no recupera ni genera.
+//   npx tsx scripts/verificar-documento-activo.ts
+
+export {}
+
+process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://prueba.supabase.co'
+process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-prueba'
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'servicio-prueba'
+process.env.ANTHROPIC_API_KEY = 'prueba-sin-red'
+process.env.OPENAI_API_KEY = 'prueba-sin-red'
+
+import { readFileSync } from 'node:fs'
+
+let fallos = 0
+function verificar(ok: boolean, nombre: string) { if (!ok) fallos++; console.info(`${ok ? '✓' : '✗'} ${nombre}`) }
+let registro: string[] = []
+console.log = (...a: unknown[]) => { registro.push(a.map(String).join(' ')) }
+console.error = (...a: unknown[]) => { registro.push(a.map(String).join(' ')) }
+
+const USUARIO = '00000000-0000-4000-8000-00000000000a'
+const CONV = '00000000-0000-4000-8000-0000000000c1'
+const EXAMEN = ['📝 EXAMEN: CONSUMACIÓN DE LA INDEPENDENCIA', '', 'Grado: 5°', 'Nombre: ____________', '',
+  '1. ¿Quién proclamó el Plan de Iguala?', 'a) Miguel Hidalgo', 'b) Agustín de Iturbide', 'c) José María Morelos', 'Respuesta correcta: b)', '',
+  '2. ¿En qué año se consumó la Independencia de México?', 'Respuesta esperada: 1821', '',
+  '3. ¿Qué ejército entró a la Ciudad de México el 27 de septiembre de 1821?', 'Respuesta esperada: el Ejército Trigarante', '',
+  '4. ¿Qué garantías ofrecía el Plan de Iguala?', 'Respuesta esperada: religión, independencia y unión'].join('\n')
+const FRACCIONES = ['📝 ACTIVIDAD: SUMA DE FRACCIONES', '', 'Grado: 4°', 'Nombre: ____________', '',
+  '1. Resuelve: 1/4 + 2/4', '2. Resuelve: 3/8 + 1/8', '3. Ana comió 2/6 de una pizza y Luis 3/6. ¿Qué parte de la pizza comieron juntos?', '4. Representa con un dibujo la suma 1/3 + 1/3.', '',
+  'Respuestas: 3/4, 4/8, 5/6, 2/3'].join('\n')
+const LUNA = ['📝 CUESTIONARIO: FASES DE LA LUNA', '', 'Grado: 3°', '',
+  '1. ¿Por qué la Luna parece cambiar de forma durante el mes?', '2. ¿Cómo se llama la fase en que no vemos la Luna?', '3. ¿Cuánto dura aproximadamente el ciclo lunar?', '4. Dibuja la Luna llena y el cuarto creciente.', '',
+  'Respuestas: la Luna refleja la luz del Sol; luna nueva; unos 29 días y medio.'].join('\n')
+// Versiones legítimas del mismo examen: reformulación completa, cambio de
+// grado y edición de reactivos.
+const REFORMULADO = ['📝 EVALUACIÓN: LA INDEPENDENCIA DE MÉXICO SE CONSUMA', '', 'Grado: 5°', 'Nombre: ____________', '',
+  '1. El Plan de Iguala fue proclamado por:', 'a) José María Morelos', 'b) Miguel Hidalgo', 'c) Agustín de Iturbide', 'Respuesta correcta: c)', '',
+  '2. Escribe el año en que terminó la guerra de Independencia y se consumó.', 'Respuesta esperada: 1821', '',
+  '3. Explica qué hizo el Ejército Trigarante en septiembre de 1821.', 'Respuesta esperada: entró a la Ciudad de México y consumó la Independencia', '',
+  '4. Menciona las tres garantías del Plan de Iguala.', 'Respuesta esperada: religión, independencia y unión'].join('\n')
+const TERCERO = ['📝 EXAMEN: CONSUMACIÓN DE LA INDEPENDENCIA', '', 'Grado: 3°', 'Nombre: ____________', '',
+  '1. ¿Quién proclamó el Plan de Iguala?', 'a) Miguel Hidalgo', 'b) Agustín de Iturbide', 'Respuesta correcta: b)', '',
+  '2. ¿En qué año terminó la Independencia de México?', 'Respuesta esperada: 1821', '',
+  '3. Colorea la bandera del Ejército Trigarante.'].join('\n')
+const AMPLIADO = `${EXAMEN}\n\n5. ¿Quién fue el primer emperador de México?\nRespuesta esperada: Agustín de Iturbide\n\n6. ¿Qué tratado reconoció la Independencia en 1821?\nRespuesta esperada: los Tratados de Córdoba`
+
+const json = (c: unknown, s = 200) => new Response(JSON.stringify(c), { status: s, headers: { 'content-type': 'application/json' } })
+const sse = (e: { type: string }) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`
+type Cuerpo = { stream?: boolean; messages: { role: string; content: unknown }[]; system?: unknown }
+
+// Respuestas simuladas de Nivel0 (texto crudo, en orden) y texto «generado».
+let nivel0: string[] = []
+let generado = ''
+let llamadas: Cuerpo[] = []
+let rpcs: { nombre: string; cuerpo: unknown }[] = []
+const clasif = (o: Record<string, unknown>) => JSON.stringify({ nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, ...o })
+
+globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
+  const url = typeof entrada === 'string' ? entrada : entrada instanceof URL ? entrada.href : entrada.url
+  const objeto = new Headers(init?.headers).get('accept')?.includes('vnd.pgrst.object') ?? false
+  if (url.includes('/auth/v1/user')) return json({ id: USUARIO, aud: 'authenticated', role: 'authenticated', email: 'a@prueba.mx', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' })
+  if (url.includes('api.anthropic.com')) {
+    const cuerpo = JSON.parse(String(init?.body)) as Cuerpo
+    llamadas.push(cuerpo)
+    if (!cuerpo.stream) {
+      const texto = nivel0.length ? nivel0.shift()! : clasif({ intencion_principal: 'conversacion_general' })
+      return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: texto }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
+    }
+    const eventos = [
+      { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: generado } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 3 } },
+      { type: 'message_stop' },
+    ]
+    return new Response(eventos.map(sse).join(''), { headers: { 'content-type': 'text/event-stream' } })
+  }
+  if (url.includes('api.openai.com')) return json({ error: { message: 'sin red' } }, 400)
+  if (url.includes('/rest/v1/rpc/buscar_acervo')) { rpcs.push({ nombre: 'buscar_acervo', cuerpo: JSON.parse(String(init?.body ?? '{}')) }); return json([]) }
+  if (url.includes('/rest/v1/conversaciones_chat')) { const fila = { id: CONV, grupo_contexto_version: 0, grupo_id: null, eliminada_en: null }; return json(objeto ? fila : [fila]) }
+  if (url.includes('/rest/v1/mensajes_chat')) { const fila = { rol: 'asistente', texto: EXAMEN, contenido: {} }; return json(objeto ? fila : [fila]) }
+  if (url.includes('prueba.supabase.co')) return json(objeto ? null : [])
+  return json({}, 404)
+}) as typeof fetch
+
+;(async () => {
+  const { extraerVersionDe } = await import('../lib/asistente/textoFinalChat')
+  const { conciliarDocumentoActivo, clasificarNivel0, normalizarClasificacion } = await import('../lib/clasificadorNivel0')
+  const { conservaIdentidad, resultadoEdicionReferente } = await import('../lib/chat/referenteDocumento')
+  const { generaContenidoEducativo } = await import('../lib/acervo/evidencia')
+  const chat = await import('../app/api/chat/route')
+
+  async function enviar(mensaje: string, extra: Record<string, unknown> = {}) {
+    llamadas = []; registro = []; rpcs = []
+    const r = await chat.POST(new Request('http://localhost/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      historial: [{ role: 'user', content: 'Hazme un examen de la consumación de la Independencia' }, { role: 'assistant', content: EXAMEN }],
+      accessToken: 'valido', userId: USUARIO, conversacionId: CONV, mensaje, documentoReferente: { id: 'msg-examen', texto: EXAMEN }, ...extra,
+    }) }) as never)
+    const texto = await r.text()
+    const generacion = llamadas.find((c) => c.stream)
+    const u = generacion?.messages[generacion.messages.length - 1]?.content
+    return { status: r.status, texto, generacion, mensajeGenerado: typeof u === 'string' ? u : JSON.stringify(u ?? ''), versionDe: extraerVersionDe(texto).versionDe }
+  }
+  const esEdicion = (m: string) => m.includes('Devuelve el documento COMPLETO')
+
+  // 1. Conciliación determinista (sin IA)
+  const c = (o: Record<string, unknown>) => normalizarClasificacion({ nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, ...o } as never)
+  const nuevoEditar = conciliarDocumentoActivo(c({ intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'nuevo', formato_documento_activo: 'word' }), true)
+  verificar(nuevoEditar.clasificacion.intencion_principal === 'conversacion_general' && nuevoEditar.clasificacion.formato_documento_activo === null && nuevoEditar.ajuste === 'relacion_nuevo' && nuevoEditar.clasificacion.relacion_documento_activo === 'nuevo',
+    '1a. Relación «nuevo» con intención de editar → material nuevo por el flujo normal (sin edición ni formato del documento activo)')
+  verificar(conciliarDocumentoActivo(c({ intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'sin_relacion' }), true).clasificacion.intencion_principal === 'conversacion_general'
+    && conciliarDocumentoActivo(c({ intencion_principal: 'entregar_documento_activo', relacion_documento_activo: 'modifica' }), true).clasificacion.intencion_principal === 'editar_documento_activo'
+    && conciliarDocumentoActivo(c({ intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'entrega' }), true).clasificacion.intencion_principal === 'entregar_documento_activo',
+    '1b. Clasificación contradictoria: la relación explícita decide (sin_relacion → conversar; modifica → editar; entrega → entregar)')
+  verificar(conciliarDocumentoActivo(c({ intencion_principal: 'editar_documento_activo' }), false).clasificacion.intencion_principal === 'conversacion_general'
+    && conciliarDocumentoActivo(c({ intencion_principal: 'entregar_documento_activo' }), false).ajuste === 'sin_documento_activo',
+    '1c. Sin documento activo nunca hay edición ni entrega (Luna y Word del 22-dic: el clasificador dijo editar sin referente)')
+  const sinRelacion = conciliarDocumentoActivo(c({ intencion_principal: 'editar_documento_activo' }), true)
+  verificar(sinRelacion.clasificacion.relacion_documento_activo === 'modifica' && sinRelacion.ajuste === null
+    && conciliarDocumentoActivo(c({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'modifica' }), true).clasificacion.intencion_principal === 'conversacion_general'
+    && conciliarDocumentoActivo(c({ intencion_principal: 'ficha_descriptiva', relacion_documento_activo: 'nuevo' }), true).clasificacion.intencion_principal === 'ficha_descriptiva',
+    '1d. Relación omitida → se deriva de la intención; una relación nunca escala otra intención hacia una edición ni cambia reglas específicas')
+
+  // 2. Nivel0 con cliente simulado: prompt, JSON inválido y conciliación
+  const sesion = { grupo_activo_id: 'g', ciclo_escolar_id: 'c', alumnos_del_grupo_activo: [], fecha_actual: '2026-12-22' } as never
+  let sistemaVisto = ''
+  const cliente = (textos: string[]) => ({ messages: { create: async (p: { system: unknown }) => { sistemaVisto = JSON.stringify(p.system); return { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: textos.shift() ?? '' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } } } } }) as never
+  const descriptor = { titulo: '📝 EXAMEN: CONSUMACIÓN DE LA INDEPENDENCIA', cierre: '' }
+  const tras = await clasificarNivel0('Hazme una actividad de fracciones', sesion, [], cliente(['Claro: {intencion', clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'nuevo' })]), undefined, descriptor)
+  verificar(tras.intencion_principal === 'conversacion_general' && tras.relacion_documento_activo === 'nuevo' && registro.some((l) => l.includes('[NIVEL0] relacion_documento=nuevo intencion=conversacion_general conciliada=relacion_nuevo')),
+    '2a. JSON inválido → un reintento → la relación explícita se concilia (una sola llamada extra, la que ya existía)')
+  verificar(sistemaVisto.includes('PRIMERO decide \\"relacion_documento_activo\\"') && sistemaVisto.includes('elige \\"nuevo\\"') && sistemaVisto.includes('\\"relacion_documento_activo\\" es obligatorio'),
+    '2b. Prompt de Nivel0: la relación se decide primero, es obligatoria con documento activo y la duda favorece «nuevo»')
+  const doble = await clasificarNivel0('Hazme una actividad', sesion, [], cliente(['{x', '{y']), undefined, descriptor)
+  verificar(!!doble.fallo_tecnico && doble.intencion_principal !== 'editar_documento_activo', '2c. Dos JSON inválidos → fallo técnico (respuesta de recuperación), nunca una edición')
+
+  // 3. Identidad documental (sin IA)
+  verificar(conservaIdentidad(EXAMEN, REFORMULADO) && conservaIdentidad(EXAMEN, TERCERO) && conservaIdentidad(EXAMEN, AMPLIADO),
+    '3a. Reformulación completa, cambio de grado y edición de reactivos conservan la identidad del documento')
+  verificar(!conservaIdentidad(EXAMEN, FRACCIONES) && !conservaIdentidad(EXAMEN, LUNA) && !conservaIdentidad(FRACCIONES, LUNA),
+    '3b. Un material de otro tema (fracciones, Luna) no es versión del examen ni de la actividad')
+  const ref = { id: 'msg-examen', texto: EXAMEN }
+  verificar(resultadoEdicionReferente(REFORMULADO, ref) === 'version' && resultadoEdicionReferente(FRACCIONES, ref) === 'documento_distinto' && resultadoEdicionReferente(EXAMEN, ref) === 'sin_cambios' && resultadoEdicionReferente('¿Quieres que lo haga?', ref) === 'no_documento',
+    '3c. Resultado de la edición: versión, documento distinto, sin cambios o no documento')
+
+  // 4. Ruta completa (Nivel0 y generación simulados)
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'nuevo' })]
+  generado = FRACCIONES
+  let r = await enviar('Hazme una actividad nueva de 4 ejercicios de suma de fracciones para 4° de primaria')
+  verificar(r.status === 200 && !esEdicion(r.mensajeGenerado) && r.mensajeGenerado.startsWith('Hazme una actividad nueva') && !r.versionDe && !registro.some((l) => l.includes('edición decidida por Nivel0')),
+    '4a. Examen activo + actividad nueva: se genera directamente, sin prompt de edición, sin versión ni confirmación')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'nuevo' })]
+  generado = LUNA
+  r = await enviar('Ahora hazme un cuestionario de 4 preguntas sobre las fases de la Luna para 3°', { historial: [{ role: 'user', content: 'Hazme una actividad de fracciones' }, { role: 'assistant', content: FRACCIONES }], documentoReferente: { id: 'msg-fracciones', texto: FRACCIONES } })
+  verificar(!esEdicion(r.mensajeGenerado) && !r.versionDe, '4b. Actividad de fracciones activa + cuestionario de ciencias: material nuevo, la actividad queda intacta')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'sin_relacion' })]
+  generado = 'El Plan de Iguala se proclamó en 1821.'
+  r = await enviar('¿En qué año se proclamó el Plan de Iguala?')
+  verificar(!esEdicion(r.mensajeGenerado) && !r.versionDe && r.texto.includes('1821'), '4c. Documento activo + consulta conversacional: se responde sin tocar el documento')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'nuevo' })]
+  generado = EXAMEN
+  r = await enviar('Hazme un examen nuevo de 5 preguntas sobre el Porfiriato en Word')
+  verificar(registro.some((l) => l.includes('[REFERENTE] material nuevo con documento activo · formato=word')) && !registro.some((l) => l.includes('edición decidida por Nivel0')) && !r.versionDe,
+    '4d. Examen nuevo en Word con un documento activo: se detecta el formato del material nuevo (CASO 3, crear), sin editar el activo')
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica' })]
+  generado = REFORMULADO
+  r = await enviar('Reformúlalo por completo con otras palabras')
+  verificar(esEdicion(r.mensajeGenerado) && r.versionDe === 'msg-examen', '4e. Reformulación completa del mismo documento → versión del documento')
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica' })]
+  generado = TERCERO
+  r = await enviar('Hazlo para tercer grado')
+  verificar(esEdicion(r.mensajeGenerado) && r.versionDe === 'msg-examen', '4f. Cambio de grado sobre el documento existente → versión')
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica' })]
+  generado = AMPLIADO
+  r = await enviar('Agrégale dos preguntas más')
+  verificar(esEdicion(r.mensajeGenerado) && r.versionDe === 'msg-examen', '4g. Edición legítima de reactivos → versión')
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4 })]
+  generado = FRACCIONES
+  r = await enviar('Hazme ejercicios de fracciones')
+  verificar(esEdicion(r.mensajeGenerado) && !r.versionDe && registro.some((l) => l.includes('[REFERENTE] resultado de la edición: documento_distinto')),
+    '4h. Clasificación incorrecta (editar sin relación) y resultado de otro tema → documento nuevo, el historial del examen NO se contamina')
+  nivel0 = [clasif({ intencion_principal: 'entregar_documento_activo', nivel_ejecucion: 1, requiere_ia: false, relacion_documento_activo: 'entrega', formato_documento_activo: 'word' })]
+  r = await enviar('Pásalo a Word')
+  verificar(!r.generacion && rpcs.length === 0, '4i. Conversión a otro formato: sin regeneración ni recuperación educativa')
+
+  // 5. Contexto educativo transversal
+  verificar(generaContenidoEducativo({ intencion: 'conversacion_general' }) && generaContenidoEducativo({ intencion: 'editar_documento_activo', edicionDelReferente: true })
+    && !generaContenidoEducativo({ intencion: 'editar_documento_activo', edicionDelReferente: false }) && !generaContenidoEducativo({ intencion: 'entregar_documento_activo' })
+    && generaContenidoEducativo({ intencion: 'planeacion_generar', accionPlaneacion: 'generar' }) && !generaContenidoEducativo({ intencion: 'planeacion_generar', accionPlaneacion: 'aprobar' }) && !generaContenidoEducativo({ intencion: 'consultar_asistencia' }),
+    '5a. Generación educativa por lo que el turno genera: material nuevo y edición con contenido sí; entrega, aprobación y consultas de datos no')
+  process.env.ACERVO_EDUCATIVO = '1'
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica' })]
+  generado = TERCERO
+  r = await enviar('Hazlo para tercer grado')
+  const terminos = JSON.stringify(rpcs.map((x) => x.cuerpo))
+  verificar(rpcs.length > 0 && /independencia/.test(terminos) && /consumacion/.test(terminos), '5b. Edición con contenido: recupera evidencia con el tema del documento (título) aunque la instrucción no lo nombre')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'nuevo' })]
+  generado = FRACCIONES
+  r = await enviar('Hazme una actividad nueva de suma de fracciones')
+  verificar(rpcs.length > 0, '5c. Material nuevo con documento activo: también recupera evidencia (antes el turno mal clasificado la perdía)')
+  delete process.env.ACERVO_EDUCATIVO
+  const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
+  verificar(/generaContenidoEducativo\(\{ intencion: clasificacion\.intencion_principal/.test(ruta) && /observacionDelTurno = \{ texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo/.test(ruta) && !/if \(!evidenciaAcervo\) return\n/.test(ruta),
+    '5d. La observación del verificador se programa en toda generación educativa (con o sin evidencia), no solo cuando hubo acervo')
+
+  console.info('')
+  if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }
+  console.info('Todas las pruebas pasaron.')
+  process.exit(0)
+})().catch((e) => { console.info('fallo:', e); process.exit(1) })

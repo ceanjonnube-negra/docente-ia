@@ -6,8 +6,11 @@
 // telemetría de uso) y solo escribe una línea [VERIFICACION] sin contenido.
 //   - Bandera VERIFICACION_OBSERVACION=1, desactivada por defecto y efectiva
 //     SOLO en Preview (VERCEL_ENV=preview).
-//   - Solo materiales (reactivos o claves de respuesta) de un turno
-//     educativo con el acervo activo; reutiliza su evidencia y su contexto.
+//   - Solo materiales (reactivos o claves de respuesta) de una generación
+//     educativa del turno (generaContenidoEducativo: material nuevo, en vista
+//     previa o en archivo, o edición que cambia contenido); reutiliza su
+//     contexto y su evidencia, si la hubo. Toda generación educativa (y todo
+//     material fuera de ella) deja su línea: observada u omitida con motivo.
 //   - Una sola ejecución por material: solo dentro de un turno duradero
 //     (turnos_chat: el mismo envío nunca se ejecuta dos veces y una
 //     reconexión recupera la respuesta sin volver a generarla) y, además,
@@ -18,7 +21,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Cita } from '@/lib/acervo/citas'
-import type { EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import type { ContextoEducativo, EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { buscadorDelAcervo } from './evidenciaBajoDemanda'
 import { esMaterial, verificarMaterial } from './seleccion'
@@ -33,6 +36,8 @@ const MAXIMO_OBSERVADOS = 500
 export type SolicitudObservacion = {
   texto: string
   ruta: 'documento' | 'chat'
+  // Contexto de la generación educativa del turno (null: no es educativa).
+  contexto: ContextoEducativo | null
   evidencia: EvidenciaAcervo | null
   citas: Cita[]
   aceptadas: ReadonlySet<string>
@@ -40,11 +45,13 @@ export type SolicitudObservacion = {
 }
 
 // Decide si se observa (sin llamadas): devuelve el motivo de omisión o null.
+// 'silencio': ni generación educativa ni material (nada que registrar).
 export function motivoOmision(s: SolicitudObservacion, env = process.env): string | null {
   if (!observacionActiva(env)) return 'desactivada'
-  if (!s.evidencia) return 'sin_turno_educativo'
+  const material = esMaterial(s.texto)
+  if (!s.contexto) return material ? 'sin_turno_educativo' : 'silencio'
   if (!s.turno) return 'sin_turno_duradero'
-  if (!esMaterial(s.texto)) return 'no_es_material'
+  if (!material) return 'no_es_material'
   if (observados.has(`${s.turno.turnoId}:${s.turno.ejecucionId}`)) return 'ya_observado'
   return null
 }
@@ -52,13 +59,13 @@ export function motivoOmision(s: SolicitudObservacion, env = process.env): strin
 type Cliente = Parameters<typeof verificarMaterial>[0]
 export async function observarVerificacion(cliente: Cliente, sb: SupabaseClient, s: SolicitudObservacion, env = process.env): Promise<string> {
   const omision = motivoOmision(s, env)
-  if (omision) return omision === 'desactivada' ? '' : `[VERIFICACION] ruta=${s.ruta} omitido=${omision}`
+  if (omision) return omision === 'desactivada' || omision === 'silencio' ? '' : `[VERIFICACION] ruta=${s.ruta} omitido=${omision}${s.turno ? ` turno=${s.turno.turnoId}` : ''}`
   const clave = `${s.turno!.turnoId}:${s.turno!.ejecucionId}`
   if (observados.size >= MAXIMO_OBSERVADOS) observados.clear()
   observados.add(clave)
   try {
     const { resultado, seleccion, respaldoTecnico, previo } = await verificarMaterial(cliente, {
-      texto: s.texto, tipo: 'material', evidencia: s.evidencia!.piezas, buscarEvidencia: buscadorDelAcervo(sb, s.evidencia!.contexto, env),
+      texto: s.texto, tipo: 'material', evidencia: s.evidencia?.piezas ?? [], buscarEvidencia: buscadorDelAcervo(sb, s.contexto!, env),
     }, { citas: s.citas, aceptadas: s.aceptadas })
     if (!resultado) return `[VERIFICACION] ruta=${s.ruta} turno=${s.turno!.turnoId} omitido=${seleccion.regla}`
     // Consumo de TODAS las llamadas (con respaldo técnico, también la fallida).

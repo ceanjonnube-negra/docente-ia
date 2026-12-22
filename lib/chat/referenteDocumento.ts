@@ -25,6 +25,7 @@
 // sesión, RLS, red).
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { formas, terminosDeConsulta } from '../acervo/recuperar'
 import { esDocumentoAcademicoReservado, esDocumentoFormal, LIMITE_CARACTERES_DOCUMENTO } from '../asistente/documentos'
 import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
@@ -157,12 +158,40 @@ export function compactarHistorialConReferente<T extends { role: string; content
   })
 }
 
+// Identidad documental del resultado de una edición. La pertenencia la
+// deciden, antes, la operación confirmada (Nivel0: relación "modifica") y el
+// referente validado contra su copia canónica (validarReferente); esta
+// comprobación solo detecta una CONTRADICCIÓN entre esa operación y lo
+// generado: un resultado que no comparte el tema del documento base (sus
+// términos de contenido, sin palabras de la tarea ni encabezados de
+// formulario) no es una versión de él, aunque sea un documento formal.
+// Reformular por completo, cambiar el grado, ampliar o recortar conservan el
+// tema y siguen siendo versión. Con muy pocos términos no hay base para
+// declarar contradicción y prevalece la operación confirmada.
+export const IDENTIDAD_DOCUMENTAL = { coberturaMinima: 0.2, terminosMinimos: 6 }
+const ETIQUETA_FORMULARIO = /^\s*[^:\n]{1,40}:\s*(?:_{2,}|\.{3,}|\S{0,40})\s*$/
+function terminosDeTema(texto: string): Set<string> {
+  const contenido = normal(texto).split('\n').filter((l) => !ETIQUETA_FORMULARIO.test(l)).join('\n')
+  return new Set(terminosDeConsulta(contenido, 400).map((t) => formas(t).at(-1)!))
+}
+export function conservaIdentidad(base: string, generado: string): boolean {
+  const a = terminosDeTema(base)
+  const b = terminosDeTema(generado)
+  if (Math.min(a.size, b.size) < IDENTIDAD_DOCUMENTAL.terminosMinimos) return true
+  const comunes = [...a].filter((t) => b.has(t)).length
+  return comunes / Math.min(a.size, b.size) >= IDENTIDAD_DOCUMENTAL.coberturaMinima
+}
+
 // Resultado de una edición del referente ya generada (completa): solo un
-// DOCUMENTO distinto del referente es una versión nueva. Un documento idéntico
-// conserva la versión vigente (sin versión redundante); una respuesta que no
-// es documento (una propuesta, una aclaración) no versiona nada.
-export type ResultadoEdicionReferente = 'version' | 'sin_cambios' | 'no_documento'
+// DOCUMENTO distinto del referente y que conserva su identidad es una versión
+// nueva. Un documento idéntico conserva la versión vigente (sin versión
+// redundante); una respuesta que no es documento (una propuesta, una
+// aclaración) no versiona nada; un documento de OTRO tema
+// ('documento_distinto') se entrega como documento nuevo, sin vínculo con el
+// referente: el historial del documento base nunca se contamina.
+export type ResultadoEdicionReferente = 'version' | 'sin_cambios' | 'no_documento' | 'documento_distinto'
 export function resultadoEdicionReferente(generado: string, referente: ReferenteDocumento): ResultadoEdicionReferente {
   if (!esDocumentoFormal(generado)) return 'no_documento'
-  return normal(generado) === normal(referente.texto) ? 'sin_cambios' : 'version'
+  if (normal(generado) === normal(referente.texto)) return 'sin_cambios'
+  return conservaIdentidad(referente.texto, generado) ? 'version' : 'documento_distinto'
 }

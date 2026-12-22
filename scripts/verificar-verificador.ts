@@ -161,12 +161,13 @@ async function main() {
   const PREVIEW = { VERIFICACION_OBSERVACION: '1', VERCEL_ENV: 'preview' } as unknown as NodeJS.ProcessEnv
   const evidencia = { piezas: [], terminos: [], fase: 5, contexto: { nivel: 'primaria', grado: 5, fase: 5 }, cicloVigente: '2026-2027', ms: 0, recuperados: 0 } as EvidenciaAcervo
   const material = '1. ¿Cuánto es 3/4 + 1/4?\na) 4/8\nb) 1\nRespuesta correcta: a)\n\n2. ¿Quién proclamó el Plan de Iguala?\nRespuesta esperada: Miguel Hidalgo'
-  const solicitud = (extra: Partial<SolicitudObservacion> = {}): SolicitudObservacion => ({ texto: material, ruta: 'documento', evidencia, citas: [], aceptadas: new Set(), turno: { turnoId: 't-1', ejecucionId: 'e-1' }, ...extra })
+  const solicitud = (extra: Partial<SolicitudObservacion> = {}): SolicitudObservacion => ({ texto: material, ruta: 'documento', contexto: evidencia.contexto, evidencia, citas: [], aceptadas: new Set(), turno: { turnoId: 't-1', ejecucionId: 'e-1' }, ...extra })
   verificar(!observacionActiva({} as NodeJS.ProcessEnv) && !observacionActiva({ VERIFICACION_OBSERVACION: '1', VERCEL_ENV: 'production' } as unknown as NodeJS.ProcessEnv) && !observacionActiva({ VERCEL_ENV: 'preview' } as unknown as NodeJS.ProcessEnv) && observacionActiva(PREVIEW),
     '10a. Bandera desactivada por defecto; solo efectiva en Preview (nunca en Production)')
-  verificar(motivoOmision(solicitud({ evidencia: null }), PREVIEW) === 'sin_turno_educativo' && motivoOmision(solicitud({ turno: null }), PREVIEW) === 'sin_turno_duradero'
-    && motivoOmision(solicitud({ texto: 'La fotosíntesis ocurre en las hojas. Las plantas usan luz.' }), PREVIEW) === 'no_es_material' && motivoOmision(solicitud(), PREVIEW) === null,
-    '10b. Solo materiales de un turno educativo y duradero')
+  verificar(motivoOmision(solicitud({ contexto: null }), PREVIEW) === 'sin_turno_educativo' && motivoOmision(solicitud({ turno: null }), PREVIEW) === 'sin_turno_duradero'
+    && motivoOmision(solicitud({ texto: 'La fotosíntesis ocurre en las hojas. Las plantas usan luz.' }), PREVIEW) === 'no_es_material' && motivoOmision(solicitud(), PREVIEW) === null
+    && motivoOmision(solicitud({ contexto: null, texto: 'Aviso a las familias: la junta será el lunes.' }), PREVIEW) === 'silencio' && motivoOmision(solicitud({ evidencia: null }), PREVIEW) === null,
+    '10b. Solo materiales de una generación educativa y duradera; sin evidencia también se observa; nada que registrar → silencio')
   let llamadasObs = 0
   const rpcs: string[] = []
   const sbFalso = { rpc: async (nombre: string) => { rpcs.push(nombre); return { data: [], error: null } } } as never
@@ -177,7 +178,7 @@ async function main() {
   verificar(entrada.texto === material && /^\[VERIFICACION\] ruta=documento modelo=claude-haiku-5-5 regla=predeterminada estado=corregido propuestas=2 aplicadas=1 .*motivos=clave_sin_respaldo:1 .* llamadas=1 costo_usd=0\.0004 turno=t-1$/.test(lineaObs)
     && !/Iguala|Hidalgo|Iturbide|3\/4/.test(lineaObs) && llamadasObs === 1 && rpcs.join() === 'buscar_acervo',
     '10c. Observación: una llamada, búsqueda en el acervo, consumo y motivos registrados SIN contenido; lo entregado no cambia')
-  verificar(repetida === '[VERIFICACION] ruta=documento omitido=ya_observado' && llamadasObs === 1, '10d. Una sola ejecución por turno y ejecución (reintento o reconexión en la misma instancia → omitido)')
+  verificar(repetida === '[VERIFICACION] ruta=documento omitido=ya_observado turno=t-1' && llamadasObs === 1, '10d. Una sola ejecución por turno y ejecución (reintento o reconexión en la misma instancia → omitido)')
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   const usos = ruta.match(/observarVerificacion\([^)]*\)/g) ?? []
   verificar(/import \{ observacionActiva, observarVerificacion, type SolicitudObservacion \} from '@\/lib\/verificacion\/observacion'/.test(ruta) && !/from '@\/lib\/verificacion\/(verificador|seleccion)'/.test(ruta)
