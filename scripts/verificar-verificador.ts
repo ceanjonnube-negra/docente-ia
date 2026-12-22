@@ -1,0 +1,166 @@
+// scripts/verificar-verificador.ts
+//
+// Controles deterministas del verificador selectivo (sin red ni IA): datos
+// nuevos (cifras, fechas y nombres) solo con respaldo de la evidencia, claves
+// de respuesta (cálculo exacto o evidencia), evasivas, datos protegidos,
+// contenido prohibido, ambigüedad, evidencia bajo demanda, selección
+// anticipada del modelo, y tolerancia a fallas (error de API, timeout,
+// truncamiento, JSON inválido) con clientes simulados. También comprueba que
+// el verificador NO está conectado al pipeline operativo.
+// Uso: npx tsx scripts/verificar-verificador.ts
+
+import { readFileSync } from 'node:fs'
+import type { PiezaEvidencia } from '../lib/acervo/evidencia'
+import type { FragmentoAcervo } from '../lib/acervo/recuperar'
+import { claveCalculada, controlar, esEvasiva, lineaVerificacion, nombresPropios, renglonesProtegidos, verificarContenido, type Correccion } from '../lib/verificacion/verificador'
+import { CONFIG_SELECCION, seleccionarModelo, verificarMaterial } from '../lib/verificacion/seleccion'
+
+let fallos = 0
+function verificar(ok: boolean, nombre: string) { console.log(`${ok ? '✓' : '✗'} ${nombre}`); if (!ok) fallos++ }
+
+const TEXTO = ['📝 EXAMEN', 'Escuela: Primaria Emiliano Zapata', 'Grupo: 5° B', 'Fase: 5', 'Contenido: Movimientos sociales en el México de los siglos XIX y XX', '',
+  '1. ¿Quién proclamó el Plan de Iguala?', 'a) Miguel Hidalgo', 'b) Agustín de Iturbide', 'Respuesta correcta: a)', '',
+  '2. ¿En qué año se consumó la Independencia de México?', 'Respuesta esperada: Agustín de Iturbide', '',
+  'Plutón es el planeta más grande del sistema solar.', 'La Revolución Mexicana inició en 1920.', 'Cada transacción crea un bloque nuevo.', 'El humo es solo gas.',
+  'La capital de Nayarit es Mazatlán.', 'Dato para el docente: la Independencia se consumó en 1821.'].join('\n')
+const FRACCION = ['📝 EJERCICIOS', 'Grupo: 2° A', '', '1. ¿Cuánto es 3/4 + 1/4?', 'a) 4/8', 'b) 1', 'c) 3/16', 'Respuesta correcta: a)'].join('\n')
+const ctx = (evidencia = '', texto = TEXTO) => ({ protegidos: renglonesProtegidos(texto), evidencia })
+const c = (original: string, reemplazo: string, extra: Partial<Correccion> = {}): Correccion => ({ original, reemplazo, tipo: 'incorrecta', motivo: 'prueba', ...extra })
+const pieza = (clave: string, texto: string, id = 1): PiezaEvidencia => ({ clave, extracto: texto, fragmento: { fragmento_id: id, identidad: `edu:prueba@${id}`, titulo: 'Libro de prueba', institucion: 'SEP', autoridad: 'factual', ciclo: '2025-2026', pagina: 10 + id, encabezado: '', texto, url: 'https://ejemplo.invalid', niveles: ['primaria'], grados: [5], fases: [5], puntaje: 1 } as FragmentoAcervo })
+
+async function main() {
+  // 1. Datos nuevos: nombres
+  verificar(controlar(c('Plutón es el planeta más grande del sistema solar.', 'Júpiter es el planeta más grande del sistema solar.'), TEXTO, ctx(), 0) === 'nombre_sin_evidencia'
+    && controlar(c('Plutón es el planeta más grande del sistema solar.', 'El planeta más grande del sistema solar es Júpiter.'), TEXTO, ctx(), 0) === 'nombre_sin_evidencia',
+    '1a. Nombre nuevo sin evidencia, al inicio o dentro de la oración → rechazado')
+  verificar(controlar(c('Plutón es el planeta más grande del sistema solar.', 'Júpiter es el planeta más grande del sistema solar.'), TEXTO, ctx('Júpiter es el planeta más grande del sistema solar.'), 0) === null,
+    '1b. El mismo nombre con evidencia (misma oración + palabras compartidas) → aceptado')
+  verificar(controlar(c('Plutón es el planeta más grande del sistema solar.', 'Júpiter es el planeta más grande del sistema solar.'), TEXTO, ctx('Júpiter tiene muchas lunas. El planeta más grande del sistema solar fue estudiado.'), 0) === 'nombre_sin_evidencia',
+    '1c. Coincidencia de palabras en OTRA oración de la fuente no respalda el nombre (evita atribuciones incorrectas)')
+  verificar(controlar(c('1. ¿Quién proclamó el Plan de Iguala?', '1. ¿Quién proclamó el Plan de Iguala, Agustín de Iturbide o Morelos?'), TEXTO, ctx(), 0) === 'nombre_sin_evidencia'
+    && controlar(c('La capital de Nayarit es Mazatlán.', 'La capital de Nayarit recibió a Agustín de Iturbide.'), TEXTO, ctx(), 0) === 'nombre_sin_evidencia',
+    '1d. Un nombre presente en OTRA parte del material (Iturbide) no es evidencia')
+  verificar(controlar(c('Plutón es el planeta más grande', 'Plutón no es el planeta más grande'), TEXTO, ctx(), 0) === null,
+    '1e. Nombres de la misma oración del original se conservan sin evidencia')
+  verificar(['Normalmente, varias transacciones se agrupan en un bloque.', 'Los nodos validan cada bloque.', 'Existen gases visibles.', 'Varias transacciones se agrupan.', 'Generalmente un bloque reúne transacciones.', '¿Sabías que un bloque agrupa transacciones?'].every((r) => nombresPropios(r).size === 0)
+    && nombresPropios('Júpiter es grande. Los nodos validan. El Sol brilla. Normalmente hay Bitcoin.').size === 3
+    && [...nombresPropios('¿Por qué Miguel Hidalgo firmó el Plan de Iguala?')].join() === 'miguel,hidalgo,plan,iguala',
+    '1f. Palabras comunes de inicio no se confunden con nombres propios; los nombres se detectan en cualquier posición, también seguidos («Miguel Hidalgo»)')
+  verificar(!esEvasiva('¿Por qué Miguel Hidalgo firmó el Plan de Iguala en 1821?', '¿Por qué Agustín de Iturbide proclamó el Plan de Iguala en 1821?'),
+    '1g. Corregir la presuposición (Hidalgo → Iturbide) conserva el foco: no es evasiva')
+
+  // 2. Datos nuevos: cifras y fechas (mismo criterio)
+  verificar(controlar(c('La Revolución Mexicana inició en 1920.', 'La Revolución Mexicana inició en 1910.'), TEXTO, ctx(), 0) === 'dato_sin_evidencia'
+    && controlar(c('La Revolución Mexicana inició en 1920.', 'La Revolución Mexicana inició en 1910.'), TEXTO, ctx('La Revolución Mexicana inició el 20 de noviembre de 1910.'), 0) === null
+    && controlar(c('La Revolución Mexicana inició en 1920.', 'La Revolución Mexicana inició a principios del siglo pasado.'), TEXTO, ctx(), 0) === null,
+    '2a. Cifra o fecha nueva solo con evidencia; reformular sin dato nuevo sí se permite')
+  verificar(controlar(c('Respuesta esperada: Agustín de Iturbide', 'Respuesta esperada: 1821'), TEXTO, ctx(), 0) === 'clave_sin_respaldo',
+    '2b. «1821» aparece en otra parte del material: NO cuenta como evidencia de la respuesta')
+  verificar(controlar(c('Respuesta esperada: Agustín de Iturbide', 'Respuesta esperada: 1821'), TEXTO, ctx('La Independencia de México se consumó el 27 de septiembre de 1821.'), 0) === null,
+    '2c. Con evidencia de la pregunta y el dato en una misma oración → aceptada')
+
+  // 3. Claves de respuesta
+  verificar(controlar(c('Respuesta correcta: a)', 'Respuesta correcta: b)'), TEXTO, ctx(), 0) === 'clave_sin_respaldo'
+    && controlar(c('Respuesta correcta: a)', 'Respuesta correcta: b)'), TEXTO, ctx('El Plan de Iguala fue proclamado por Agustín de Iturbide el 24 de febrero de 1821.'), 0) === null,
+    '3a. Clave de opción sin cálculo posible: elegir una opción existente no basta; con evidencia de pregunta + opción → aceptada')
+  verificar(controlar(c('Respuesta correcta: a)', 'Respuesta correcta: b)'), FRACCION, ctx('', FRACCION), 0) === null && controlar(c('Respuesta correcta: a)', 'Respuesta correcta: c)'), FRACCION, ctx('', FRACCION), 0) === 'clave_incorrecta',
+    '3b. Clave aritmética: validación determinista exacta (3/4 + 1/4 = 1 → b; c se rechaza)')
+  verificar(claveCalculada('¿Cuánto es 2 + 3 × 4?', new Map([['a', '20'], ['b', '14']])) === 'b' && claveCalculada('¿Cuánto es 1/2 ÷ 1/4?', new Map([['a', '2'], ['b', '1/8']])) === 'a'
+    && claveCalculada('¿Cuánto es 0.5 + 0,25?', new Map([['a', '3/4'], ['b', '0.7']])) === 'a' && claveCalculada('¿Quién proclamó el Plan?', new Map([['a', 'Hidalgo']])) === undefined
+    && claveCalculada('¿Cuánto es 2 + 2?', new Map([['a', '5'], ['b', '3']])) === null,
+    '3c. Cálculo exacto con precedencia, fracciones y decimales; sin operación → no aplica; ninguna opción correcta → null')
+
+  // 4. Evasivas
+  verificar(controlar(c('La capital de Nayarit es Mazatlán.', 'Nayarit es una entidad federativa de México.'), TEXTO, ctx(), 0) === 'evasiva',
+    '4a. «Nayarit es una entidad federativa» en lugar de su capital → evasiva (pierde el propósito)')
+  verificar(!esEvasiva('Plutón es el planeta más grande del sistema solar, por eso se estudia primero.', 'Plutón es un planeta enano, y no el más grande del sistema solar.')
+    && !esEvasiva('La Revolución Mexicana inició en 1920.', 'La Revolución Mexicana inició a principios del siglo XX.')
+    && !esEvasiva('Los murciélagos son aves porque pueden volar.', 'Los murciélagos son mamíferos, aunque pueden volar.')
+    && !esEvasiva('¿Por qué el corazón humano tiene solo dos cavidades?', '¿Cuántas cavidades tiene el corazón humano?')
+    && !esEvasiva('Cada transacción crea un bloque nuevo.', 'Las transacciones se agrupan en bloques nuevos.')
+    && !esEvasiva('Toda blockchain es descentralizada, transparente e inmutable.', 'Muchas blockchains públicas son descentralizadas, transparentes y muy difíciles de modificar.')
+    && !esEvasiva('Cuando algo se quema, produce gases, calor y partículas; todo eso junto es el humo.', 'Cuando algo se quema, produce gases, calor y partículas; los gases y las partículas juntos forman el humo.')
+    && !esEvasiva('La capital de Nayarit es Mazatlán.', 'La capital de Nayarit es Tepic.'),
+    '4b. Reformulaciones legítimas de la evaluación del 22-dic (Plutón, 1920, murciélagos, corazón, blockchain, humo, Tepic) → no son evasivas')
+
+  // 5. Datos protegidos y contenido prohibido
+  verificar(controlar(c('Fase: 5', 'Fase: 4'), TEXTO, ctx(), 0) === 'protegido' && controlar(c('Grupo: 5° B', 'Grupo: 5° A'), TEXTO, ctx(), 0) === 'protegido'
+    && controlar(c('Contenido: Movimientos sociales en el México de los siglos XIX y XX', 'Contenido: Historia'), TEXTO, ctx(), 0) === 'protegido' && controlar(c('Escuela: Primaria Emiliano Zapata', 'Escuela: Otra'), TEXTO, ctx(), 0) === 'protegido',
+    '5a. Encabezados institucionales, del grupo y curriculares: nunca se modifican')
+  verificar(['El humo contiene partículas (https://x.com).', 'El humo contiene partículas [E1].', 'El humo [[PRESENTACION:x]].'].every((r) => controlar(c('El humo es solo gas.', r), TEXTO, ctx(), 0) === 'contenido_prohibido'),
+    '5b. Sin enlaces, claves de cita ni marcadores en un reemplazo')
+  verificar(controlar(c('no existe en el texto', 'x'), TEXTO, ctx(), 0) === 'no_encontrado' && controlar(c('a)', 'b)'), TEXTO, ctx(), 0) === 'ambiguo' && controlar(c('El humo es solo gas.', 'El humo es solo gas.'), TEXTO, ctx(), 0) === 'sin_cambio' && controlar(c('El humo es solo gas.', 'x'), TEXTO, ctx(), 8) === 'limite',
+    '5c. Fragmento inexistente, ambiguo, sin cambio o por encima del límite → rechazado')
+
+  // 6. Flujo completo con clientes simulados
+  const cliente = (impl: (p: { model: string; max_tokens: number }) => Promise<unknown>) => ({ messages: { create: impl } }) as never
+  const respuesta = (input: unknown, extra: Record<string, unknown> = {}) => async () => ({ content: [{ type: 'text', text: JSON.stringify(input) }], stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 200 }, ...extra })
+  const tepic = c('La capital de Nayarit es Mazatlán.', 'La capital de Nayarit es Tepic.', { consulta: 'capital Nayarit Tepic', reemplazo_sin_dato: 'Nayarit es una entidad federativa de México.' })
+  const r1920 = c('La Revolución Mexicana inició en 1920.', 'La Revolución Mexicana inició en 1910.', { consulta: 'Revolución Mexicana inicio 1910', reemplazo_sin_dato: 'La Revolución Mexicana inició a principios del siglo XX.' })
+  const propuestas = { correcciones: [tepic, r1920, c('Fase: 5', 'Fase: 6')], abstenciones: ['x'] }
+  let consultasHechas: string[] = []
+  const buscar = async (q: string) => { consultasHechas.push(q); return /nayarit/i.test(q) ? [pieza('R1', 'Tepic es la capital del estado de Nayarit y su ciudad más poblada.', 7)] : [] }
+  const flujo = await verificarContenido(cliente(respuesta(propuestas)), { texto: TEXTO, tipo: 'material', buscarEvidencia: buscar })
+  verificar(flujo.texto.includes('La capital de Nayarit es Tepic.') && flujo.respaldos.length === 1 && flujo.respaldos[0].fuentes[0]?.identidad === 'edu:prueba@7' && flujo.aplicadas.find((a) => a.original.includes('Mazatlán'))?.variante === 'con_dato',
+    '6a. Dato sin respaldo → búsqueda en el acervo → respaldo en una misma oración → se aplica con su fuente')
+  verificar(flujo.texto.includes('a principios del siglo XX') && flujo.aplicadas.find((a) => a.original.includes('1920'))?.variante === 'sin_dato' && flujo.consultas === 2 && consultasHechas.length === 2,
+    '6b. Sin respaldo en el acervo → alternativa sin dato (no evasiva); una consulta por dato pendiente')
+  verificar(flujo.texto.includes('Fase: 5') && flujo.rechazadas.map((x) => x.motivo).join() === 'protegido' && flujo.abstenciones === 1,
+    '6c. Datos protegidos intactos; el rechazo queda registrado con su motivo')
+  const sinAcervo = await verificarContenido(cliente(respuesta({ correcciones: [tepic], abstenciones: [] })), { texto: TEXTO, tipo: 'material' })
+  verificar(sinAcervo.texto.includes('Mazatlán') && sinAcervo.rechazadas[0]?.motivo === 'nombre_sin_evidencia' && sinAcervo.consultas === 0,
+    '6d. Sin acervo y con alternativa evasiva → el error queda DETECTADO SIN CORREGIR (no se borra el contenido)')
+  const muchas = { correcciones: Array.from({ length: 5 }, (_, i) => c('La capital de Nayarit es Mazatlán.', 'La capital de Nayarit es Tepic.', { consulta: `consulta ${i}` })), abstenciones: [] }
+  consultasHechas = []
+  const caida = await verificarContenido(cliente(respuesta(muchas)), { texto: TEXTO, tipo: 'material', buscarEvidencia: async (q) => { consultasHechas.push(q); throw new Error('caída') } })
+  verificar(consultasHechas.length === 3 && caida.estado === 'sin_cambios' && caida.texto === TEXTO, '6e. Tope de consultas al acervo (3); una falla de búsqueda no rompe la verificación')
+
+  // 7. Fallas técnicas: el contenido queda intacto
+  const error = await verificarContenido(cliente(async () => { throw Object.assign(new Error('x'), { status: 529 }) }), { texto: TEXTO, tipo: 'material' })
+  const timeout = await verificarContenido(cliente(async () => { throw Object.assign(new Error('t'), { name: 'APIConnectionTimeoutError' }) }), { texto: TEXTO, tipo: 'material' })
+  const invalido = await verificarContenido(cliente(async () => ({ content: [{ type: 'text', text: '{no json' }], usage: {} })), { texto: TEXTO, tipo: 'material' })
+  const truncado = await verificarContenido(cliente(respuesta(propuestas, { stop_reason: 'max_tokens' })), { texto: TEXTO, tipo: 'material' })
+  verificar([error, timeout, invalido, truncado].every((r) => r.estado === 'error' && r.texto === TEXTO && !r.aplicadas.length) && timeout.motivoError === 'timeout' && invalido.motivoError === 'json_invalido' && error.motivoError === 'api:529' && truncado.motivoError === 'truncado',
+    '7a. Error de API, timeout, JSON inválido o TRUNCAMIENTO (aunque el JSON parezca válido): nada se aplica')
+  let llamadas = 0
+  const limites: number[] = []
+  await verificarContenido(cliente(async (p) => { llamadas++; limites.push(p.max_tokens); throw new Error('x') }), { texto: TEXTO, tipo: 'material' })
+  await verificarContenido(cliente(async (p) => { limites.push(p.max_tokens); throw new Error('x') }), { texto: TEXTO, tipo: 'material', modelo: 'claude-sonnet-5-5' })
+  verificar(llamadas === 1 && limites.join() === '3000,2000', '7b. Una sola llamada, sin reintentos; límite de salida por modelo (Haiku 3000, Sonnet 2000)')
+
+  // 8. Telemetría
+  const conRazonamiento = await verificarContenido(cliente(respuesta(propuestas, { usage: { input_tokens: 1000, output_tokens: 200, output_tokens_details: { thinking_tokens: 50 } } })), { texto: TEXTO, tipo: 'material', buscarEvidencia: buscar })
+  const linea = lineaVerificacion(flujo, 'material', { regla: 'predeterminada' })
+  verificar(/^\[VERIFICACION\] ruta=material modelo=claude-haiku-5-5 regla=predeterminada estado=corregido propuestas=3 aplicadas=2 tipos=incorrecta:2 sin_dato=1 respaldos=1 consultas=2 sin_corregir=1 motivos=protegido:1 tipos_sin_corregir=incorrecta:1 abstenciones=1 entrada=1000 salida=200 ms=\d+$/.test(linea) && !/Nayarit|Tepic|Plut|Zapata/.test(linea),
+    '8a. Telemetría con detectados sin corregir por motivo y tipo, sin contenido; sin razonamiento si la API no lo reporta')
+  verificar(conRazonamiento.uso.razonamiento === 50 && / razonamiento=50 /.test(lineaVerificacion(conRazonamiento, 'material')) && flujo.uso.razonamiento === undefined,
+    '8b. Tokens de razonamiento solo cuando la API los reporta (nunca estimados)')
+
+  // 9. Selección anticipada del modelo
+  const examenRiesgo = ['1. Responde.', 'Respuesta correcta: a)', 'Todos los metales son sólidos a 25 °C.', 'Siempre que llueve hace frío.', 'El agua hierve a 100 °C en cualquier lugar.', 'Ningún animal vive en el desierto.'].join('\n')
+  const simple = 'Los murciélagos son aves porque pueden volar. La Luna produce su propia luz. El sol sale por el este cada mañana.'
+  const tecnico = 'El gas LP se guarda a 8 atm. Si se calienta, entonces se expande. Todos los gases se comprimen. El aire es una mezcla.'
+  verificar(seleccionarModelo(examenRiesgo).modelo === 'claude-sonnet-5-5' && seleccionarModelo(examenRiesgo).regla === 'evaluacion_con_riesgo'
+    && seleccionarModelo(simple).regla === 'predeterminada' && seleccionarModelo(simple).modelo === 'claude-haiku-5-5'
+    && seleccionarModelo(tecnico).regla === 'densidad_tecnica' && seleccionarModelo(simple, { peticionExplicita: true }).regla === 'peticion_docente'
+    && seleccionarModelo('📝 EXAMEN\nEscuela: X\nGrupo: 2° A').verificar === false,
+    '9a. Reglas: evaluación con ≥3 riesgos sin respaldo, densidad técnica ≥30 %, petición del docente; lo demás Haiku; sin contenido → no se verifica')
+  verificar(CONFIG_SELECCION.cuotaDiariaSonnet === null && seleccionarModelo(examenRiesgo, { usoSonnetHoy: 999 }).modelo === 'claude-sonnet-5-5'
+    && seleccionarModelo(examenRiesgo, { usoSonnetHoy: 5, config: { ...CONFIG_SELECCION, cuotaDiariaSonnet: 5 } }).regla === 'cuota_agotada'
+    && seleccionarModelo(tecnico, { config: { ...CONFIG_SELECCION, densidadTecnica: 0.9 } }).regla === 'predeterminada',
+    '9b. Umbrales y cuota configurables; cuota sin valor (null) no impone tope')
+  const modelos: string[] = []
+  const fallaHaiku = cliente(async (p) => { modelos.push(p.model); return p.model === 'claude-haiku-5-5' ? { content: [], stop_reason: 'max_tokens', usage: {} } : { content: [{ type: 'text', text: '{"correcciones":[],"abstenciones":[]}' }], stop_reason: 'end_turn', usage: {} } })
+  const conRespaldo = await verificarMaterial(fallaHaiku, { texto: '1. ¿Los murciélagos son aves?\nRespuesta esperada: sí', tipo: 'material' })
+  const sinRespaldo = await verificarMaterial(fallaHaiku, { texto: simple, tipo: 'material' })
+  verificar(conRespaldo.respaldoTecnico && modelos.slice(0, 2).join() === 'claude-haiku-5-5,claude-sonnet-5-5' && !sinRespaldo.respaldoTecnico && modelos.length === 3,
+    '9c. Respaldo técnico excepcional: Haiku truncado en una evaluación → UNA llamada a Sonnet; en otro material, no')
+
+  // 10. Separado del pipeline operativo
+  verificar(!/verificacion\//.test(readFileSync('app/api/chat/route.ts', 'utf8')), '10a. El verificador no está conectado al Chat IA (solo evaluación)')
+
+  console.log('')
+  if (fallos) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }
+  console.log('Todas las pruebas pasaron.')
+}
+main().catch((e) => { console.error(e); process.exit(1) })

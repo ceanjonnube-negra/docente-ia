@@ -94,8 +94,9 @@ export function datosVerificables(oracion: string): string[] {
   return [...new Set([...fechas, ...cifras])]
 }
 const VACIAS = new Set('el la los las un una unos unas de del al y o u e a en con por para que se su sus es son fue fueron como mas pero sin sobre entre este esta estos estas ese esa eso lo le les ya muy tambien cuando donde porque hay ser estar tiene tienen'.split(' '))
-const palabras = (t: string) => new Set(normal(t).match(/[a-zñ]{4,}/g)?.filter((w) => !VACIAS.has(w)) ?? [])
-const raiz = (w: string) => w.slice(0, 5)
+// Palabras de contenido y su raíz (5 letras): reutilizadas por el verificador.
+export const palabras = (t: string) => new Set(normal(t).match(/[a-zñ]{4,}/g)?.filter((w) => !VACIAS.has(w)) ?? [])
+export const raiz = (w: string) => w.slice(0, 5)
 
 export type ResultadoCitas = { fuentes: FuenteAcervo[]; validas: string[]; descartadas: { clave: string; motivo: string }[] }
 
