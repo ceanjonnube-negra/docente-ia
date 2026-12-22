@@ -32,6 +32,7 @@
 // contenido queda intacto. Preparado para explicaciones conversacionales (no
 // activado).
 
+import { APIConnectionTimeoutError, APIError, APIUserAbortError } from '@anthropic-ai/sdk'
 import { datosVerificables, palabras, raiz } from '@/lib/acervo/citas'
 import type { PiezaEvidencia } from '@/lib/acervo/evidencia'
 import { auditarReactivos, evaluarReactivo, reactivosDe, tramosDe, ubicar, type Auditoria, type Reactivo, type Seccion } from './reactivos'
@@ -298,6 +299,18 @@ export function instruccionesVerificador(tipo: 'material' | 'explicacion'): stri
 
 const requiereEvidencia = (m: MotivoRechazo | null) => m === 'dato_sin_evidencia' || m === 'nombre_sin_evidencia' || m === 'clave_sin_respaldo'
 
+// Motivo de una llamada fallida según los tipos reales de error de la SDK
+// (sus clases no fijan «name»: se distinguen por instanceof).
+export function motivoErrorApi(e: unknown): string {
+  if (e instanceof APIConnectionTimeoutError) return 'timeout'
+  if (e instanceof APIUserAbortError) return 'cancelada'
+  if (e instanceof APIError) return e.status ? `api:${e.status}` : 'conexion'
+  return `excepcion:${String((e as Error)?.name ?? 'desconocida').slice(0, 30)}`
+}
+// Una llamada sin «usage» (interrumpida, sin respuesta o con error) no se
+// cuenta como gratuita: su facturación es desconocida.
+export const facturacionDesconocida = (r: { estado: string; uso: { entrada: number; salida: number } }) => r.estado === 'error' && !r.uso.entrada && !r.uso.salida
+
 export async function verificarContenido(cliente: ClienteMensajes, entrada: { texto: string; tipo: 'material' | 'explicacion'; evidencia?: readonly (string | PiezaEvidencia)[]; buscarEvidencia?: (consulta: string) => Promise<PiezaEvidencia[]>; protegidosExtra?: string[]; senal?: AbortSignal; modelo?: string }): Promise<ResultadoVerificacion> {
   const t0 = Date.now()
   const modelo = entrada.modelo ?? MODELO_VERIFICADOR
@@ -320,7 +333,7 @@ export async function verificarContenido(cliente: ClienteMensajes, entrada: { te
       messages: [{ role: 'user', content: `${evidencia ? `EVIDENCIA AUTORIZADA (fragmentos verificados del acervo):\n${evidencia}\n\n` : 'EVIDENCIA AUTORIZADA: ninguna en este turno.\n\n'}DATOS PROTEGIDOS (no modificar):\n${protegidos.join('\n') || '—'}\n\nCONTENIDO A REVISAR:\n<<<\n${entrada.texto}\n>>>` }],
     } as never, { timeout: LIMITES_VERIFICACION.tiempoMs, maxRetries: 0, ...(entrada.senal ? { signal: entrada.senal } : {}) } as never) as typeof respuesta
   } catch (e) {
-    return { ...base, estado: 'error', motivoError: (e as Error).name === 'APIConnectionTimeoutError' ? 'timeout' : `api:${String((e as { status?: number }).status ?? (e as Error).name).slice(0, 40)}`, ms: Date.now() - t0 }
+    return { ...base, estado: 'error', motivoError: motivoErrorApi(e), ms: Date.now() - t0 }
   }
   const razonamiento = respuesta.usage?.output_tokens_details?.thinking_tokens
   const uso = { entrada: respuesta.usage?.input_tokens ?? 0, salida: respuesta.usage?.output_tokens ?? 0, ...(typeof razonamiento === 'number' ? { razonamiento } : {}) }

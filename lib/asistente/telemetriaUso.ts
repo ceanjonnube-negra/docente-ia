@@ -25,27 +25,34 @@ type UsoApi = {
   server_tool_use?: { web_search_requests?: number | null } | null
 }
 
-// Tarifas públicas por millón de tokens, verificadas el 2026-12-16 en la
-// documentación de Anthropic (Sonnet 4.6: $3/$15; Sonnet 5.5: $2/$10;
-// Haiku 5.5: $0.10/$0.50 hasta 100K tokens de prompt). Caché: escritura
-// 1.25× (5 min) o 2× (1 h); lectura 0.1×. Búsqueda web: $10 por 1,000.
+// Tarifas públicas por millón de tokens, verificadas el 2026-12-22 en
+// platform.claude.com/docs/en/about-claude/pricing (Claude API, global):
+//   Sonnet 4.6: $3/$15, lectura de caché 0.1×;
+//   Sonnet 5.5: $2/$10, lectura de caché 0.05× ($0.10);
+//   Haiku 5.5: $0.10/$0.50 con prompt ≤ 100K tokens y $0.50/$2.50 si el
+//   prompt (entrada + caché escrita + caché leída) pasa de 100K; lectura 0.1×.
+// Escritura de caché: 1.25× (5 min) o 2× (1 h). Búsqueda web: $10 por 1,000.
 // Es una ESTIMACIÓN (precio de lista), no la factura.
-const PRECIOS: Record<string, { entrada: number; salida: number }> = {
-  'claude-sonnet-4-6': { entrada: 3, salida: 15 },
-  'claude-sonnet-5-5': { entrada: 2, salida: 10 },
-  'claude-haiku-5-5': { entrada: 0.1, salida: 0.5 },
+type Tarifa = { entrada: number; salida: number; lectura: number }
+const PRECIOS: Record<string, { base: Tarifa; largo?: { desde: number; tarifa: Tarifa } }> = {
+  'claude-sonnet-4-6': { base: { entrada: 3, salida: 15, lectura: 0.1 } },
+  'claude-sonnet-5-5': { base: { entrada: 2, salida: 10, lectura: 0.05 } },
+  'claude-haiku-5-5': { base: { entrada: 0.1, salida: 0.5, lectura: 0.1 }, largo: { desde: 100_000, tarifa: { entrada: 0.5, salida: 2.5, lectura: 0.1 } } },
 }
+export const modeloConTarifa = (modelo: string | null) => !!modelo && modelo in PRECIOS
 const USD_POR_BUSQUEDA = 0.01
 
 export type UsoLlamada = { entrada: number; salida: number; cacheEscritura: number; cacheEscritura1h: number; cacheLectura: number; busquedas: number }
 const usoVacio = (): UsoLlamada => ({ entrada: 0, salida: 0, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 })
 
 export function costoEstimadoUsd(modelo: string | null, u: UsoLlamada): number {
-  const p = modelo ? PRECIOS[modelo] : undefined
+  const precio = modelo ? PRECIOS[modelo] : undefined
   const busquedas = u.busquedas * USD_POR_BUSQUEDA
-  if (!p) return Math.round(busquedas * 1e6) / 1e6
+  if (!precio) return Math.round(busquedas * 1e6) / 1e6
+  const prompt = u.entrada + u.cacheEscritura + u.cacheLectura
+  const p = precio.largo && prompt > precio.largo.desde ? precio.largo.tarifa : precio.base
   const escritura5m = Math.max(0, u.cacheEscritura - u.cacheEscritura1h)
-  const usd = (u.entrada * p.entrada + escritura5m * p.entrada * 1.25 + u.cacheEscritura1h * p.entrada * 2 + u.cacheLectura * p.entrada * 0.1 + u.salida * p.salida) / 1_000_000 + busquedas
+  const usd = (u.entrada * p.entrada + escritura5m * p.entrada * 1.25 + u.cacheEscritura1h * p.entrada * 2 + u.cacheLectura * p.entrada * p.lectura + u.salida * p.salida) / 1_000_000 + busquedas
   return Math.round(usd * 1e6) / 1e6
 }
 
@@ -107,9 +114,13 @@ export class TelemetriaTurno {
       costo_estimado_usd: costo, ms: Math.round(l.ms), ms_primer_token: l.msPrimerToken === null ? null : Math.round(l.msPrimerToken), ...extra,
     })
     const costoTotal = Math.round(this.llamadas.reduce((n, l) => n + costoEstimadoUsd(l.modelo, l.uso), 0) * 1e6) / 1e6
+    // Llamadas fallidas o canceladas sin uso reportado: su facturación es
+    // desconocida (la columna de costo no admite nulos; el 0 de esas filas NO
+    // significa gratuito y el turno lo declara en «etapas»).
+    const costoDesconocido = this.llamadas.filter((l) => l.estado !== 'ok' && !l.uso.entrada && !l.uso.salida && !l.uso.cacheEscritura && !l.uso.cacheLectura).length
     const estadoTurno: EstadoLlamada = this.llamadas.some((l) => l.estado === 'cancelada') ? 'cancelada' : this.llamadas.some((l) => l.estado === 'error') && !this.llamadas.some((l) => l.tipo === 'respuesta' && l.estado === 'ok') ? 'error' : 'ok'
     return [
-      fila({ secuencia: 0, tipo: 'turno' as TipoLlamada, intento: 1, modelo: null, estado: estadoTurno, uso: total, ms: this.fin ?? this.ahora() - this.inicio, msPrimerToken: this.marcas.get('claude:first_text_received') ?? null }, costoTotal, { etapas: { ...etapas, llamadas: this.llamadas.length }, intencion: this.clasificacion?.intencion ?? null, origen_clasificacion: this.clasificacion?.origen ?? null }),
+      fila({ secuencia: 0, tipo: 'turno' as TipoLlamada, intento: 1, modelo: null, estado: estadoTurno, uso: total, ms: this.fin ?? this.ahora() - this.inicio, msPrimerToken: this.marcas.get('claude:first_text_received') ?? null }, costoTotal, { etapas: { ...etapas, llamadas: this.llamadas.length, ...(costoDesconocido ? { llamadas_costo_desconocido: costoDesconocido } : {}) }, intencion: this.clasificacion?.intencion ?? null, origen_clasificacion: this.clasificacion?.origen ?? null }),
       ...this.llamadas.map((l) => fila(l, costoEstimadoUsd(l.modelo, l.uso))),
     ]
   }

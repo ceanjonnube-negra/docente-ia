@@ -389,38 +389,36 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const T3 = readFileSync('scripts/fixtures/materiales-reales/r4-t3-cuestionario-editado.txt', 'utf8')
   const T5 = readFileSync('scripts/fixtures/materiales-reales/r4-t5-actividad-resta-4.txt', 'utf8')
   const op = (pares: [string, string][]) => pares.map(([letra, texto]) => ({ letra, texto }))
-  const REP_T1 = [
-    { reactivo: 1, opciones: op([['a', '2/6'], ['b', '2/4'], ['c', '3/4'], ['d', '2/8']]), clave: 'c', procedimiento: '' },
-    { reactivo: 2, opciones: op([['a', '2/9'], ['b', '1/2'], ['c', '2/3'], ['d', '2/6']]), clave: 'b', procedimiento: '' },
-    { reactivo: 3, opciones: op([['a', '4/12'], ['b', '4/8'], ['c', '5/8'], ['d', '3/4']]), clave: 'c', procedimiento: '' },
-    { reactivo: 4, opciones: op([['a', '3/15'], ['b', '3/10'], ['c', '5/10'], ['d', '3/5']]), clave: 'c', procedimiento: '' },
-  ]
-  const REP_R6 = { reactivo: 6, opciones: op([['a', '1/2 × 1/2'], ['b', '1/3 × 1/4'], ['c', '2/4 × 1/4'], ['d', '1/8 × 1/2']]), clave: 'a', procedimiento: '' }
+  // Ronda 5: el cuestionario sin claves con R4 («mayor que ambos factores»),
+  // único defecto que el código no resuelve y va a la IA.
+  const T1R5 = readFileSync('scripts/fixtures/materiales-reales/r5-t1-examen-multiplicacion-6.txt', 'utf8')
+  const T2R5 = readFileSync('scripts/fixtures/materiales-reales/r5-t2-cuestionario-sin-claves-6.txt', 'utf8')
+  const REP_R4 = { reactivo: 4, opciones: op([['a', '3/4 × 1/2'], ['b', '3/2 × 5/4'], ['c', '1/5 × 1/3'], ['d', '2/7 × 3/8']]), clave: 'b', procedimiento: '' }
   const MATERIAL = { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' }
   process.env.CORRECCION_DETERMINISTA = '1'
   process.env.CORRECCION_REPARACION = '1'
   canonico = ''
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
-  generado = T1; reparacionRuta = { reparaciones: REP_T1 }; llamadasReparacion = []
+  generado = T1; reparacionRuta = null; llamadasReparacion = []
   r = await enviar('Hazme un examen de 8 preguntas de opción múltiple sobre suma de fracciones con distinto denominador para 5° de primaria, con respuestas correctas.', { documentoReferente: undefined })
   const t1Final = mensajeDeRespuesta(r.texto)?.texto ?? ''
-  verificar(llamadasReparacion.length === 1 && t1Final.startsWith('📝 EXAMEN') && auditarReactivos(t1Final).problemas.length === 0 && !r.texto.includes('c) 3/6') && !r.texto.includes('d) 1/3\nRespuesta') && r.texto.includes('[[LATIDO]]')
-    && sinMarcadoresDeOperacion(r.texto).trim() === t1Final.trim() && !extraerTextoFinal(r.texto).textoFinal && registro.some((l) => l.startsWith('[REPARACION] ruta=chat estado=reparado llamadas=1 solicitados=4 aplicadas=4')),
-    '13a. T1: una sola reparación con R1–R4; nada provisional transmitido (solo latidos); lo visible = lo guardado = lo recuperado, sin defectos y sin TEXTO_FINAL')
-  verificar(!llamadasReparacion[0].includes('REACTIVO 5') && advertenciaMaterial(t1Final) === null, '13b. T1 R5 (denominador común) no se envía a reparar; el material reparado no lleva advertencia')
+  verificar(llamadasReparacion.length === 0 && t1Final.startsWith('📝 EXAMEN') && auditarReactivos(t1Final).problemas.length === 0 && !r.texto.includes('c) 3/6') && !r.texto.includes('a) 2/6') && r.texto.includes('[[LATIDO]]')
+    && sinMarcadoresDeOperacion(r.texto).trim() === t1Final.trim() && !extraerTextoFinal(r.texto).textoFinal && registro.some((l) => l.startsWith('[REPARACION] ruta=chat estado=reparado programaticas=4 enviados_ia=0') && l.includes('llamadas=0')),
+    '13a. T1: R1–R4 reparados por código (CERO llamadas); nada provisional transmitido (solo latidos); lo visible = lo guardado = lo recuperado, sin defectos y sin TEXTO_FINAL')
+  verificar(!registro.some((l) => /r5\.(?:programatica|ia)/.test(l)) && advertenciaMaterial(t1Final) === null, '13b. T1 R5 (denominador común) no se toca; el material reparado no lleva advertencia')
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
-  generado = T2; reparacionRuta = { reparaciones: [REP_R6] }; llamadasReparacion = []
+  generado = T2; reparacionRuta = null; llamadasReparacion = []
   r = await enviar('Ahora hazme un cuestionario de 6 preguntas de opción múltiple sobre multiplicación de fracciones para 6°.', { documentoReferente: undefined })
   const t2Final = mensajeDeRespuesta(r.texto)?.texto ?? ''
-  verificar(t2Final.startsWith('📝 CUESTIONARIO\nFase: Fase 5') && auditarReactivos(t2Final).problemas.length === 0 && llamadasReparacion.length === 1 && llamadasReparacion[0].includes('primaria · 6° · fase 5') && registro.some((l) => l.includes('[CONTEXTO_EDUCATIVO] origen=explicito nivel=primaria grado=6 fase=5')),
+  verificar(t2Final.startsWith('📝 CUESTIONARIO\nFase: Fase 5') && auditarReactivos(t2Final).problemas.length === 0 && llamadasReparacion.length === 0 && registro.some((l) => l.includes('[CONTEXTO_EDUCATIVO] origen=explicito nivel=primaria grado=6 fase=5')),
     '13c. T2: «para 6°» → contexto canónico 6°/F5 (generación y reparación); identidad CUESTIONARIO aunque el generador escribió ACTIVIDAD; R6 reparado')
   canonico = t2Final
   nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: MATERIAL })]
-  generado = T3; reparacionRuta = { reparaciones: [REP_R6] }; llamadasReparacion = []
+  generado = T3; reparacionRuta = null; llamadasReparacion = []
   r = await enviar('Agrégale dos preguntas más.', { historial: [{ role: 'user', content: 'Hazme un cuestionario' }, { role: 'assistant', content: t2Final }], documentoReferente: { id: 'msg-cuestionario', texto: t2Final } })
   const t3Final = mensajeDeRespuesta(r.texto)?.texto ?? ''
   verificar(t3Final.startsWith('📝 CUESTIONARIO') && auditarReactivos(t3Final).reactivos === 8 && auditarReactivos(t3Final).problemas.length === 0 && r.versionDe === 'msg-cuestionario' && (r.texto.match(/\[\[VERSION_DE:/g) ?? []).length === 1
-    && !r.texto.includes('c) 2/4 × 2/4') && llamadasReparacion.length === 1 && registro.some((l) => l.startsWith('[REPARACION] ruta=edicion estado=reparado')),
+    && !r.texto.includes('c) 2/4 × 2/4') && llamadasReparacion.length === 0 && registro.some((l) => l.startsWith('[REPARACION] ruta=edicion estado=reparado')),
     '13d. T3 (edición): defecto heredado reparado DENTRO de la misma versión (una sola), identidad CUESTIONARIO conservada, sin texto provisional')
   canonico = ''
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
@@ -429,21 +427,33 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   verificar(llamadasReparacion.length === 0 && (mensajeDeRespuesta(r.texto)?.texto ?? '').trim() === T5.trim() && registro.some((l) => l.includes('[CONTEXTO_EDUCATIVO] origen=explicito nivel=primaria grado=4 fase=4')),
     '13e. T5 (correcto): intacto y CERO llamadas de reparación; «para 4°» → 4°/F4')
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
-  generado = T1; reparacionRuta = 500; llamadasReparacion = []
-  r = await enviar('Hazme un examen de 8 preguntas de suma de fracciones para 5° de primaria', { documentoReferente: undefined })
-  const conFalla = mensajeDeRespuesta(r.texto)?.texto ?? ''
-  verificar(llamadasReparacion.length === 1 && conFalla.trim() === T1.trim() && !r.texto.includes('[[ERROR') && registro.some((l) => /^\[REPARACION\] ruta=chat estado=error motivo=api:500/.test(l)) && (advertenciaMaterial(conFalla) ?? '').includes('el reactivo 2 tiene más de una opción correcta'),
-    '13f. Falla de la reparación: se entrega el texto de V3-A (sin reintentos) y la advertencia específica señala los errores residuales')
+  generado = T1R5; reparacionRuta = null; llamadasReparacion = []
+  r = await enviar('Hazme un examen de 10 reactivos de multiplicación de fracciones para sexto grado', { documentoReferente: undefined })
+  const t1r5 = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  verificar(llamadasReparacion.length === 0 && auditarReactivos(t1r5).problemas.length === 0 && !t1r5.includes('se recomienda al docente') && registro.some((l) => l.includes('programaticas=5 enviados_ia=0') && l.includes('r7.programatica.aplicada.validada.semantica_pendiente')) && advertenciaMaterial(t1r5) === null,
+    '13j. Ronda 5, T1: cinco reactivos por código, cero llamadas; R7 registrado con verificación semántica pendiente; explicación de R8 coherente')
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
-  generado = T1; reparacionRuta = { reparaciones: REP_T1 }; llamadasReparacion = []; retrasoReparacion = 5_600
-  r = await enviar('Hazme un examen de 8 preguntas de suma de fracciones para 5° de primaria', { documentoReferente: undefined })
+  generado = T2R5; reparacionRuta = { reparaciones: [REP_R4] }; llamadasReparacion = []
+  r = await enviar('Ahora hazme un cuestionario de seis preguntas para 6°', { documentoReferente: undefined })
+  const t2r5 = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  verificar(llamadasReparacion.length === 1 && llamadasReparacion[0].includes('REACTIVO 4') && !/REACTIVO [1235]\b/.test(llamadasReparacion[0]) && auditarReactivos(t2r5).problemas.length === 0 && !/^\s*(?:respuesta(?:\s+correcta)?|clave)\s*:/im.test(t2r5) && t2r5.startsWith('📝 CUESTIONARIO'),
+    '13k. Ronda 5, T2 (sin claves): R1, R2 y R5 por código; UNA llamada solo con R4; sin claves agregadas; identidad CUESTIONARIO')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+  generado = T2R5; reparacionRuta = 500; llamadasReparacion = []
+  r = await enviar('Ahora hazme un cuestionario de seis preguntas para 6°', { documentoReferente: undefined })
+  const conFalla = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  verificar(llamadasReparacion.length === 1 && auditarReactivos(conFalla).problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r4.sin_opcion_correcta' && !r.texto.includes('[[ERROR') && registro.some((l) => /^\[REPARACION\] ruta=chat estado=parcial motivo=api:500 programaticas=3/.test(l) && l.includes('costo_usd=desconocido')) && (advertenciaMaterial(conFalla) ?? '').includes('el reactivo 4 no tiene ninguna opción correcta'),
+    '13f. Falla de la IA: se entregan las reparaciones programáticas (sin reintentos), costo desconocido, y la advertencia señala solo el error residual')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+  generado = T2R5; reparacionRuta = { reparaciones: [REP_R4] }; llamadasReparacion = []; retrasoReparacion = 5_600
+  r = await enviar('Ahora hazme un cuestionario de seis preguntas para 6°', { documentoReferente: undefined })
   retrasoReparacion = 0
   const antesDelMaterial = r.texto.slice(0, r.texto.indexOf('📝'))
   verificar((antesDelMaterial.match(/\[\[LATIDO\]\]/g) ?? []).length >= 2 && antesDelMaterial.replace(/\[\[LATIDO\]\]/g, '').trim() === '' && auditarReactivos(mensajeDeRespuesta(r.texto)?.texto ?? '').problemas.length === 0,
     '13i. Reparación lenta (5.6 s): los latidos siguen durante la espera y antes del material definitivo no se transmite nada más')
   delete process.env.CORRECCION_REPARACION
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
-  generado = T1; reparacionRuta = { reparaciones: REP_T1 }; llamadasReparacion = []
+  generado = T1; reparacionRuta = null; llamadasReparacion = []
   r = await enviar('Hazme un examen de 8 preguntas de suma de fracciones para 5° de primaria', { documentoReferente: undefined })
   verificar(llamadasReparacion.length === 0 && (mensajeDeRespuesta(r.texto)?.texto ?? '').trim() === T1.trim() && !registro.some((l) => l.includes('[REPARACION]')), '13g. V3-B apagado: ninguna llamada de reparación (comportamiento de V3-A)')
   delete process.env.CORRECCION_DETERMINISTA

@@ -11,7 +11,10 @@ import { tipoDelDocumento } from '../lib/asistente/confirmacionOperacion'
 import { advertenciaMaterial } from '../lib/verificacion/advertencia'
 import { corregirMaterial } from '../lib/verificacion/correccion'
 import { auditarReactivos, evaluarReactivo, reactivosDe } from '../lib/verificacion/reactivos'
-import { lineaReparacion, reactivosParaReparar, repararMaterial, solicitudReparacion, instruccionesReparacion } from '../lib/verificacion/reparacion'
+import { APIConnectionTimeoutError, APIUserAbortError } from '@anthropic-ai/sdk'
+import { costoEstimadoUsd, medirCliente, TelemetriaTurno } from '../lib/asistente/telemetriaUso'
+import { lineaReparacion, reactivosParaReparar, repararMaterial, repararReactivoProgramatico, solicitudReparacion, instruccionesReparacion } from '../lib/verificacion/reparacion'
+import { motivoErrorApi } from '../lib/verificacion/verificador'
 
 let fallos = 0
 const verificar = (ok: boolean, nombre: string) => { console.info(`${ok ? '✓' : '✗'} ${nombre}`); if (!ok) fallos++ }
@@ -35,13 +38,6 @@ function simulado(respuesta: (() => unknown) | { reparaciones: Propuesta[]; no_r
   return { cliente, llamadas }
 }
 const DESTINO_5 = { nivel: 'primaria' as const, grado: 5, fase: 5 }
-const REP_T1: Propuesta[] = [
-  { reactivo: 1, opciones: op([['a', '2/6'], ['b', '2/4'], ['c', '3/4'], ['d', '2/8']]), clave: 'c', procedimiento: '' },
-  { reactivo: 2, opciones: op([['a', '2/9'], ['b', '1/2'], ['c', '2/3'], ['d', '2/6']]), clave: 'b', procedimiento: '' },
-  { reactivo: 3, opciones: op([['a', '4/12'], ['b', '4/8'], ['c', '5/8'], ['d', '3/4']]), clave: 'c', procedimiento: '' },
-  { reactivo: 4, opciones: op([['a', '3/15'], ['b', '3/10'], ['c', '5/10'], ['d', '3/5']]), clave: 'c', procedimiento: '' },
-]
-const REP_R6: Propuesta = { reactivo: 6, opciones: op([['a', '1/2 × 1/2'], ['b', '1/3 × 1/4'], ['c', '2/4 × 1/4'], ['d', '1/8 × 1/2']]), clave: 'a', procedimiento: '' }
 const problemas = (t: string) => auditarReactivos(t).problemas.map((p) => `r${p.numero}.${p.problema}`)
 const fueraDe = (a: string, b: string, numeros: number[]) => {
   // Renglones distintos entre a y b: todos deben pertenecer a los reactivos indicados.
@@ -96,69 +92,97 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
     '2b. Con huecos o traslapes internos (varias reparaciones posibles), la escala no se modifica')
   verificar(!corregirMaterial(escala.texto).cambio, '2c. Idempotente: una escala ya coherente no cambia')
 
-  // 3–5. V3-B
-  const v3a = corregirMaterial(T1, { destino: DESTINO_5 })
-  const s1 = simulado({ reparaciones: REP_T1 })
-  const r1 = await repararMaterial(s1.cliente, v3a.texto, v3a.reparacion, { destino: DESTINO_5 })
-  verificar(s1.llamadas.length === 1 && s1.llamadas[0].modelo === 'claude-haiku-5-5' && ['REACTIVO 1', 'REACTIVO 2', 'REACTIVO 3', 'REACTIVO 4'].every((x) => s1.llamadas[0].contenido.includes(x)) && !s1.llamadas[0].contenido.includes('REACTIVO 5') && !s1.llamadas[0].contenido.includes('PUNTAJE'),
-    '3a. T1: UNA sola llamada Haiku con los cuatro reactivos afectados, solo sus bloques (ni R5 ni el resto del documento)')
-  verificar(r1.estado === 'reparado' && problemas(r1.texto).length === 0 && reactivosDe(r1.texto).length === 8 && fueraDe(v3a.texto, r1.texto, [1, 2, 3, 4]) && reactivosDe(r1.texto).every((r, i) => r.enunciado === reactivosDe(T1)[i].enunciado),
-    '3b. T1 R1–R4 reparados y validados: sin defectos, mismos enunciados y numeración, el resto del documento idéntico')
-  const s2 = simulado({ reparaciones: [REP_R6] })
-  const v3a2 = corregirMaterial(cuestionario, { destino: DESTINO_5 })
-  const r2 = await repararMaterial(s2.cliente, v3a2.texto, v3a2.reparacion, { destino: DESTINO_5 })
-  verificar(r2.estado === 'reparado' && problemas(r2.texto).length === 0 && evaluarReactivo(reactivosDe(r2.texto).find((r) => r.numero === 6)!).correctas.join() === 'a' && s2.llamadas.length === 1,
-    '3c. T2 R6 (tres opciones correctas a, c, d): queda una sola correcta (la clave a), validada')
-  const s3 = simulado({ reparaciones: [REP_R6] })
-  const v3a3 = corregirMaterial(T3, { destino: DESTINO_5 })
-  const r3 = await repararMaterial(s3.cliente, v3a3.texto, v3a3.reparacion, { destino: DESTINO_5 })
-  verificar(r3.estado === 'reparado' && problemas(r3.texto).length === 0 && reactivosDe(r3.texto).length === 8 && fueraDe(T3, r3.texto, [6]),
-    '3d. T3 (edición): el defecto heredado de R6 se repara y los siete reactivos restantes quedan intactos')
-  const s5 = simulado({ reparaciones: [] })
-  const v3a5 = corregirMaterial(T5, { destino: { nivel: 'primaria', grado: 4, fase: 4 } })
-  const r5b = await repararMaterial(s5.cliente, v3a5.texto, v3a5.reparacion)
-  verificar(s5.llamadas.length === 0 && r5b.estado === 'sin_defectos' && r5b.texto === T5 && !v3a5.cambio, '3e. T5 (material correcto): intacto y cero llamadas adicionales')
+  // 3. Reparación programática (sin IA): cliente que falla si se le llama
+  const sinIA = () => simulado(() => { throw new Error('no debía llamarse a la IA') })
+  const reparar = async (t: string, destino: typeof DESTINO_5 | null = DESTINO_5, s = sinIA()) => { const v = corregirMaterial(t, { destino }); return { v, s, r: await repararMaterial(s.cliente, v.texto, v.reparacion, { destino }) } }
+  const t4 = await reparar(T1)
+  verificar(t4.s.llamadas.length === 0 && t4.r.programaticas === 4 && t4.r.estado === 'reparado' && problemas(t4.r.texto).length === 0 && reactivosDe(t4.r.texto).length === 8 && fueraDe(t4.v.texto, t4.r.texto, [1, 2, 3, 4]) && reactivosDe(t4.r.texto).every((r, i) => r.enunciado === reactivosDe(T1)[i].enunciado),
+    '3a. Ronda 4, T1: R1–R4 reparados por código (CERO llamadas): sin defectos, mismos enunciados y numeración, el resto idéntico')
+  const T1R5 = F('r5-t1-examen-multiplicacion-6.txt')
+  const t1 = await reparar(T1R5, { nivel: 'primaria', grado: 6, fase: 5 } as never)
+  const r8 = reactivosDe(t1.r.texto).find((r) => r.numero === 8)!
+  const bloque8 = t1.r.texto.slice(r8.inicio, r8.fin)
+  verificar(t1.s.llamadas.length === 0 && t1.r.programaticas === 5 && problemas(t1.r.texto).length === 0 && evaluarReactivo(r8).correctas.join() === 'b' && !/opciones c\) y d\)|se recomienda al docente/.test(bloque8) && bloque8.includes('Resultado: 1/6.'),
+    '3b. Ronda 5, T1 (R2, R4, R7, R8, R10): todo por código; R8 conserva la clave b y su explicación pierde la oración sobre «c) y d)» (plantilla determinista)')
+  const r7 = t1.r.reactivos.find((x) => x.numero === 7)!
+  verificar(r7.resultado === 'aplicada' && r7.semantica === 'pendiente' && !evaluarReactivo(reactivosDe(t1.r.texto).find((r) => r.numero === 7)!).verificable && reactivosDe(t1.r.texto).find((r) => r.numero === 7)!.opciones.get('b')!.texto === '10/24',
+    '3c. T1 R7 (problema redactado): la equivalencia se elimina conservando la clave, pero queda como reparación ESTRUCTURAL con verificación semántica pendiente (no se declara validado)')
+  const T2R5 = F('r5-t2-cuestionario-sin-claves-6.txt')
+  const sR4 = simulado({ reparaciones: [{ reactivo: 4, opciones: op([['a', '3/4 × 1/2'], ['b', '3/2 × 5/4'], ['c', '1/5 × 1/3'], ['d', '2/7 × 3/8']]), clave: 'b', procedimiento: '' }] })
+  const t2 = await reparar(T2R5, { nivel: 'primaria', grado: 6, fase: 5 } as never, sR4)
+  verificar(t2.r.programaticas === 3 && t2.s.llamadas.length === 1 && t2.s.llamadas[0].contenido.includes('REACTIVO 4') && !/REACTIVO [1235]\b/.test(t2.s.llamadas[0].contenido) && problemas(t2.r.texto).length === 0
+    && !/^\s*(?:respuesta(?:\s+correcta)?|clave)\s*:/im.test(t2.r.texto) && t2.r.texto.startsWith(T2R5.split('\n')[0]),
+    '3d. Ronda 5, T2 (cuestionario SIN claves): R1, R2 y R5 por código; solo R4 va a la IA (una llamada); no se agregan claves ni cambia la identidad')
+  const r4T2 = reactivosDe(T2R5).find((r) => r.numero === 4)!
+  verificar(evaluarReactivo(r4T2).tipo === 'comparacion' && evaluarReactivo(r4T2).problemas.includes('sin_opcion_correcta') && repararReactivoProgramatico(T2R5, 4, ['sin_opcion_correcta'] as never).hasOwnProperty('motivo'),
+    '3e. T2 R4 («mayor que ambos factores»): la comparación exacta detecta que NINGUNA opción la cumple y el código no inventa una respuesta')
+  const cmp = '1. ¿Cuál multiplicación da un resultado menor que ambos factores?\na) 1/2 × 1/3\nb) 2/3 × 3/4\nc) 3/2 × 4/3\nd) 5/4 × 2\nRespuesta correcta: a) 1/2 × 1/3\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3\nRespuesta correcta: a) 2'
+  const tcmp = await reparar(cmp, null)
+  verificar(evaluarReactivo(reactivosDe(cmp)[0]).correctas.join() === 'a,b' && tcmp.s.llamadas.length === 0 && evaluarReactivo(reactivosDe(tcmp.r.texto)[0]).correctas.join() === 'a',
+    '3f. Comparación con dos opciones que la cumplen: el código sustituye la sobrante por una operación que NO la cumple (aritmética exacta)')
+  const t3 = await reparar(F('r5-t3-cuestionario-editado.txt'), { nivel: 'primaria', grado: 6, fase: 5 } as never, simulado({ reparaciones: [{ reactivo: 4, opciones: op([['a', '3/4 × 1/2'], ['b', '3/2 × 5/4'], ['c', '1/5 × 1/3'], ['d', '2/7 × 3/8']]), clave: 'b', procedimiento: '' }] }))
+  verificar(t3.r.programaticas === 4 && t3.s.llamadas.length === 1 && problemas(t3.r.texto).length === 0 && reactivosDe(t3.r.texto).length === 8, '3g. Ronda 5, T3 (edición): defectos heredados y el nuevo R7 por código; solo R4 a la IA')
+  // Materiales correctos intactos y ninguna reparación falsa en TODOS los fixtures.
+  const todos = ['actividad-multiplicacion-fracciones.txt', 'actividad-resta-fracciones.txt', 'cuestionario-estados-materia-v1.txt', 'examen-sistema-solar.txt', 'problemas-perimetro.txt', 'r3-examen-estados-materia-6.txt', 'r3-examen-sistema-solar-5.txt', 'r3-problemas-perimetro-sin-encabezado.txt', 'r4-t5-actividad-resta-4.txt', 'r5-t5-examen-sistema-solar-5.txt', 'r5-t4-rubrica-exposiciones.txt']
+  let intactos = true
+  for (const f of todos) { const x = await reparar(F(f), null); if (x.r.cambio || x.s.llamadas.length) intactos = false }
+  verificar(intactos, `3h. ${todos.length} materiales correctos: completamente intactos y sin llamadas`)
+  const idem = await reparar(t1.r.texto, null)
+  verificar(!idem.r.cambio && idem.r.estado === 'sin_defectos' && idem.s.llamadas.length === 0, '3i. Idempotencia: reparar un material ya reparado no cambia nada')
 
-  // 4. Aceptación
-  const sMala = simulado({ reparaciones: [REP_T1[0], { ...REP_T1[1], opciones: op([['a', '2/9'], ['b', '1/2'], ['c', '1/2'], ['d', '2/6']]) }, { ...REP_T1[2], opciones: op([['a', '4/12'], ['b', '4/8'], ['c', '5/8']]) }, { ...REP_T1[3], clave: 'd' }] })
-  const rMala = await repararMaterial(sMala.cliente, v3a.texto, v3a.reparacion)
-  const det = Object.fromEntries(rMala.reactivos.map((x) => [x.numero, `${x.resultado}:${x.motivo}`]))
-  verificar(rMala.estado === 'parcial' && det[1] === 'aplicada:validada' && det[2].startsWith('rechazada:persiste') && det[3] === 'rechazada:forma_invalida' && det[4].startsWith('rechazada') && fueraDe(v3a.texto, rMala.texto, [1])
-    && problemas(rMala.texto).join() === 'r2.multiples_correctas,r3.opciones_equivalentes,r4.multiples_correctas',
-    '4a. Reparaciones inválidas (sigue con dos correctas, falta una opción, clave a otra opción equivalente) se rechazan y SOLO ese bloque se revierte')
-  const sAjena = simulado({ reparaciones: [...REP_T1, { reactivo: 6, opciones: op([['a', '1'], ['b', '2'], ['c', '3'], ['d', '4']]), clave: 'a', procedimiento: '' }, { reactivo: 8, opciones: op([['a', 'x'], ['b', 'y'], ['c', 'z'], ['d', 'w']]), clave: 'a', procedimiento: '' }] })
-  const rAjena = await repararMaterial(sAjena.cliente, v3a.texto, v3a.reparacion)
-  verificar(rAjena.texto === r1.texto && rAjena.reactivos.length === 4, '4b. Una salida de IA no puede modificar reactivos ajenos a la solicitud (R6 y R8 devueltos se ignoran)')
-  const conProcedimiento = '1. ¿Cuánto es 1/3 + 1/6?\na) 2/9\nb) 1/2\nc) 3/6\nd) 2/6\nRespuesta correcta: b) 1/2\nProcedimiento: 1/3 = 2/6, entonces 2/6 + 1/6 = 3/6\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3\nRespuesta correcta: a) 2'
-  const sProc = simulado({ reparaciones: [{ reactivo: 1, opciones: op([['a', '2/9'], ['b', '1/2'], ['c', '2/3'], ['d', '2/6']]), clave: 'b', procedimiento: '1/3 = 2/6, entonces 2/6 + 1/6 = 3/5' }] })
-  const rProc = await repararMaterial(sProc.cliente, conProcedimiento, corregirMaterial(conProcedimiento).reparacion)
-  verificar(rProc.estado === 'sin_cambios' && rProc.texto === conProcedimiento && rProc.reactivos[0].motivo !== 'validada', '4c. Un procedimiento reparado que no llega a la clave se rechaza (sin nuevos errores)')
+  // 4. Respaldo con IA: aceptación
+  const sMala = simulado({ reparaciones: [{ reactivo: 4, opciones: op([['a', '3/4 × 1/2'], ['b', '2/3 × 5/4'], ['c', '1/5 × 1/3'], ['d', '2/7 × 3/8']]), clave: 'b', procedimiento: '' }] })
+  const mala = await reparar(T2R5, null, sMala)
+  verificar(mala.r.estado === 'parcial' && mala.r.reactivos.find((x) => x.numero === 4)!.resultado === 'rechazada' && problemas(mala.r.texto).join() === 'r4.sin_opcion_correcta' && reactivosDe(mala.r.texto).find((r) => r.numero === 4)!.opciones.get('b')!.texto === '2/3 × 5/4',
+    '4a. Propuesta de IA que no cumple la condición exacta: se rechaza y SOLO ese bloque queda como estaba (lo programático se conserva)')
+  const sAjena = simulado({ reparaciones: [{ reactivo: 4, opciones: op([['a', '3/4 × 1/2'], ['b', '3/2 × 5/4'], ['c', '1/5 × 1/3'], ['d', '2/7 × 3/8']]), clave: 'b', procedimiento: '' }, { reactivo: 1, opciones: op([['a', '1'], ['b', '2'], ['c', '3'], ['d', '4']]), clave: 'a', procedimiento: '' }, { reactivo: 6, opciones: op([['a', 'x'], ['b', 'y'], ['c', 'z'], ['d', 'w']]), clave: 'a', procedimiento: '' }] })
+  const ajena = await reparar(T2R5, { nivel: 'primaria', grado: 6, fase: 5 } as never, sAjena)
+  verificar(ajena.r.texto === t2.r.texto, '4b. Una salida de IA no puede modificar reactivos ajenos a la solicitud (R1 y R6 devueltos se ignoran)')
+  const contradictoria = '1. ¿Cuánto es 1/3 + 5/12?\na) 6/15\nb) 9/12\nc) 7/12\nRespuesta correcta: c) 7/12\nProcedimiento: 4/12 + 3/12 = 7/12\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3\nRespuesta correcta: a) 2'
+  const propuestaProc = (p: string) => simulado({ reparaciones: [{ reactivo: 1, opciones: op([['a', '6/15'], ['b', '9/12'], ['c', '7/12']]), clave: 'b', procedimiento: p }] })
+  const malProc = await reparar(contradictoria, null, propuestaProc('1/3 = 4/12, entonces 4/12 + 5/12 = 3/5'))
+  const bienProc = await reparar(contradictoria, null, propuestaProc('1/3 = 4/12, entonces 4/12 + 5/12 = 9/12'))
+  verificar(malProc.r.texto === malProc.v.texto && bienProc.r.estado === 'reparado' && bienProc.r.texto.includes('Respuesta correcta: b) 9/12') && bienProc.r.texto.includes('Procedimiento: 1/3 = 4/12, entonces 4/12 + 5/12 = 9/12'),
+    '4c. Clave y explicación contradictorias: la IA corrige ambas; un procedimiento que no llega a la clave se rechaza')
 
-  // 5. Fallos
-  const timeout = simulado(() => { const e = new Error('Request timed out.'); e.name = 'APIConnectionTimeoutError'; throw e })
-  const rT = await repararMaterial(timeout.cliente, v3a.texto, v3a.reparacion)
+  // 5. Fallos, costos y telemetría
+  const timeout = simulado(() => { throw new APIConnectionTimeoutError() })
+  const rT = await reparar(T2R5, null, timeout)
   const invalida = simulado(() => ({ content: [{ type: 'text', text: '{"reparaciones": "no"}' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } }))
-  const rI = await repararMaterial(invalida.cliente, v3a.texto, v3a.reparacion)
-  const truncada = simulado(() => ({ content: [{ type: 'text', text: '{"reparaciones": [' }], stop_reason: 'max_tokens', usage: { input_tokens: 10, output_tokens: 2000 } }))
-  const rM = await repararMaterial(truncada.cliente, v3a.texto, v3a.reparacion)
-  verificar(rT.estado === 'error' && rT.motivoError === 'timeout' && rT.texto === v3a.texto && rI.motivoError === 'json_invalido' && rI.texto === v3a.texto && rM.motivoError === 'truncado' && rM.texto === v3a.texto && timeout.llamadas.length === 1,
-    '5a. Timeout, salida estructurada inválida o truncada → se conserva el texto de V3-A, sin reintentos')
-  verificar(advertenciaMaterial(rT.texto) === 'Revisa antes de usar: el reactivo 1 tiene opciones con el mismo valor; el reactivo 2 tiene más de una opción correcta; el reactivo 3 tiene opciones con el mismo valor; el reactivo 4 tiene más de una opción correcta. Puedes pedirme que lo corrija.'
-    && advertenciaMaterial(r1.texto) === null && advertenciaMaterial(T5) === null,
-    '5b. Errores residuales confirmados → advertencia específica; material reparado o correcto → ninguna')
+  const rI = await reparar(T2R5, null, invalida)
+  const truncada = simulado(() => ({ content: [{ type: 'text', text: '{"reparaciones": [' }], stop_reason: 'max_tokens', usage: { input_tokens: 10, output_tokens: 3000 } }))
+  const rM = await reparar(T2R5, null, truncada)
+  const soloCodigo = (x: typeof rT) => problemas(x.r.texto).join() === 'r4.sin_opcion_correcta'
+  verificar(rT.r.motivoError === 'timeout' && rT.r.costoUsd === null && soloCodigo(rT) && rI.r.motivoError === 'json_invalido' && soloCodigo(rI) && rM.r.motivoError === 'truncado' && soloCodigo(rM) && timeout.llamadas.length === 1,
+    '5a. Timeout (tipo real de la SDK), salida inválida o truncada → se conservan las reparaciones programáticas, sin reintentos; costo del timeout DESCONOCIDO (no cero)')
+  verificar(motivoErrorApi(new APIConnectionTimeoutError()) === 'timeout' && motivoErrorApi(new APIUserAbortError()) === 'cancelada' && motivoErrorApi(new Error('x')).startsWith('excepcion:'),
+    '5b. Clasificación de timeout y cancelación por los tipos reales de error de la SDK (reparación y observación)')
+  verificar(advertenciaMaterial(rT.r.texto) === 'Revisa antes de usar: el reactivo 4 no tiene ninguna opción correcta. Puedes pedirme que lo corrija.' && advertenciaMaterial(t1.r.texto) === null && advertenciaMaterial(T5) === null,
+    '5c. Advertencia solo para el error residual confirmado (R4 tras la falla); material reparado o correcto → ninguna')
   const sesgado = Array.from({ length: 8 }, (_, i) => `${i + 1}. ¿Cuánto es ${i + 1} + 1?\na) ${i + 2}\nb) ${i + 9}\nc) ${i + 20}\nRespuesta correcta: a) ${i + 2}`).join('\n\n')
   verificar(auditarReactivos(sesgado).calidad.length > 0 && advertenciaMaterial(sesgado) === null && advertenciaMaterial(F('examen-sistema-solar.txt')) === null,
-    '5c. Sin advertencias rutinarias: observaciones de calidad (claves uniformes) o contenido no verificable no generan aviso')
-  verificar(/^\[REPARACION\] ruta=chat estado=reparado llamadas=1 solicitados=4 aplicadas=4 detalle=r1\.aplicada\.validada;r2/.test(lineaReparacion(r1, 'chat')) && !lineaReparacion(r1, 'chat').includes('3/4'),
-    '5d. Telemetría sin contenido: estado, llamadas, reactivos, resultado, tamaño, tokens, tiempo y costo')
+    '5d. Sin advertencias rutinarias: observaciones de calidad o contenido no verificable no generan aviso')
+  const linea = lineaReparacion(t2.r, 'chat')
+  verificar(/^\[REPARACION\] ruta=chat estado=reparado programaticas=3 enviados_ia=1 aplicadas=4 rechazadas=0 semantica_pendiente=1 residuales=0 llamadas=1 detalle=r1\.programatica\.aplicada\.validada;r2\.programatica\.aplicada\.validada\.semantica_pendiente;r4\.ia\.aplicada/.test(linea) && / costo_usd=\d/.test(linea) && lineaReparacion(rT.r, 'chat').includes('costo_usd=desconocido') && !linea.includes('3/2'),
+    '5e. Telemetría sin contenido: programáticas, enviados a IA, aceptadas, rechazadas, semántica pendiente, residuales, tokens, tiempo y costo (o «desconocido»)')
+  verificar(costoEstimadoUsd('claude-haiku-5-5', { entrada: 3000, salida: 900, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) === 0.00075 && costoEstimadoUsd('claude-haiku-5-5', { entrada: 150_000, salida: 0, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) === 0.075 && costoEstimadoUsd('claude-sonnet-5-5', { entrada: 0, salida: 0, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 1_000_000, busquedas: 0 }) === 0.1,
+    '5f. Tarifas oficiales (22-dic): Haiku 5.5 $0.10/$0.50 hasta 100K de prompt y $0.50/$2.50 por encima; Sonnet 5.5 lectura de caché 0.05× ($0.10)')
+
+  const tel = new TelemetriaTurno({ requestId: 'r', ejecucion: 'e', turnoId: null, docenteId: 'd', canal: 'texto' })
+  const medidoOk = medirCliente({ messages: { create: async () => ({ usage: { input_tokens: 3000, output_tokens: 900 } }) } } as never, tel, 'respuesta') as unknown as { messages: { create: (p: unknown) => Promise<unknown> } }
+  const medidoFalla = medirCliente({ messages: { create: async () => { throw new APIConnectionTimeoutError() } } } as never, tel, 'herramienta') as unknown as { messages: { create: (p: unknown) => Promise<unknown> } }
+  await medidoOk.messages.create({ model: 'claude-haiku-5-5' })
+  await medidoFalla.messages.create({ model: 'claude-haiku-5-5' }).catch(() => {})
+  const filasTel = tel.filas()
+  verificar((filasTel[0].etapas as { llamadas_costo_desconocido?: number }).llamadas_costo_desconocido === 1 && filasTel[2].estado === 'error',
+    '5g. Telemetría consolidada del turno: la llamada interrumpida queda como «llamadas_costo_desconocido», no como un costo cero válido')
 
   // Costo con el tamaño real de las solicitudes de esta ronda.
-  const tam = (t: string, destino = DESTINO_5) => { const m = corregirMaterial(t, { destino }); const rs = reactivosParaReparar(m.texto, m.reparacion); return { c: solicitudReparacion(rs, destino).length + instruccionesReparacion().length, n: rs.length } }
   // Calibrado con el verificador real (22-dic): ~2,500 tokens fijos de esquema y
   // formato estructurado, ~3 caracteres por token y ~800 de razonamiento.
   const estimar = (x: { c: number; n: number }) => { const entrada = Math.ceil(x.c / 3) + 2500; const salida = 800 + 120 * x.n; return { entrada, salida, costo: (entrada * 0.1 + salida * 0.5) / 1e6 } }
   console.info(`\ncosto estimado (Haiku 5.5, US$0.10/M entrada, US$0.50/M salida):`)
-  for (const [n, t] of [['T1 (4 reactivos)', T1], ['T2 (1 reactivo)', cuestionario], ['T3 (1 reactivo)', T3]] as const) { const x = tam(t); const e = estimar(x); console.info(`  ${n}: ${x.c} caracteres de solicitud ≈ ${e.entrada} tokens de entrada + ≈ ${e.salida} de salida → ≈ US$${e.costo.toFixed(5)}`) }
+  { const m = corregirMaterial(T2R5); const pend = reactivosParaReparar(m.texto, m.reparacion).filter((x) => x.numero === 4); const x = { c: solicitudReparacion(pend, null).length + instruccionesReparacion().length, n: pend.length }; const e = estimar(x); console.info(`  Ronda 5 T2/T3 (1 reactivo pendiente, R4): ${x.c} caracteres ≈ ${e.entrada} tokens de entrada + ≈ ${e.salida} de salida → ≈ US$${e.costo.toFixed(5)}; ronda 4 T1–T3 y ronda 5 T1: US$0 (sin llamada)`) }
 
   console.info('')
   if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }

@@ -1,0 +1,122 @@
+📝 EXAMEN
+Fase: Fase 5 (5° y 6° de primaria)
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Multiplicación de fracciones
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que las alumnas y los alumnos demuestren su comprensión del procedimiento para multiplicar fracciones, incluyendo fracciones propias, impropias y números mixtos, aplicando el algoritmo con precisión y sentido matemático.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención. Elige la opción que consideres correcta y márcala con una X. Solo hay una respuesta correcta por pregunta.
+
+✏️ REACTIVOS
+
+1. ¿Cuál es el resultado de multiplicar 1/2 × 3/4?
+
+a) 4/6
+b) 3/8
+c) 2/6
+d) 4/8
+
+Respuesta correcta: b) 3/8
+Procedimiento: Se multiplican los numeradores entre sí (1 × 3 = 3) y los denominadores entre sí (2 × 4 = 8). Resultado: 3/8.
+
+2. ¿Cuánto es 2/3 × 3/5?
+
+a) 5/8
+b) 6/15
+c) 2/5
+d) 6/8
+
+Respuesta correcta: c) 2/5
+Procedimiento: 2 × 3 = 6 y 3 × 5 = 15. La fracción resultante es 6/15, que simplificada (dividiendo numerador y denominador entre 3) es 2/5.
+
+3. Una receta pide 3/4 de litro de leche, pero Karla decide hacer solo 1/2 de la receta. ¿Cuánta leche necesita?
+
+a) 4/6 de litro
+b) 1/4 de litro
+c) 3/8 de litro
+d) 2/4 de litro
+
+Respuesta correcta: c) 3/8 de litro
+Procedimiento: 3/4 × 1/2 = 3/8. Se multiplica numerador por numerador y denominador por denominador.
+
+4. ¿Cuál es el resultado de 5/6 × 2/5?
+
+a) 10/30
+b) 7/11
+c) 1/3
+d) 2/6
+
+Respuesta correcta: c) 1/3
+Procedimiento: 5 × 2 = 10 y 6 × 5 = 30. La fracción 10/30 simplificada (entre 10) es 1/3.
+
+5. ¿Qué representa multiplicar una fracción por otra fracción menor que 1?
+
+a) El resultado siempre es mayor que ambas fracciones
+b) El resultado es igual a la suma de las dos fracciones
+c) El resultado siempre es menor que cualquiera de las dos fracciones originales
+d) El resultado siempre es un número entero
+
+Respuesta correcta: c) El resultado siempre es menor que cualquiera de las dos fracciones originales
+Procedimiento: Al multiplicar dos fracciones propias (menores que 1), el producto es siempre menor que cada uno de los factores. Por ejemplo, 1/2 × 1/2 = 1/4, que es menor que 1/2.
+
+6. ¿Cuánto es 4 × 2/3?
+
+a) 8/3
+b) 6/3
+c) 2/12
+d) 4/6
+
+Respuesta correcta: a) 8/3
+Procedimiento: El número entero 4 se escribe como 4/1. Entonces: 4/1 × 2/3 = 8/3. Esta fracción impropia equivale a 2 y 2/3.
+
+7. Un terreno mide 5/8 de hectárea. Si se usa 2/3 de ese terreno para sembrar maíz, ¿qué fracción del terreno se usa para el maíz?
+
+a) 7/24
+b) 10/24
+c) 10/11
+d) 5/12
+
+Respuesta correcta: b) 10/24
+Procedimiento: 5/8 × 2/3 = 10/24. Simplificada entre 2 es 5/12, aunque 10/24 también es correcta antes de simplificar. Nota: si el alumno simplifica, la respuesta es 5/12, que es equivalente a 10/24.
+
+8. ¿Cuál de estas multiplicaciones tiene como resultado 1/6?
+
+a) 1/2 × 1/4
+b) 1/3 × 1/2
+c) 2/3 × 1/4
+d) 1/4 × 2/3
+
+Respuesta correcta: b) 1/3 × 1/2
+Procedimiento: 1 × 1 = 1 y 3 × 2 = 6. Resultado: 1/6. Las opciones c) y d) son equivalentes entre sí y dan 2/12 = 1/6 también — se recomienda al docente revisar esta equivalencia con el grupo antes de aplicar el examen o ajustar las opciones.
+
+9. Rodrigo corrió 3/4 de un circuito que mide 2/5 de kilómetro. ¿Qué distancia recorrió?
+
+a) 5/9 de kilómetro
+b) 6/20 de kilómetro
+c) 1/4 de kilómetro
+d) 3/9 de kilómetro
+
+Respuesta correcta: b) 6/20 de kilómetro
+Procedimiento: 3/4 × 2/5 = 6/20, que simplificada es 3/10 de kilómetro.
+
+10. ¿Cuál es el resultado de 3/4 × 8/9?
+
+a) 24/36
+b) 11/13
+c) 2/3
+d) 3/8
+
+Respuesta correcta: c) 2/3
+Procedimiento: 3 × 8 = 24 y 4 × 9 = 36. La fracción 24/36 simplificada (dividiendo entre 12) es 2/3. También puede simplificarse antes de multiplicar: 3/4 × 8/9 → se simplifica 3 con 9 (quedan 1 y 3) y 8 con 4 (quedan 2 y 1), dando 1/1 × 2/3 = 2/3.
+
+📊 PUNTAJE
+Cada reactivo correcto vale 1 punto.
+Total: 10 puntos.
+Escala de calificación:
+9-10 puntos: Excelente
+7-8 puntos: Bueno
+5-6 puntos: Suficiente
+Menos de 5 puntos: Necesita reforzamiento

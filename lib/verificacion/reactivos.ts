@@ -121,6 +121,45 @@ export function objetivoDe(enunciado: string): Q | null {
 // de valores no distingue esas propiedades (9/12 y 3/4 valen lo mismo, pero
 // «simplifica» solo acepta una). Con duda → propiedad (no verificable).
 export type Objetivo = 'resultado' | 'propiedad'
+
+// Operación binaria escrita («2/3 × 5/4», «6 × 3/4»): operandos tal como se
+// escribieron (numerador y denominador sin simplificar) y operador.
+export type Operando = { n: number; d: number }
+export type OperacionBinaria = { a: Operando; op: '+' | '-' | '*' | '÷'; b: Operando; simbolo: string }
+const OPERANDO = String.raw`(\d+)(?:\s*\/\s*(\d+))?`
+export function operacionBinaria(texto: string): OperacionBinaria | null {
+  const original = sinAclaraciones(texto).trim().replace(/[.;,]$/, '')
+  const m = original.match(new RegExp(String.raw`^${OPERANDO}\s*([+\-−–×·*÷:x])\s*${OPERANDO}$`, 'i'))
+  if (!m || (m[3] === ':' && !/\s:\s/.test(original)) || (/x/i.test(m[3]) && !/\sx\s/i.test(original))) return null
+  const op = plano(` ${m[3]} `).trim().replace(/^x$/i, '*').replace(/^:$/, '÷') as OperacionBinaria['op']
+  const a = { n: Number(m[1]), d: Number(m[2] ?? 1) }
+  const b = { n: Number(m[4]), d: Number(m[5] ?? 1) }
+  return a.d && b.d && ['+', '-', '*', '÷'].includes(op) ? { a, op, b, simbolo: m[3] } : null
+}
+export const valorOperando = (o: Operando): Q => q(o.n, o.d)
+export function valorOperacion(o: OperacionBinaria): Q | null {
+  const [x, y] = [valorOperando(o.a), valorOperando(o.b)]
+  if (o.op === '+') return q(x[0] * y[1] + y[0] * x[1], x[1] * y[1])
+  if (o.op === '-') return q(x[0] * y[1] - y[0] * x[1], x[1] * y[1])
+  if (o.op === '*') return q(x[0] * y[0], x[1] * y[1])
+  return y[0] ? q(x[0] * y[1], x[1] * y[0]) : null
+}
+const menor = (x: Q, y: Q) => x[0] * y[1] < y[0] * x[1]
+
+// Condición inequívoca sobre el resultado de cada opción: «mayor/menor que
+// ambos factores» (o «que los dos factores»). Se comprueba con aritmética
+// exacta sobre los operandos de cada opción; null si el enunciado no la pide.
+export type Comparacion = 'mayor_que_ambos' | 'menor_que_ambos'
+export function comparacionDe(enunciado: string): Comparacion | null {
+  const m = normal(enunciado).match(/\b(mayor|menor)(?:es)?\s+que\s+(?:ambos|los\s+dos|cada\s+uno\s+de\s+los)\s+(?:factores|numeros|fracciones|terminos)\b/)
+  return m ? (m[1] === 'mayor' ? 'mayor_que_ambos' : 'menor_que_ambos') : null
+}
+export function cumpleComparacion(o: OperacionBinaria, c: Comparacion): boolean {
+  const v = valorOperacion(o)
+  if (!v) return false
+  const [x, y] = [valorOperando(o.a), valorOperando(o.b)]
+  return c === 'mayor_que_ambos' ? menor(x, v) && menor(y, v) : menor(v, x) && menor(v, y)
+}
 const PROPIEDAD = /\b(?:denominador|numerador|multiplo|m\.?\s?c\.?\s?m\b|minimo comun|divisor|factor comun|procedimiento|pasos?\b|primero\b|despues\b|estrategia|que operacion|cual operacion|que se hace|como se\b|por que\b|error|equivoca|mayor\b|menor\b|compar|orden|aproxima|estima|redonde|equivalen|simplific|minima expresion|irreducible|representa|se lee\b)/
 export function objetivoDelEnunciado(enunciado: string): Objetivo {
   return PROPIEDAD.test(normal(sinAclaraciones(enunciado))) ? 'propiedad' : 'resultado'
@@ -230,7 +269,7 @@ export type EstadoReactivo = {
   numero: number
   // La respuesta se comprueba contra el enunciado (directo o inverso).
   verificable: boolean
-  tipo: 'directo' | 'inverso' | null
+  tipo: 'directo' | 'inverso' | 'comparacion' | null
   correctas: string[]
   letraClave: string | null
   // Aritmética explícita de la solución (no prueba el planteamiento).
@@ -295,6 +334,17 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
     resultadoEscrito = p.final
   }
   const base: EstadoReactivo = { numero: r.numero, verificable: false, tipo: null, correctas: [], letraClave, operaciones, problemas }
+  // Condición exacta sobre cada opción («mayor que ambos factores»): se
+  // comprueba aunque la pregunta no pida un valor.
+  const comparacion = comparacionDe(r.enunciado)
+  const operaciones_ = comparacion && r.opciones.size >= 2 ? [...r.opciones].map(([l, o]) => [l, operacionBinaria(o.texto)] as const) : []
+  if (comparacion && operaciones_.length && operaciones_.every(([, o]) => o)) {
+    const correctas = operaciones_.filter(([, o]) => cumpleComparacion(o!, comparacion)).map(([l]) => l)
+    if (!correctas.length) problemas.push('sin_opcion_correcta')
+    if (correctas.length > 1) problemas.push('multiples_correctas')
+    for (const c of r.claves) if (c.letra && !correctas.includes(c.letra)) problemas.push('clave_incorrecta')
+    return { ...base, verificable: true, tipo: 'comparacion', correctas, problemas: [...new Set(problemas)] }
+  }
   // Pregunta por una propiedad (no por el valor): no verificable, y la
   // igualdad de valores entre opciones tampoco es un defecto demostrable.
   if (objetivoDelEnunciado(r.enunciado) === 'propiedad') return { ...base, problemas: [...new Set(problemas)] }

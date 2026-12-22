@@ -1161,7 +1161,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         const latido = o.latir ? setInterval(o.latir, 5_000) : null
         try {
           const r = await repararMaterial(medirCliente(client, telemetriaUso, 'herramienta'), actual, reparacion, { destino: contextoEducativoDelTurno, senal: cancelacion.señal })
-          if (r.llamadas) console.log(lineaReparacion(r, ruta))
+          if (r.reactivos.length) console.log(lineaReparacion(r, ruta))
           actual = r.texto
         } catch (e) {
           console.error(`[REPARACION] sin reparación (${(e as Error).name}); se entrega el texto de V3-A`)

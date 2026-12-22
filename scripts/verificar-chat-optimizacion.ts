@@ -57,9 +57,11 @@ function verificar(ok: boolean, nombre: string) {
   verificar(costoEstimadoUsd('claude-sonnet-4-6', { entrada: 1000, salida: 100, cacheEscritura: 10_000, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) === 0.042
     && costoEstimadoUsd('claude-sonnet-4-6', { entrada: 0, salida: 0, cacheEscritura: 10_000, cacheEscritura1h: 10_000, cacheLectura: 0, busquedas: 0 }) === 0.06
     && costoEstimadoUsd('claude-sonnet-4-6', { entrada: 0, salida: 0, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 10_000, busquedas: 1 }) === 0.013
-    && costoEstimadoUsd('claude-haiku-5-5', { entrada: 1_000_000, salida: 0, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) === 0.1
+    && costoEstimadoUsd('claude-haiku-5-5', { entrada: 100_000, salida: 0, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) === 0.01
+    && costoEstimadoUsd('claude-haiku-5-5', { entrada: 1_000_000, salida: 0, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) === 0.5
+    && costoEstimadoUsd('claude-sonnet-5-5', { entrada: 0, salida: 0, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 10_000, busquedas: 0 }) === 0.001
     && costoEstimadoUsd('modelo-desconocido', { entrada: 5, salida: 5, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 2 }) === 0.02,
-    'E0-1. Costo estimado con tarifas verificadas: entrada, salida, escritura de caché 1.25× (5 min) o 2× (1 h), lectura 0.1× y búsqueda web $0.01')
+    'E0-1. Costo estimado con tarifas verificadas: entrada, salida, escritura de caché 1.25× (5 min) o 2× (1 h), lectura 0.1× (0.05× en Sonnet 5.5), tramo de Haiku 5.5 sobre 100K tokens y búsqueda web $0.01')
 
   let reloj = 1000
   const tel = new TelemetriaTurno({ requestId: 'req-1', ejecucion: 'ej-1', turnoId: null, docenteId: '00000000-0000-0000-0000-000000000001', canal: 'texto' }, 1000, () => reloj)

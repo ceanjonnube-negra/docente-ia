@@ -10,6 +10,7 @@
 // Uso: npx tsx scripts/verificar-verificador.ts
 
 import { readFileSync } from 'node:fs'
+import { APIConnectionTimeoutError, InternalServerError } from '@anthropic-ai/sdk'
 import type { EvidenciaAcervo, PiezaEvidencia } from '../lib/acervo/evidencia'
 import type { FragmentoAcervo } from '../lib/acervo/recuperar'
 import { claveCalculada, controlar, esEvasiva, lineaVerificacion, nombresPropios, renglonesProtegidos, verificarContenido, type Correccion, type RegistroControl } from '../lib/verificacion/verificador'
@@ -120,8 +121,8 @@ async function main() {
   verificar(consultasHechas.length === 3 && caida.estado === 'sin_cambios' && caida.texto === TEXTO, '6e. Tope de consultas al acervo (3); una falla de búsqueda no rompe la verificación')
 
   // 7. Fallas técnicas: el contenido queda intacto
-  const error = await verificarContenido(cliente(async () => { throw Object.assign(new Error('x'), { status: 529 }) }), { texto: TEXTO, tipo: 'material' })
-  const timeout = await verificarContenido(cliente(async () => { throw Object.assign(new Error('t'), { name: 'APIConnectionTimeoutError' }) }), { texto: TEXTO, tipo: 'material' })
+  const error = await verificarContenido(cliente(async () => { throw new InternalServerError(529, { type: 'error', error: { type: 'overloaded_error', message: 'x' } }, 'x', new Headers()) }), { texto: TEXTO, tipo: 'material' })
+  const timeout = await verificarContenido(cliente(async () => { throw new APIConnectionTimeoutError() }), { texto: TEXTO, tipo: 'material' })
   const invalido = await verificarContenido(cliente(async () => ({ content: [{ type: 'text', text: '{no json' }], usage: {} })), { texto: TEXTO, tipo: 'material' })
   const truncado = await verificarContenido(cliente(respuesta(propuestas, { stop_reason: 'max_tokens' })), { texto: TEXTO, tipo: 'material' })
   verificar([error, timeout, invalido, truncado].every((r) => r.estado === 'error' && r.texto === TEXTO && !r.aplicadas.length) && timeout.motivoError === 'timeout' && invalido.motivoError === 'json_invalido' && error.motivoError === 'api:529' && truncado.motivoError === 'truncado',

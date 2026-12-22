@@ -26,7 +26,7 @@ import type { PerfilContenido } from '@/lib/clasificadorNivel0'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { buscadorDelAcervo } from './evidenciaBajoDemanda'
 import { esMaterial, verificarMaterial } from './seleccion'
-import { lineaAuditoria, lineaVerificacion } from './verificador'
+import { facturacionDesconocida, lineaAuditoria, lineaVerificacion } from './verificador'
 
 export const observacionActiva = (env = process.env) => env.VERIFICACION_OBSERVACION === '1' && env.VERCEL_ENV === 'preview'
 
@@ -88,7 +88,9 @@ export async function observarVerificacion(cliente: Cliente, sb: SupabaseClient,
     const anterior = previo ? ` previo=${previo.modelo}:${previo.motivoError ?? previo.estado}:${previo.uso.entrada}/${previo.uso.salida}:${previo.ms}ms` : ''
     const r = seleccion.recomendacion
     const perfil = ` perfil=${r.perfil ? `${r.perfil.tipos.join('+')}:${r.perfil.riesgo}` : '-'} recomendado=${r.modelo}:${r.controles}${lineaContexto(s)}`
-    return `${lineaVerificacion(resultado, s.ruta, { regla: seleccion.regla, respaldoTecnico })}${perfil}${anterior} llamadas=${previo ? 2 : 1} costo_usd=${Math.round(costo * 1e6) / 1e6} turno=${s.turno!.turnoId}`
+    // Llamadas sin uso reportado (interrumpidas): costo desconocido, no cero.
+    const desconocidas = [previo, resultado].filter((r) => r && facturacionDesconocida(r)).length
+    return `${lineaVerificacion(resultado, s.ruta, { regla: seleccion.regla, respaldoTecnico })}${perfil}${anterior} llamadas=${previo ? 2 : 1} costo_usd=${Math.round(costo * 1e6) / 1e6}${desconocidas ? `+desconocido(${desconocidas})` : ''} turno=${s.turno!.turnoId}`
   } catch (e) {
     return `[VERIFICACION] ruta=${s.ruta} turno=${s.turno!.turnoId} estado=error motivo=excepcion:${(e as Error).name.slice(0, 40)}`
   }
