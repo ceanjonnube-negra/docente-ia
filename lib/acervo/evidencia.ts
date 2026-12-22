@@ -19,7 +19,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { buscarAcervo, coinciden, terminosDeConsulta, type FragmentoAcervo } from './recuperar'
 
 export type PiezaEvidencia = { clave: string; fragmento: FragmentoAcervo; extracto: string }
-export type EvidenciaAcervo = { piezas: PiezaEvidencia[]; terminos: string[]; fase: number | null; cicloVigente: string; ms: number; recuperados: number }
+export type ContextoEducativo = { nivel: 'preescolar' | 'primaria' | 'secundaria' | null; grado: number | null; fase: number | null }
+export type EvidenciaAcervo = { piezas: PiezaEvidencia[]; terminos: string[]; fase: number | null; contexto: ContextoEducativo; cicloVigente: string; ms: number; recuperados: number }
 
 // Activo en Preview (E2E, donde existe el acervo) o con ACERVO_EDUCATIVO=1;
 // ACERVO_EDUCATIVO=0 lo apaga. Production no lo tiene hasta su promoción.
@@ -27,6 +28,28 @@ export const acervoActivo = (env = process.env) => env.ACERVO_EDUCATIVO !== '0' 
 
 const normal = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 const ORDINALES: Record<string, number> = { primer: 1, primero: 1, segundo: 2, tercer: 3, tercero: 3, cuarto: 4, quinto: 5, sexto: 6 }
+
+// Nivel, grado y fase que el docente indica en el mensaje (prioridad sobre
+// el grupo activo). Campos null si no los menciona.
+export function contextoExplicito(mensaje: string): ContextoEducativo {
+  const n = normal(mensaje)
+  if (/\bpreescolar\b|\bkinder\b|\bjardin de ninos\b/.test(n)) {
+    const g = n.match(/\b([1-3])\s*(?:°|º|o|er|ro|do)?\s*(?:grado\s*)?(?:de\s+)?preescolar\b/)
+    return { nivel: 'preescolar', grado: g ? Number(g[1]) : null, fase: 2 }
+  }
+  const m = n.match(/\b([1-6])\s*(?:°|º|o|er|ro|do|to)?\s*(?:grado\s*)?(?:de\s+)?(primaria|secundaria)\b/) ?? n.match(/\b(primer|primero|segundo|tercer|tercero|cuarto|quinto|sexto)\s+(?:grado\s+)?(?:de\s+)?(primaria|secundaria)\b/)
+  if (!m) return /\bsecundaria\b/.test(n) ? { nivel: 'secundaria', grado: null, fase: 6 } : /\bprimaria\b/.test(n) ? { nivel: 'primaria', grado: null, fase: null } : { nivel: null, grado: null, fase: null }
+  const g = /^\d$/.test(m[1]) ? Number(m[1]) : ORDINALES[m[1]]
+  if (m[2] === 'secundaria') return { nivel: 'secundaria', grado: g <= 3 ? g : null, fase: 6 }
+  return { nivel: 'primaria', grado: g, fase: g <= 2 ? 3 : g <= 4 ? 4 : 5 }
+}
+
+// Contexto del grupo activo: nivel único del docente y grado de la sesión.
+export function contextoDelGrupo(niveles: string[], grado: string | null | undefined, fase: number | null): ContextoEducativo {
+  const n = [...new Set(niveles)].filter((x) => x === 'preescolar' || x === 'primaria' || x === 'secundaria')
+  const g = Number(String(grado ?? '').match(/[1-6]/)?.[0]) || null
+  return { nivel: n.length === 1 ? n[0] as ContextoEducativo['nivel'] : null, grado: n.length === 1 ? g : null, fase }
+}
 
 // Fase que el docente indica en el mensaje (prioridad sobre la del grupo).
 export function faseExplicita(mensaje: string): number | null {
@@ -60,23 +83,44 @@ export function extracto(texto: string, terminos: string[], maximo = 900): strin
   return `${inicio > 0 ? '…' : ''}${plano.slice(inicio, inicio + maximo).trim()}${inicio + maximo < plano.length ? '…' : ''}`
 }
 
-export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: string, opciones: { faseGrupo: number | null; curricular: boolean; ahora?: Date }): Promise<EvidenciaAcervo | null> {
+// Orden de la evidencia factual: primero la pertinencia (términos de la
+// consulta presentes); a igual pertinencia, el mismo grado, luego la misma
+// fase y luego el mismo nivel (un documento de varios niveles, como NASA,
+// cuenta como del nivel). Otro nivel solo entra si el propio no tiene al
+// menos dos fragmentos con la máxima pertinencia encontrada (nunca se
+// descarta un fragmento más pertinente por ser de otro nivel cuando el
+// propio no alcanza esa pertinencia).
+export function priorizarPorNivel(fragmentos: FragmentoAcervo[], terminos: string[], c: ContextoEducativo, n: number): FragmentoAcervo[] {
+  const cobertura = (f: FragmentoAcervo) => terminosPresentes(`${f.encabezado} ${f.texto}`, terminos).length
+  const delNivel = (f: FragmentoAcervo) => !c.nivel || !f.niveles?.length || f.niveles.includes(c.nivel)
+  const cercania = (f: FragmentoAcervo) => (c.grado && delNivel(f) && f.grados?.includes(c.grado) ? 3 : 0) + (c.fase && f.fases?.includes(c.fase) ? 2 : 0) + (delNivel(f) ? 1 : 0)
+  const ordenados = [...fragmentos].sort((a, b) => cobertura(b) - cobertura(a) || cercania(b) - cercania(a) || b.puntaje - a.puntaje)
+  const maxima = ordenados.length ? cobertura(ordenados[0]) : 0
+  const propios = ordenados.filter(delNivel)
+  return (propios.filter((f) => cobertura(f) === maxima).length >= 2 ? propios : ordenados).slice(0, n)
+}
+
+export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: string, opciones: { faseGrupo: number | null; contextoGrupo?: ContextoEducativo; curricular: boolean; ahora?: Date }): Promise<EvidenciaAcervo | null> {
   const t0 = Date.now()
   const terminos = terminosDeConsulta(mensaje)
   if (!terminos.length || (terminos.length === 1 && terminos[0].length < 8)) return null
-  const fase = faseExplicita(mensaje) ?? opciones.faseGrupo
+  const explicito = contextoExplicito(mensaje)
+  const grupo = opciones.contextoGrupo ?? { nivel: null, grado: null, fase: opciones.faseGrupo }
+  const fase = explicito.fase ?? (explicito.nivel ? null : opciones.faseGrupo)
+  // Lo que el docente dice manda; si no dice nada, el grupo activo.
+  const contexto: ContextoEducativo = explicito.nivel ? { ...explicito, fase } : { ...grupo, fase }
   const [factual, curricular] = await Promise.all([
-    buscarAcervo(sb, mensaje, { fase, autoridad: 'factual', limite: 8 }),
+    buscarAcervo(sb, mensaje, { fase, autoridad: 'factual', limite: 12 }),
     opciones.curricular && fase ? buscarAcervo(sb, mensaje, { fase, autoridad: 'curricular', limite: 4 }) : Promise.resolve([] as FragmentoAcervo[]),
   ])
   const minimo = Math.min(2, terminos.length)
   const pertinentes = (lista: FragmentoAcervo[], n: number) => lista.filter((f) => terminosPresentes(`${f.encabezado} ${f.texto}`, terminos).length >= minimo).slice(0, n)
   const piezas: PiezaEvidencia[] = [
-    ...pertinentes(factual, 4).map((f, i) => ({ clave: `E${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos)) })),
+    ...priorizarPorNivel(pertinentes(factual, 12), terminos, contexto, 4).map((f, i) => ({ clave: `E${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos)) })),
     ...pertinentes(curricular, 2).map((f, i) => ({ clave: `C${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos), 1200) })),
   ]
   const recuperados = factual.length + curricular.length
-  return { piezas, terminos, fase, cicloVigente: cicloEscolarVigente(opciones.ahora), ms: Date.now() - t0, recuperados }
+  return { piezas, terminos, fase, contexto, cicloVigente: cicloEscolarVigente(opciones.ahora), ms: Date.now() - t0, recuperados }
 }
 
 const anterior = (ciclo: string | null, vigente: string) => !!ciclo && ciclo < vigente

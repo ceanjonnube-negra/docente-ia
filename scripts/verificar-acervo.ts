@@ -18,8 +18,12 @@ import { esIpNoPublica } from '../lib/vigilancia/descargaSegura'
 import { AUTORIDADES_TLS } from '../lib/vigilancia/intermediosTls'
 import tls from 'node:tls'
 import { X509Certificate } from 'node:crypto'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { FuentesVerificadas, filasDeEnlaces } from '../components/Asistente/FuentesVerificadas'
+import { afirmacionesDe, analizarRiesgo, lineaPrecision, metricasPrecision, senalesDe } from '../lib/acervo/riesgo'
 import { descargarSeguro, lookupSeguro, type RespuestaCruda } from '../lib/vigilancia/descargaSegura'
-import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
+import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, contextoDelGrupo, contextoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, datosVerificables } from '../lib/acervo/citas'
 import { fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
 
@@ -96,7 +100,7 @@ verificar(faseExplicita('Examen para quinto de primaria') === 5 && faseExplicita
 verificar(cicloEscolarVigente(new Date('2026-12-21')) === '2026-2027' && cicloEscolarVigente(new Date('2027-03-01')) === '2026-2027' && cicloEscolarVigente(new Date('2027-08-20')) === '2027-2028', '8b. Ciclo escolar vigente (agosto a julio)')
 verificar(JSON.stringify(terminosDeConsulta('Hazme un mapa conceptual del ciclo del agua para tercero')) === JSON.stringify(['ciclo', 'agua']) && JSON.stringify(terminosDeConsulta('Hazme un examen de 5 preguntas sobre la Independencia de México')) === JSON.stringify(['independencia', 'mexico']),
   '8c. Las palabras de la tarea (mapa, examen, preguntas…) no recuperan evidencia; las del tema sí')
-const pieza = (clave: string, texto: string, extra: Partial<PiezaEvidencia['fragmento']> = {}): PiezaEvidencia => ({ clave, extracto: texto, fragmento: { fragmento_id: 1, identidad: 'edu:sep:nuestros-saberes-5', titulo: 'Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado', institucion: 'Secretaría de Educación Pública (Dirección General de Materiales Educativos)', autoridad: 'factual', ciclo: '2023-2024', pagina: 220, encabezado: 'Nuestros saberes 5°, p. 220', texto, url: 'https://conocetuslibros.sep.gob.mx/x.pdf#page=220', puntaje: 5, ...extra } })
+const pieza = (clave: string, texto: string, extra: Partial<PiezaEvidencia['fragmento']> = {}): PiezaEvidencia => ({ clave, extracto: texto, fragmento: { fragmento_id: 1, identidad: 'edu:sep:nuestros-saberes-5', titulo: 'Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado', institucion: 'Secretaría de Educación Pública (Dirección General de Materiales Educativos)', autoridad: 'factual', ciclo: '2023-2024', pagina: 220, encabezado: 'Nuestros saberes 5°, p. 220', texto, url: 'https://conocetuslibros.sep.gob.mx/x.pdf#page=220', niveles: ['primaria'], grados: [5], fases: [5], puntaje: 5, ...extra } })
 const IGUALA = 'El México independiente El 24 de febrero del año 1821, Agustín de Iturbide promulgó el Plan de Iguala para declarar la Independencia.'
 const piezas = [pieza('E1', IGUALA), pieza('E2', 'Los aerosoles son diminutas partículas sólidas o gotas de líquido suspendidas en el aire.', { identidad: 'edu:nasa:calendario-ciencia-2027', ciclo: null, pagina: 7, url: 'https://assets.science.nasa.gov/x.pdf#page=7', institucion: 'NASA (Administración Nacional de Aeronáutica y el Espacio)', titulo: 'Ciencia de la NASA 2027' })]
 const respuesta = 'El Plan de Iguala se proclamó el 24 de febrero de 1821 [E1]. El humo contiene partículas sólidas suspendidas en el aire, llamadas aerosoles. [E2] Es un buen tema para tu clase.'
@@ -122,7 +126,7 @@ const releida = fuentes.map((f) => leerFuenteConfirmada(JSON.parse(JSON.stringif
 const enlaces = fuentesConEnlace(releida.filter(Boolean) as never)
 verificar(releida.every(Boolean) && enlaces.length === 2 && enlaces.every((e) => e.clase === 'consultada' && !!e.nota) && leerFuenteConfirmada({ ...fuentes[0], url: 'http://x' }) === null && leerFuenteConfirmada({ ...fuentes[0], identidad: 'x' }) === null,
   '8i. Persistencia: la fuente se relee validada (enlace https, identidad) y se presenta con su nota')
-const ev: EvidenciaAcervo = { piezas, terminos: ['plan', 'iguala'], fase: 5, cicloVigente: '2026-2027', ms: 1, recuperados: 2 }
+const ev: EvidenciaAcervo = { piezas, terminos: ['plan', 'iguala'], fase: 5, contexto: { nivel: 'primaria', grado: 5, fase: 5 }, cicloVigente: '2026-2027', ms: 1, recuperados: 2 }
 const bloque = bloqueEvidenciaAcervo(ev)
 verificar(bloque.includes('[E1] Secretaría de Educación Pública') && bloque.includes('anterior al ciclo vigente') && /no basta con que comparta palabras/.test(bloque) && /nunca justifica un error/.test(bloque) && /fuente factual nunca los sustituye/.test(bloque) && !/https?:\/\//.test(bloque),
   '8j. Paquete: claves, edición y ciclo, reglas de respaldo, ejemplos correctos y autoridad curricular; sin URLs para el modelo')
@@ -170,6 +174,55 @@ verificar(/Cuando uses información de un fragmento, escribe su clave/.test(bloq
 verificar(/con claridad y naturalidad, sin muletillas de duda/.test(INSTRUCCION_PRECISION_EDUCATIVA) && /excepción relevante/.test(INSTRUCCION_PRECISION_EDUCATIVA) && INSTRUCCION_PRECISION_EDUCATIVA.length < 500
   && /if \(evidenciaAcervo\) contextoEnriquecido \+= `\\n\\n\$\{INSTRUCCION_PRECISION_EDUCATIVA\}`/.test(readFileSync('app/api/chat/route.ts', 'utf8')),
   '10h. Precisión en todo turno educativo con tema (con o sin evidencia), breve y sin volver inseguro al asistente')
+
+// ============================================================
+// 11. A1 fuentes agrupadas, A2 prioridad por nivel, A3 detector de riesgo
+// ============================================================
+const fa = (pagina: number, ciclo = '2023-2024', identidad = 'edu:sep:nuestros-saberes-5') => ({ tipo: 'acervo' as const, identidad, autoridad: 'factual' as const, titulo: 'Nuestros saberes 5° — SEP', url: `https://conocetuslibros.sep.gob.mx/ns5.pdf#page=${pagina}`, pagina, ciclo, edicionAnterior: true, nota: `p. ${pagina} · edición del ciclo ${ciclo} (anterior al ciclo vigente 2026-2027)`, consultadoEn: '2026-12-21T12:00:00.000Z' })
+const fuentesA1 = [fa(138), fa(136), { ...fa(148, '2025-2026', 'edu:sep:nuestros-saberes-6'), titulo: 'Nuestros saberes 6° — SEP', url: 'https://conocetuslibros.sep.gob.mx/ns6.pdf#page=148' }, { tipo: 'oficial_externa' as const, titulo: 'SEP', url: 'https://www.gob.mx/sep', consultadoEn: '2026-12-21T12:00:00.000Z' }]
+const filas = filasDeEnlaces(fuentesConEnlace(fuentesA1))
+const g1 = filas[0]
+verificar(filas.length === 3 && g1.tipo === 'grupo' && g1.enlaces.map((e) => e.etiqueta).join() === 'p. 136,p. 138' && g1.nota === 'edición del ciclo 2023-2024 (anterior al ciclo vigente 2026-2027)' && filas[2].tipo === 'enlace',
+  '11a. A1: fuentes agrupadas por documento y edición (un título, un enlace por página en orden); las demás fuentes, un enlace cada una')
+const html = renderToStaticMarkup(createElement(FuentesVerificadas, { fuentes: fuentesA1 }))
+verificar((html.match(/Nuestros saberes 5° — SEP<\/span>/g) ?? []).length === 1 && html.includes('href="https://conocetuslibros.sep.gob.mx/ns5.pdf#page=136"') && html.includes('href="https://conocetuslibros.sep.gob.mx/ns5.pdf#page=138"') && /text-blue-600/.test(html) && (html.match(/anterior al ciclo vigente/g) ?? []).length === 2,
+  '11b. A1: el título y la edición aparecen una vez por documento; enlaces azules por página, sin URLs nuevas')
+const panel = readFileSync('components/Asistente/AsistentePanel.tsx', 'utf8')
+verificar(/\(esDoc \|\| !m\.texto \|\| esAvisoTecnicoDeArchivo\(m\.texto\)\) && \([\s\S]{0,120}<FuentesVerificadas fuentes=\{m\.fuentesConfirmadas\} \/>/.test(panel) && !/VistaPreviaDocumento[^>]*fuentes/.test(panel),
+  '11c. A1: en documentos, las fuentes van fuera de la vista previa y de la tarjeta (no se imprimen, copian ni descargan)')
+verificar(JSON.stringify(contextoExplicito('Examen para tercero de secundaria')) === JSON.stringify({ nivel: 'secundaria', grado: 3, fase: 6 }) && JSON.stringify(contextoExplicito('para quinto de primaria')) === JSON.stringify({ nivel: 'primaria', grado: 5, fase: 5 })
+  && JSON.stringify(contextoExplicito('actividad para primaria')) === JSON.stringify({ nivel: 'primaria', grado: null, fase: null }) && contextoExplicito('Explícame la fotosíntesis').nivel === null
+  && JSON.stringify(contextoDelGrupo(['primaria'], '3° A', 4)) === JSON.stringify({ nivel: 'primaria', grado: 3, fase: 4 }) && contextoDelGrupo(['primaria', 'secundaria'], '3', null).nivel === null,
+  '11d. A2: contexto explícito del mensaje (nivel, grado, fase) y, si no lo hay, el del grupo activo')
+const fr2 = (identidad: string, niveles: string[], grados: number[], fases: number[], texto: string, puntaje = 5) => ({ fragmento_id: 1, identidad, titulo: identidad, institucion: 'SEP', autoridad: 'factual' as const, ciclo: null, pagina: 1, encabezado: identidad, texto, url: 'https://x.gob.mx/a.pdf#page=1', niveles, grados, fases, puntaje })
+const T2 = ['compresibilidad', 'gases']
+const m3 = fr2('m3', ['primaria'], [3], [4], 'La compresibilidad es mayor en los gases.', 3)
+const m5 = fr2('m5', ['primaria'], [5], [5], 'La compresibilidad se presenta en los gases.', 9)
+const m5b = fr2('m5b', ['primaria'], [5], [5], 'Los gases tienen compresibilidad alta.', 8)
+const msec = fr2('msec', ['secundaria'], [2], [6], 'Los gases son compresibles; la compresibilidad se explica con el modelo cinético.', 20)
+const soloNs3 = fr2('ns3x', ['primaria'], [3], [4], 'Los gases ocupan todo el recipiente.', 30)
+const ctx3 = { nivel: 'primaria' as const, grado: 3, fase: 4 }
+verificar(priorizarPorNivel([m5, msec, m3, m5b], T2, ctx3, 4).map((f) => f.identidad).join() === 'm3,m5,m5b' && priorizarPorNivel([msec, m5, soloNs3], T2, ctx3, 4).map((f) => f.identidad).join() === 'm5,msec,ns3x'
+  && priorizarPorNivel([fr2('nasa', ['primaria', 'secundaria'], [], [], 'La compresibilidad de los gases.', 1), msec, m5], T2, ctx3, 4).map((f) => f.identidad).join() === 'm5,nasa',
+  '11e. A2: a igual pertinencia, mismo grado > fase > nivel; otro nivel solo sin cobertura propia suficiente; la pertinencia manda sobre el grado; un documento de varios niveles cuenta como del nivel')
+const examen = ['📝 EXAMEN', 'Fase: Fase 5', 'Campo Formativo: Ética, Naturaleza y Sociedades', 'Instrucciones: lee con atención y responde.', '1. ¿Quién firmó el Plan de Iguala? (2 puntos)', 'a) Hidalgo', 'b) Iturbide', 'Respuesta: ______________', 'Puntaje total: 10', 'EVALUACIÓN',
+  'El Plan de Iguala se proclamó el 24 de febrero de 1821.', 'Todos los gases son invisibles.', 'Si lo puedes ver, no es solo gas.', 'El agua hierve cuando recibe suficiente calor.', 'El agua hierve a 100 °C al nivel del mar.'].join('\n')
+const af = afirmacionesDe(examen)
+verificar(af.length === 5 && !af.some((x) => /EXAMEN|Fase|Instrucciones|¿|Hidalgo|Respuesta|Puntaje|EVALUACI/.test(x)),
+  '11f. A3: encabezados, rótulos, instrucciones, preguntas, opciones, espacios y puntajes no cuentan como afirmaciones')
+verificar(senalesDe('Todos los gases son invisibles.').join() === 'absoluto' && senalesDe('Si lo puedes ver, no es solo gas.').includes('condicional') && senalesDe('El Plan de Iguala se proclamó el 24 de febrero de 1821.').join() === 'cifra'
+  && senalesDe('El agua hierve a 100 °C al nivel del mar.').includes('tecnico') && senalesDe('El agua hierve cuando recibe suficiente calor.').length === 0 && senalesDe('La fórmula del agua es H2O.').includes('tecnico'),
+  '11g. A3: señales generales (absolutos, condicionales, cifras y fechas, detalles técnicos); una afirmación llana no es riesgo')
+const citasA3 = [{ clave: 'E1', oracion: 'El Plan de Iguala se proclamó el 24 de febrero de 1821.' }, { clave: 'E2', oracion: 'Todos los gases son invisibles.' }]
+const an = analizarRiesgo(examen, citasA3, new Set(['E1']))
+const met = metricasPrecision(an)
+const linea = lineaPrecision(met, { ruta: 'chat', evidencia: 2 })
+verificar(met.afirmaciones === 5 && met.porRespaldo.cita_aceptada.afirmaciones === 1 && met.porRespaldo.cita_aceptada.conRiesgo === 1 && met.porRespaldo.cita_rechazada.afirmaciones === 1 && met.porRespaldo.sin_respaldo.afirmaciones === 3 && met.conRiesgo === 4
+  && /^\[PRECISION\] ruta=chat evidencia=2 afirmaciones=5 con_riesgo=4 /.test(linea) && !/Iguala|gases|agua/.test(linea),
+  '11h. A3: respaldo por cita aceptada, rechazada o ninguno; una cita aceptada sigue contando su riesgo; la línea de registro solo lleva conteos')
+const rutaA3 = readFileSync('app/api/chat/route.ts', 'utf8')
+verificar((rutaA3.match(/observarPrecision\(/g) ?? []).length === 2 && /catch \{ \/\* observación: nunca afecta el turno \*\/ \}/.test(rutaA3) && !/openai|anthropic|messages\.create/i.test(readFileSync('lib/acervo/riesgo.ts', 'utf8')),
+  '11i. A3: el detector corre en el chat y en documentos, en observación (nunca afecta el turno) y sin IA')
 
 // ============================================================
 // 9. Descarga segura: SSRF, TLS y redirecciones (tras los cambios de F1)

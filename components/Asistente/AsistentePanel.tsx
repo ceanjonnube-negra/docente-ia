@@ -1226,6 +1226,15 @@ export default function AsistentePanel() {
                       resaltado={asistente.archivoReutilizadoId === m.id}
                     />
                   ))}
+                  {/* Fuentes confirmadas de un documento: información
+                      complementaria del Chat, FUERA de la vista previa y de
+                      la tarjeta (no se imprimen, copian ni descargan). Si
+                      hay burbuja de texto, ya las muestra ella. */}
+                  {(esDoc || !m.texto || esAvisoTecnicoDeArchivo(m.texto)) && (
+                    <div className="w-full px-1">
+                      <FuentesVerificadas fuentes={m.fuentesConfirmadas} />
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className={`flex flex-col gap-1.5 max-w-sm ${m.rol === 'usuario' ? 'items-end' : 'items-start'}`}>

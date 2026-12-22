@@ -35,17 +35,44 @@ export function EnlaceExterno({ href, children, titulo }: { href: string; childr
 // Dos grupos, para no presentar como fundamento lo que no lo es: las fuentes
 // CONSULTADAS (evidencia que respalda la respuesta) y los documentos oficiales
 // solo MENCIONADOS por su nombre (identificados y verificados, no consultados).
+// Fuentes del mismo documento y edición (acervo): un solo título con su
+// edición y un enlace por página; el resto, un enlace por fuente.
+type Fila = { tipo: 'enlace'; enlace: EnlaceFuente } | { tipo: 'grupo'; titulo: string; nota?: string; enlaces: EnlaceFuente[] }
+export function filasDeEnlaces(enlaces: EnlaceFuente[]): Fila[] {
+  const filas: Fila[] = []
+  const grupos = new Map<string, Extract<Fila, { tipo: 'grupo' }>>()
+  for (const e of enlaces) {
+    if (!e.grupo) { filas.push({ tipo: 'enlace', enlace: e }); continue }
+    const g = grupos.get(e.grupo.clave)
+    if (g) { g.enlaces.push(e); continue }
+    const nuevo: Extract<Fila, { tipo: 'grupo' }> = { tipo: 'grupo', titulo: e.titulo, ...(e.grupo.nota ? { nota: e.grupo.nota } : {}), enlaces: [e] }
+    grupos.set(e.grupo.clave, nuevo)
+    filas.push(nuevo)
+  }
+  const pagina = (e: EnlaceFuente) => Number(e.etiqueta?.match(/\d+/)?.[0] ?? 0)
+  for (const g of grupos.values()) g.enlaces.sort((a, b) => pagina(a) - pagina(b))
+  return filas
+}
+
 function ListaEnlaces({ titulo, enlaces }: { titulo: string; enlaces: EnlaceFuente[] }) {
   if (!enlaces.length) return null
   return (
     <>
       <p className="mb-1 font-semibold text-gray-700">{titulo}</p>
       <ul className="mb-1 space-y-1">
-        {enlaces.map((e) => (
-          <li key={e.url}>
-            <EnlaceExterno href={e.url} titulo={e.titulo}>{e.titulo}</EnlaceExterno>
-            {e.nota && <span className="ml-1 text-gray-500">({e.nota})</span>}
-            {e.sucesor && <span className="ml-1">— vigente: <EnlaceExterno href={e.sucesor.url} titulo={e.sucesor.titulo}>{e.sucesor.titulo}</EnlaceExterno></span>}
+        {filasDeEnlaces(enlaces).map((f) => f.tipo === 'grupo' ? (
+          <li key={f.enlaces[0].url}>
+            <span className="text-gray-700">{f.titulo}</span>
+            {f.nota && <span className="ml-1 text-gray-500">({f.nota})</span>}
+            <span className="ml-1 inline-flex flex-wrap gap-x-2">
+              {f.enlaces.map((e) => <EnlaceExterno key={e.url} href={e.url} titulo={`${f.titulo}, ${e.etiqueta}`}>{e.etiqueta}</EnlaceExterno>)}
+            </span>
+          </li>
+        ) : (
+          <li key={f.enlace.url}>
+            <EnlaceExterno href={f.enlace.url} titulo={f.enlace.titulo}>{f.enlace.titulo}</EnlaceExterno>
+            {f.enlace.nota && <span className="ml-1 text-gray-500">({f.enlace.nota})</span>}
+            {f.enlace.sucesor && <span className="ml-1">— vigente: <EnlaceExterno href={f.enlace.sucesor.url} titulo={f.enlace.sucesor.titulo}>{f.enlace.sucesor.titulo}</EnlaceExterno></span>}
           </li>
         ))}
       </ul>

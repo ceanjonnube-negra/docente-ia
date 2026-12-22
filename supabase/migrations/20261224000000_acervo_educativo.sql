@@ -83,7 +83,7 @@ revoke all on public.acervo_documentos, public.fragmentos_acervo from anon, auth
 -- densidad (ts_rank_cd normalizado por longitud) y una preferencia leve por
 -- la fase pedida. Curricular: solo la fase pedida. Máximo 20 fragmentos.
 create function public.buscar_acervo(p_terminos text[], p_fase smallint default null, p_autoridad text default null, p_limite integer default 6)
-returns table (fragmento_id bigint, identidad text, titulo text, institucion text, autoridad text, ciclo text, pagina integer, encabezado text, texto text, url text, puntaje real)
+returns table (fragmento_id bigint, identidad text, titulo text, institucion text, autoridad text, ciclo text, pagina integer, encabezado text, texto text, url text, niveles text[], grados smallint[], fases smallint[], puntaje real)
 language sql stable set search_path = '' as $$
   with crudos as (
     select n, regexp_replace(translate(lower(x), 'áéíóúüàèìòù', 'aeiouuaeiou'), '[^a-zñ0-9]', '', 'g') as t
@@ -108,7 +108,7 @@ language sql stable set search_path = '' as $$
       and (p_autoridad is null or f.autoridad = p_autoridad)
       and (f.autoridad <> 'curricular' or p_fase is null or p_fase = any(f.fases))
   )
-  select k.id, d.identidad, d.titulo, d.institucion, k.autoridad, d.ciclo, k.pagina, k.encabezado, k.texto, k.url,
+  select k.id, d.identidad, d.titulo, d.institucion, k.autoridad, d.ciclo, k.pagina, k.encabezado, k.texto, k.url, d.niveles, d.grados, k.fases,
     ((select coalesce(sum(p.w), 0) from pesos p where k.tsv_exacto @@ p.qe)
       + 0.5 * (select coalesce(sum(p.w), 0) from pesos p where k.tsv @@ p.q)
       + 2.0 * (select count(*) from frases fr where k.tsv_exacto @@ fr.qe)

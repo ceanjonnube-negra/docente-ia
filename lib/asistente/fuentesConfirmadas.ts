@@ -209,14 +209,20 @@ export function quitarBloqueFuentes(texto: string): string {
 // clase: 'consultada' (evidencia que respalda la respuesta: normativa,
 // resultado oficial de la búsqueda o fragmentos de referencia recuperados) o
 // 'mencionada' (documento de referencia solo identificado por su nombre).
-export type EnlaceFuente = { titulo: string; url: string; clase: 'consultada' | 'mencionada'; nota?: string; sucesor?: { titulo: string; url: string } }
+// grupo: fuentes del mismo documento y edición (acervo), presentadas con un
+// solo título y un enlace por página (etiqueta).
+export type EnlaceFuente = { titulo: string; url: string; clase: 'consultada' | 'mencionada'; nota?: string; sucesor?: { titulo: string; url: string }; grupo?: { clave: string; nota?: string }; etiqueta?: string }
 const NOTA_VIGENCIA: Partial<Record<FuenteReferenciaOficial['vigencia'], string>> = { en_uso: 'reconocido oficialmente; vigencia integral no confirmada', derogada: 'derogado', modificada: 'con modificaciones', desconocida: 'vigencia no confirmada', por_entrar_en_vigor: 'por entrar en vigor' }
 export function fuentesConEnlace(fuentes: FuenteConfirmada[] | undefined): EnlaceFuente[] {
   const vistos = new Set<string>()
   const enlaces = (fuentes ?? []).flatMap((f): EnlaceFuente[] => {
     if ((f.tipo === 'normativa' && f.url && f.titulo) || f.tipo === 'oficial_externa') return [{ titulo: f.titulo!, url: f.url!, clase: 'consultada' }]
     if (f.tipo === 'referencia_oficial') return [{ titulo: f.titulo, url: f.url, clase: f.consultada ? 'consultada' : 'mencionada', ...(NOTA_VIGENCIA[f.vigencia] ? { nota: NOTA_VIGENCIA[f.vigencia] } : {}), ...(f.sucesor ? { sucesor: f.sucesor } : {}) }]
-    if (f.tipo === 'acervo') return [{ titulo: f.titulo, url: f.url, clase: 'consultada', ...(f.nota ? { nota: f.nota } : {}) }]
+    if (f.tipo === 'acervo') {
+      // La edición es del documento (va en el grupo); la página, del enlace.
+      const edicion = (f.nota ?? '').split(' · ').filter((x) => !/^p\. \d+$/.test(x)).join(' · ')
+      return [{ titulo: f.titulo, url: f.url, clase: 'consultada', ...(f.nota ? { nota: f.nota } : {}), grupo: { clave: `${f.identidad}|${f.ciclo ?? ''}`, ...(edicion ? { nota: edicion } : {}) }, etiqueta: f.pagina ? `p. ${f.pagina}` : 'documento' }]
+    }
     return []
   })
   // Una misma URL consultada prevalece sobre su mención.

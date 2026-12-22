@@ -24,8 +24,9 @@ import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presen
 import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentacion/bloqueModelo'
 import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
-import { acervoActivo, bloqueEvidenciaAcervo, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import { acervoActivo, bloqueEvidenciaAcervo, contextoDelGrupo, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, type Cita } from '@/lib/acervo/citas'
+import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -1085,12 +1086,18 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Acervo educativo (F2): evidencia del turno y presentación de sus fuentes
   // citadas (solo las que pasan las comprobaciones deterministas).
   let evidenciaAcervo: EvidenciaAcervo | null = null
-  const presentarCitasAcervo = (citas: Cita[]) => {
-    if (!evidenciaAcervo?.piezas.length) return
+  const presentarCitasAcervo = (citas: Cita[]): Set<string> => {
+    if (!evidenciaAcervo?.piezas.length) return new Set()
     const { validas, descartadas } = validarCitas(citas, evidenciaAcervo.piezas)
     const fuentes = fuentesDeCitas(validas, evidenciaAcervo.cicloVigente, new Date().toISOString())
     fuentesDelTurno = [...fuentesDelTurno, ...fuentes]
     console.log(`[ACERVO] citas=${citas.length} claves_validas=${[...validas.keys()].join(',') || '-'} fuentes=${fuentes.length} descartadas=${descartadas.map((d) => `${d.clave}:${d.motivo}`).join(' | ') || '-'}`)
+    return new Set(validas.keys())
+  }
+  // Detector de riesgo factual (observación): solo métricas, sin cambiar la respuesta.
+  const observarPrecision = (texto: string, citas: Cita[], aceptadas: Set<string>, ruta: string) => {
+    if (!evidenciaAcervo) return
+    try { console.log(lineaPrecision(metricasPrecision(analizarRiesgo(texto, citas, aceptadas)), { ruta, evidencia: evidenciaAcervo.piezas.length })) } catch { /* observación: nunca afecta el turno */ }
   }
   // Presentación de la evidencia canónica en que se basa una respuesta del
   // modelo (continuidad u orientación): se emite al cierre, tras las fuentes.
@@ -1699,7 +1706,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           || (clasificacion.intencion_principal === 'consultar_documentos' && !!accionDocumental))) {
         try {
           const perfilAcervo = await cargarPerfilEntrega(supabaseUser, userId)
-          evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, String(mensaje ?? ''), { faseGrupo: faseDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado), curricular: true })
+          const faseGrupoAcervo = faseDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado)
+          evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, String(mensaje ?? ''), { faseGrupo: faseGrupoAcervo, contextoGrupo: contextoDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado, faseGrupoAcervo), curricular: true })
           const bloqueAcervo = evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : ''
           // Turno educativo con tema: precisión siempre; evidencia si la hay.
           if (evidenciaAcervo) contextoEnriquecido += `\n\n${INSTRUCCION_PRECISION_EDUCATIVA}`
@@ -2383,7 +2391,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // Acervo: claves retiradas del documento; fuentes citadas validadas.
         const citasDocumento = evidenciaAcervo?.piezas.length ? quitarCitasAcervo(textoModelo) : null
         const texto = citasDocumento ? citasDocumento.texto : textoModelo
-        if (citasDocumento) presentarCitasAcervo(citasDocumento.citas)
+        observarPrecision(texto, citasDocumento?.citas ?? [], citasDocumento ? presentarCitasAcervo(citasDocumento.citas) : new Set(), 'documento')
         const marcaFuentesAcervo = fuentesDelTurno.some((f) => f.tipo === 'acervo') ? marcadorFuentesConfirmadas(fuentesDelTurno.filter((f) => f.tipo === 'acervo')) : ''
         // Documento nuevo con formato explícito, confirmado de forma
         // determinista: la entrega no depende del emoji ni del estilo del
@@ -2912,7 +2920,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         console.log(`[USO_CHAT] ruta=${rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno} llamadas=${usoDelTurno.llamadas} entrada=${usoDelTurno.entrada} salida=${usoDelTurno.salida} cache_lectura=${usoDelTurno.cacheLectura} cache_escritura=${usoDelTurno.cacheEscritura} busquedas=${usoDelTurno.busquedas} fuentes_externas=${fuentesDelTurno.filter((f) => f.tipo === 'oficial_externa').length} duracion_ms=${Date.now() - inicioRequestMs}`)
         agregarReferenciasMencionadas(textoVisible)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
-        if (filtroCitas) presentarCitasAcervo(filtroCitas.citas)
+        observarPrecision(textoVisible, filtroCitas?.citas ?? [], filtroCitas ? presentarCitasAcervo(filtroCitas.citas) : new Set(), 'chat')
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcadorFuentesConfirmadas(fuentesDelTurno)))
         if (presentacionDelTurno && userId) {
           const marca = await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [presentacionDelTurno], fuentesDelTurno)
