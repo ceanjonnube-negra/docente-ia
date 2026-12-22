@@ -1,0 +1,71 @@
+// lib/verificacion/observacion.ts
+//
+// V2: verificación selectiva en MODO OBSERVACIÓN dentro del único Chat IA.
+// Nunca modifica lo entregado (contenido, documentos, fuentes ni interfaz):
+// corre DESPUÉS de la respuesta (after de Next, el mismo mecanismo de la
+// telemetría de uso) y solo escribe una línea [VERIFICACION] sin contenido.
+//   - Bandera VERIFICACION_OBSERVACION=1, desactivada por defecto y efectiva
+//     SOLO en Preview (VERCEL_ENV=preview).
+//   - Solo materiales (reactivos o claves de respuesta) de un turno
+//     educativo con el acervo activo; reutiliza su evidencia y su contexto.
+//   - Una sola ejecución por material: solo dentro de un turno duradero
+//     (turnos_chat: el mismo envío nunca se ejecuta dos veces y una
+//     reconexión recupera la respuesta sin volver a generarla) y, además,
+//     una por turno y ejecución en la instancia.
+//   - Llamadas: una habitual; dos solo con el respaldo técnico (seleccion.ts).
+// Pendiente obligatorio antes de V3: una coincidencia léxica con la fuente
+// es una señal de respaldo, NO demuestra que la afirmación sea verdadera.
+
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { Cita } from '@/lib/acervo/citas'
+import type { EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
+import { buscadorDelAcervo } from './evidenciaBajoDemanda'
+import { esMaterial, verificarMaterial } from './seleccion'
+import { lineaVerificacion } from './verificador'
+
+export const observacionActiva = (env = process.env) => env.VERIFICACION_OBSERVACION === '1' && env.VERCEL_ENV === 'preview'
+
+// Turnos ya observados en esta instancia (tope acotado).
+const observados = new Set<string>()
+const MAXIMO_OBSERVADOS = 500
+
+export type SolicitudObservacion = {
+  texto: string
+  ruta: 'documento' | 'chat'
+  evidencia: EvidenciaAcervo | null
+  citas: Cita[]
+  aceptadas: ReadonlySet<string>
+  turno: { turnoId: string; ejecucionId: string } | null
+}
+
+// Decide si se observa (sin llamadas): devuelve el motivo de omisión o null.
+export function motivoOmision(s: SolicitudObservacion, env = process.env): string | null {
+  if (!observacionActiva(env)) return 'desactivada'
+  if (!s.evidencia) return 'sin_turno_educativo'
+  if (!s.turno) return 'sin_turno_duradero'
+  if (!esMaterial(s.texto)) return 'no_es_material'
+  if (observados.has(`${s.turno.turnoId}:${s.turno.ejecucionId}`)) return 'ya_observado'
+  return null
+}
+
+type Cliente = Parameters<typeof verificarMaterial>[0]
+export async function observarVerificacion(cliente: Cliente, sb: SupabaseClient, s: SolicitudObservacion, env = process.env): Promise<string> {
+  const omision = motivoOmision(s, env)
+  if (omision) return omision === 'desactivada' ? '' : `[VERIFICACION] ruta=${s.ruta} omitido=${omision}`
+  const clave = `${s.turno!.turnoId}:${s.turno!.ejecucionId}`
+  if (observados.size >= MAXIMO_OBSERVADOS) observados.clear()
+  observados.add(clave)
+  try {
+    const { resultado, seleccion, respaldoTecnico, previo } = await verificarMaterial(cliente, {
+      texto: s.texto, tipo: 'material', evidencia: s.evidencia!.piezas, buscarEvidencia: buscadorDelAcervo(sb, s.evidencia!.contexto, env),
+    }, { citas: s.citas, aceptadas: s.aceptadas })
+    if (!resultado) return `[VERIFICACION] ruta=${s.ruta} turno=${s.turno!.turnoId} omitido=${seleccion.regla}`
+    // Consumo de TODAS las llamadas (con respaldo técnico, también la fallida).
+    const costo = [previo, resultado].reduce((t, r) => t + (r ? costoEstimadoUsd(r.modelo, { entrada: r.uso.entrada, salida: r.uso.salida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) : 0), 0)
+    const anterior = previo ? ` previo=${previo.modelo}:${previo.motivoError ?? previo.estado}:${previo.uso.entrada}/${previo.uso.salida}:${previo.ms}ms` : ''
+    return `${lineaVerificacion(resultado, s.ruta, { regla: seleccion.regla, respaldoTecnico })}${anterior} llamadas=${previo ? 2 : 1} costo_usd=${Math.round(costo * 1e6) / 1e6} turno=${s.turno!.turnoId}`
+  } catch (e) {
+    return `[VERIFICACION] ruta=${s.ruta} turno=${s.turno!.turnoId} estado=error motivo=excepcion:${(e as Error).name.slice(0, 40)}`
+  }
+}

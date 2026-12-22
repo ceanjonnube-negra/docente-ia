@@ -27,6 +27,7 @@ import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
 import { acervoActivo, bloqueEvidenciaAcervo, contextoDelGrupo, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, type Cita } from '@/lib/acervo/citas'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
+import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -1095,9 +1096,23 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     return new Set(validas.keys())
   }
   // Detector de riesgo factual (observación): solo métricas, sin cambiar la respuesta.
-  const observarPrecision = (texto: string, citas: Cita[], aceptadas: Set<string>, ruta: string) => {
+  // Verificación selectiva (V2, solo observación en Preview con bandera): el
+  // material final del turno se verifica DESPUÉS de la respuesta (after),
+  // nunca cambia lo entregado y solo deja una línea [VERIFICACION].
+  let observacionDelTurno: SolicitudObservacion | null = null
+  if (observacionActiva()) {
+    try {
+      after(async () => {
+        if (!observacionDelTurno) return
+        const linea = await observarVerificacion(client, supabaseRAG, observacionDelTurno)
+        if (linea) console.log(linea)
+      })
+    } catch { /* sin alcance de solicitud */ }
+  }
+  const observarPrecision = (texto: string, citas: Cita[], aceptadas: Set<string>, ruta: 'documento' | 'chat') => {
     if (!evidenciaAcervo) return
     try { console.log(lineaPrecision(metricasPrecision(analizarRiesgo(texto, citas, aceptadas)), { ruta, evidencia: evidenciaAcervo.piezas.length })) } catch { /* observación: nunca afecta el turno */ }
+    if (observacionActiva() && !observacionDelTurno) observacionDelTurno = { texto, ruta, evidencia: evidenciaAcervo, citas, aceptadas, turno: identidadTurno ? { turnoId: identidadTurno.turnoId, ejecucionId: identidadTurno.ejecucionId } : null }
   }
   // Presentación de la evidencia canónica en que se basa una respuesta del
   // modelo (continuidad u orientación): se emite al cierre, tras las fuentes.
