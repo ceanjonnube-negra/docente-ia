@@ -13,7 +13,8 @@ import { readFileSync } from 'node:fs'
 import type { EvidenciaAcervo, PiezaEvidencia } from '../lib/acervo/evidencia'
 import type { FragmentoAcervo } from '../lib/acervo/recuperar'
 import { claveCalculada, controlar, esEvasiva, lineaVerificacion, nombresPropios, renglonesProtegidos, verificarContenido, type Correccion, type RegistroControl } from '../lib/verificacion/verificador'
-import { auditarReactivos } from '../lib/verificacion/reactivos'
+import { auditarReactivos, evaluar, evaluarReactivo, observarClaves, reactivosDe } from '../lib/verificacion/reactivos'
+import { compararContexto } from '../lib/acervo/evidencia'
 import type { PerfilContenido } from '../lib/clasificadorNivel0'
 import { CONFIG_SELECCION, esMaterial, seleccionarModelo, verificarMaterial } from '../lib/verificacion/seleccion'
 import { motivoOmision, observacionActiva, observarVerificacion, type SolicitudObservacion } from '../lib/verificacion/observacion'
@@ -172,8 +173,8 @@ async function main() {
     '3. ¿Cuánto es 1/3 + 5/12?', 'a) 6/15', 'b) 9/12', 'c) 7/12', 'd) 8/12', '', '4. ¿Cuánto es 1/4 + 1/4?', 'a) 2/8', 'b) 1/2', 'c) 1/4', '',
     '🔑 RESPUESTAS CORRECTAS', '1 — b) 7/8', '2 — c) 3/6 (equivalente a 1/2)', '3 — c) 7/12', '4 — b) 1/2'].join('\n')
   const a = auditarReactivos(SUMA)
-  verificar(a.reactivos === 4 && a.verificables === 4 && a.problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r2.multiples_correctas,r3.clave_incorrecta',
-    '11a. Clave en sección final («N — x) valor»): opciones equivalentes (varias correctas) y clave incorrecta, con aritmética exacta')
+  verificar(a.reactivos === 4 && a.verificables === 4 && a.problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r2.multiples_correctas,r3.clave_incorrecta,r4.opciones_equivalentes',
+    '11a. Clave en sección final («N — x) valor»): opciones equivalentes (varias correctas), clave incorrecta y distractores equivalentes (r4: 2/8 = 1/4), con aritmética exacta')
   const RESTA = ['✏️ EJERCICIOS', '', '1. 3/4 − 1/8 = ________', '', 'Respuesta: 3/4 = 6/8, entonces 6/8 − 1/8 = 5/8', '', '2. 1/2 × 3/4 = ________', '', 'Respuesta: 1 × 3 = 3 y 2 × 4 = 8, entonces el resultado es 3/8.', '',
     '3. 5/6 − 1/3 = ________', '', 'Respuesta: 1/3 = 2/6, entonces 5/6 − 2/6 = 4/6', '', '4. 2/5 + 1/5 = ________', '', 'Respuesta: 2/5 + 1/5 = 3/10'].join('\n')
   const ar = auditarReactivos(RESTA)
@@ -200,20 +201,20 @@ async function main() {
     '11h. Una fracción nueva fuera de un reactivo verificable es un dato: necesita evidencia')
   const audit = await verificarContenido(cliente(respuesta({ correcciones: [c('3 — c) 7/12', '3 — b) 9/12', { tipo: 'incoherencia', reactivo: 3 }), c('b) 1/2', 'b) 2/4', { reactivo: 0 })], abstenciones: [] })), { texto: SUMA, tipo: 'material' })
   const lineaA = lineaVerificacion(audit, 'chat')
-  verificar(audit.texto.includes('3 — b) 9/12') && / detalle=r3\.clave\.incoherencia\.aceptada_calculo;-\.texto\.incorrecta\.ambiguo deterministico=reactivos:4,verificables:4,problemas:r2\.multiples_correctas\|r3\.clave_incorrecta,coinciden:1\/2,operaciones:0\/0,calidad:-,material:- /.test(lineaA) && !/7\/12|9\/12|fracciones/i.test(lineaA),
+  verificar(audit.texto.includes('3 — b) 9/12') && / detalle=r3\.clave\.incoherencia\.aceptada_calculo;-\.texto\.incorrecta\.ambiguo deterministico=reactivos:4,verificables:4,problemas:r2\.multiples_correctas\|r3\.clave_incorrecta\|r4\.opciones_equivalentes,coinciden:1\/3,operaciones:0\/0,calidad:-,material:- /.test(lineaA) && !/7\/12|9\/12|fracciones/i.test(lineaA),
     '11i. Telemetría: ubicación estructural de cada propuesta y validación determinista (coincidencias con el modelo), sin contenido')
   const caida2 = await verificarContenido(cliente(async () => { throw new Error('x') }), { texto: SUMA, tipo: 'material' })
-  verificar(caida2.estado === 'error' && caida2.auditoria.problemas.length === 2, '11j. La validación determinista se registra aunque el modelo falle')
+  verificar(caida2.estado === 'error' && caida2.auditoria.problemas.length === 3, '11j. La validación determinista se registra aunque el modelo falle')
 
   // 12. Materiales reales (fixtures de las rondas del 22-dic) y controles estructurales
   const fx = (n: string) => readFileSync(`scripts/fixtures/materiales-reales/${n}.txt`, 'utf8')
   const examenes = ['examen-suma-resta-fracciones', 'examen-multiplicacion-fracciones', 'examen-sistema-solar'].map((n) => auditarReactivos(fx(n)))
   verificar(examenes.reduce((t, a) => t + a.reactivos, 0) === 26 && examenes.map((a) => a.verificables).join() === '3,6,0',
     '12a. Los 26 reactivos de los tres exámenes (numeración «___ 1.») se reconocen; reconocidos ≠ verificables (3, 6 y 0: problemas redactados y contenido factual no se dan por verificados)')
-  verificar(examenes[1].problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r7.multiples_correctas',
+  verificar(examenes[1].problemas.filter((p) => p.problema !== 'opciones_equivalentes').map((p) => `r${p.numero}.${p.problema}`).join() === 'r7.multiples_correctas',
     '12b. Reactivo inverso (resultado en el enunciado, operaciones en las opciones): «1/2 × 1/2» y «2/4 × 2/4» son ambas correctas')
-  verificar(examenes[0].calidad.join() === 'claves_uniformes' && examenes[0].problemas.length === 0,
-    '12c. Todas las claves en b): observación de CALIDAD, no error matemático (las seis claves son correctas)')
+  verificar(examenes[0].calidad.join() === 'claves_uniformes' && examenes[0].problemas.every((p) => p.problema === 'opciones_equivalentes'),
+    '12c. Todas las claves en b): observación de CALIDAD, no error matemático (las seis claves son correctas; solo hay distractores equivalentes)')
   const rub = auditarReactivos(fx('rubrica-exposicion-oral'))
   verificar(rub.material.join() === 'escala_fuera_de_rango' && JSON.stringify(rub.rubrica) === JSON.stringify({ criterios: 6, minimo: 6, maximo: 24, rangos: 4 }),
     '12d. Rúbrica: 6 criterios de 1 a 4 → rango posible 6–24; la escala «1-8» contiene valores imposibles')
@@ -258,6 +259,31 @@ async function main() {
   verificar(PERFILES.every(([n, perfil]) => !/evaluacion_con_riesgo|densidad/.test(seleccionarModelo(fx(n), { perfil, citas: [], aceptadas: new Set() }).regla)) && seleccionarModelo(fx('examen-sistema-solar'), { citas: [], aceptadas: new Set() }).modelo === 'claude-haiku-5-5',
     '13d. Una sola política: sin citas y sin perfil → Haiku; ninguna regla por acumulación de afirmaciones sin citas')
 
+  // 14. Última ronda (0aa8e31): puntuación, paréntesis, operaciones escritas, equivalencias, claves y contexto
+  const t1 = auditarReactivos(fx('r3-examen-multiplicacion-6'))
+  verificar(t1.reactivos === 10 && t1.verificables === 7 && t1.operaciones.incorrectas === 0 && !t1.problemas.some((p) => p.problema === 'operacion_incorrecta')
+    && t1.problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r1.opciones_equivalentes,r2.multiples_correctas,r4.multiples_correctas,r7.multiples_correctas,r8.multiples_correctas,r9.opciones_equivalentes,r10.multiples_correctas',
+    '14a. T1: sin el falso positivo de r2 («entre 3: 6 ÷ 3»); r9 con opciones equivalentes SIN validar su planteamiento; r10 (inverso) con varias correctas; r1 con distractores duplicados')
+  const op = (lineas: string[]) => auditarReactivos(['1. ¿Qué parte es?', ...lineas].join('\n'))
+  verificar(op(['Procedimiento: lo que da 6/15. Simplificando entre 3: 6 ÷ 3 = 2 y 15 ÷ 3 = 5.']).operaciones.incorrectas === 0 && op(['Procedimiento: 6 : 3 = 2']).operaciones.verificadas === 1
+    && op(['Procedimiento: 6 : 3 = 3']).operaciones.incorrectas === 1,
+    '14b. Los dos puntos pegados al texto son puntuación; «6 : 3» (con espacios) sí es división')
+  verificar(evaluar('(8 + 3) × 2')?.join() === '22,1' && evaluar('2 × (3 + 4) − 1')?.join() === '13,1' && evaluar('((1/2 + 1/4) × 4) ÷ 3')?.join() === '1,1' && evaluar('-(2 + 3) + 10')?.join() === '5,1'
+    && evaluar('(2 + 3') === null && evaluar('2 + ') === null && evaluar('5') === null && !/\beval\(|new Function/.test(readFileSync('lib/verificacion/reactivos.ts', 'utf8')),
+    '14c. Paréntesis y precedencia con aritmética racional exacta (descenso recursivo, sin eval); expresiones incompletas → null')
+  const t3 = auditarReactivos(fx('r3-problemas-perimetro-sin-encabezado'))
+  verificar(t3.reactivos === 10 && t3.verificables === 0 && t3.operaciones.verificadas === 10 && t3.operaciones.incorrectas === 0,
+    '14d. T3: las 10 operaciones de las líneas «Respuesta:» (con paréntesis) se comprueban; el planteamiento NO queda verificado')
+  verificar(auditarReactivos(fx('r3-examen-estados-materia-6')).calidad.join() === 'claves_sesgadas' && auditarReactivos(fx('r3-examen-multiplicacion-6')).calidad.length === 0 && auditarReactivos(fx('r3-examen-sistema-solar-5')).calidad.length === 0
+    && observarClaves(reactivosDe(fx('r3-examen-estados-materia-6')).map(evaluarReactivo), 4, { alfa: 0.001, minimoReactivos: 5 }).length === 0,
+    '14e. Concentración de claves por criterio estadístico configurable (7 de 10 en c → sesgada; 5 de 10 no): observación de calidad, no error')
+  const destino4 = { nivel: 'primaria' as const, grado: 3, fase: 4 }
+  verificar(auditarReactivos(fx('r3-rubrica-exposicion')).material.join() === 'escala_fuera_de_rango' && compararContexto(fx('r3-rubrica-exposicion'), destino4).discrepancias.join() === 'encabezado_incorrecto'
+    && compararContexto(fx('r3-problemas-perimetro-sin-encabezado'), destino4).discrepancias.join() === 'metadatos_ausentes'
+    && compararContexto(fx('r3-examen-sistema-solar-5'), { nivel: 'primaria', grado: 5, fase: 5 }).discrepancias.length === 0
+    && compararContexto('📝 EXAMEN\nFase: Fase 4\n\n' + Array.from({ length: 15 }, (_, i) => `${i + 1}. Pregunta`).join('\n') + '\nEste examen es para tercero de secundaria.', destino4).discrepancias.join() === 'contenido_posiblemente_incompatible',
+    '14f. Contexto: escala de la rúbrica y encabezado de otra fase; metadatos ausentes; contenido que menciona otro nivel (sin confundir «Fase 5 (5° y 6°)» con un grado)')
+
   // 10. V2: observación en el Chat IA (bandera, una ejecución, sin cambiar lo entregado)
   const PREVIEW = { VERIFICACION_OBSERVACION: '1', VERCEL_ENV: 'preview' } as unknown as NodeJS.ProcessEnv
   const evidencia = { piezas: [], terminos: [], fase: 5, contexto: { nivel: 'primaria', grado: 5, fase: 5 }, cicloVigente: '2026-2027', ms: 0, recuperados: 0 } as EvidenciaAcervo
@@ -279,7 +305,7 @@ async function main() {
   verificar(entrada.texto === material && /^\[VERIFICACION\] ruta=documento modelo=claude-haiku-5-5 regla=sin_perfil estado=corregido propuestas=2 aplicadas=1 .*motivos=clave_sin_respaldo:1 .* llamadas=1 costo_usd=0\.0004 turno=t-1$/.test(lineaObs)
     && !/Iguala|Hidalgo|Iturbide|3\/4/.test(lineaObs) && llamadasObs === 1 && rpcs.join() === 'buscar_acervo',
     '10c. Observación: una llamada, búsqueda en el acervo, consumo y motivos registrados SIN contenido; lo entregado no cambia')
-  verificar(repetida === '[VERIFICACION] ruta=documento omitido=ya_observado perfil=- turno=t-1' && llamadasObs === 1, '10d. Una sola ejecución por turno y ejecución (reintento o reconexión en la misma instancia → omitido)')
+  verificar(/^\[VERIFICACION\] ruta=documento omitido=ya_observado perfil=- contexto=destino:F5\.primaria\.5,declarado:[^ ]+,discrepancias:[^ ]+ turno=t-1$/.test(repetida) && llamadasObs === 1, '10d. Una sola ejecución por turno y ejecución (reintento o reconexión en la misma instancia → omitido)')
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   const usos = ruta.match(/observarVerificacion\([^)]*\)/g) ?? []
   verificar(/import \{ observacionActiva, observarVerificacion, type SolicitudObservacion \} from '@\/lib\/verificacion\/observacion'/.test(ruta) && !/from '@\/lib\/verificacion\/(verificador|seleccion)'/.test(ruta)

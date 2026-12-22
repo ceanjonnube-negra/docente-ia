@@ -34,6 +34,20 @@ export function documentoTrasPreambulo(texto: string): string | null {
   return lineas.slice(i).join('\n').trim()
 }
 
+// Material educativo sin encabezado formal: cuando la clasificación canónica
+// del turno ya determinó que se pidió un material (perfil de Nivel0 y
+// estructura de reactivos), su identidad documental no depende de que el
+// generador escriba «📝 ACTIVIDAD»: se presenta con el encabezado canónico
+// (tipo según su estructura, fase de destino) y el mismo cuerpo, sin el
+// preámbulo breve. null si ya es un documento formal o el preámbulo no es breve.
+export function documentoCanonicoDeMaterial(texto: string, o: { titulo: 'EXAMEN' | 'ACTIVIDAD'; fase: number | null; inicioMaterial: number }): string | null {
+  if (esDocumentoFormal(texto)) return null
+  const preambulo = texto.slice(0, o.inicioMaterial).trim()
+  if (preambulo && (preambulo.split('\n').filter((l) => l.trim()).length > 2 || preambulo.length > 300)) return null
+  const cuerpo = texto.slice(o.inicioMaterial).trim()
+  return cuerpo ? `📝 ${o.titulo}${o.fase ? `\nFase: Fase ${o.fase}` : ''}\n\n${cuerpo}` : null
+}
+
 // La misma regla como regex POSIX, para filtrar en Supabase (operador
 // `match` de PostgREST): el índice documental y los registros históricos
 // del historial se reconocen exactamente igual que con esDocumentoFormal.

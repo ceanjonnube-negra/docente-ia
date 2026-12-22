@@ -1,0 +1,127 @@
+📝 EXAMEN
+Fase: Fase 5 (5° y 6° de primaria)
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Multiplicación de fracciones
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que las y los estudiantes demuestren su comprensión del procedimiento de multiplicación de fracciones, incluyendo fracciones propias, impropias y números mixtos, aplicando el algoritmo correctamente y resolviendo situaciones en contexto.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención y elige la opción que consideres correcta. Solo hay una respuesta correcta por pregunta. Muestra tu procedimiento en el espacio disponible si el docente lo indica.
+
+✏️ REACTIVOS
+
+1. ¿Cuál es el resultado de multiplicar 1/2 × 3/4?
+
+a) 4/6
+b) 3/8
+c) 2/8
+d) 1/4
+
+Respuesta correcta: b) 3/8
+Procedimiento: Se multiplican los numeradores entre sí (1 × 3 = 3) y los denominadores entre sí (2 × 4 = 8). Resultado: 3/8.
+
+
+2. ¿Cuánto es 2/3 × 3/5?
+
+a) 5/8
+b) 6/15
+c) 2/5
+d) 1/3
+
+Respuesta correcta: c) 2/5
+Procedimiento: 2 × 3 = 6 y 3 × 5 = 15, lo que da 6/15. Simplificando entre 3: 6 ÷ 3 = 2 y 15 ÷ 3 = 5. Resultado: 2/5.
+
+
+3. Una receta pide 3/4 de taza de azúcar, pero solo se quiere preparar la mitad de la receta. ¿Cuánta azúcar se necesita?
+
+a) 3/8 de taza
+b) 1/4 de taza
+c) 3/2 de taza
+d) 4/4 de taza
+
+Respuesta correcta: a) 3/8 de taza
+Procedimiento: Se multiplica 3/4 × 1/2. Numeradores: 3 × 1 = 3. Denominadores: 4 × 2 = 8. Resultado: 3/8.
+
+
+4. ¿Cuál es el resultado de 5/6 × 2/3?
+
+a) 7/9
+b) 10/18
+c) 5/9
+d) 2/4
+
+Respuesta correcta: c) 5/9
+Procedimiento: 5 × 2 = 10 y 6 × 3 = 18. Se obtiene 10/18, que simplificado entre 2 da 5/9.
+
+
+5. ¿Cuánto es 4 × 2/5?
+
+a) 6/5
+b) 8/20
+c) 8/5
+d) 2/9
+
+Respuesta correcta: c) 8/5
+Procedimiento: Se escribe el 4 como fracción: 4/1. Luego: 4/1 × 2/5 = 8/5. También puede escribirse como 1 y 3/5.
+
+
+6. Si un jardín ocupa 2/3 de un terreno y se riega 3/4 de ese jardín, ¿qué fracción del terreno total se riega?
+
+a) 5/7
+b) 6/7
+c) 1/2
+d) 1/4
+
+Respuesta correcta: c) 1/2
+Procedimiento: Se multiplica 2/3 × 3/4 = 6/12. Simplificando entre 6: 6 ÷ 6 = 1 y 12 ÷ 6 = 2. Resultado: 1/2.
+
+
+7. ¿Cuál es el resultado de 3/8 × 4/9?
+
+a) 1/6
+b) 7/17
+c) 12/72
+d) 3/4
+
+Respuesta correcta: a) 1/6
+Procedimiento: 3 × 4 = 12 y 8 × 9 = 72. Se obtiene 12/72. El máximo común divisor de 12 y 72 es 12: 12 ÷ 12 = 1 y 72 ÷ 12 = 6. Resultado: 1/6.
+
+
+8. ¿Cuánto es 7/4 × 2/7?
+
+a) 9/11
+b) 14/28
+c) 1/2
+d) 7/8
+
+Respuesta correcta: c) 1/2
+Procedimiento: 7 × 2 = 14 y 4 × 7 = 28. Se obtiene 14/28. Simplificando entre 14: 14 ÷ 14 = 1 y 28 ÷ 14 = 2. Resultado: 1/2.
+
+
+9. Ana caminó 5/6 de kilómetro durante 3/5 del tiempo planeado. ¿Qué fracción del kilómetro caminó en ese tiempo?
+
+a) 8/11
+b) 1/2
+c) 15/30
+d) 2/4
+
+Respuesta correcta: b) 1/2
+Procedimiento: 5/6 × 3/5 = 15/30. Simplificando entre 15: 15 ÷ 15 = 1 y 30 ÷ 15 = 2. Resultado: 1/2.
+
+
+10. ¿Cuál de las siguientes multiplicaciones de fracciones da como resultado 2/3?
+
+a) 4/9 × 3/2
+b) 1/3 × 2/4
+c) 2/5 × 5/3
+d) 3/4 × 1/2
+
+Respuesta correcta: a) 4/9 × 3/2
+Procedimiento: 4 × 3 = 12 y 9 × 2 = 18. Se obtiene 12/18. Simplificando entre 6: 12 ÷ 6 = 2 y 18 ÷ 6 = 3. Resultado: 2/3. Las demás opciones: b) 2/12 = 1/6; c) 10/15 = 2/3 — ¡también es correcta! Por eso se recomienda al docente verificar que solo una opción sea válida en la versión que entregue; en este caso, la clave oficial es a).
+
+📊 PUNTAJE
+Cada pregunta correcta vale 1 punto.
+Total: 10 puntos.
+Calificación aprobatoria: 6 puntos o más.

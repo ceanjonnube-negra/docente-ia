@@ -28,8 +28,16 @@ const mcd = (a: number, b: number): number => (b ? mcd(b, a % b) : Math.abs(a) |
 const q = (n: number, d: number): Q => { const g = mcd(n, d) * Math.sign(d); return [n / g, d / g] }
 export const iguales = (a: Q | null, b: Q | null) => !!a && !!b && a[0] === b[0] && a[1] === b[1]
 
-// Notación tipográfica → operadores simples (− × · ÷ y espacios finos).
-const plano = (t: string) => t.replace(/[−–]/g, '-').replace(/[×·]/g, '*').replace(/÷/g, ':').replace(/ | /g, ' ')
+// Notación tipográfica → operadores internos: − → «-»; × y · → «*»; «x» entre
+// números → «*»; ÷ se conserva como división. Los dos puntos solo son división
+// entre números con espacio a ambos lados («6 : 3»); pegados al texto
+// («Simplificando entre 3: 6 ÷ 3») son puntuación y nunca forman parte de una
+// expresión.
+const plano = (t: string) => t.replace(/[−–]/g, '-').replace(/[×·]/g, '*').replace(/\u00a0|\u202f/g, ' ')
+  .replace(/([\d)])\s+x\s+([\d(])/gi, '$1 * $2').replace(/([\d)])\s+:\s+([\d(])/g, '$1 ÷ $2')
+// Paréntesis con letras = aclaración («(equivalente a 1/2)»), se quita; con
+// solo números y operadores = agrupación, se conserva.
+const sinAclaraciones = (t: string) => t.replace(/\([^)]*\p{L}[^)]*\)/gu, ' ')
 
 export function racional(s: string): Q | null {
   const t = plano(s).trim().replace(/\s+/g, ' ')
@@ -43,34 +51,43 @@ export function racional(s: string): Q | null {
   return q(Math.round(Number(t.replace(',', '.')) * e), e)
 }
 
-// Expresión aritmética con precedencia (× ÷ antes que + −). null si no es
-// una expresión completa de números y operadores.
+// Expresión aritmética exacta por descenso recursivo (sin eval): + − con
+// menor precedencia que × ÷, paréntesis y signo negativo. Las fracciones
+// «a/b» son un solo número. null si no es una expresión completa con al
+// menos un operador.
 export function evaluar(expr: string): Q | null {
-  const t = plano(expr)
-  if (!/^[\d\s.,/+*x:-]+$/.test(t)) return null
-  const fichas = t.match(/\d+\s*\/\s*\d+|\d+(?:[.,]\d+)?|[-+*x:]/g)
-  if (!fichas || fichas.length < 3 || fichas.length % 2 === 0 || fichas.join('').replace(/\s/g, '') !== t.replace(/\s/g, '')) return null
-  const sumandos: Q[] = []
-  const signos: number[] = [1]
-  let actual = racional(fichas[0])
-  for (let i = 1; i < fichas.length; i += 2) {
-    const op = fichas[i]
-    const v = racional(fichas[i + 1])
-    if (!actual || !v || !/^[-+*x:]$/.test(op)) return null
-    if (op === '*' || op === 'x') actual = q(actual[0] * v[0], actual[1] * v[1])
-    else if (op === ':') { if (!v[0]) return null; actual = q(actual[0] * v[1], actual[1] * v[0]) }
-    else { sumandos.push(actual); signos.push(op === '-' ? -1 : 1); actual = v }
+  const t = plano(expr).trim()
+  if (!/^[\d\s.,/+*÷()-]+$/.test(t)) return null
+  const fichas = t.match(/\d+\s*\/\s*\d+|\d+(?:[.,]\d+)?|[-+*÷()]/g) ?? []
+  if (fichas.join('') !== t.replace(/\s+/g, '') || !fichas.some((f, i) => i > 0 && /^[-+*÷]$/.test(f))) return null
+  let i = 0
+  const suma = (): Q | null => {
+    let v = producto()
+    while (v && (fichas[i] === '+' || fichas[i] === '-')) { const op = fichas[i++]; const w = producto(); if (!w) return null; v = q(v[0] * w[1] + (op === '-' ? -1 : 1) * w[0] * v[1], v[1] * w[1]) }
+    return v
   }
-  if (!actual) return null
-  sumandos.push(actual)
-  return sumandos.reduce<Q>((a, v, i) => q(a[0] * v[1] + signos[i] * v[0] * a[1], a[1] * v[1]), [0, 1])
+  const producto = (): Q | null => {
+    let v = factor()
+    while (v && (fichas[i] === '*' || fichas[i] === '÷')) { const op = fichas[i++]; const w = factor(); if (!w) return null; if (op === '÷' && !w[0]) return null; v = op === '*' ? q(v[0] * w[0], v[1] * w[1]) : q(v[0] * w[1], v[1] * w[0]) }
+    return v
+  }
+  const factor = (): Q | null => {
+    const f = fichas[i]
+    if (f === '-') { i++; const v = factor(); return v ? q(-v[0], v[1]) : null }
+    if (f === '(') { i++; const v = suma(); if (fichas[i] !== ')') return null; i++; return v }
+    if (f && /^\d/.test(f)) { i++; return racional(f) }
+    return null
+  }
+  const v = suma()
+  return v && i === fichas.length ? v : null
 }
 
-// Operación del enunciado (la más larga), sin la numeración del reactivo.
-const OPERACION = /\d+(?:\s*\/\s*\d+|[.,]\d+)?(?:\s*(?:[-+*:−–×·÷]|\sx\s)\s*\d+(?:\s*\/\s*\d+|[.,]\d+)?)+/g
+// Operación del enunciado (la más larga que se pueda evaluar), sin la
+// numeración del reactivo.
+const CANDIDATA = /[\d(][\d\s.,/+*÷()-]*[\d)]/g
 export function operacionDe(enunciado: string): Q | null {
-  const sin = enunciado.replace(/^\s*\d{1,2}\s*[.)]\s*/, '')
-  const candidatas = (sin.match(OPERACION) ?? []).sort((a, b) => b.length - a.length)
+  const sin = plano(sinAclaraciones(enunciado.replace(/^\s*\d{1,2}\s*[.)]\s*/, '')))
+  const candidatas = (sin.match(CANDIDATA) ?? []).filter((c) => /[\d)]\s*[-+*÷]\s*[\d(]/.test(c)).sort((x, y) => y.length - x.length)
   for (const c of candidatas) { const v = evaluar(c); if (v) return v }
   return null
 }
@@ -78,15 +95,15 @@ export function operacionDe(enunciado: string): Q | null {
 // Valor de una opción o respuesta: el número que la forma (sin aclaraciones
 // entre paréntesis ni signos finales). null si no es solo un número.
 export function valorDe(texto: string, unidad = ''): Q | null {
-  let t = texto.replace(/\([^)]*\)/g, ' ').replace(/[.;,]\s*$/, '').trim()
+  let t = sinAclaraciones(texto).replace(/[.;,]\s*$/, '').trim()
   if (unidad && normal(t).endsWith(` ${unidad}`)) t = t.slice(0, t.length - unidad.length).trim()
   return racional(t) ?? evaluar(t)
 }
 const normal = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-// Unidad común a todas las opciones («60 metros», «48 metros»…), si la hay.
+// Unidad común a todas las opciones («60 metros», «3/8 de taza»…), si la hay.
 function unidadComun(textos: string[]): string {
-  const ultimas = textos.map((t) => normal(t.replace(/\([^)]*\)/g, ' ').trim()).match(/\d\s+([a-zñ]+)\.?$/)?.[1] ?? null)
-  return ultimas.length && ultimas.every((u) => u && u === ultimas[0]) ? ultimas[0]! : ''
+  const sufijos = textos.map((t) => normal(sinAclaraciones(t).trim().replace(/[.;,]$/, '')).match(/[\d)]\s+([^\d()]+?)$/)?.[1]?.trim() ?? null)
+  return sufijos.length && sufijos.every((u) => u && u === sufijos[0]) ? sufijos[0]! : ''
 }
 // Valor objetivo de un reactivo inverso: el único número del enunciado.
 function objetivoDe(enunciado: string): Q | null {
@@ -192,7 +209,9 @@ export function ubicar(reactivos: Reactivo[], indice: number): { reactivo: React
 // Partes del texto que pertenecen a un reactivo (su bloque y su renglón de clave).
 export const tramosDe = (r: Reactivo): [number, number][] => [[r.inicio, r.fin], ...r.claves.filter((c) => c.seccion === 'clave').map((c): [number, number] => [c.inicio, c.fin])]
 
-export type Problema = 'clave_incorrecta' | 'multiples_correctas' | 'sin_opcion_correcta' | 'respuesta_incorrecta' | 'procedimiento_incorrecto' | 'operacion_incorrecta' | 'respuesta_inconsistente_con_operacion'
+// opciones_equivalentes: dos o más opciones con el mismo valor (sin afirmar que
+// sean correctas: se registra aunque el enunciado no dé un resultado calculable).
+export type Problema = 'clave_incorrecta' | 'multiples_correctas' | 'sin_opcion_correcta' | 'opciones_equivalentes' | 'respuesta_incorrecta' | 'procedimiento_incorrecto' | 'operacion_incorrecta' | 'respuesta_inconsistente_con_operacion'
 export type EstadoReactivo = {
   numero: number
   // La respuesta se comprueba contra el enunciado (directo o inverso).
@@ -215,8 +234,8 @@ function procedimiento(valor: string): { final: Q | null; correcto: boolean; igu
     // Unidades junto a los números («20 m + 10 m») no cambian la aritmética.
     // Con prosa alrededor («…y luego se suma: 2/4 + 1/4 = 3/4»), cuenta la
     // expresión pegada a cada «=»: el final del primer lado y el inicio del último.
-    const crudas = tramo.replace(/(\d)\s+x\s+(\d)/gi, '$1 * $2').split('=').map((p) => p.replace(/\([^)]*\)/g, '').replace(/(\d)\s*[\p{L}²³]+\.?/gu, '$1').trim()).filter(Boolean)
-    const EXPR = String.raw`\d[\d\s.,/+*:-]*\d|\d`
+    const crudas = sinAclaraciones(tramo).split('=').map((p) => p.replace(/(\d)\s*[\p{L}²³]+\.?/gu, '$1').trim()).filter(Boolean)
+    const EXPR = String.raw`[\d(][\d\s.,/+*÷()-]*[\d)]|\d`
     const partes = crudas.length > 1 ? crudas.map((p, i) => (i === 0 ? p.match(new RegExp(`(?:${EXPR})\\s*$`))?.[0] : i === crudas.length - 1 ? p.match(new RegExp(`^\\s*(?:${EXPR})`))?.[0] : p)?.trim() ?? p) : crudas
     const valores = partes.map((p) => evaluar(p) ?? racional(p))
     if (valores.some((v) => !v)) {
@@ -244,7 +263,11 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
   // Operaciones explícitas (soluciones y explicaciones): aritmética interna.
   const operaciones = { verificadas: 0, incorrectas: 0 }
   let resultadoEscrito: Q | null = null
-  for (const op of r.operaciones) {
+  const directo = operacionDe(r.enunciado)
+  // Problema redactado (sin operación en el enunciado): también cuentan las
+  // operaciones escritas en sus líneas de respuesta o solución.
+  const escritas = directo ? r.operaciones : [...r.operaciones, ...(r.opciones.size ? [] : r.claves.map((c) => c.valor))]
+  for (const op of escritas) {
     const p = procedimiento(op)
     if (!p.igualdades) continue
     operaciones.verificadas += p.igualdades
@@ -252,15 +275,20 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
     resultadoEscrito = p.final
   }
   const base: EstadoReactivo = { numero: r.numero, verificable: false, tipo: null, correctas: [], letraClave, operaciones, problemas }
-  const directo = operacionDe(r.enunciado)
   if (r.opciones.size) {
     const textos = [...r.opciones.values()].map((o) => o.texto)
     const unidad = unidadComun(textos)
     const valores = [...r.opciones].map(([letra, o]) => [letra, valorDe(o.texto, unidad)] as const)
     // Inverso: el enunciado da el resultado y las opciones son operaciones.
-    const opcionesConOperacion = textos.some((t) => /\d\s*(?:[-+*:−–×·÷]|\sx\s)\s*\d/.test(t))
+    const opcionesConOperacion = textos.some((t) => /[\d)]\s*(?:[-+*:−–×·÷]|\sx\s)\s*[\d(]/.test(t))
     const esperado = directo ?? (opcionesConOperacion ? objetivoDe(r.enunciado) : null)
-    if (!esperado || valores.some(([, v]) => !v)) return { ...base, problemas: [...new Set(problemas)] }
+    if (valores.some(([, v]) => !v)) return { ...base, problemas: [...new Set(problemas)] }
+    // Clases de equivalencia entre opciones (fuera del grupo de las correctas).
+    const grupos = new Map<string, string[]>()
+    for (const [letra, v] of valores) { const k = `${v![0]}/${v![1]}`; grupos.set(k, [...(grupos.get(k) ?? []), letra]) }
+    const claveEsperada = esperado ? `${esperado[0]}/${esperado[1]}` : null
+    if ([...grupos].some(([k, ls]) => ls.length > 1 && k !== claveEsperada)) problemas.push('opciones_equivalentes')
+    if (!esperado) return { ...base, problemas: [...new Set(problemas)] }
     const correctas = valores.filter(([, v]) => iguales(v, esperado)).map(([l]) => l)
     if (!correctas.length) problemas.push('sin_opcion_correcta')
     if (correctas.length > 1) problemas.push('multiples_correctas')
@@ -286,14 +314,23 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
 }
 
 // Observaciones de calidad didáctica (no errores matemáticos): distribución
-// de las claves de opción múltiple.
+// de las claves de opción múltiple. Criterio estadístico configurable: con n
+// claves y k opciones por reactivo, la letra más frecuente (m veces) es
+// «sesgada» si la probabilidad de verla m o más veces por azar (binomial con
+// p = 1/k, corregida por las k letras) es menor que alfa. Todas iguales con
+// al menos 4 claves → «uniformes».
+export const CONFIG_CALIDAD = { alfa: 0.05, minimoReactivos: 5 }
+const combinaciones = (n: number, r: number) => { let c = 1; for (let i = 1; i <= r; i++) c = (c * (n - r + i)) / i; return c }
+const colaBinomial = (n: number, m: number, p: number) => { let t = 0; for (let j = m; j <= n; j++) t += combinaciones(n, j) * p ** j * (1 - p) ** (n - j); return t }
 export type Observacion = 'claves_uniformes' | 'claves_sesgadas'
-export function observarClaves(estados: EstadoReactivo[]): Observacion[] {
+export function observarClaves(estados: EstadoReactivo[], opcionesPorReactivo = 4, cfg = CONFIG_CALIDAD): Observacion[] {
   const letras = estados.map((e) => e.letraClave).filter((l): l is string => !!l)
   if (letras.length < 4) return []
-  const max = Math.max(...[...new Set(letras)].map((l) => letras.filter((x) => x === l).length))
-  if (max === letras.length) return ['claves_uniformes']
-  return letras.length >= 6 && max / letras.length >= 0.75 ? ['claves_sesgadas'] : []
+  const m = Math.max(...[...new Set(letras)].map((l) => letras.filter((x) => x === l).length))
+  if (m === letras.length) return ['claves_uniformes']
+  if (letras.length < cfg.minimoReactivos || opcionesPorReactivo < 2) return []
+  const p = Math.min(1, opcionesPorReactivo * colaBinomial(letras.length, m, 1 / opcionesPorReactivo))
+  return p < cfg.alfa ? ['claves_sesgadas'] : []
 }
 
 // Coherencia del material (estructural): puntaje por reactivo × cantidad =
@@ -330,14 +367,16 @@ export type Auditoria = {
   rubrica: { criterios: number; minimo: number; maximo: number; rangos: number } | null
 }
 export function auditarReactivos(texto: string): Auditoria {
-  const estados = reactivosDe(texto).map(evaluarReactivo)
+  const reactivos = reactivosDe(texto)
+  const estados = reactivos.map(evaluarReactivo)
   const coherencia = coherenciaDelMaterial(texto, estados.length)
+  const conOpciones = reactivos.filter((r) => r.opciones.size >= 2).map((r) => r.opciones.size).sort((x, y) => x - y)
   return {
     reactivos: estados.length,
     verificables: estados.filter((e) => e.verificable).length,
     problemas: estados.flatMap((e) => e.problemas.map((problema) => ({ numero: e.numero, problema }))),
     operaciones: estados.reduce((t, e) => ({ verificadas: t.verificadas + e.operaciones.verificadas, incorrectas: t.incorrectas + e.operaciones.incorrectas }), { verificadas: 0, incorrectas: 0 }),
-    calidad: observarClaves(estados),
+    calidad: observarClaves(estados, conOpciones.length ? conOpciones[Math.floor(conOpciones.length / 2)] : 4),
     material: coherencia.incoherencias,
     rubrica: coherencia.rubrica,
   }

@@ -19,6 +19,17 @@
 //   - respaldo técnico excepcional: si Haiku se trunca o devuelve JSON
 //     inválido en un material de evaluación, UNA llamada a Sonnet.
 
+// Limitaciones DEMOSTRADAS de la verificación semántica (rondas reales del
+// 22-dic-2026, 0aa8e31), por las que su alcance queda en observación:
+//   - Truncamiento de Haiku: con ~5.9K tokens de entrada agotó los 3,000 de
+//     salida (casi todo razonamiento) sin producir JSON.
+//   - Respaldo técnico con Sonnet: superó el límite de 15 s (sin resultado).
+//   - Omisión de errores conceptuales: Sonnet no propuso ninguna corrección
+//     en materiales con 4 imprecisiones conceptuales cada uno.
+//   - Costo sin beneficio comprobado: ~US$0.02 por material con Sonnet sin
+//     hallazgos; los errores objetivos los detectó la validación determinista.
+// No se compensan con más tokens, más tiempo ni más modelos (decisión del
+// equipo): las correcciones futuras (V3) se limitan a lo objetivo.
 import type { Cita } from '@/lib/acervo/citas'
 import type { PerfilContenido } from '@/lib/clasificadorNivel0'
 import { afirmacionesDe, analizarRiesgo } from '@/lib/acervo/riesgo'

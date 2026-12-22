@@ -318,6 +318,23 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   r = await enviar('Explícame la fotosíntesis', { documentoReferente: undefined })
   verificar(!extraerTextoFinal(r.texto).textoFinal && !registro.some((l) => l.includes('[DOCUMENTO] preámbulo')), '10c. Ruta: una explicación conversacional ordinaria sigue siendo conversación')
 
+  // 11. Identidad documental canónica de un material sin encabezado formal
+  const PERIMETRO10 = readFileSync('scripts/fixtures/materiales-reales/r3-problemas-perimetro-sin-encabezado.txt', 'utf8')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['operaciones_verificables'], riesgo: 'alto' } })]
+  generado = PERIMETRO10
+  r = await enviar('Y ahora unos problemas de perímetro para 3° con sus respuestas', { documentoReferente: undefined })
+  const finalCanonico = extraerTextoFinal(r.texto).textoFinal ?? ''
+  verificar(finalCanonico.startsWith('📝 ACTIVIDAD') && esDocumentoFormal(finalCanonico) && !finalCanonico.includes('Aquí van diez problemas') && finalCanonico.includes('Respuesta: (8 + 3) × 2 = 22 cm.') && registro.some((l) => l.includes('[DOCUMENTO] material sin encabezado formal · identidad canónica (10 reactivos)')),
+    '11a. Material pedido (perfil) y estructurado sin encabezado: identidad canónica para la tarjeta y lo guardado (texto final), con el mismo contenido y sin el preámbulo')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['conceptual'], riesgo: 'medio' } })]
+  r = await enviar('¿Por qué se calcula así el perímetro?', { documentoReferente: undefined })
+  const conceptual = extraerTextoFinal(r.texto).textoFinal
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['operaciones_verificables'], riesgo: 'alto' } })]
+  generado = 'Claro. Por ejemplo:\n1. 2 + 2 = 4\n2. 3 + 3 = 6\n¿Quieres más?'
+  r = await enviar('Dame un par de ejemplos de suma', { documentoReferente: undefined })
+  verificar(!conceptual?.startsWith('📝') && !extraerTextoFinal(r.texto).textoFinal?.startsWith('📝'),
+    '11b. Sin perfil de material, o con menos de 3 reactivos, la respuesta conversacional se conserva')
+
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   verificar(/generaContenidoEducativo\(\{ intencion: clasificacion\.intencion_principal/.test(ruta) && /observacionDelTurno = \{ texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo/.test(ruta) && !/if \(!evidenciaAcervo\) return\n/.test(ruta),
     '5d. La observación del verificador se programa en toda generación educativa (con o sin evidencia), no solo cuando hubo acervo')

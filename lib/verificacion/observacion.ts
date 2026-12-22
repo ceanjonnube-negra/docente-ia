@@ -21,7 +21,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Cita } from '@/lib/acervo/citas'
-import type { ContextoEducativo, EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import { compararContexto, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import type { PerfilContenido } from '@/lib/clasificadorNivel0'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { buscadorDelAcervo } from './evidenciaBajoDemanda'
@@ -59,11 +59,20 @@ export function motivoOmision(s: SolicitudObservacion, env = process.env): strin
   return null
 }
 
+// «contexto=destino:F4.primaria,declarado:F5.primaria,discrepancias:encabezado_incorrecto»
+function lineaContexto(s: SolicitudObservacion): string {
+  if (!s.contexto || !esMaterial(s.texto)) return ''
+  const { declarado, discrepancias } = compararContexto(s.texto, s.contexto)
+  const c = (x: ContextoEducativo | null) => (x ? `F${x.fase ?? '-'}.${x.nivel ?? '-'}${x.grado ? `.${x.grado}` : ''}` : '-')
+  return ` contexto=destino:${c(s.contexto)},declarado:${c(declarado)},discrepancias:${discrepancias.join('|') || '-'}`
+}
+
 type Cliente = Parameters<typeof verificarMaterial>[0]
 export async function observarVerificacion(cliente: Cliente, sb: SupabaseClient, s: SolicitudObservacion, env = process.env): Promise<string> {
   const omision = motivoOmision(s, env)
-  // El perfil se registra también al omitir (con el motivo).
-  const perfilOmision = ` perfil=${s.perfil ? `${s.perfil.tipos.join('+')}:${s.perfil.riesgo}` : '-'}`
+  // El perfil se registra también al omitir (con el motivo), y el contexto
+  // generado frente al canónico de destino (solo registro).
+  const perfilOmision = ` perfil=${s.perfil ? `${s.perfil.tipos.join('+')}:${s.perfil.riesgo}` : '-'}${lineaContexto(s)}`
   if (omision) return omision === 'desactivada' || omision === 'silencio' ? '' : `[VERIFICACION] ruta=${s.ruta} omitido=${omision}${perfilOmision}${s.turno ? ` turno=${s.turno.turnoId}` : ''}`
   const clave = `${s.turno!.turnoId}:${s.turno!.ejecucionId}`
   if (observados.size >= MAXIMO_OBSERVADOS) observados.clear()
@@ -78,7 +87,7 @@ export async function observarVerificacion(cliente: Cliente, sb: SupabaseClient,
     const costo = [previo, resultado].reduce((t, r) => t + (r ? costoEstimadoUsd(r.modelo, { entrada: r.uso.entrada, salida: r.uso.salida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) : 0), 0)
     const anterior = previo ? ` previo=${previo.modelo}:${previo.motivoError ?? previo.estado}:${previo.uso.entrada}/${previo.uso.salida}:${previo.ms}ms` : ''
     const r = seleccion.recomendacion
-    const perfil = ` perfil=${r.perfil ? `${r.perfil.tipos.join('+')}:${r.perfil.riesgo}` : '-'} recomendado=${r.modelo}:${r.controles}`
+    const perfil = ` perfil=${r.perfil ? `${r.perfil.tipos.join('+')}:${r.perfil.riesgo}` : '-'} recomendado=${r.modelo}:${r.controles}${lineaContexto(s)}`
     return `${lineaVerificacion(resultado, s.ruta, { regla: seleccion.regla, respaldoTecnico })}${perfil}${anterior} llamadas=${previo ? 2 : 1} costo_usd=${Math.round(costo * 1e6) / 1e6} turno=${s.turno!.turnoId}`
   } catch (e) {
     return `[VERIFICACION] ruta=${s.ruta} turno=${s.turno!.turnoId} estado=error motivo=excepcion:${(e as Error).name.slice(0, 40)}`

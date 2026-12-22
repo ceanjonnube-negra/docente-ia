@@ -10,7 +10,7 @@ import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesd
 import { MENSAJE_AJUSTE_SIN_IDENTIDAD } from '@/lib/planeacion/aprobarAjuste'
 import { alcanceDeInstruccion, mencionaCurricular, baseVigente, construirBorradorAjustado, contextoParaAjuste, continuarAjuste, huellaBorrador, registrarAjuste, ETIQUETA_AJUSTE, type BaseAjuste } from '@/lib/planeacion/modificarPlaneacion'
 import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferenciaPlaneacion, pideModificar, resolverModificacionGuardada, ultimaRespuestaEsPregunta, versionConsultada } from '@/lib/planeacion/consultaPlaneaciones'
-import { MARCADOR_DOCUMENTO_RECUPERADO, documentoDeEdicion, documentoTrasPreambulo, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
+import { MARCADOR_DOCUMENTO_RECUPERADO, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
@@ -28,6 +28,7 @@ import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrup
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, type Cita } from '@/lib/acervo/citas'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
+import { reactivosDe } from '@/lib/verificacion/reactivos'
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -2974,6 +2975,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         }
         // Consulta oficial externa (ya verificada en paralelo con la respuesta).
         const avisoVersion = await cerrarFuentesExternas(textoDelModelo)
+        // Texto que realmente se entrega y se guarda (el final, si cambia): el
+        // mismo que observa el verificador.
+        let textoEntregado = textoVisible
         // Enlaces escritos por el modelo en un turno conversacional: solo
         // quedan clicables los verificados; los demás pasan a texto.
         if (!normativaDelTurno && !esTurnoDeBorradorPlaneacion && !edicionDelReferente && cantidadAdjuntos === 0 && textoDelModelo) {
@@ -2984,15 +2988,20 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // formal: se presenta como ese documento (tarjeta de vista previa).
           const documentoSinPreambulo = contextoEducativoDelTurno ? documentoTrasPreambulo(textoVisible) : null
           if (documentoSinPreambulo) console.log(`[DOCUMENTO] preámbulo conversacional retirado · caracteres=${textoVisible.length - documentoSinPreambulo.length}`)
-          const desenlazado = desenlazarNoVerificadas(documentoSinPreambulo ?? textoVisible, new Set(resultadosOficiales.keys()))
+          // Material pedido (perfil de Nivel0) y estructurado (reactivos) sin
+          // encabezado formal: identidad documental canónica, no la del texto.
+          const reactivosVisibles = !documentoSinPreambulo && contextoEducativoDelTurno && perfilContenidoDelTurno?.tipos.some((t) => t === 'evaluacion_con_claves' || t === 'operaciones_verificables') ? reactivosDe(textoVisible) : []
+          const materialCanonico = reactivosVisibles.length >= 3 ? documentoCanonicoDeMaterial(textoVisible, { titulo: reactivosVisibles.some((r) => r.opciones.size >= 2) ? 'EXAMEN' : 'ACTIVIDAD', fase: contextoEducativoDelTurno?.fase ?? null, inicioMaterial: reactivosVisibles[0].inicio }) : null
+          if (materialCanonico) console.log(`[DOCUMENTO] material sin encabezado formal · identidad canónica (${reactivosVisibles.length} reactivos)`)
+          const desenlazado = desenlazarNoVerificadas(documentoSinPreambulo ?? materialCanonico ?? textoVisible, new Set(resultadosOficiales.keys()))
           const saneado = requiereConsultaOficial ? `${desenlazado.replace(/\s+$/, '')}${avisoVersion ? `\n\n${avisoVersion}` : ''}` : desenlazado
-          if (saneado !== textoVisible) controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(saneado, 'utf-8').toString('base64')}]]`))
+          if (saneado !== textoVisible) { textoEntregado = saneado; controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(saneado, 'utf-8').toString('base64')}]]`)) }
         }
         telemetriaUso.fijarRuta(rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno)
         console.log(`[USO_CHAT] ruta=${rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno} llamadas=${usoDelTurno.llamadas} entrada=${usoDelTurno.entrada} salida=${usoDelTurno.salida} cache_lectura=${usoDelTurno.cacheLectura} cache_escritura=${usoDelTurno.cacheEscritura} busquedas=${usoDelTurno.busquedas} fuentes_externas=${fuentesDelTurno.filter((f) => f.tipo === 'oficial_externa').length} duracion_ms=${Date.now() - inicioRequestMs}`)
         agregarReferenciasMencionadas(textoVisible)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
-        observarPrecision(textoVisible, filtroCitas?.citas ?? [], filtroCitas ? presentarCitasAcervo(filtroCitas.citas) : new Set(), 'chat')
+        observarPrecision(textoEntregado, filtroCitas?.citas ?? [], filtroCitas ? presentarCitasAcervo(filtroCitas.citas) : new Set(), 'chat')
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcarFuentesDelTurno(fuentesDelTurno)))
         if (presentacionDelTurno && userId) {
           const marca = await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [presentacionDelTurno], fuentesDelTurno)

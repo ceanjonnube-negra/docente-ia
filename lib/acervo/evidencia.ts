@@ -86,6 +86,28 @@ export function contextoDeDestino(t: { mensaje: string; documentoEditado: string
   return { ...t.grupo, origen: 'grupo' }
 }
 
+// Comprobación determinista del contexto generado contra el canónico de
+// destino (fuente de verdad), sin corregir nada:
+//   - encabezado_incorrecto: el encabezado declara otro nivel o fase (o otro
+//     grado, si tiene un campo «Grado:» propio);
+//   - contenido_posiblemente_incompatible: el cuerpo menciona explícitamente
+//     otro nivel o fase (señal, no juicio pedagógico);
+//   - metadatos_ausentes: el material no declara nivel ni fase.
+// Un encabezado correcto NO prueba que el contenido esté adaptado al nivel.
+export type DiscrepanciaContexto = 'encabezado_incorrecto' | 'contenido_posiblemente_incompatible' | 'metadatos_ausentes'
+export function compararContexto(texto: string, destino: ContextoEducativo): { declarado: ContextoEducativo | null; discrepancias: DiscrepanciaContexto[] } {
+  const discrepancias: DiscrepanciaContexto[] = []
+  const lineas = texto.split('\n')
+  const encabezado = lineas.slice(0, 15).join('\n')
+  const declarado = contextoDelDocumento(texto)
+  const difiere = (c: ContextoEducativo, conGrado: boolean) => (!!destino.fase && !!c.fase && c.fase !== destino.fase) || (!!destino.nivel && !!c.nivel && c.nivel !== destino.nivel) || (conGrado && !!destino.grado && !!c.grado && c.grado !== destino.grado)
+  if (!declarado) discrepancias.push('metadatos_ausentes')
+  else if (difiere(declarado, /^\s*grado\s*:/im.test(encabezado))) discrepancias.push('encabezado_incorrecto')
+  const cuerpo = contextoExplicito(lineas.slice(15).join('\n'))
+  if ((cuerpo.nivel || cuerpo.fase) && difiere(cuerpo, false)) discrepancias.push('contenido_posiblemente_incompatible')
+  return { declarado, discrepancias }
+}
+
 // Indicación al generador con el contexto canónico (vacía si no se conoce).
 export function textoContextoDestino(c: ContextoDestino): string {
   if (!c.nivel && !c.fase) return ''

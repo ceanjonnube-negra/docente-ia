@@ -1,0 +1,33 @@
+Aquí van diez problemas de perímetro para 3°, con solución incluida:
+
+1. Un cuadrado tiene cada lado de 5 cm. ¿Cuál es su perímetro?
+Respuesta: 5 × 4 = 20 cm.
+
+2. Un rectángulo mide 8 cm de largo y 3 cm de ancho. ¿Cuánto mide su perímetro?
+Respuesta: (8 + 3) × 2 = 22 cm.
+
+3. Un triángulo equilátero tiene lados de 6 cm cada uno. ¿Cuál es su perímetro?
+Respuesta: 6 × 3 = 18 cm.
+
+4. Un triángulo tiene lados de 4 cm, 7 cm y 5 cm. ¿Cuánto mide su perímetro?
+Respuesta: 4 + 7 + 5 = 16 cm.
+
+5. El patio de la escuela tiene forma rectangular: 20 metros de largo y 10 metros de ancho. ¿Cuántos metros de barda rodean el patio completo?
+Respuesta: (20 + 10) × 2 = 60 metros.
+
+6. Sofía quiere poner listón alrededor de una hoja cuadrada que mide 9 cm por lado. ¿Cuánto listón necesita?
+Respuesta: 9 × 4 = 36 cm.
+
+7. Un terreno tiene forma de pentágono regular con lados de 7 metros cada uno. ¿Cuál es su perímetro?
+Respuesta: 7 × 5 = 35 metros.
+
+8. Una mesa rectangular mide 120 cm de largo y 60 cm de ancho. ¿Cuántos centímetros de cinta se necesitan para rodearla por completo?
+Respuesta: (120 + 60) × 2 = 360 cm.
+
+9. Un triángulo isósceles tiene dos lados de 8 cm y su base mide 5 cm. ¿Cuál es su perímetro?
+Respuesta: 8 + 8 + 5 = 21 cm.
+
+10. Luis dibujó un hexágono regular con lados de 4 cm. ¿Cuánto mide el perímetro de su figura?
+Respuesta: 4 × 6 = 24 cm.
+
+¿Los quieres como hoja de trabajo lista para imprimir, o le agrego espacio para procedimiento en cada uno?
