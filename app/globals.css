@@ -1,6 +1,14 @@
 @import "tailwindcss";
 
+/* Docente IA es de tema CLARO en todo dispositivo: el modo oscuro del sistema
+   (p. ej. iOS al anochecer) no cambia colores ni controles nativos. El modo
+   oscuro propio llegará con el refinamiento visual global: la variante
+   `dark:` de Tailwind solo se activará con una clase explícita (.dark),
+   nunca con prefers-color-scheme. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
+  color-scheme: light;
   --background: #ffffff;
   --foreground: #171717;
 }
@@ -10,13 +18,6 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
