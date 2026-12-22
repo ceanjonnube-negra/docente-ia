@@ -14,6 +14,14 @@
 //     procedimiento encadenado («3/4 = 6/8, entonces 6/8 − 1/8 = 5/8»).
 //   - Lo que no se puede interpretar con certeza es NO VERIFICABLE: nunca se
 //     da por correcto.
+//   - Alcances distintos: «verificable» = la respuesta del reactivo se
+//     comprueba contra su enunciado (directo: la operación está en el
+//     enunciado; inverso: el enunciado da el resultado y las opciones son
+//     operaciones). «Operaciones» = solo la aritmética explícita escrita en
+//     soluciones y explicaciones («Operación: 20 + 10 + 20 + 10 = 60»): que
+//     sea correcta NO prueba que represente bien el problema planteado.
+//   - Observaciones de calidad (no errores matemáticos): distribución de
+//     claves. Coherencia del material: puntajes y escalas de rúbricas.
 
 type Q = [number, number]
 const mcd = (a: number, b: number): number => (b ? mcd(b, a % b) : Math.abs(a) || 1)
@@ -69,9 +77,22 @@ export function operacionDe(enunciado: string): Q | null {
 
 // Valor de una opción o respuesta: el número que la forma (sin aclaraciones
 // entre paréntesis ni signos finales). null si no es solo un número.
-export function valorDe(texto: string): Q | null {
-  const t = texto.replace(/\([^)]*\)/g, ' ').replace(/[.;,]\s*$/, '').trim()
-  return racional(t)
+export function valorDe(texto: string, unidad = ''): Q | null {
+  let t = texto.replace(/\([^)]*\)/g, ' ').replace(/[.;,]\s*$/, '').trim()
+  if (unidad && normal(t).endsWith(` ${unidad}`)) t = t.slice(0, t.length - unidad.length).trim()
+  return racional(t) ?? evaluar(t)
+}
+const normal = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+// Unidad común a todas las opciones («60 metros», «48 metros»…), si la hay.
+function unidadComun(textos: string[]): string {
+  const ultimas = textos.map((t) => normal(t.replace(/\([^)]*\)/g, ' ').trim()).match(/\d\s+([a-zñ]+)\.?$/)?.[1] ?? null)
+  return ultimas.length && ultimas.every((u) => u && u === ultimas[0]) ? ultimas[0]! : ''
+}
+// Valor objetivo de un reactivo inverso: el único número del enunciado.
+function objetivoDe(enunciado: string): Q | null {
+  const sin = enunciado.replace(/^\s*\d{1,2}\s*[.)]\s*/, '')
+  const numeros = plano(sin).match(/\d+\s*\/\s*\d+|\d+(?:[.,]\d+)?/g) ?? []
+  return numeros.length === 1 ? racional(numeros[0]) : null
 }
 
 export type Clave = { letra: string | null; valor: string; inicio: number; fin: number; seccion: 'respuesta' | 'clave' }
@@ -82,13 +103,23 @@ export type Reactivo = {
   enunciado: string
   opciones: Map<string, { texto: string; inicio: number; fin: number }>
   claves: Clave[]
+  // Operaciones explícitas de su solución o explicación (texto).
+  operaciones: string[]
 }
 export type Seccion = 'encabezado' | 'enunciado' | 'opcion' | 'respuesta' | 'clave' | 'texto'
 
-const NUMERADO = /^\s*(\d{1,2})\s*[.)]\s+(.+)$/
+// Prefijos estructurales antes del número: espacio para calificar («___ 1.»),
+// casillas («☐ 1.», «[ ] 1.», «( ) 1.») o la palabra del reactivo
+// («Pregunta 1:»).
+const PREFIJO = String.raw`(?:(?:_{2,}|\.{3,}|\(\s*\)|\[\s*\]|[☐□▢◻⬜])\s*)?(?:(?:pregunta|reactivo|ejercicio|problema)\s+)?`
+const NUMERADO = new RegExp(String.raw`^\s*${PREFIJO}(\d{1,2})\s*[.):]\s+(.+)$`, 'i')
 const OPCION = /^\s*(?:\(([a-eA-E])\)|([a-e])[).]|([A-E])\))\s*(.+?)\s*$/
 const RESPUESTA = /^\s*(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*:\s*(.+?)\s*$/i
-const RENGLON_CLAVE = /^\s*(\d{1,2})\s*(?:[—–\-.):]\s*|\s+)(.+?)\s*$/
+// Operación o explicación escrita de una solución: «Operación: …»,
+// «Procedimiento: …» o un renglón entre paréntesis tras la respuesta.
+const OPERACION_ESCRITA = /^\s*(?:(?:operaci[oó]n|procedimiento|c[aá]lculo|desarrollo)\s*:\s*(.+?)|\((.+)\))\s*$/i
+const VACIO = /^[\s_.\-–—]*$/
+const RENGLON_CLAVE = new RegExp(String.raw`^\s*${PREFIJO}(\d{1,2})\s*(?:[—–\-.):]\s*|\s+)(.+?)\s*$`, 'i')
 const esTitulo = (l: string) => /^\s*(?:#{1,6}\s|[\p{Extended_Pictographic}])/u.test(l) || (/[A-ZÁÉÍÓÚÑ]{4}/.test(l) && l.trim() === l.trim().toUpperCase() && !/[?¿]/.test(l) && l.trim().length < 70)
 const esTituloDeClaves = (l: string) => esTitulo(l) && /respuestas?|claves?|soluci[oó]n|solucionario/i.test(l)
 
@@ -125,17 +156,19 @@ export function reactivosDe(texto: string): Reactivo[] {
     if (n) {
       trasVacio = false
       if (actual) actual.fin = inicio
-      actual = { numero: Number(n[1]), inicio, fin, enunciado: n[2].trim(), opciones: new Map(), claves: [] }
+      actual = { numero: Number(n[1]), inicio, fin, enunciado: n[2].trim(), opciones: new Map(), claves: [], operaciones: [] }
       reactivos.push(actual)
       continue
     }
     if (!actual) continue
     if (!linea.trim()) { trasVacio = true; continue }
-    if (trasVacio && !RESPUESTA.test(linea) && !OPCION.test(linea) && !/^\s*_{3,}/.test(linea)) { actual = null; trasVacio = false; continue }
+    if (trasVacio && !RESPUESTA.test(linea) && !OPCION.test(linea) && !OPERACION_ESCRITA.test(linea) && !/^\s*_{3,}/.test(linea)) { actual = null; trasVacio = false; continue }
     trasVacio = false
     actual.fin = fin
     const r = linea.match(RESPUESTA)
-    if (r) { actual.claves.push(claveDe(r[1], inicio, fin, 'respuesta')); continue }
+    if (r) { if (!VACIO.test(r[1])) actual.claves.push(claveDe(r[1], inicio, fin, 'respuesta')); continue }
+    const w = linea.match(OPERACION_ESCRITA)
+    if (w) { const v = w[1] ?? w[2]; if (!VACIO.test(v)) actual.operaciones.push(v); continue }
     const o = linea.match(OPCION)
     if (o) { actual.opciones.set((o[1] ?? o[2] ?? o[3]).toLowerCase(), { texto: o[4], inicio, fin }); continue }
   }
@@ -155,19 +188,36 @@ export function ubicar(reactivos: Reactivo[], indice: number): { reactivo: React
   return { reactivo: null, seccion: reactivos.length && indice < reactivos[0].inicio ? 'encabezado' : 'texto' }
 }
 
+
 // Partes del texto que pertenecen a un reactivo (su bloque y su renglón de clave).
 export const tramosDe = (r: Reactivo): [number, number][] => [[r.inicio, r.fin], ...r.claves.filter((c) => c.seccion === 'clave').map((c): [number, number] => [c.inicio, c.fin])]
 
-export type Problema = 'clave_incorrecta' | 'multiples_correctas' | 'sin_opcion_correcta' | 'respuesta_incorrecta' | 'procedimiento_incorrecto'
-export type EstadoReactivo = { numero: number; verificable: boolean; correctas: string[]; problemas: Problema[] }
+export type Problema = 'clave_incorrecta' | 'multiples_correctas' | 'sin_opcion_correcta' | 'respuesta_incorrecta' | 'procedimiento_incorrecto' | 'operacion_incorrecta' | 'respuesta_inconsistente_con_operacion'
+export type EstadoReactivo = {
+  numero: number
+  // La respuesta se comprueba contra el enunciado (directo o inverso).
+  verificable: boolean
+  tipo: 'directo' | 'inverso' | null
+  correctas: string[]
+  letraClave: string | null
+  // Aritmética explícita de la solución (no prueba el planteamiento).
+  operaciones: { verificadas: number; incorrectas: number }
+  problemas: Problema[]
+}
 
 // Procedimiento encadenado de una respuesta abierta: cada igualdad entre
 // partes numéricas debe cumplirse; devuelve el valor final o null.
-function procedimiento(valor: string): { final: Q | null; correcto: boolean } {
+function procedimiento(valor: string): { final: Q | null; correcto: boolean; igualdades: number } {
   let correcto = true
   let final: Q | null = null
+  let igualdades = 0
   for (const tramo of plano(valor).split(/[,;]|\b(?:entonces|luego|por lo tanto|y)\b/i)) {
-    const partes = tramo.split('=').map((p) => p.replace(/\([^)]*\)/g, '').trim()).filter(Boolean)
+    // Unidades junto a los números («20 m + 10 m») no cambian la aritmética.
+    // Con prosa alrededor («…y luego se suma: 2/4 + 1/4 = 3/4»), cuenta la
+    // expresión pegada a cada «=»: el final del primer lado y el inicio del último.
+    const crudas = tramo.replace(/(\d)\s+x\s+(\d)/gi, '$1 * $2').split('=').map((p) => p.replace(/\([^)]*\)/g, '').replace(/(\d)\s*[\p{L}²³]+\.?/gu, '$1').trim()).filter(Boolean)
+    const EXPR = String.raw`\d[\d\s.,/+*:-]*\d|\d`
+    const partes = crudas.length > 1 ? crudas.map((p, i) => (i === 0 ? p.match(new RegExp(`(?:${EXPR})\\s*$`))?.[0] : i === crudas.length - 1 ? p.match(new RegExp(`^\\s*(?:${EXPR})`))?.[0] : p)?.trim() ?? p) : crudas
     const valores = partes.map((p) => evaluar(p) ?? racional(p))
     if (valores.some((v) => !v)) {
       // Tramo en prosa sin igualdades («el resultado es 3/8»): cuenta su
@@ -176,49 +226,134 @@ function procedimiento(valor: string): { final: Q | null; correcto: boolean } {
       if (ultimo) final = racional(ultimo[1])
       continue
     }
-    if (valores.length > 1 && valores.some((v) => !iguales(v, valores[0]))) correcto = false
+    if (valores.length > 1) { igualdades++; if (valores.some((v) => !iguales(v, valores[0]))) correcto = false }
     if (valores.length) final = valores[valores.length - 1]
   }
-  return { final, correcto }
+  return { final, correcto, igualdades }
+}
+
+// Número final de una respuesta redactada («El perímetro es de 60 metros.»).
+function numeroFinal(valor: string): Q | null {
+  const m = plano(valor.replace(/\([^)]*\)/g, ' ')).match(/(\d+\s*\/\s*\d+|\d+(?:[.,]\d+)?)(?!.*\d)/)
+  return m ? racional(m[1]) : null
 }
 
 export function evaluarReactivo(r: Reactivo): EstadoReactivo {
-  const base: EstadoReactivo = { numero: r.numero, verificable: false, correctas: [], problemas: [] }
-  const esperado = operacionDe(r.enunciado)
-  if (!esperado) return base
+  const letraClave = r.claves.find((c) => c.letra)?.letra ?? null
   const problemas: Problema[] = []
+  // Operaciones explícitas (soluciones y explicaciones): aritmética interna.
+  const operaciones = { verificadas: 0, incorrectas: 0 }
+  let resultadoEscrito: Q | null = null
+  for (const op of r.operaciones) {
+    const p = procedimiento(op)
+    if (!p.igualdades) continue
+    operaciones.verificadas += p.igualdades
+    if (!p.correcto) { operaciones.incorrectas++; problemas.push('operacion_incorrecta') }
+    resultadoEscrito = p.final
+  }
+  const base: EstadoReactivo = { numero: r.numero, verificable: false, tipo: null, correctas: [], letraClave, operaciones, problemas }
+  const directo = operacionDe(r.enunciado)
   if (r.opciones.size) {
-    const valores = [...r.opciones].map(([letra, o]) => [letra, valorDe(o.texto)] as const)
-    if (valores.some(([, v]) => !v)) return base
+    const textos = [...r.opciones.values()].map((o) => o.texto)
+    const unidad = unidadComun(textos)
+    const valores = [...r.opciones].map(([letra, o]) => [letra, valorDe(o.texto, unidad)] as const)
+    // Inverso: el enunciado da el resultado y las opciones son operaciones.
+    const opcionesConOperacion = textos.some((t) => /\d\s*(?:[-+*:−–×·÷]|\sx\s)\s*\d/.test(t))
+    const esperado = directo ?? (opcionesConOperacion ? objetivoDe(r.enunciado) : null)
+    if (!esperado || valores.some(([, v]) => !v)) return { ...base, problemas: [...new Set(problemas)] }
     const correctas = valores.filter(([, v]) => iguales(v, esperado)).map(([l]) => l)
     if (!correctas.length) problemas.push('sin_opcion_correcta')
     if (correctas.length > 1) problemas.push('multiples_correctas')
     for (const c of r.claves) if (c.letra && !correctas.includes(c.letra)) problemas.push('clave_incorrecta')
-    return { numero: r.numero, verificable: true, correctas, problemas: [...new Set(problemas)] }
+    return { ...base, verificable: true, tipo: directo ? 'directo' : 'inverso', correctas, problemas: [...new Set(problemas)] }
   }
   const respuestas = r.claves.filter((c) => c.valor)
-  if (!respuestas.length) return base
+  // Problema redactado: sin operación en el enunciado, solo se comprueba que
+  // la respuesta coincida con la operación escrita (no el planteamiento).
+  if (!directo) {
+    if (resultadoEscrito) for (const c of respuestas) { const n = numeroFinal(c.valor); if (n && !iguales(n, resultadoEscrito)) problemas.push('respuesta_inconsistente_con_operacion') }
+    return { ...base, problemas: [...new Set(problemas)] }
+  }
   let verificable = false
   for (const c of respuestas) {
     const p = procedimiento(c.valor)
     if (!p.final) continue
     verificable = true
     if (!p.correcto) problemas.push('procedimiento_incorrecto')
-    if (!iguales(p.final, esperado)) problemas.push('respuesta_incorrecta')
+    if (!iguales(p.final, directo)) problemas.push('respuesta_incorrecta')
   }
-  return { numero: r.numero, verificable, correctas: [], problemas: [...new Set(problemas)] }
+  return { ...base, verificable, tipo: verificable ? 'directo' : null, problemas: [...new Set(problemas)] }
 }
 
-export type Auditoria = { reactivos: number; verificables: number; problemas: { numero: number; problema: Problema }[] }
+// Observaciones de calidad didáctica (no errores matemáticos): distribución
+// de las claves de opción múltiple.
+export type Observacion = 'claves_uniformes' | 'claves_sesgadas'
+export function observarClaves(estados: EstadoReactivo[]): Observacion[] {
+  const letras = estados.map((e) => e.letraClave).filter((l): l is string => !!l)
+  if (letras.length < 4) return []
+  const max = Math.max(...[...new Set(letras)].map((l) => letras.filter((x) => x === l).length))
+  if (max === letras.length) return ['claves_uniformes']
+  return letras.length >= 6 && max / letras.length >= 0.75 ? ['claves_sesgadas'] : []
+}
+
+// Coherencia del material (estructural): puntaje por reactivo × cantidad =
+// total; escalas de rúbricas dentro del rango posible, sin huecos ni traslapes.
+export type Incoherencia = 'puntaje_incoherente' | 'escala_fuera_de_rango' | 'escala_con_huecos' | 'escala_traslapada' | 'escala_incompleta'
+export function coherenciaDelMaterial(texto: string, reactivos: number): { incoherencias: Incoherencia[]; rubrica: { criterios: number; minimo: number; maximo: number; rangos: number } | null } {
+  const incoherencias: Incoherencia[] = []
+  const n = normal(texto)
+  const valor = n.match(/cada\s+(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)(?:\s+correcta)?\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?/)
+  const total = n.match(/total\s*:?\s*(\d+(?:[.,]\d+)?)\s*puntos?/)
+  if (valor && total && reactivos > 0 && Math.abs(reactivos * Number(valor[1].replace(',', '.')) - Number(total[1].replace(',', '.'))) > 1e-9) incoherencias.push('puntaje_incoherente')
+  // Rúbrica: criterios numerados con niveles puntuados «(4)» y una escala de rangos.
+  const bloques = texto.split(/^(?=\s*(?:criterio|aspecto|indicador|dimensi[oó]n)\s*\d{1,2}\b)/im).filter((b) => /^\s*(?:criterio|aspecto|indicador|dimensi[oó]n)\s*\d{1,2}\b/i.test(b))
+  const niveles = bloques.map((b) => [...b.matchAll(/\((\d+(?:[.,]\d+)?)\s*(?:pts?\.?|puntos?)?\)/gi)].map((m) => Number(m[1].replace(',', '.'))))
+  const rangos = [...texto.matchAll(/^\s*(\d+(?:[.,]\d+)?)\s*(?:-|–|—|a)\s*(\d+(?:[.,]\d+)?)\s*(?:puntos?)?\s*[:=—–-]/gim)].map((m) => [Number(m[1].replace(',', '.')), Number(m[2].replace(',', '.'))] as const).map(([a, b]) => [Math.min(a, b), Math.max(a, b)] as const)
+  if (bloques.length < 2 || niveles.some((v) => !v.length) || rangos.length < 2) return { incoherencias, rubrica: null }
+  const minimo = niveles.reduce((t, v) => t + Math.min(...v), 0)
+  const maximo = niveles.reduce((t, v) => t + Math.max(...v), 0)
+  const orden = [...rangos].sort((x, y) => x[0] - y[0])
+  if (orden.some(([a, b]) => a < minimo || b > maximo)) incoherencias.push('escala_fuera_de_rango')
+  if (orden.some(([a], i) => i > 0 && a <= orden[i - 1][1])) incoherencias.push('escala_traslapada')
+  if (orden.some(([a], i) => i > 0 && a > orden[i - 1][1] + 1)) incoherencias.push('escala_con_huecos')
+  if (orden[0][0] > minimo || orden[orden.length - 1][1] < maximo) incoherencias.push('escala_incompleta')
+  return { incoherencias, rubrica: { criterios: bloques.length, minimo, maximo, rangos: rangos.length } }
+}
+
+export type Auditoria = {
+  reactivos: number
+  verificables: number
+  problemas: { numero: number; problema: Problema }[]
+  operaciones: { verificadas: number; incorrectas: number }
+  calidad: Observacion[]
+  material: Incoherencia[]
+  rubrica: { criterios: number; minimo: number; maximo: number; rangos: number } | null
+}
 export function auditarReactivos(texto: string): Auditoria {
   const estados = reactivosDe(texto).map(evaluarReactivo)
-  return { reactivos: estados.length, verificables: estados.filter((e) => e.verificable).length, problemas: estados.flatMap((e) => e.problemas.map((problema) => ({ numero: e.numero, problema }))) }
+  const coherencia = coherenciaDelMaterial(texto, estados.length)
+  return {
+    reactivos: estados.length,
+    verificables: estados.filter((e) => e.verificable).length,
+    problemas: estados.flatMap((e) => e.problemas.map((problema) => ({ numero: e.numero, problema }))),
+    operaciones: estados.reduce((t, e) => ({ verificadas: t.verificadas + e.operaciones.verificadas, incorrectas: t.incorrectas + e.operaciones.incorrectas }), { verificadas: 0, incorrectas: 0 }),
+    calidad: observarClaves(estados),
+    material: coherencia.incoherencias,
+    rubrica: coherencia.rubrica,
+  }
+}
+
+// Material estructurado (para la observación): reactivos, claves o una
+// rúbrica, sin depender del encabezado con que empiece la respuesta.
+export function esMaterialEstructurado(texto: string): boolean {
+  const reactivos = reactivosDe(texto)
+  return reactivos.length >= 2 || reactivos.some((r) => r.claves.length) || coherenciaDelMaterial(texto, 0).rubrica !== null
 }
 
 // Compatibilidad: letra correcta de una pregunta con opciones (null si
 // ninguna, undefined si no hay operación verificable).
 export function claveCalculada(pregunta: string, opciones: ReadonlyMap<string, string>): string | null | undefined {
-  const r: Reactivo = { numero: 0, inicio: 0, fin: 0, enunciado: pregunta, opciones: new Map([...opciones].map(([l, t]) => [l, { texto: t, inicio: 0, fin: 0 }])), claves: [] }
+  const r: Reactivo = { numero: 0, inicio: 0, fin: 0, enunciado: pregunta, opciones: new Map([...opciones].map(([l, t]) => [l, { texto: t, inicio: 0, fin: 0 }])), claves: [], operaciones: [] }
   const e = evaluarReactivo(r)
   if (!e.verificable) return undefined
   return e.correctas[0] ?? null

@@ -23,7 +23,7 @@ import { fechaISOHoy, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeSer
 import { esVerificacionCalendarioConImagen } from '@/lib/calendario/analisisCalendario'
 import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esConfirmacionDePlaneacionGuardada, esVersionGuardadaMostrada } from '@/lib/planeacion/extraerBorrador'
-import { extraerDerivadoDe, extraerVersionDe, type MarcaTurno } from './textoFinalChat'
+import { extraerDerivadoDe, extraerFuentesConfirmadas, extraerVersionDe, type MarcaTurno } from './textoFinalChat'
 import { consultaPlaneacionEnServidor } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import {
   esTarjetaAcademica,
@@ -897,6 +897,11 @@ class AsistenteServiceImpl {
   // [[DERIVADO_DE]] quedó en el texto_crudo del turno): id local del mensaje
   // canónico → documento de origen, para vincularlo en cuanto se incorpore.
   private versionesRecuperadas = new Map<string, { conversacion: string; origen: string; derivado?: boolean }>()
+  // Procedencia de una respuesta recuperada: completar_turno_chat no guarda
+  // las fuentes en la fila del servidor (solo tarjetas); viajan en el
+  // [[FUENTES_CONFIRMADAS]] de texto_crudo y se agregan al incorporarse, igual
+  // que en vivo (la sincronización las sube a esa MISMA fila).
+  private fuentesRecuperadas = new Map<string, { conversacion: string; fuentes: NonNullable<MensajeConversacion['fuentesConfirmadas']> }>()
   // Una sola sincronización a la vez por conversación (la apertura y el
   // envío comparten la misma) y la hora de la última exitosa: un fallo
   // nunca cuenta como actualizada.
@@ -1015,6 +1020,12 @@ class AsistenteServiceImpl {
       if (derivado) this.mensajes = this.mensajes.map((m) => (m.id === idMensaje && !m.documentoOrigenId ? { ...m, documentoOrigenId: origen } : m))
       else this.vincularVersion(idMensaje, origen)
       this.versionesRecuperadas.delete(idMensaje)
+    }
+    // Fuentes de la respuesta recuperada: las mismas que en vivo, una vez.
+    for (const [idMensaje, { conversacion, fuentes }] of this.fuentesRecuperadas) {
+      if (conversacion !== id || !this.mensajes.some((m) => m.id === idMensaje)) continue
+      this.mensajes = this.mensajes.map((m) => (m.id === idMensaje && !m.fuentesConfirmadas?.length ? { ...m, fuentesConfirmadas: fuentes } : m))
+      this.fuentesRecuperadas.delete(idMensaje)
     }
     const documentoNuevo = documentoTrasIncorporar(combinados, nuevos, this.documentoActivo)
     if (documentoNuevo?.noRecuperado) {
@@ -3557,7 +3568,7 @@ class AsistenteServiceImpl {
   // Respuesta adoptada en este turno: se registra como ya sincronizada
   // cuando el mensaje tiene sus tarjetas (antes de los metadatos que solo
   // conoce el cliente, como el vínculo de versión).
-  private adopcionPendiente: { conversacionRemota: string; id: string } | null = null
+  private adopcionPendiente: { conversacionRemota: string; id: string; fuentesGuardadas?: boolean } | null = null
 
   private recuperandoRespuestaActiva(): boolean {
     const activa = this.conversacionActivaId
@@ -3627,7 +3638,7 @@ class AsistenteServiceImpl {
       }
       this.mensajes = [...this.mensajes.slice(0, indice), adoptada, ...this.mensajes.slice(indice + 1)]
       this.turnoAbierto = idCanonico
-      this.adopcionPendiente = { conversacionRemota, id: idCanonico }
+      this.adopcionPendiente = { conversacionRemota, id: idCanonico, fuentesGuardadas: turno.fuentesGuardadas === true }
       if (docente?.turno?.reintento) this.marcarReintento(docente.id, undefined)
       return
     }
@@ -3644,10 +3655,12 @@ class AsistenteServiceImpl {
     this.adopcionPendiente = null
     const mensaje = pendiente ? this.mensajes.find((m) => m.id === pendiente.id) : undefined
     if (!pendiente || !mensaje) return
-    // La fila que creó el servidor no lleva la procedencia (completar_turno_chat
-    // solo guarda archivo/archivos/contenidoDocumento): se registra sin ella,
-    // así la sincronización la agrega a esa MISMA fila (upsert por id).
-    const { fuentesConfirmadas: _procedencia, ...delServidor } = mensaje
+    // Si el servidor guardó la procedencia con el mensaje (fuentesGuardadas),
+    // la fila ya está completa: se registra tal cual (sin escritura extra). Si
+    // no (base sin la migración de fuentes), se registra sin ella y la
+    // sincronización la agrega a esa MISMA fila (upsert por id).
+    const { fuentesConfirmadas: _procedencia, ...sinProcedencia } = mensaje
+    const delServidor = pendiente.fuentesGuardadas ? mensaje : sinProcedencia
     void supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user?.id) registrarMensajeDelServidor(session.user.id, pendiente.conversacionRemota, delServidor)
     })
@@ -3820,6 +3833,8 @@ class AsistenteServiceImpl {
       const idLocal = turno.mensaje_asistente_id.slice(turno.mensaje_asistente_id.indexOf(':') + 1)
       if (versionDe && idLocal) this.versionesRecuperadas.set(idLocal, { conversacion: r.conversacion, origen: versionDe })
       else if (derivadoDe && idLocal) this.versionesRecuperadas.set(idLocal, { conversacion: r.conversacion, origen: derivadoDe, derivado: true })
+      const fuentes = extraerFuentesConfirmadas(turno.texto_crudo ?? '').fuentesConfirmadas
+      if (fuentes?.length && idLocal) this.fuentesRecuperadas.set(idLocal, { conversacion: r.conversacion, fuentes })
       await this.traerMensajeCanonico(r.conversacion, turno.mensaje_asistente_id)
     }
     this.terminarRecuperacion(requestId)

@@ -135,7 +135,7 @@ async function main() {
   p.establecerPropietarioLocal(DOCENTE)
 
   // ---------------- Servidor simulado ----------------
-  type Modo = 'normal' | 'tarjeta' | 'corte' | 'sin_marcador' | 'colgado' | 'fallido' | 'ocupada' | 'sin_llegar' | 'operacion' | 'operacion_fallida'
+  type Modo = 'normal' | 'fuentes' | 'fuentes_sin_migracion' | 'tarjeta' | 'corte' | 'sin_marcador' | 'colgado' | 'fallido' | 'ocupada' | 'sin_llegar' | 'operacion' | 'operacion_fallida'
   type TurnoSim = { estado: 'generating' | 'completed' | 'failed'; crudo: string; mensajeId: string | null; cuerpo: Record<string, unknown>; creadoEn?: string }
   const turnos = new Map<string, TurnoSim>()
   const servidor = { retrasoConsultaMs: 0, modo: 'normal' as Modo, completaEnMs: 0, generaciones: 0, llamadasChat: [] as Record<string, unknown>[], consultas: [] as { requestId: string; t: number }[], usuarioGuardadoAntes: [] as boolean[] }
@@ -149,7 +149,9 @@ async function main() {
     // de la respuesta cruda) y la hora del servidor.
     const m = tfc.mensajeDeRespuesta(t.crudo)!
     t.creadoEn = new Date(Date.now() - 1_000).toISOString()
-    tablas.mensajes_chat.push({ id, conversacion_id: conv, docente_id: DOCENTE, rol: 'asistente', texto: m.texto, contenido: { ...(m.archivo ? { archivo: m.archivo, archivos: m.archivos } : {}), turnoId: `sim-${secuencia}`, requestId: t.cuerpo.requestId, mensajeUsuarioId: t.cuerpo.mensajeUsuarioId }, creado_en: t.creadoEn })
+    // Con la migración de fuentes, el servidor guarda también la procedencia validada.
+    const fuentes = servidor.modo === 'fuentes' ? tfc.extraerFuentesConfirmadas(t.crudo).fuentesConfirmadas : undefined
+    tablas.mensajes_chat.push({ id, conversacion_id: conv, docente_id: DOCENTE, rol: 'asistente', texto: m.texto, contenido: { ...(m.archivo ? { archivo: m.archivo, archivos: m.archivos } : {}), ...(fuentes ? { fuentesConfirmadas: fuentes } : {}), turnoId: `sim-${secuencia}`, requestId: t.cuerpo.requestId, mensajeUsuarioId: t.cuerpo.mensajeUsuarioId }, creado_en: t.creadoEn })
     t.mensajeId = id
     t.estado = 'completed'
     avisar({ docente_id: DOCENTE, conversacion_id: conv, request_id: t.cuerpo.requestId, estado: 'completed', texto_crudo: t.crudo })
@@ -203,6 +205,13 @@ async function main() {
       case 'normal':
         materializar(t)
         return new Response(flujo([a, b, tfc.marcadorTurno({ estado: 'completado', requestId, mensajeAsistenteId: t.mensajeId, creadoEn: t.creadoEn })], 'cerrar'), { status: 200 })
+      case 'fuentes':
+      case 'fuentes_sin_migracion': {
+        const FUENTE = { tipo: 'acervo', identidad: 'edu:sep:prueba', autoridad: 'factual', titulo: 'Libro — SEP', url: 'https://ejemplo.invalid', pagina: 12, ciclo: '2025-2026', edicionAnterior: false, nota: 'p. 12', consultadoEn: '2026-12-22T00:00:00Z' }
+        t.crudo = `${t.crudo}${tfc.marcadorFuentesConfirmadas([FUENTE as never])}`
+        materializar(t)
+        return new Response(flujo([t.crudo, tfc.marcadorTurno({ estado: 'completado', requestId, mensajeAsistenteId: t.mensajeId, creadoEn: t.creadoEn, ...(servidor.modo === 'fuentes' ? { fuentesGuardadas: true } : {}) })], 'cerrar'), { status: 200 })
+      }
       case 'tarjeta': {
         // Respuesta con la tarjeta de un archivo YA generado (p. ej. la hoja
         // de evaluación de una versión aprobada).
@@ -280,6 +289,25 @@ async function main() {
     await esperar(2400)
     const escriturasAsistente = escrituras.filter((e) => e.tabla === 'mensajes_chat' && e.ids.some((id) => id.startsWith(`${conv}:turno-`)))
     verificar(filasAsistente(conv).length === 1 && escriturasAsistente.length === 0, '1e. Sin escrituras duplicadas: el cliente no crea ni reescribe la fila del asistente (la escribió el servidor)')
+  }
+
+  // ============================================================
+  // 1f. Procedencia guardada por el servidor (migración de fuentes)
+  // ============================================================
+  {
+    for (const modo of ['fuentes', 'fuentes_sin_migracion'] as const) {
+      const x = await nueva(modo, '¿Qué es la fotosíntesis?')
+      const conv = await x.conv()
+      chat.guardarInmediatamente()
+      await esperar(2400)
+      const escriturasAsistente = escrituras.filter((e) => e.tabla === 'mensajes_chat' && e.ids.some((id) => id.startsWith(`${conv}:turno-`)))
+      const fila = filasAsistente(conv)[0] as { contenido?: { fuentesConfirmadas?: { identidad: string }[] } } | undefined
+      const enPantalla = asistentes()[asistentes().length - 1] as { fuentesConfirmadas?: unknown[] }
+      if (modo === 'fuentes') verificar(filasAsistente(conv).length === 1 && escriturasAsistente.length === 0 && fila?.contenido?.fuentesConfirmadas?.[0]?.identidad === 'edu:sep:prueba' && enPantalla.fuentesConfirmadas?.length === 1,
+        '1f. El servidor guardó las fuentes con el mensaje: la fila ya las tiene y el cliente no la reescribe (sin escritura extra)')
+      else verificar(filasAsistente(conv).length === 1 && escriturasAsistente.length >= 1 && fila?.contenido?.fuentesConfirmadas?.[0]?.identidad === 'edu:sep:prueba',
+        '1g. Base sin la migración: el cliente agrega las fuentes a esa MISMA fila, como antes (compatibilidad)')
+    }
   }
 
   // ============================================================

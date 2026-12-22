@@ -40,6 +40,7 @@ import { leerProgresoOperacion, sinMarcadoresDeOperacion } from '../asistente/pr
 import { after } from 'next/server'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { marcadorTurno as marca, mensajeDeRespuesta, textoVisibleDeRespuesta, type MarcaTurno } from '../asistente/textoFinalChat'
+import { leerFuentesConfirmadas } from '../asistente/fuentesConfirmadas'
 import { presentacionesActivas } from '../presentacion/contrato'
 import { ejecutarEnTurno, type ContextoTurno } from './contextoTurno'
 
@@ -283,9 +284,12 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     // texto; la base copia su snapshot canónico (migración 20261223000000).
     const presentaciones = presentacionesActivas() && mensaje && contexto.presentaciones?.length ? contexto.presentaciones : null
     const tarjetas = mensaje && (mensaje.archivo || mensaje.contenidoDocumento || presentaciones) ? { ...(mensaje.archivo ? { archivo: mensaje.archivo, archivos: mensaje.archivos } : {}), ...(mensaje.contenidoDocumento ? { contenidoDocumento: mensaje.contenidoDocumento } : {}), ...(presentaciones ? { presentacionesRef: presentaciones.map((p) => p.id) } : {}) } : null
+    // Procedencia que la ruta validó y difirió al turno (nunca el marcador del
+    // texto ni el cliente), en la misma inserción del mensaje.
+    const fuentes = mensaje ? leerFuentesConfirmadas(contexto.fuentes ?? []) : []
     // Vínculo documental que la ruta validó y difirió al turno (nunca los
     // marcadores del texto): se guarda atómicamente con el mensaje.
-    const contenido = tarjetas || contexto.vinculo ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}) } : null
+    const contenido = tarjetas || contexto.vinculo || fuentes.length ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}) } : null
     // Un borrador de ajuste sin mensaje no se podría aprobar: no es un resultado utilizable.
     if (protocolo === 1 && contexto.ajuste && visible === null) {
       await fallar('error_persistencia', crudo, 'borrador de ajuste sin texto final')
@@ -300,14 +304,27 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
       p_ajuste: contexto.ajuste,
       p_contenido: protocolo === 1 && visible !== null ? c : null,
     })
-    let r = await completarCon(contenido)
+    let enviado = contenido
+    let r = await completarCon(enviado)
+    // Una base sin la migración de fuentes (20261225000000) rechaza la clave:
+    // el mensaje se guarda sin ellas y el cliente las agrega como siempre (la
+    // función es atómica: el intento rechazado no dejó nada).
+    if (r.error && fuentes.length && enviado) {
+      console.warn(`[TURNO] fuentes rechazadas al guardar (${r.error.message}); se guarda el mensaje sin ellas`)
+      const sinFuentes: Record<string, unknown> = { ...enviado }
+      delete sinFuentes.fuentesConfirmadas
+      enviado = Object.keys(sinFuentes).length ? sinFuentes as typeof contenido : null
+      r = await completarCon(enviado)
+    }
     // Un visual que la base rechaza nunca cuesta el mensaje: se guarda el turno
     // sin presentaciones (la función es atómica: el primer intento no dejó nada).
-    if (r.error && presentaciones && contenido) {
+    if (r.error && presentaciones && enviado) {
       console.warn(`[MPI] presentaciones rechazadas al guardar (${r.error.message}); se guarda el mensaje sin ellas`)
-      const { presentacionesRef: _rechazadas, ...sinPresentaciones } = contenido as Record<string, unknown>
-      r = await completarCon(Object.keys(sinPresentaciones).length ? sinPresentaciones as typeof contenido : null)
+      const { presentacionesRef: _rechazadas, ...sinPresentaciones } = enviado as Record<string, unknown>
+      enviado = Object.keys(sinPresentaciones).length ? sinPresentaciones as typeof contenido : null
+      r = await completarCon(enviado)
     }
+    const fuentesGuardadas = !!(enviado as Record<string, unknown> | null)?.fuentesConfirmadas
     const completado = r.data as ResultadoAdquisicion | null
     if (r.error || completado?.resultado !== 'completado') {
       // Error de persistencia: nada quedó a medias (la función es atómica).
@@ -315,7 +332,7 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
       console.error(`[TURNO] no se completó: ${r.error?.message ?? completado?.resultado}`)
       return protocolo === 1 ? marcadorTurno({ estado: 'fallido', requestId, turnoId, codigoError: completado?.turno?.codigo_error ?? 'error_persistencia' }) : null
     }
-    return protocolo === 1 ? marcadorTurno({ estado: 'completado', requestId, turnoId, mensajeAsistenteId: completado.turno?.mensaje_asistente_id ?? null, creadoEn: completado.turno?.completado_en ?? null }) : null
+    return protocolo === 1 ? marcadorTurno({ estado: 'completado', requestId, turnoId, mensajeAsistenteId: completado.turno?.mensaje_asistente_id ?? null, creadoEn: completado.turno?.completado_en ?? null, ...(fuentesGuardadas ? { fuentesGuardadas: true } : {}) }) : null
   }
   const alFallar = (crudo: string, e: unknown) => fallar('error_generacion', sinMarcadoresDeOperacion(crudo), e instanceof Error ? e.message : String(e))
   return new Response(puenteDuradero(respuesta.body, alTerminar, alFallar, deps.despues), { status: respuesta.status, headers: respuesta.headers })

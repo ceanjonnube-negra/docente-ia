@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Pruebas de la migración 20261225000000 (fuentesConfirmadas guardadas por el
+# servidor) en un PostgreSQL LOCAL: base temporal, base mínima tipo Supabase,
+# cadena de migraciones de turnos y la nueva; se elimina al terminar.
+# Nunca toca E2E ni Production: exige un servidor en 127.0.0.1/localhost.
+#   TURNOS_PG="postgresql://postgres@127.0.0.1:54329" scripts/verificar-turnos-chat-fuentes-sql.sh
+set -euo pipefail
+SERVIDOR="${TURNOS_PG:-postgresql://postgres@127.0.0.1:54329}"
+case "$SERVIDOR" in
+  postgresql://*@127.0.0.1:*|postgresql://*@localhost:*) ;;
+  *) echo "DETENIDO: solo se permite un PostgreSQL local (127.0.0.1/localhost)"; exit 1 ;;
+esac
+RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
+BASE="fuentes_prueba_$$"
+URL="$SERVIDOR/$BASE"
+psql -X -q "$SERVIDOR/postgres" -c "create database $BASE" >/dev/null
+trap 'psql -X -q "$SERVIDOR/postgres" -c "drop database if exists $BASE with (force)" >/dev/null' EXIT
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/base-supabase-turnos.sql" >/dev/null
+for m in 20261129000000_turnos_chat_duraderos 20261130000000_turnos_chat_tarjetas 20261201000000_turnos_chat_realtime 20261211000000_turnos_chat_vinculos_documentales 20261222000000_presentaciones_mensaje 20261223000000_presentaciones_emitidas 20261225000000_turnos_chat_fuentes; do
+  psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/$m.sql" >/dev/null
+done
+# Idempotente: aplicarla otra vez no falla.
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/supabase/migrations/20261225000000_turnos_chat_fuentes.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 "$URL" -f "$RAIZ/scripts/sql/verificar-turnos-chat-fuentes.sql"

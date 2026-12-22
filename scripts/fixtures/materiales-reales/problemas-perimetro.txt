@@ -1,0 +1,58 @@
+Aquí van cinco problemas de perímetro con dificultad progresiva, pensados para tercer grado:
+
+📝 ACTIVIDAD
+Fase: Fase 4 (3° y 4° de primaria)
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Perímetro de figuras geométricas
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que el alumno calcule el perímetro de figuras geométricas sencillas sumando la medida de todos sus lados, y aplique este concepto en situaciones de la vida cotidiana.
+
+📋 INSTRUCCIONES
+Lee cada problema con atención, realiza las operaciones necesarias y escribe tu respuesta en el espacio indicado.
+
+✏️ EJERCICIOS
+
+1. La cancha de futbol de la escuela tiene forma de rectángulo. Mide 20 metros de largo y 10 metros de ancho. ¿Cuántos metros mide el perímetro de la cancha?
+
+Operación: 20 + 10 + 20 + 10 = 60
+Respuesta: El perímetro de la cancha es de 60 metros.
+
+Mi operación: _______________________________________________
+Mi respuesta: _______________________________________________
+
+2. Valentina quiere poner un listón alrededor de un cuadro que tiene forma de cuadrado. Cada lado del cuadro mide 8 centímetros. ¿Cuántos centímetros de listón necesita?
+
+Operación: 8 + 8 + 8 + 8 = 32
+Respuesta: Valentina necesita 32 centímetros de listón.
+
+Mi operación: _______________________________________________
+Mi respuesta: _______________________________________________
+
+3. Un jardín tiene forma de triángulo. Sus tres lados miden 5 metros, 7 metros y 6 metros. ¿Cuántos metros de barda se necesitan para cercar todo el jardín?
+
+Operación: 5 + 7 + 6 = 18
+Respuesta: Se necesitan 18 metros de barda.
+
+Mi operación: _______________________________________________
+Mi respuesta: _______________________________________________
+
+4. La mesa del comedor de la casa de Rodrigo tiene forma de rectángulo. Mide 15 decímetros de largo y 9 decímetros de ancho. ¿Cuánto mide el perímetro de la mesa?
+
+Operación: 15 + 9 + 15 + 9 = 48
+Respuesta: El perímetro de la mesa es de 48 decímetros.
+
+Mi operación: _______________________________________________
+Mi respuesta: _______________________________________________
+
+5. Una figura tiene cinco lados con estas medidas: 4 cm, 6 cm, 5 cm, 4 cm y 7 cm. ¿Cuánto mide su perímetro?
+
+Operación: 4 + 6 + 5 + 4 + 7 = 26
+Respuesta: El perímetro de la figura es de 26 centímetros.
+
+Mi operación: _______________________________________________
+Mi respuesta: _______________________________________________
+
+💬 CIERRE
+¿Cómo le explicarías a un compañero qué es el perímetro y para qué sirve en la vida diaria?

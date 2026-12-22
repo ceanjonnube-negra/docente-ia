@@ -9,6 +9,7 @@
 // infraestructura de turnos) todo se escribe como siempre.
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import type { FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
 import type { Presentacion } from '@/lib/presentacion/contrato'
 
 export type AjusteDelTurno = { planeacionId: string; versionBase: number; grupoId: string; huella: string; formatoSolicitado?: 'word' | 'pdf' | null }
@@ -21,7 +22,10 @@ export type VinculoDocumental = { versionDe: string } | { documentoOrigenId: str
 export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: string }
 // presentaciones: las que el servidor creó y emitió en este turno (MPI); son
 // las únicas que se guardan, nunca las que aparezcan escritas en el texto.
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; identidad?: IdentidadTurno }
+// fuentes: procedencia que la ruta ya validó y presentó en ESTE turno; se
+// guarda con el mensaje en completar_turno_chat (nunca la del cliente ni la
+// que aparezca escrita en el texto generado).
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; identidad?: IdentidadTurno }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -54,6 +58,15 @@ export function diferirPresentacionesAlTurno(presentaciones: Presentacion[]): bo
   const contexto = almacen.getStore()
   if (!contexto) return false
   contexto.presentaciones = presentaciones
+  return true
+}
+
+// true: las fuentes verificadas del turno quedan para completar_turno_chat
+// (la última presentación gana, como el marcador); false: no hay turno.
+export function diferirFuentesAlTurno(fuentes: FuenteConfirmada[]): boolean {
+  const contexto = almacen.getStore()
+  if (!contexto) return false
+  contexto.fuentes = fuentes
   return true
 }
 

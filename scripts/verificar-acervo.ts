@@ -132,7 +132,7 @@ verificar(bloque.includes('[E1] Secretaría de Educación Pública') && bloque.i
   '8j. Paquete: claves, edición y ciclo, reglas de respaldo, ejemplos correctos y autoridad curricular; sin URLs para el modelo')
 verificar(terminosPresentes('Caras planas iguales en un prisma', ['plan', 'iguala']).length === 0 && terminosPresentes(IGUALA, ['plan', 'iguala']).length === 2, '8k. Pertinencia por palabras exactas: «planas iguales» no es «Plan de Iguala»')
 const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
-verificar(/acervoActivo\(\) && userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocumento\s*\n\s*&& generaContenidoEducativo\(/.test(ruta) && /filtroCitas = evidenciaAcervo\?\.piezas\.length \? new FiltroCitasAcervo\(\) : null/.test(ruta) && /quitarCitasAcervo\(textoModelo\)/.test(ruta) && /bloque\.replace\(\/\\s\*\\\[\[EC\]/.test(ruta),
+verificar(/userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocumento\s*\n\s*&& generaContenidoEducativo\(/.test(ruta) && /if \(acervoActivo\(\) && contextoEducativoDelTurno\)/.test(ruta) && /filtroCitas = evidenciaAcervo\?\.piezas\.length \? new FiltroCitasAcervo\(\) : null/.test(ruta) && /quitarCitasAcervo\(textoModelo\)/.test(ruta) && /bloque\.replace\(\/\\s\*\\\[\[EC\]/.test(ruta),
   '8l. Ruta: evidencia en toda generación educativa, también ediciones con contenido (no normativa, imágenes ni entregas sin cambios); claves filtradas en stream, documentos y visuales')
 
 // ============================================================
@@ -203,8 +203,8 @@ const msec = fr2('msec', ['secundaria'], [2], [6], 'Los gases son compresibles; 
 const soloNs3 = fr2('ns3x', ['primaria'], [3], [4], 'Los gases ocupan todo el recipiente.', 30)
 const ctx3 = { nivel: 'primaria' as const, grado: 3, fase: 4 }
 verificar(priorizarPorNivel([m5, msec, m3, m5b], T2, ctx3, 4).map((f) => f.identidad).join() === 'm3,m5,m5b' && priorizarPorNivel([msec, m5, soloNs3], T2, ctx3, 4).map((f) => f.identidad).join() === 'm5,msec,ns3x'
-  && priorizarPorNivel([fr2('nasa', ['primaria', 'secundaria'], [], [], 'La compresibilidad de los gases.', 1), msec, m5], T2, ctx3, 4).map((f) => f.identidad).join() === 'm5,nasa',
-  '11e. A2: a igual pertinencia, mismo grado > fase > nivel; otro nivel solo sin cobertura propia suficiente; la pertinencia manda sobre el grado; un documento de varios niveles cuenta como del nivel')
+  && priorizarPorNivel([fr2('nasa', ['primaria', 'secundaria'], [], [], 'La compresibilidad de los gases.', 1), msec, m5], T2, ctx3, 4).map((f) => f.identidad).join() === 'nasa,m5',
+  '11e. A2: entre fragmentos pertinentes, primero los del grado de destino, luego complementos del mismo nivel y solo después otros niveles; uno poco pertinente nunca desplaza a uno pertinente; un documento de varios niveles cuenta como del nivel')
 const examen = ['📝 EXAMEN', 'Fase: Fase 5', 'Campo Formativo: Ética, Naturaleza y Sociedades', 'Instrucciones: lee con atención y responde.', '1. ¿Quién firmó el Plan de Iguala? (2 puntos)', 'a) Hidalgo', 'b) Iturbide', 'Respuesta: ______________', 'Puntaje total: 10', 'EVALUACIÓN',
   'El Plan de Iguala se proclamó el 24 de febrero de 1821.', 'Todos los gases son invisibles.', 'Si lo puedes ver, no es solo gas.', 'El agua hierve cuando recibe suficiente calor.', 'El agua hierve a 100 °C al nivel del mar.'].join('\n')
 const af = afirmacionesDe(examen)

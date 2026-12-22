@@ -10,21 +10,21 @@ import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesd
 import { MENSAJE_AJUSTE_SIN_IDENTIDAD } from '@/lib/planeacion/aprobarAjuste'
 import { alcanceDeInstruccion, mencionaCurricular, baseVigente, construirBorradorAjustado, contextoParaAjuste, continuarAjuste, huellaBorrador, registrarAjuste, ETIQUETA_AJUSTE, type BaseAjuste } from '@/lib/planeacion/modificarPlaneacion'
 import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferenciaPlaneacion, pideModificar, resolverModificacionGuardada, ultimaRespuestaEsPregunta, versionConsultada } from '@/lib/planeacion/consultaPlaneaciones'
-import { MARCADOR_DOCUMENTO_RECUPERADO, documentoDeEdicion, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
+import { MARCADOR_DOCUMENTO_RECUPERADO, documentoDeEdicion, documentoTrasPreambulo, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
 import { cantidadConfirmada, confirmacionFinalOperacion, tipoDelDocumento } from '@/lib/asistente/confirmacionOperacion'
 import { detectarConsultaCanonica } from '@/lib/chat/consultaCanonica'
 import { cancelarCambioPerfil, confirmarCambioPerfil, leerPropuestaPerfil, pideCambiarGrupoActivo, proponerCambioPerfil, respondeALaPropuesta, respuestaAPropuesta, TEXTO_PERFIL_CANCELADO, TEXTO_PERFIL_ERROR, TEXTO_PERFIL_SIN_CONVERSACION, TEXTO_PROPUESTA_NO_VIGENTE, TEXTO_PROPUESTA_VENCIDA, textoLimitacionGrupoActivo, textoPerfilActualizado, textoPropuestaPerfil } from '@/lib/chat/perfilDocenteChat'
-import { diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
+import { diferirFuentesAlTurno, diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { FiltroMarcadorPresentacion, neutralizarMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
 import { textoObservacionVoz } from '@/lib/asistente/aceptacionVoz'
 import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presentacion/emision'
 import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentacion/bloqueModelo'
 import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
-import { acervoActivo, bloqueEvidenciaAcervo, contextoDelDocumento, contextoDelGrupo, generaContenidoEducativo, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, generaContenidoEducativo, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, type Cita } from '@/lib/acervo/citas'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
@@ -157,6 +157,14 @@ const SOLICITA_LISTA_ALUMNOS = /\b(lista(do)?|padr[oó]n)\s+(de\s+)?(mis\s+|los\
 // El texto puede reutilizar contenido no confiable (modelo, documentos,
 // historial): nunca abre un marcador de presentación. La única presentación
 // posible es la que el servidor creó y pasa aparte (marcadorPresentacion).
+// Marcador de procedencia de una respuesta y, dentro de un turno duradero, la
+// misma procedencia diferida para que completar_turno_chat la guarde con el
+// mensaje (fuente de verdad: lo que la ruta validó, no el texto).
+function marcarFuentesDelTurno(fuentes: FuenteConfirmada[]): string {
+  if (fuentes.length) diferirFuentesAlTurno(fuentes)
+  return marcadorFuentesConfirmadas(fuentes)
+}
+
 function respuestaTexto(texto: string, marcadorPresentacion = ''): Response {
   const encoder = new TextEncoder()
   const readable = new ReadableStream({
@@ -1658,7 +1666,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         if (preparacion.tipo === 'respuesta') {
           // Determinista: sin modelo ni filtro; las alternativas viajan como
           // referente persistente (sin enlace: aún no hay documento elegido).
-          return respuestaTexto(`${preparacion.texto}${preparacion.fuentes.length ? marcadorFuentesConfirmadas(preparacion.fuentes) : ''}`)
+          return respuestaTexto(`${preparacion.texto}${preparacion.fuentes.length ? marcarFuentesDelTurno(preparacion.fuentes) : ''}`)
         }
         // Anáfora a un documento oficial de referencia: su evidencia la
         // reconstruye la recuperación de referencias (más abajo).
@@ -1691,7 +1699,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
             if (directa) {
               rutaDelTurno = 'enlace_directo'
               telemetriaUso.fijarRuta(rutaDelTurno)
-              return respuestaTexto(`${textoEnlaceOficial(directa.fuente, directa.versionPosterior)}${marcadorFuentesConfirmadas([directa.fuente])}`)
+              return respuestaTexto(`${textoEnlaceOficial(directa.fuente, directa.versionPosterior)}${marcarFuentesDelTurno([directa.fuente])}`)
             }
           }
           // Referente de una continuación: el que resolvió la anáfora o, si el
@@ -1735,31 +1743,45 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       // instrucción de precisión educativa de todo turno educativo con tema.
       // Una edición del documento activo que cambia su contenido también es
       // educativa: su tema sale del título del documento más la instrucción.
-      if (acervoActivo() && userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocumento
+      // Contexto educativo CANÓNICO (contextoDeDestino): el grado o nivel que
+      // pida el docente; si no, el del documento SOLO cuando se modifica; si
+      // no, el del grupo activo. El mismo para el generador, la evidencia y el
+      // verificador; nunca se hereda el grado de un documento ajeno.
+      if (userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocumento
         && generaContenidoEducativo({ intencion: clasificacion.intencion_principal, accionPlaneacion: clasificacion.accion_planeacion_generar, accionDocumental: !!accionDocumental, edicionDelReferente: !!edicionDelReferente })) {
+        const edicionConContenido = edicionDelReferente && referente ? referente : null
         try {
           const perfilAcervo = await cargarPerfilEntrega(supabaseUser, userId)
           const faseGrupoAcervo = faseDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado)
-          // Edición: tema real del documento (campo «Tema:» y términos de su
-          // contenido) + la instrucción; contexto = el grado que pida la
-          // instrucción (lo aplica prepararEvidenciaAcervo), si no el que
-          // declara el documento, si no el del grupo. Sus fuentes anteriores
-          // solo se prefieren; se presentan únicamente si se vuelven a citar.
-          const edicionConContenido = edicionDelReferente && referente ? referente : null
-          contextoEducativoDelTurno = (edicionConContenido && contextoDelDocumento(edicionConContenido.texto)) || contextoDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado, faseGrupoAcervo)
-          const temaEdicion = edicionConContenido ? temaDelDocumento(edicionConContenido.texto) : null
-          const consultaAcervo = temaEdicion ? `${temaEdicion.tema} ${String(mensaje ?? '')} ${temaEdicion.frecuentes}` : String(mensaje ?? '')
-          const preferidas = edicionConContenido ? new Set(fuentesReferidasLeidas.filter((f) => f.tipo === 'acervo').map((f) => `${f.identidad}@${f.pagina ?? ''}`)) : undefined
-          evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, consultaAcervo, { faseGrupo: contextoEducativoDelTurno.fase, contextoGrupo: contextoEducativoDelTurno, curricular: true, preferidas })
-          if (evidenciaAcervo) contextoEducativoDelTurno = evidenciaAcervo.contexto
-          const bloqueAcervo = evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : ''
-          // Turno educativo con tema: precisión siempre; evidencia si la hay.
-          if (evidenciaAcervo) contextoEnriquecido += `\n\n${INSTRUCCION_PRECISION_EDUCATIVA}`
-          if (bloqueAcervo) contextoEnriquecido += `\n\n${bloqueAcervo}`
-          console.log(`[ACERVO] intencion=${clasificacion.intencion_principal} fase=${evidenciaAcervo?.fase ?? '-'} terminos=${evidenciaAcervo?.terminos.join(',') ?? '-'} recuperados=${evidenciaAcervo?.recuperados ?? 0} piezas=${evidenciaAcervo?.piezas.map((x) => `${x.clave}:${x.fragmento.identidad}${x.fragmento.pagina ? `@${x.fragmento.pagina}` : ''}`).join(',') || '-'} caracteres=${bloqueAcervo.length} ms=${evidenciaAcervo?.ms ?? 0}`)
+          const destino = contextoDeDestino({ mensaje: String(mensaje ?? ''), documentoEditado: edicionConContenido?.texto ?? null, grupo: contextoDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado, faseGrupoAcervo) })
+          contextoEducativoDelTurno = destino
+          const indicacion = textoContextoDestino(destino)
+          if (indicacion) contextoEnriquecido += `\n\n${indicacion}`
+          console.log(`[CONTEXTO_EDUCATIVO] origen=${destino.origen} nivel=${destino.nivel ?? '-'} grado=${destino.grado ?? '-'} fase=${destino.fase ?? '-'}`)
         } catch (e) {
-          evidenciaAcervo = null
-          console.error('[ACERVO] sin evidencia (falla de recuperación):', (e as Error).message)
+          console.error('[CONTEXTO_EDUCATIVO] sin contexto del grupo:', (e as Error).message)
+        }
+        // Acervo educativo (F2): ANTES de generar, evidencia verificada con el
+        // mismo contexto canónico. Edición: tema real del documento (campo
+        // «Tema:» o título y términos de su contenido) + la instrucción; sus
+        // fuentes anteriores solo se prefieren y se presentan únicamente si se
+        // vuelven a citar. Sin IA; sin términos de tema o sin fragmentos
+        // pertinentes no hay evidencia (precisión educativa igual).
+        if (acervoActivo() && contextoEducativoDelTurno) {
+          try {
+            const temaEdicion = edicionConContenido ? temaDelDocumento(edicionConContenido.texto) : null
+            const consultaAcervo = temaEdicion ? `${temaEdicion.tema} ${String(mensaje ?? '')} ${temaEdicion.frecuentes}` : String(mensaje ?? '')
+            const preferidas = edicionConContenido ? new Set(fuentesReferidasLeidas.filter((f) => f.tipo === 'acervo').map((f) => `${f.identidad}@${f.pagina ?? ''}`)) : undefined
+            evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, consultaAcervo, { faseGrupo: contextoEducativoDelTurno.fase, contextoGrupo: contextoEducativoDelTurno, contextoFijo: contextoEducativoDelTurno, curricular: true, preferidas })
+            const bloqueAcervo = evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : ''
+            // Turno educativo con tema: precisión siempre; evidencia si la hay.
+            if (evidenciaAcervo) contextoEnriquecido += `\n\n${INSTRUCCION_PRECISION_EDUCATIVA}`
+            if (bloqueAcervo) contextoEnriquecido += `\n\n${bloqueAcervo}`
+            console.log(`[ACERVO] intencion=${clasificacion.intencion_principal} fase=${evidenciaAcervo?.fase ?? '-'} terminos=${evidenciaAcervo?.terminos.join(',') ?? '-'} recuperados=${evidenciaAcervo?.recuperados ?? 0} piezas=${evidenciaAcervo?.piezas.map((x) => `${x.clave}:${x.fragmento.identidad}${x.fragmento.pagina ? `@${x.fragmento.pagina}` : ''}${x.complementaria ? '(complementaria)' : ''}`).join(',') || '-'} caracteres=${bloqueAcervo.length} ms=${evidenciaAcervo?.ms ?? 0}`)
+          } catch (e) {
+            evidenciaAcervo = null
+            console.error('[ACERVO] sin evidencia (falla de recuperación):', (e as Error).message)
+          }
         }
       }
       // La asistencia siempre se vuelve a consultar con su periodo (nuevo o
@@ -1821,7 +1843,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         } else {
           // Consulta de planeaciones: contenido RECUPERADO, no generado —
           // nunca se guarda otra vez en Historial (ver documentoParaHistorial).
-          const marcaFuentes = resultadoDeModulo.fuente ? marcadorFuentesConfirmadas([resultadoDeModulo.fuente]) : ''
+          const marcaFuentes = resultadoDeModulo.fuente ? marcarFuentesDelTurno([resultadoDeModulo.fuente]) : ''
           // Visual de los mismos datos (MPI), con la procedencia que fijó el
           // servidor; va después de las fuentes, cuyos índices referencia.
           const marcaPresentacion = resultadoDeModulo.presentacion && userId
@@ -2436,7 +2458,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         const citasDocumento = evidenciaAcervo?.piezas.length ? quitarCitasAcervo(textoModelo) : null
         const texto = citasDocumento ? citasDocumento.texto : textoModelo
         observarPrecision(texto, citasDocumento?.citas ?? [], citasDocumento ? presentarCitasAcervo(citasDocumento.citas) : new Set(), 'documento')
-        const marcaFuentesAcervo = fuentesDelTurno.some((f) => f.tipo === 'acervo') ? marcadorFuentesConfirmadas(fuentesDelTurno.filter((f) => f.tipo === 'acervo')) : ''
+        const marcaFuentesAcervo = fuentesDelTurno.some((f) => f.tipo === 'acervo') ? marcarFuentesDelTurno(fuentesDelTurno.filter((f) => f.tipo === 'acervo')) : ''
         // Documento nuevo con formato explícito, confirmado de forma
         // determinista: la entrega no depende del emoji ni del estilo del
         // título que eligió el modelo (p. ej. "📢 AVISO…"), solo de que haya
@@ -2521,7 +2543,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         const desenlazado = desenlazarNoVerificadas(visible, new Set(resultadosOficiales.keys()))
         const respuesta = requiereConsultaOficial ? `${desenlazado.replace(/\s+$/, '')}${aviso ? `\n\n${aviso}` : ''}` : desenlazado
         console.log(`[PIPELINE ${etiquetaCaso3}:contenido] respuesta conversacional con ${fuentesDelTurno.length} fuente(s) verificada(s)`)
-        return `${respuesta}${fuentesDelTurno.length ? marcadorFuentesConfirmadas(fuentesDelTurno) : ''}`
+        return `${respuesta}${fuentesDelTurno.length ? marcarFuentesDelTurno(fuentesDelTurno) : ''}`
       } catch (err) {
         if (esCancelacionChat(err)) throw err
         if (err instanceof HerramientaNoDisponibleError) {
@@ -2958,7 +2980,11 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // Sin bloques de fuentes escritos por el modelo (ya quitados en el
           // streaming): las verificadas se presentan como enlaces
           // (FuentesVerificadas). El texto final parte de lo transmitido.
-          const desenlazado = desenlazarNoVerificadas(textoVisible, new Set(resultadosOficiales.keys()))
+          // Material educativo con un preámbulo breve antes del documento
+          // formal: se presenta como ese documento (tarjeta de vista previa).
+          const documentoSinPreambulo = contextoEducativoDelTurno ? documentoTrasPreambulo(textoVisible) : null
+          if (documentoSinPreambulo) console.log(`[DOCUMENTO] preámbulo conversacional retirado · caracteres=${textoVisible.length - documentoSinPreambulo.length}`)
+          const desenlazado = desenlazarNoVerificadas(documentoSinPreambulo ?? textoVisible, new Set(resultadosOficiales.keys()))
           const saneado = requiereConsultaOficial ? `${desenlazado.replace(/\s+$/, '')}${avisoVersion ? `\n\n${avisoVersion}` : ''}` : desenlazado
           if (saneado !== textoVisible) controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(saneado, 'utf-8').toString('base64')}]]`))
         }
@@ -2967,7 +2993,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         agregarReferenciasMencionadas(textoVisible)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
         observarPrecision(textoVisible, filtroCitas?.citas ?? [], filtroCitas ? presentarCitasAcervo(filtroCitas.citas) : new Set(), 'chat')
-        if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcadorFuentesConfirmadas(fuentesDelTurno)))
+        if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcarFuentesDelTurno(fuentesDelTurno)))
         if (presentacionDelTurno && userId) {
           const marca = await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [presentacionDelTurno], fuentesDelTurno)
           if (marca) controller.enqueue(encoder.encode(marca))

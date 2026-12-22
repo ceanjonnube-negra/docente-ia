@@ -18,6 +18,22 @@ export function esDocumentoFormal(texto: string): boolean {
   return PATRON_TITULO_DOCUMENTO.test(texto.trim())
 }
 
+// Documento formal precedido de un preámbulo conversacional BREVE («Aquí van
+// cinco problemas…»): devuelve el documento sin el preámbulo (mismo criterio
+// canónico, esDocumentoFormal), o null. Preámbulo: como mucho dos renglones y
+// 300 caracteres, sin reactivos numerados ni otro título. Una respuesta que
+// no contiene un documento formal (una explicación con preguntas o listas)
+// nunca se convierte en documento.
+export function documentoTrasPreambulo(texto: string): string | null {
+  if (esDocumentoFormal(texto)) return null
+  const lineas = texto.split('\n')
+  const i = lineas.findIndex((l) => PATRON_TITULO_DOCUMENTO.test(l.trim()))
+  if (i <= 0) return null
+  const preambulo = lineas.slice(0, i).join('\n').trim()
+  if (!preambulo || preambulo.split('\n').filter((l) => l.trim()).length > 2 || preambulo.length > 300 || /^\s*(?:_{2,}\s*)?\d{1,2}[.)]\s/m.test(preambulo)) return null
+  return lineas.slice(i).join('\n').trim()
+}
+
 // La misma regla como regex POSIX, para filtrar en Supabase (operador
 // `match` de PostgREST): el índice documental y los registros históricos
 // del historial se reconocen exactamente igual que con esDocumentoFormal.

@@ -81,7 +81,7 @@ verificar(/turnoConReferencias = !tipoHerramientaEfectivo && !esEdicionDocumento
 const caso3 = ruta.slice(ruta.indexOf('no produjo un documento formal'), ruta.indexOf('} catch (err) {', ruta.indexOf('no produjo un documento formal')))
 verificar(/registrarResultadosBusqueda\(b\.content\)/.test(caso3) && /citadasOficiales\.add\(c\.url\)/.test(caso3) && /await cerrarFuentesExternas\(texto\)/.test(caso3)
   && /agregarReferenciasMencionadas\(visible\)/.test(caso3) && /desenlazarNoVerificadas\(visible/.test(caso3) && /new FiltroBloqueFuentes\(\)/.test(caso3)
-  && /marcadorFuentesConfirmadas\(fuentesDelTurno\)/.test(caso3),
+  && /marcarFuentesDelTurno\(fuentesDelTurno\)/.test(caso3),
   '5d. CASO 3 con respuesta conversacional: evidencia local recibida, resultados oficiales citados y documentos mencionados como fuentes; sin bloques ni enlaces no verificados del modelo')
 verificar(/content_block\.type === 'web_search_tool_result' && Array\.isArray\(event\.content_block\.content\)\) registrarResultadosBusqueda/.test(ruta)
   && /const avisoVersion = await cerrarFuentesExternas\(textoDelModelo\)/.test(ruta) && (ruta.match(/seleccionarFuentesExternas\(\{/g) ?? []).length === 1

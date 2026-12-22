@@ -97,8 +97,10 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const { extraerVersionDe } = await import('../lib/asistente/textoFinalChat')
   const { conciliarDocumentoActivo, clasificarNivel0, normalizarClasificacion } = await import('../lib/clasificadorNivel0')
   const { conservaIdentidad, resultadoEdicionReferente, temaDelDocumento } = await import('../lib/chat/referenteDocumento')
-  const { contextoDelDocumento, generaContenidoEducativo, priorizarPorNivel } = await import('../lib/acervo/evidencia')
-  const { esPedidoDocumentoNuevo } = await import('../lib/asistente/documentos')
+  const { contextoDelDocumento, contextoDeDestino, generaContenidoEducativo, priorizarPorNivel } = await import('../lib/acervo/evidencia')
+  const { fuentesDeCitas } = await import('../lib/acervo/citas')
+  const { esPedidoDocumentoNuevo, documentoTrasPreambulo, esDocumentoFormal } = await import('../lib/asistente/documentos')
+  const { extraerTextoFinal } = await import('../lib/asistente/textoFinalChat')
   const { recomendarPorPerfil } = await import('../lib/verificacion/seleccion')
   const chat = await import('../app/api/chat/route')
 
@@ -246,8 +248,8 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     && recomendarPorPerfil({ tipos: ['operaciones_verificables'], riesgo: 'alto' }).modelo === 'claude-haiku-5-5' && recomendarPorPerfil({ tipos: ['creativo_bajo_riesgo'], riesgo: 'bajo' }).controles === 'ligero' && recomendarPorPerfil(null).modelo === 'claude-haiku-5-5',
     '7b. Recomendación por perfil: reforzado para alto riesgo no calculable; determinista para operaciones; ligero para creativo')
   const sel = readFileSync('lib/verificacion/seleccion.ts', 'utf8')
-  verificar(/if \(!regla\) return \{ verificar: true, modelo: MODELO_VERIFICADOR, regla: 'predeterminada', metricas, recomendacion \}/.test(sel) && !/recomendacion\.modelo\s*[,)]/.test(sel.split('export function seleccionarModelo')[1]),
-    '7c. La recomendación se registra pero NO activa Sonnet como verificador general (el modelo efectivo sigue las reglas de siempre)')
+  verificar(!/evaluacion_con_riesgo|densidad_tecnica|afirmacionesRiesgoEvaluacion/.test(sel) && /if \(recomendacion\.modelo === MODELO_VERIFICADOR_REFORZADO\) return reforzado\('perfil_alto_no_calculable'\)/.test(sel),
+    '7c. Una sola política efectiva: Sonnet solo por perfil de alto riesgo no calculable o petición del docente; la regla heredada por falta de citas ya no existe')
   verificar(readFileSync('lib/clasificadorNivel0.ts', 'utf8').includes('Decide por la naturaleza del contenido, nunca por el tema concreto'), '7d. Regla 27: el perfil se decide por la naturaleza del contenido, no por temas')
 
   // 8. Relación «nuevo» del servidor sin depender del filtro del cliente
@@ -261,6 +263,60 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   r = await enviar(frase)
   verificar(esEdicion(r.mensajeGenerado) && !r.versionDe && registro.some((l) => l.includes('resultado de la edición: documento_distinto')),
     '8c. Con referente enviado y relación equivocada («modifica»): la identidad documental impide la versión ajena')
+
+  // 9. Contexto educativo canónico (generador, evidencia y verificador)
+  const grupo4 = { nivel: 'primaria' as const, grado: 4, fase: 4 }
+  const SECUNDARIA = readFileSync('scripts/fixtures/materiales-reales/cuestionario-estados-materia-secundaria.txt', 'utf8')
+  const d1 = contextoDeDestino({ mensaje: 'Hazme una rúbrica para exposiciones orales', documentoEditado: null, grupo: grupo4 })
+  const d2 = contextoDeDestino({ mensaje: 'Agrégale dos preguntas', documentoEditado: SECUNDARIA, grupo: grupo4 })
+  const d3 = contextoDeDestino({ mensaje: 'Hazlo para 5° de primaria', documentoEditado: SECUNDARIA, grupo: grupo4 })
+  verificar(d1.origen === 'grupo' && d1.fase === 4 && d2.origen === 'documento' && d2.fase === 6 && d3.origen === 'explicito' && d3.fase === 5 && d3.grado === 5,
+    '9a. Prioridad: lo que pide el docente > el documento SOLO si se modifica > el grupo activo (un material nuevo no hereda el grado de otro documento)')
+  canonico = SECUNDARIA
+  const conSecundaria = { historial: [{ role: 'user', content: 'Adáptalo para secundaria' }, { role: 'assistant', content: SECUNDARIA }], documentoReferente: { id: 'msg-sec', texto: SECUNDARIA } }
+  process.env.ACERVO_EDUCATIVO = '1'
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'nuevo' })]
+  generado = 'Rúbrica'
+  r = await enviar('Dame una rúbrica para evaluar exposiciones orales', conSecundaria)
+  const sistemaNuevo = JSON.stringify(r.generacion?.system ?? '')
+  verificar(registro.some((l) => l.includes('[CONTEXTO_EDUCATIVO] origen=grupo')) && !/CONTEXTO EDUCATIVO DE DESTINO: secundaria/.test(sistemaNuevo) && rpcs.every((x) => (x.cuerpo as { p_fase: number | null }).p_fase !== 6),
+    '9b. Material nuevo con un documento de secundaria activo: contexto del grupo; ni el generador ni la evidencia heredan la fase 6')
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica' })]
+  generado = `${SECUNDARIA}\n\n8. ¿Qué es la sublimación?`
+  r = await enviar('Agrégale una pregunta más', conSecundaria)
+  verificar(registro.some((l) => l.includes('[CONTEXTO_EDUCATIVO] origen=documento nivel=secundaria grado=- fase=6')) && /CONTEXTO EDUCATIVO DE DESTINO: secundaria · fase 6/.test(JSON.stringify(r.generacion?.system ?? '')) && rpcs.length > 0 && rpcs.every((x) => (x.cuerpo as { p_fase: number }).p_fase === 6),
+    '9c. Edición: el MISMO contexto (el del documento) llega al generador y a la evidencia')
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica' })]
+  r = await enviar('Hazlo para 5° de primaria', conSecundaria)
+  verificar(registro.some((l) => l.includes('[CONTEXTO_EDUCATIVO] origen=explicito nivel=primaria grado=5 fase=5')) && /CONTEXTO EDUCATIVO DE DESTINO: primaria · 5° · fase 5/.test(JSON.stringify(r.generacion?.system ?? '')) && rpcs.every((x) => (x.cuerpo as { p_fase: number }).p_fase === 5),
+    '9d. Grado pedido explícitamente: manda sobre el documento, para generador y evidencia')
+  delete process.env.ACERVO_EDUCATIVO
+  canonico = ''
+  const f = (id: string, grados: number[], fases: number[], texto: string) => ({ fragmento_id: id.length, identidad: id, titulo: id, institucion: 'SEP', autoridad: 'factual', ciclo: '2025-2026', pagina: 1, encabezado: '', texto, url: 'https://x.gob.mx/a.pdf', niveles: ['primaria'], grados, fases, puntaje: 1 }) as never
+  const c5 = { nivel: 'primaria' as const, grado: 5, fase: 5 }
+  const orden5 = priorizarPorNivel([f('ns3', [3], [4], 'suma de fracciones'), f('ns5', [5], [5], 'suma de fracciones'), f('ns5b', [5], [5], 'fracciones y su suma')], ['suma', 'fracciones'], c5, 4).map((x) => (x as { identidad: string }).identidad)
+  verificar(orden5.join() === 'ns5,ns5b', '9e. Con cobertura suficiente del grado solicitado (5°), no entran fuentes de otro grado')
+  const fuente = fuentesDeCitas(new Map([['E1', { clave: 'E1', fragmento: f('ns3', [3], [4], 'x'), extracto: 'x', complementaria: true } as never]]), '2026-2027', '2026-12-22T00:00:00Z')
+  verificar(/referencia complementaria de otro grado/.test(fuente[0]?.nota ?? ''), '9f. Una fuente de otro grado se presenta como referencia complementaria, no como respaldo curricular del grado solicitado')
+
+  // 10. Presentación consistente: material con preámbulo → tarjeta de documento
+  const PERIMETRO = readFileSync('scripts/fixtures/materiales-reales/problemas-perimetro.txt', 'utf8')
+  const sinPreambulo = documentoTrasPreambulo(PERIMETRO)
+  const EXPLICACION = 'La fotosíntesis es el proceso con el que las plantas producen su alimento.\n\n¿Qué necesitan?\n1. Luz del Sol\n2. Agua\n3. Dióxido de carbono'
+  verificar(!!sinPreambulo && esDocumentoFormal(sinPreambulo) && sinPreambulo.startsWith('📝 ACTIVIDAD') && !sinPreambulo.includes('Aquí van cinco problemas')
+    && documentoTrasPreambulo(EXPLICACION) === null && documentoTrasPreambulo(LUNA) === null
+    && documentoTrasPreambulo(`Primero, un repaso.\nLuego algo más.\nY una tercera línea.\n\n${LUNA}`) === null && documentoTrasPreambulo(`1. ¿Cuánto es 2 + 2?\n\n${LUNA}`) === null,
+    '10a. Documento formal tras un preámbulo breve → se presenta como el documento; una explicación con preguntas o listas, o un preámbulo largo o con reactivos, no cambia')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general' })]
+  generado = PERIMETRO
+  r = await enviar('Y ahora unos problemas de perímetro para 3° con sus respuestas', { documentoReferente: undefined })
+  const final = extraerTextoFinal(r.texto).textoFinal
+  verificar(!!final && final.startsWith('📝 ACTIVIDAD') && registro.some((l) => l.includes('[DOCUMENTO] preámbulo conversacional retirado')),
+    '10b. Ruta: el material con preámbulo termina como documento (texto final = el documento) y usa la tarjeta de vista previa existente')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general' })]
+  generado = EXPLICACION
+  r = await enviar('Explícame la fotosíntesis', { documentoReferente: undefined })
+  verificar(!extraerTextoFinal(r.texto).textoFinal && !registro.some((l) => l.includes('[DOCUMENTO] preámbulo')), '10c. Ruta: una explicación conversacional ordinaria sigue siendo conversación')
 
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   verificar(/generaContenidoEducativo\(\{ intencion: clasificacion\.intencion_principal/.test(ruta) && /observacionDelTurno = \{ texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo/.test(ruta) && !/if \(!evidenciaAcervo\) return\n/.test(ruta),

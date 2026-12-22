@@ -382,7 +382,7 @@ export function lineaAuditoria(r: Pick<ResultadoVerificacion, 'auditoria' | 'det
   const a = r.auditoria
   const conProblema = [...new Set(a.problemas.map((p) => p.numero))]
   const tocados = new Set(r.detalle.map((d) => d.reactivo).filter((n): n is number => n !== null))
-  return `deterministico=reactivos:${a.reactivos},verificables:${a.verificables},problemas:${a.problemas.map((p) => `r${p.numero}.${p.problema}`).join('|') || '-'},coinciden:${conProblema.filter((n) => tocados.has(n)).length}/${conProblema.length}`
+  return `deterministico=reactivos:${a.reactivos},verificables:${a.verificables},problemas:${a.problemas.map((p) => `r${p.numero}.${p.problema}`).join('|') || '-'},coinciden:${conProblema.filter((n) => tocados.has(n)).length}/${conProblema.length},operaciones:${a.operaciones.verificadas}/${a.operaciones.incorrectas},calidad:${a.calidad.join('|') || '-'},material:${a.material.join('|') || '-'}${a.rubrica ? `,rubrica:${a.rubrica.criterios}c.${a.rubrica.minimo}-${a.rubrica.maximo}` : ''}`
 }
 
 // Telemetría compacta (solo conteos y tipos; nunca contenido). sin_corregir:

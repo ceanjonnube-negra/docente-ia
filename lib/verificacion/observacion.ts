@@ -26,7 +26,7 @@ import type { PerfilContenido } from '@/lib/clasificadorNivel0'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { buscadorDelAcervo } from './evidenciaBajoDemanda'
 import { esMaterial, verificarMaterial } from './seleccion'
-import { lineaVerificacion } from './verificador'
+import { lineaAuditoria, lineaVerificacion } from './verificador'
 
 export const observacionActiva = (env = process.env) => env.VERIFICACION_OBSERVACION === '1' && env.VERCEL_ENV === 'preview'
 
@@ -62,7 +62,9 @@ export function motivoOmision(s: SolicitudObservacion, env = process.env): strin
 type Cliente = Parameters<typeof verificarMaterial>[0]
 export async function observarVerificacion(cliente: Cliente, sb: SupabaseClient, s: SolicitudObservacion, env = process.env): Promise<string> {
   const omision = motivoOmision(s, env)
-  if (omision) return omision === 'desactivada' || omision === 'silencio' ? '' : `[VERIFICACION] ruta=${s.ruta} omitido=${omision}${s.turno ? ` turno=${s.turno.turnoId}` : ''}`
+  // El perfil se registra también al omitir (con el motivo).
+  const perfilOmision = ` perfil=${s.perfil ? `${s.perfil.tipos.join('+')}:${s.perfil.riesgo}` : '-'}`
+  if (omision) return omision === 'desactivada' || omision === 'silencio' ? '' : `[VERIFICACION] ruta=${s.ruta} omitido=${omision}${perfilOmision}${s.turno ? ` turno=${s.turno.turnoId}` : ''}`
   const clave = `${s.turno!.turnoId}:${s.turno!.ejecucionId}`
   if (observados.size >= MAXIMO_OBSERVADOS) observados.clear()
   observados.add(clave)
@@ -70,7 +72,8 @@ export async function observarVerificacion(cliente: Cliente, sb: SupabaseClient,
     const { resultado, seleccion, respaldoTecnico, previo } = await verificarMaterial(cliente, {
       texto: s.texto, tipo: 'material', evidencia: s.evidencia?.piezas ?? [], buscarEvidencia: buscadorDelAcervo(sb, s.contexto!, env),
     }, { citas: s.citas, aceptadas: s.aceptadas, perfil: s.perfil ?? null })
-    if (!resultado) return `[VERIFICACION] ruta=${s.ruta} turno=${s.turno!.turnoId} omitido=${seleccion.regla}`
+    // Sin llamada (p. ej. todo lo cubre el cálculo): queda la validación determinista.
+    if (!resultado) return `[VERIFICACION] ruta=${s.ruta} omitido=${seleccion.regla}${perfilOmision} ${lineaAuditoria({ auditoria: seleccion.auditoria, detalle: [] })} llamadas=0 turno=${s.turno!.turnoId}`
     // Consumo de TODAS las llamadas (con respaldo técnico, también la fallida).
     const costo = [previo, resultado].reduce((t, r) => t + (r ? costoEstimadoUsd(r.modelo, { entrada: r.uso.entrada, salida: r.uso.salida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) : 0), 0)
     const anterior = previo ? ` previo=${previo.modelo}:${previo.motivoError ?? previo.estado}:${previo.uso.entrada}/${previo.uso.salida}:${previo.ms}ms` : ''

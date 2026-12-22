@@ -11,6 +11,8 @@ import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { conTurnoDuradero, huellaSolicitud, MENSAJE_CONVERSACION_OCUPADA, PLAZO_TURNO_SEGUNDOS, textoVisibleDeRespuesta, type DependenciasTurno } from '../lib/chat/turnosChat'
 import { registrarAjuste } from '../lib/planeacion/modificarPlaneacion'
+import { diferirFuentesAlTurno } from '../lib/chat/contextoTurno'
+import { extraerMarcadorTurno, marcadorFuentesConfirmadas } from '../lib/asistente/textoFinalChat'
 
 let fallos = 0
 function verificar(condicion: boolean, nombre: string) {
@@ -262,6 +264,42 @@ async function main() {
     '6c. /api/chat envuelve su manejador; el plazo del turno supera la duración máxima de la función')
   verificar(modulo.includes("despues: (tarea) => after(tarea)") && !/anthropic|messages\.create/.test(modulo + consulta), '6d. after() mantiene viva la persistencia; ni el módulo ni la consulta llaman a la IA')
   verificar(consulta.includes("rpc('consultar_turno_chat'") && consulta.includes('autenticarRequestApi(') && !consulta.includes('SERVICE_ROLE'), '6e. Consulta de turnos: docente autenticado, solo lectura de lo suyo (sin service_role)')
+
+  // ============================================================
+  // 7. Procedencia (fuentesConfirmadas) guardada por el servidor
+  // ============================================================
+  {
+    const FUENTE = { tipo: 'acervo', identidad: 'edu:sep:prueba', autoridad: 'factual', titulo: 'Libro — SEP', url: 'https://ejemplo.invalid', pagina: 12, ciclo: '2025-2026', edicionAnterior: false, nota: 'p. 12', consultadoEn: '2026-12-22T00:00:00Z' }
+    const conFuentes = (diferir: boolean) => ({ procesar: async () => new Response(new ReadableStream({
+      async start(c) {
+        await espera(5)
+        c.enqueue(new TextEncoder().encode('Respuesta con fuentes.'))
+        // La ruta difiere SOLO lo que validó; el marcador del texto no basta.
+        if (diferir) diferirFuentesAlTurno([FUENTE as never])
+        c.enqueue(new TextEncoder().encode(marcadorFuentesConfirmadas([FUENTE as never])))
+        c.close()
+      },
+    }), { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }) })
+    const pedir = (n: number) => peticion({ requestId: `req-fuentes-${n}`, mensajeUsuarioId: `${CONV}:msg-f${n}`, protocoloTurno: 1 })
+    const e = entorno()
+    const t1 = await leerTodo(await conTurnoDuradero(pedir(1), conFuentes(true).procesar, e.deps))
+    await e.terminar()
+    const c1 = e.servidor.filter((x) => x.nombre === 'completar_turno_chat')
+    const f1 = (c1[0]?.args.p_contenido as { fuentesConfirmadas?: { identidad: string }[] } | null)?.fuentesConfirmadas
+    verificar(c1.length === 1 && f1?.length === 1 && f1[0].identidad === 'edu:sep:prueba' && c1[0].args.p_texto_final === 'Respuesta con fuentes.' && extraerMarcadorTurno(t1).turno?.fuentesGuardadas === true,
+      '7a. Las fuentes que la ruta validó se guardan en la MISMA llamada atómica que el mensaje; el cliente sabe que ya están (sin escritura extra)')
+    const falsificado = entorno()
+    const t2 = await leerTodo(await conTurnoDuradero(pedir(2), conFuentes(false).procesar, falsificado.deps))
+    await falsificado.terminar()
+    const c2 = falsificado.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args
+    verificar(c2?.p_contenido === null && extraerMarcadorTurno(t2).turno?.fuentesGuardadas === undefined, '7b. Un marcador de fuentes que solo aparece en el texto no se guarda (la fuente de verdad es lo que la ruta validó)')
+    let intentos = 0
+    const sinMigracion = entorno({ completar: async (args) => { intentos++; return (args.p_contenido as Record<string, unknown> | null)?.fuentesConfirmadas ? { data: null, error: { message: 'contenido_invalido' } } : { data: { resultado: 'completado', turno: { id: TURNO, mensaje_asistente_id: `${CONV}:turno-${TURNO}` } }, error: null } } })
+    const t3 = await leerTodo(await conTurnoDuradero(pedir(3), conFuentes(true).procesar, sinMigracion.deps))
+    await sinMigracion.terminar()
+    verificar(intentos === 2 && extraerMarcadorTurno(t3).turno?.estado === 'completado' && extraerMarcadorTurno(t3).turno?.fuentesGuardadas === undefined,
+      '7c. Base sin la migración: el mensaje se guarda sin fuentes (un reintento atómico) y el cliente las agrega como antes (compatibilidad)')
+  }
 
   console.log(fallos === 0 ? '\nTodas las pruebas pasaron.' : `\n${fallos} prueba(s) fallaron.`)
   process.exit(fallos === 0 ? 0 : 1)

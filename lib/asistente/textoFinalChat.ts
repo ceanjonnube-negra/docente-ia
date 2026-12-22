@@ -51,7 +51,8 @@ export function sinTextoFinalParcial(texto: string): string {
 // que la respuesta quedó guardada: un stream que termina sin ella (o con
 // estado 'fallido') nunca se da por guardado; el cliente consulta el turno.
 // creadoEn: hora del servidor del mensaje canónico (el cliente la conserva).
-export type MarcaTurno = { estado: 'completado' | 'fallido'; requestId: string; turnoId?: string; mensajeAsistenteId?: string | null; codigoError?: string | null; creadoEn?: string | null }
+// fuentesGuardadas: el servidor guardó la procedencia con el mensaje canónico.
+export type MarcaTurno = { estado: 'completado' | 'fallido'; requestId: string; turnoId?: string; mensajeAsistenteId?: string | null; codigoError?: string | null; creadoEn?: string | null; fuentesGuardadas?: boolean }
 export const PATRON_TURNO = /\n?\[\[TURNO:([^\]]*)(\]\])?/
 
 function base64Utf8(texto: string): string {

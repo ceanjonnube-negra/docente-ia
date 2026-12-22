@@ -161,7 +161,7 @@ const sistema = readFileSync('lib/asistente/sistemaChat.ts', 'utf-8')
 verificar(/- \$\{avisoEnlacesVerificados\(normativaDelTurno \? \[fuenteNormativaDe\(normativaDelTurno\.paquete, \[\]\)\] : fuentesDelTurno, requiereConsultaOficial\)\}/.test(ruta)
   && /figura en los «Enlaces oficiales verificados» del turno/.test(sistema) && /nunca niegues que está disponible/.test(sistema) && /sin sugerir sitios, portales ni personas/.test(sistema),
   '7a. El aviso se declara en FUENTES REALES DE INFORMACIÓN EN ESTE TURNO con las fuentes que se emitirán; el prompt pide reconocerlas sin negarlas ni sugerir alternativas')
-verificar(/if \(turnoConReferencias && catalogo\.length && soloPideEnlace\(/.test(ruta) && /return respuestaTexto\(`\$\{textoEnlaceOficial\(directa\.fuente, directa\.versionPosterior\)\}\$\{marcadorFuentesConfirmadas\(\[directa\.fuente\]\)\}`\)/.test(ruta),
+verificar(/if \(turnoConReferencias && catalogo\.length && soloPideEnlace\(/.test(ruta) && /return respuestaTexto\(`\$\{textoEnlaceOficial\(directa\.fuente, directa\.versionPosterior\)\}\$\{marcarFuentesDelTurno\(\[directa\.fuente\]\)\}`\)/.test(ruta),
   '7b. La respuesta directa solo en turnos de referencias (sin archivo, edición ni imagen) y con el protocolo de fuentesConfirmadas')
 
 console.log(`\n${total - fallos}/${total} verificaciones correctas`)

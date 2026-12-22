@@ -229,8 +229,8 @@ const almacen = new Map<string, string>()
     '9c. Turno duradero: la fila del servidor se registra SIN procedencia; la versión local (con procedencia) difiere y se sube a esa MISMA fila (mismo id)')
   const servicio = readFileSync('lib/asistente/AsistenteService.ts', 'utf-8')
   const pers = readFileSync('lib/asistente/persistencia.ts', 'utf-8')
-  verificar(servicio.includes('const { fuentesConfirmadas: _procedencia, ...delServidor } = mensaje') && pers.includes(".from('mensajes_chat').upsert(filas, { onConflict: 'id' })"),
-    '9d. Sin segunda fila: la sincronización es upsert por id sobre la fila canónica del servidor')
+  verificar(servicio.includes('const { fuentesConfirmadas: _procedencia, ...sinProcedencia } = mensaje') && servicio.includes('const delServidor = pendiente.fuentesGuardadas ? mensaje : sinProcedencia') && pers.includes(".from('mensajes_chat').upsert(filas, { onConflict: 'id' })"),
+    '9d. Sin segunda fila: la sincronización es upsert por id sobre la fila canónica del servidor (si el servidor ya guardó la procedencia, se registra completa, sin escritura extra)')
 
   // 10. Reintento: el referente es el del mensaje reintentado, nunca otro.
   const a1 = { id: 'a1', rol: 'asistente' as const, texto: 'x', creadoEn: 1, fuentesConfirmadas: [f1!] }

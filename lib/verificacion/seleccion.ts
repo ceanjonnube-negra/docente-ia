@@ -1,60 +1,63 @@
 // lib/verificacion/seleccion.ts
 //
-// Selección ANTICIPADA del modelo verificador (reglas deterministas, sin
+// Política ÚNICA de selección del verificador (determinista, anticipada, sin
 // usar la confianza declarada por un modelo) y orquestación de una sola
-// verificación por material:
-//   - sin afirmaciones ni reactivos que revisar → no se verifica (0 llamadas);
-//   - Sonnet si el docente lo pide, si es un material de evaluación (con
-//     claves de respuesta) con al menos N afirmaciones con riesgo sin
-//     respaldo, o si la densidad técnica (afirmaciones con señal técnica,
-//     condicional o absoluta) alcanza el umbral; Haiku en los demás casos;
-//   - cuota diaria de Sonnet: configurable, SIN valor por ahora (null = sin
-//     tope); se decidirá con datos de consumo de V2;
+// verificación por material. Se basa en:
+//   - el perfil semántico del contenido y su riesgo (Nivel0, regla 27, en la
+//     misma llamada de clasificación);
+//   - la cobertura determinista (reactivos.ts): si TODO el contenido
+//     verificable ya lo comprueba el cálculo y no hay nada factual,
+//     conceptual ni científico que revisar, el modelo sería redundante;
+//   - la complejidad conceptual y la necesidad de comprobación externa: alto
+//     riesgo en hechos, conceptos o ciencia (lo que el cálculo no alcanza)
+//     → verificador reforzado (Sonnet); lo demás → Haiku, económico.
+// La ausencia de citas NO es una señal de selección: ni activa Sonnet ni
+// cuenta como respaldo de que algo sea correcto (las métricas de citas solo
+// se registran). Sin perfil (Nivel0 no lo declaró), Haiku.
+//   - petición explícita del docente → reforzado;
+//   - cuota diaria de Sonnet: configurable, SIN valor por ahora (null);
 //   - respaldo técnico excepcional: si Haiku se trunca o devuelve JSON
-//     inválido en un material de evaluación, UNA llamada a Sonnet. Nunca se
-//     encadenan modelos por desacuerdo ni por baja confianza.
-// Los umbrales son iniciales y configurables, no reglas definitivas.
-// Perfil semántico del contenido (Nivel0, regla 27, misma llamada): por ahora
-// solo RECOMIENDA modelo y controles (se registra para medir); no activa
-// Sonnet como verificador general. Los reactivos con operaciones siempre
-// pasan por la validación determinista (reactivos.ts), sin costo.
+//     inválido en un material de evaluación, UNA llamada a Sonnet.
 
 import type { Cita } from '@/lib/acervo/citas'
 import type { PerfilContenido } from '@/lib/clasificadorNivel0'
 import { afirmacionesDe, analizarRiesgo } from '@/lib/acervo/riesgo'
+import { auditarReactivos, esMaterialEstructurado, reactivosDe, type Auditoria } from './reactivos'
 import { MODELO_VERIFICADOR, MODELO_VERIFICADOR_REFORZADO, verificarContenido, type ResultadoVerificacion } from './verificador'
 
 export const CONFIG_SELECCION = {
-  afirmacionesRiesgoEvaluacion: 3,
-  densidadTecnica: 0.3,
-  afirmacionesMinimasDensidad: 3,
   cuotaDiariaSonnet: null as number | null,
 }
 export type ConfigSeleccion = typeof CONFIG_SELECCION
-export type ReglaSeleccion = 'sin_contenido_verificable' | 'predeterminada' | 'peticion_docente' | 'evaluacion_con_riesgo' | 'densidad_tecnica' | 'cuota_agotada'
+export type ReglaSeleccion = 'sin_contenido_verificable' | 'peticion_docente' | 'sin_perfil' | 'cubierto_determinista' | 'perfil_alto_no_calculable' | 'perfil_estandar' | 'perfil_bajo' | 'cuota_agotada'
 export type Seleccion = {
   verificar: boolean
   modelo: string
+  // Motivo EFECTIVO de la selección (el que se registra).
   regla: ReglaSeleccion
   metricas: { afirmaciones: number; reactivos: number; evaluacion: boolean; riesgoSinRespaldo: number; densidadTecnica: number }
-  // Recomendación por el perfil semántico (registrada, no aplicada todavía).
   recomendacion: { perfil: PerfilContenido | null; modelo: string; controles: 'determinista' | 'evidencia' | 'ligero' }
+  // Validación determinista (siempre, sin costo).
+  auditoria: Auditoria
 }
 
-// Contenido de alto riesgo cuyo error no lo detecta el cálculo (hechos,
-// conceptos o ciencia) → verificador reforzado; operaciones → determinista.
+const NO_CALCULABLES = new Set(['factual', 'conceptual', 'tecnico_cientifico'])
+const CALCULABLES = new Set(['operaciones_verificables', 'evaluacion_con_claves'])
+
+// Controles por el perfil: operaciones → determinista; solo creativo → ligero.
 export function recomendarPorPerfil(perfil: PerfilContenido | null | undefined): Seleccion['recomendacion'] {
   if (!perfil) return { perfil: null, modelo: MODELO_VERIFICADOR, controles: 'evidencia' }
-  const noCalculable = perfil.tipos.some((t) => t === 'factual' || t === 'conceptual' || t === 'tecnico_cientifico')
-  const modelo = perfil.riesgo === 'alto' && noCalculable ? MODELO_VERIFICADOR_REFORZADO : MODELO_VERIFICADOR
+  const modelo = perfil.riesgo === 'alto' && perfil.tipos.some((t) => NO_CALCULABLES.has(t)) ? MODELO_VERIFICADOR_REFORZADO : MODELO_VERIFICADOR
   const controles = perfil.tipos.includes('operaciones_verificables') ? 'determinista' : perfil.tipos.every((t) => t === 'creativo_bajo_riesgo') ? 'ligero' : 'evidencia'
   return { perfil, modelo, controles }
 }
 
 const CLAVE_RESPUESTA = /^\s*respuesta(?:\s+(?:correcta|esperada))?\s*:/im
 const REACTIVO = /^\s*\d{1,2}[.)]\s.*|^.*¿[^?\n]+\?/gm
-// Material (examen, cuestionario, ejercicios): claves de respuesta o al menos dos reactivos.
-export const esMaterial = (texto: string) => CLAVE_RESPUESTA.test(texto) || (texto.match(REACTIVO) ?? []).length >= 2
+// Material educativo (examen, cuestionario, ejercicios, rúbrica…): por su
+// ESTRUCTURA (reactivos, claves o criterios con escala), sin depender del
+// encabezado con que empiece la respuesta.
+export const esMaterial = (texto: string) => esMaterialEstructurado(texto) || CLAVE_RESPUESTA.test(texto) || (texto.match(REACTIVO) ?? []).length >= 2
 
 export function seleccionarModelo(texto: string, opciones: { peticionExplicita?: boolean; usoSonnetHoy?: number; citas?: Cita[]; aceptadas?: ReadonlySet<string>; config?: ConfigSeleccion; perfil?: PerfilContenido | null } = {}): Seleccion {
   const cfg = opciones.config ?? CONFIG_SELECCION
@@ -62,19 +65,34 @@ export function seleccionarModelo(texto: string, opciones: { peticionExplicita?:
   const afirmaciones = afirmacionesDe(texto).length
   const reactivos = (texto.match(REACTIVO) ?? []).length
   const evaluacion = CLAVE_RESPUESTA.test(texto)
-  const riesgoSinRespaldo = analisis.filter((a) => a.respaldo !== 'cita_aceptada' && a.senales.length).length
   const tecnicas = analisis.filter((a) => a.senales.some((s) => s === 'tecnico' || s === 'condicional' || s === 'absoluto')).length
-  const densidadTecnica = afirmaciones ? tecnicas / afirmaciones : 0
-  const metricas = { afirmaciones, reactivos, evaluacion, riesgoSinRespaldo, densidadTecnica: Number(densidadTecnica.toFixed(2)) }
+  // Solo registro (no deciden): la falta de citas no es riesgo ni respaldo.
+  const metricas = { afirmaciones, reactivos, evaluacion, riesgoSinRespaldo: analisis.filter((a) => a.respaldo !== 'cita_aceptada' && a.senales.length).length, densidadTecnica: Number((afirmaciones ? tecnicas / afirmaciones : 0).toFixed(2)) }
   const recomendacion = recomendarPorPerfil(opciones.perfil)
-  if (!afirmaciones && !reactivos && !evaluacion) return { verificar: false, modelo: MODELO_VERIFICADOR, regla: 'sin_contenido_verificable', metricas, recomendacion }
-  const regla: ReglaSeleccion | null = opciones.peticionExplicita ? 'peticion_docente'
-    : evaluacion && riesgoSinRespaldo >= cfg.afirmacionesRiesgoEvaluacion ? 'evaluacion_con_riesgo'
-    : afirmaciones >= cfg.afirmacionesMinimasDensidad && densidadTecnica >= cfg.densidadTecnica ? 'densidad_tecnica'
-    : null
-  if (!regla) return { verificar: true, modelo: MODELO_VERIFICADOR, regla: 'predeterminada', metricas, recomendacion }
-  if (!cuotaDisponible(opciones.usoSonnetHoy, cfg)) return { verificar: true, modelo: MODELO_VERIFICADOR, regla: 'cuota_agotada', metricas, recomendacion }
-  return { verificar: true, modelo: MODELO_VERIFICADOR_REFORZADO, regla, metricas, recomendacion }
+  const auditoria = auditarReactivos(texto)
+  const resultado = (verificar: boolean, modelo: string, regla: ReglaSeleccion): Seleccion => ({ verificar, modelo, regla, metricas, recomendacion, auditoria })
+  if (!afirmaciones && !reactivos && !evaluacion && !esMaterialEstructurado(texto)) return resultado(false, MODELO_VERIFICADOR, 'sin_contenido_verificable')
+  const reforzado = (regla: ReglaSeleccion) => cuotaDisponible(opciones.usoSonnetHoy, cfg) ? resultado(true, MODELO_VERIFICADOR_REFORZADO, regla) : resultado(true, MODELO_VERIFICADOR, 'cuota_agotada')
+  if (opciones.peticionExplicita) return reforzado('peticion_docente')
+  const perfil = opciones.perfil
+  if (!perfil) return resultado(true, MODELO_VERIFICADOR, 'sin_perfil')
+  // Todo lo verificable ya lo comprueba el cálculo y no hay contenido que el
+  // cálculo no alcance: el modelo sería redundante (queda la validación).
+  // Reconocer reactivos no es verificarlos: TODOS deben ser verificables
+  // (un problema redactado o una respuesta abierta no lo son, aunque sus
+  // operaciones escritas sean correctas), el perfil solo calculable y, como
+  // resguardo ante un perfil equivocado, sin afirmaciones con señales de
+  // riesgo FUERA de los reactivos (explicaciones conceptuales del material).
+  if (auditoria.reactivos > 0 && auditoria.verificables === auditoria.reactivos && perfil.tipos.every((t) => CALCULABLES.has(t)) && !afirmacionesConRiesgoFueraDeReactivos(texto)) return resultado(false, MODELO_VERIFICADOR, 'cubierto_determinista')
+  if (recomendacion.modelo === MODELO_VERIFICADOR_REFORZADO) return reforzado('perfil_alto_no_calculable')
+  return resultado(true, MODELO_VERIFICADOR, perfil.tipos.every((t) => t === 'creativo_bajo_riesgo') ? 'perfil_bajo' : 'perfil_estandar')
+}
+
+// Afirmaciones con señales de riesgo fuera de los bloques de reactivos.
+export function afirmacionesConRiesgoFueraDeReactivos(texto: string): boolean {
+  let fuera = texto
+  for (const r of [...reactivosDe(texto)].reverse()) fuera = fuera.slice(0, r.inicio) + fuera.slice(r.fin)
+  return analizarRiesgo(fuera, [], new Set()).some((a) => a.senales.length > 0)
 }
 
 const cuotaDisponible = (uso: number | undefined, cfg: ConfigSeleccion) => cfg.cuotaDiariaSonnet === null || (uso ?? 0) < cfg.cuotaDiariaSonnet

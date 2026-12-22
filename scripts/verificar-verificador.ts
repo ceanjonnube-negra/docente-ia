@@ -14,7 +14,8 @@ import type { EvidenciaAcervo, PiezaEvidencia } from '../lib/acervo/evidencia'
 import type { FragmentoAcervo } from '../lib/acervo/recuperar'
 import { claveCalculada, controlar, esEvasiva, lineaVerificacion, nombresPropios, renglonesProtegidos, verificarContenido, type Correccion, type RegistroControl } from '../lib/verificacion/verificador'
 import { auditarReactivos } from '../lib/verificacion/reactivos'
-import { CONFIG_SELECCION, seleccionarModelo, verificarMaterial } from '../lib/verificacion/seleccion'
+import type { PerfilContenido } from '../lib/clasificadorNivel0'
+import { CONFIG_SELECCION, esMaterial, seleccionarModelo, verificarMaterial } from '../lib/verificacion/seleccion'
 import { motivoOmision, observacionActiva, observarVerificacion, type SolicitudObservacion } from '../lib/verificacion/observacion'
 
 let fallos = 0
@@ -133,30 +134,37 @@ async function main() {
   // 8. Telemetría
   const conRazonamiento = await verificarContenido(cliente(respuesta(propuestas, { usage: { input_tokens: 1000, output_tokens: 200, output_tokens_details: { thinking_tokens: 50 } } })), { texto: TEXTO, tipo: 'material', buscarEvidencia: buscar })
   const linea = lineaVerificacion(flujo, 'material', { regla: 'predeterminada' })
-  verificar(/^\[VERIFICACION\] ruta=material modelo=claude-haiku-5-5 regla=predeterminada estado=corregido propuestas=3 aplicadas=2 tipos=incorrecta:2 sin_dato=1 respaldos=1 consultas=2 sin_corregir=1 motivos=protegido:1 tipos_sin_corregir=incorrecta:1 abstenciones=1 detalle=-\.texto\.incorrecta\.aceptada;-\.texto\.incorrecta\.aceptada;-\.encabezado\.incorrecta\.protegido deterministico=reactivos:2,verificables:0,problemas:-,coinciden:0\/0 entrada=1000 salida=200 ms=\d+$/.test(linea) && !/Nayarit|Tepic|Plut|Zapata/.test(linea),
+  verificar(/^\[VERIFICACION\] ruta=material modelo=claude-haiku-5-5 regla=predeterminada estado=corregido propuestas=3 aplicadas=2 tipos=incorrecta:2 sin_dato=1 respaldos=1 consultas=2 sin_corregir=1 motivos=protegido:1 tipos_sin_corregir=incorrecta:1 abstenciones=1 detalle=-\.texto\.incorrecta\.aceptada;-\.texto\.incorrecta\.aceptada;-\.encabezado\.incorrecta\.protegido deterministico=reactivos:2,verificables:0,problemas:-,coinciden:0\/0,operaciones:0\/0,calidad:-,material:- entrada=1000 salida=200 ms=\d+$/.test(linea) && !/Nayarit|Tepic|Plut|Zapata/.test(linea),
     '8a. Telemetría con detectados sin corregir por motivo y tipo, sin contenido; sin razonamiento si la API no lo reporta')
   verificar(conRazonamiento.uso.razonamiento === 50 && / razonamiento=50 /.test(lineaVerificacion(conRazonamiento, 'material')) && flujo.uso.razonamiento === undefined,
     '8b. Tokens de razonamiento solo cuando la API los reporta (nunca estimados)')
 
-  // 9. Selección anticipada del modelo
+  // 9. Política única de selección (perfil, riesgo y cobertura determinista)
   const examenRiesgo = ['1. Responde.', 'Respuesta correcta: a)', 'Todos los metales son sólidos a 25 °C.', 'Siempre que llueve hace frío.', 'El agua hierve a 100 °C en cualquier lugar.', 'Ningún animal vive en el desierto.'].join('\n')
   const simple = 'Los murciélagos son aves porque pueden volar. La Luna produce su propia luz. El sol sale por el este cada mañana.'
-  const tecnico = 'El gas LP se guarda a 8 atm. Si se calienta, entonces se expande. Todos los gases se comprimen. El aire es una mezcla.'
-  verificar(seleccionarModelo(examenRiesgo).modelo === 'claude-sonnet-5-5' && seleccionarModelo(examenRiesgo).regla === 'evaluacion_con_riesgo'
-    && seleccionarModelo(simple).regla === 'predeterminada' && seleccionarModelo(simple).modelo === 'claude-haiku-5-5'
-    && seleccionarModelo(tecnico).regla === 'densidad_tecnica' && seleccionarModelo(simple, { peticionExplicita: true }).regla === 'peticion_docente'
-    && seleccionarModelo('📝 EXAMEN\nEscuela: X\nGrupo: 2° A').verificar === false,
-    '9a. Reglas: evaluación con ≥3 riesgos sin respaldo, densidad técnica ≥30 %, petición del docente; lo demás Haiku; sin contenido → no se verifica')
-  verificar(CONFIG_SELECCION.cuotaDiariaSonnet === null && seleccionarModelo(examenRiesgo, { usoSonnetHoy: 999 }).modelo === 'claude-sonnet-5-5'
-    && seleccionarModelo(examenRiesgo, { usoSonnetHoy: 5, config: { ...CONFIG_SELECCION, cuotaDiariaSonnet: 5 } }).regla === 'cuota_agotada'
-    && seleccionarModelo(tecnico, { config: { ...CONFIG_SELECCION, densidadTecnica: 0.9 } }).regla === 'predeterminada',
-    '9b. Umbrales y cuota configurables; cuota sin valor (null) no impone tope')
+  const tecnicoAlto: PerfilContenido = { tipos: ['tecnico_cientifico', 'evaluacion_con_claves'], riesgo: 'alto' }
+  const sinCitas = seleccionarModelo(examenRiesgo, { citas: [], aceptadas: new Set() })
+  verificar(sinCitas.modelo === 'claude-haiku-5-5' && sinCitas.regla === 'sin_perfil' && sinCitas.metricas.riesgoSinRespaldo >= 3,
+    '9a. Afirmaciones sin citas (≥3 riesgos «sin respaldo»): por sí solas NO activan Sonnet (la regla heredada de V1 ya no existe)')
+  verificar(seleccionarModelo(examenRiesgo, { perfil: tecnicoAlto }).regla === 'perfil_alto_no_calculable' && seleccionarModelo(examenRiesgo, { perfil: tecnicoAlto }).modelo === 'claude-sonnet-5-5'
+    && seleccionarModelo(simple, { perfil: { tipos: ['conceptual'], riesgo: 'medio' } }).regla === 'perfil_estandar' && seleccionarModelo(simple, { perfil: { tipos: ['conceptual'], riesgo: 'medio' } }).modelo === 'claude-haiku-5-5'
+    && seleccionarModelo('Un cuento: Había una vez un dragón amable. Vivía en la montaña.', { perfil: { tipos: ['creativo_bajo_riesgo'], riesgo: 'bajo' } }).regla === 'perfil_bajo'
+    && seleccionarModelo(simple, { peticionExplicita: true }).regla === 'peticion_docente' && seleccionarModelo('📝 EXAMEN\nEscuela: X\nGrupo: 2° A').verificar === false,
+    '9b. Sonnet solo para alto riesgo no calculable (hechos, conceptos, ciencia) o petición del docente; lo demás Haiku; sin contenido → no se verifica')
+  const soloCalculo = ['1. ¿Cuánto es 1/2 + 1/4?', 'a) 3/4', 'b) 2/6', 'Respuesta correcta: a)', '', '2. ¿Cuánto es 2/3 − 1/3?', 'a) 1/3', 'b) 1', 'Respuesta correcta: a)'].join('\n')
+  const cubierto = seleccionarModelo(soloCalculo, { perfil: { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' } })
+  verificar(!cubierto.verificar && cubierto.regla === 'cubierto_determinista' && cubierto.auditoria.verificables === 2
+    && seleccionarModelo(soloCalculo, { perfil: { tipos: ['operaciones_verificables', 'factual'], riesgo: 'alto' } }).regla === 'perfil_alto_no_calculable',
+    '9c. Todo lo verificable lo cubre el cálculo y no hay contenido no calculable → sin llamada redundante (queda la validación determinista)')
+  verificar(CONFIG_SELECCION.cuotaDiariaSonnet === null && seleccionarModelo(examenRiesgo, { perfil: tecnicoAlto, usoSonnetHoy: 999 }).modelo === 'claude-sonnet-5-5'
+    && seleccionarModelo(examenRiesgo, { perfil: tecnicoAlto, usoSonnetHoy: 5, config: { ...CONFIG_SELECCION, cuotaDiariaSonnet: 5 } }).regla === 'cuota_agotada',
+    '9d. Cuota de Sonnet configurable; sin valor (null) no impone tope')
   const modelos: string[] = []
   const fallaHaiku = cliente(async (p) => { modelos.push(p.model); return p.model === 'claude-haiku-5-5' ? { content: [], stop_reason: 'max_tokens', usage: {} } : { content: [{ type: 'text', text: '{"correcciones":[],"abstenciones":[]}' }], stop_reason: 'end_turn', usage: {} } })
   const conRespaldo = await verificarMaterial(fallaHaiku, { texto: '1. ¿Los murciélagos son aves?\nRespuesta esperada: sí', tipo: 'material' })
   const sinRespaldo = await verificarMaterial(fallaHaiku, { texto: simple, tipo: 'material' })
   verificar(conRespaldo.respaldoTecnico && modelos.slice(0, 2).join() === 'claude-haiku-5-5,claude-sonnet-5-5' && !sinRespaldo.respaldoTecnico && modelos.length === 3,
-    '9c. Respaldo técnico excepcional: Haiku truncado en una evaluación → UNA llamada a Sonnet; en otro material, no')
+    '9e. Respaldo técnico excepcional: Haiku truncado en una evaluación → UNA llamada a Sonnet; en otro material, no')
 
   // 11. Reactivos: validación determinista, ubicación y consistencia por cálculo
   const SUMA = ['📝 ACTIVIDAD', 'Fase: Fase 4', 'Tema: Suma de fracciones', 'Fecha: ________', '', '✏️ EJERCICIOS', '',
@@ -192,10 +200,63 @@ async function main() {
     '11h. Una fracción nueva fuera de un reactivo verificable es un dato: necesita evidencia')
   const audit = await verificarContenido(cliente(respuesta({ correcciones: [c('3 — c) 7/12', '3 — b) 9/12', { tipo: 'incoherencia', reactivo: 3 }), c('b) 1/2', 'b) 2/4', { reactivo: 0 })], abstenciones: [] })), { texto: SUMA, tipo: 'material' })
   const lineaA = lineaVerificacion(audit, 'chat')
-  verificar(audit.texto.includes('3 — b) 9/12') && / detalle=r3\.clave\.incoherencia\.aceptada_calculo;-\.texto\.incorrecta\.ambiguo deterministico=reactivos:4,verificables:4,problemas:r2\.multiples_correctas\|r3\.clave_incorrecta,coinciden:1\/2 /.test(lineaA) && !/7\/12|9\/12|fracciones/i.test(lineaA),
+  verificar(audit.texto.includes('3 — b) 9/12') && / detalle=r3\.clave\.incoherencia\.aceptada_calculo;-\.texto\.incorrecta\.ambiguo deterministico=reactivos:4,verificables:4,problemas:r2\.multiples_correctas\|r3\.clave_incorrecta,coinciden:1\/2,operaciones:0\/0,calidad:-,material:- /.test(lineaA) && !/7\/12|9\/12|fracciones/i.test(lineaA),
     '11i. Telemetría: ubicación estructural de cada propuesta y validación determinista (coincidencias con el modelo), sin contenido')
   const caida2 = await verificarContenido(cliente(async () => { throw new Error('x') }), { texto: SUMA, tipo: 'material' })
   verificar(caida2.estado === 'error' && caida2.auditoria.problemas.length === 2, '11j. La validación determinista se registra aunque el modelo falle')
+
+  // 12. Materiales reales (fixtures de las rondas del 22-dic) y controles estructurales
+  const fx = (n: string) => readFileSync(`scripts/fixtures/materiales-reales/${n}.txt`, 'utf8')
+  const examenes = ['examen-suma-resta-fracciones', 'examen-multiplicacion-fracciones', 'examen-sistema-solar'].map((n) => auditarReactivos(fx(n)))
+  verificar(examenes.reduce((t, a) => t + a.reactivos, 0) === 26 && examenes.map((a) => a.verificables).join() === '3,6,0',
+    '12a. Los 26 reactivos de los tres exámenes (numeración «___ 1.») se reconocen; reconocidos ≠ verificables (3, 6 y 0: problemas redactados y contenido factual no se dan por verificados)')
+  verificar(examenes[1].problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r7.multiples_correctas',
+    '12b. Reactivo inverso (resultado en el enunciado, operaciones en las opciones): «1/2 × 1/2» y «2/4 × 2/4» son ambas correctas')
+  verificar(examenes[0].calidad.join() === 'claves_uniformes' && examenes[0].problemas.length === 0,
+    '12c. Todas las claves en b): observación de CALIDAD, no error matemático (las seis claves son correctas)')
+  const rub = auditarReactivos(fx('rubrica-exposicion-oral'))
+  verificar(rub.material.join() === 'escala_fuera_de_rango' && JSON.stringify(rub.rubrica) === JSON.stringify({ criterios: 6, minimo: 6, maximo: 24, rangos: 4 }),
+    '12d. Rúbrica: 6 criterios de 1 a 4 → rango posible 6–24; la escala «1-8» contiene valores imposibles')
+  const per = auditarReactivos(fx('problemas-perimetro'))
+  verificar(per.reactivos === 5 && per.verificables === 0 && per.operaciones.verificadas === 5 && per.operaciones.incorrectas === 0 && per.problemas.length === 0,
+    '12e. Problemas redactados: se verifican sus 5 operaciones explícitas, NO que representen bien el problema (el reactivo no queda «verificable»)')
+  const previos = ['actividad-suma-fracciones-con-errores', 'actividad-resta-fracciones', 'actividad-multiplicacion-fracciones'].map((n) => auditarReactivos(fx(n)))
+  verificar(previos[0].problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r2.multiples_correctas,r5.clave_incorrecta,r6.multiples_correctas' && previos[1].verificables === 6 && previos[2].verificables === 6 && previos[1].problemas.length + previos[2].problemas.length === 0
+    && auditarReactivos(fx('examen-sistema-solar')).material.length === 0,
+    '12f. Regresión de la ronda anterior (3 errores de suma, 12 operaciones correctas) y puntaje coherente (10 × 1 = 10)')
+  verificar(['rubrica-exposicion-oral', 'problemas-perimetro', 'cuestionario-estados-materia-v1'].every((n) => esMaterial(fx(n))) && !esMaterial('La fotosíntesis ocurre en las hojas. Las plantas usan la luz del Sol para producir su alimento.'),
+    '12g. Rúbricas, problemas con preámbulo conversacional y cuestionarios son material por su estructura; una explicación ordinaria no')
+  const PREFIJOS = ['☐ 1. ¿Cuánto es 2 + 3?', 'a) 5', 'b) 6', 'Respuesta correcta: a)', '', '[ ] 2. ¿Cuánto es 3 × 3?', 'a) 9', 'b) 6', 'Respuesta correcta: b)', '', 'Pregunta 3: ¿Cuánto es 10 ÷ 2?', 'a) 4', 'b) 5', 'Respuesta correcta: b)', '', '4. Ana tiene 3 cajas con 4 lápices.', 'Operación: 3 × 4 = 11', 'Respuesta: Ana tiene 11 lápices.', '', '5. Un lado mide 2 m.', 'Operación: 2 + 2 + 2 + 2 = 8', 'Respuesta: mide 9 metros.', '', 'Cada pregunta vale 2 puntos. Total: 12 puntos'].join('\n')
+  const ap = auditarReactivos(PREFIJOS)
+  verificar(ap.reactivos === 5 && ap.problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r2.clave_incorrecta,r4.operacion_incorrecta,r5.respuesta_inconsistente_con_operacion' && ap.material.join() === 'puntaje_incoherente',
+    '12h. Prefijos de casilla y «Pregunta N:», operación escrita incorrecta, respuesta que no coincide con su operación y puntaje incoherente (5 × 2 ≠ 12)')
+  const escala = (rangos: string) => auditarReactivos(['CRITERIO 1: A', '⭐⭐ Bien (2)', '⭐ Regular (1)', 'CRITERIO 2: B', '⭐⭐ Bien (2)', '⭐ Regular (1)', '📊 ESCALA', ...rangos.split(';')].join('\n')).material.join()
+  verificar(escala('4-4 puntos: Bien;2-3 puntos: Regular') === '' && escala('4-4 puntos: Bien;2-2 puntos: Regular') === 'escala_con_huecos' && escala('3-4 puntos: Bien;2-3 puntos: Regular') === 'escala_traslapada' && escala('4-4 puntos: Bien;3-3 puntos: Regular') === 'escala_incompleta',
+    '12i. Escalas de rúbrica: huecos, traslapes y cobertura incompleta del rango posible (estructural, sin temas)')
+  const PERFILES: [string, PerfilContenido, string][] = [
+    ['examen-suma-resta-fracciones', { tipos: ['evaluacion_con_claves', 'operaciones_verificables'], riesgo: 'alto' }, 'claude-haiku-5-5'],
+    ['cuestionario-estados-materia-v1', { tipos: ['evaluacion_con_claves', 'tecnico_cientifico'], riesgo: 'alto' }, 'claude-sonnet-5-5'],
+    ['cuestionario-estados-materia-v2', { tipos: ['evaluacion_con_claves'], riesgo: 'alto' }, 'claude-haiku-5-5'],
+    ['cuestionario-estados-materia-secundaria', { tipos: ['evaluacion_con_claves', 'conceptual'], riesgo: 'medio' }, 'claude-haiku-5-5'],
+    ['examen-multiplicacion-fracciones', { tipos: ['evaluacion_con_claves', 'operaciones_verificables'], riesgo: 'alto' }, 'claude-haiku-5-5'],
+    ['problemas-perimetro', { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' }, 'claude-haiku-5-5'],
+    ['examen-sistema-solar', { tipos: ['factual', 'evaluacion_con_claves'], riesgo: 'alto' }, 'claude-sonnet-5-5'],
+  ]
+  verificar(PERFILES.every(([n, perfil, modelo]) => seleccionarModelo(fx(n), { perfil, citas: [], aceptadas: new Set() }).modelo === modelo),
+    '12j. Con los perfiles reales de la ronda y SIN citas: Sonnet solo en los 2 de alto riesgo no calculable (antes 5 de 7 por falta de citas)')
+
+  // 13. Seguridad de «cubierto_determinista»: solo sin contenido que el cálculo no alcance
+  const calc: PerfilContenido = { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' }
+  const regla = (n: string, perfil = calc, extra = '') => seleccionarModelo(fx(n) + extra, { perfil, citas: [], aceptadas: new Set() })
+  verificar(['actividad-suma-fracciones-con-errores', 'actividad-resta-fracciones', 'actividad-multiplicacion-fracciones'].every((n) => !regla(n).verificar && regla(n).regla === 'cubierto_determinista'),
+    '13a. Material solo de operaciones, con TODOS sus reactivos verificables por cálculo: sin llamada redundante (la validación determinista queda registrada)')
+  verificar(regla('examen-suma-resta-fracciones').verificar && regla('examen-multiplicacion-fracciones').verificar && regla('problemas-perimetro').verificar && regla('problemas-perimetro').regla === 'perfil_estandar',
+    '13b. Reconocer no es verificar: examen mixto (problemas redactados) y problemas con operaciones escritas correctas CONSERVAN la verificación')
+  verificar(regla('actividad-resta-fracciones', { tipos: ['operaciones_verificables', 'conceptual'], riesgo: 'medio' }).verificar
+    && regla('actividad-resta-fracciones', calc, '\n\n📘 RECUERDA\nLas fracciones equivalentes siempre representan exactamente la misma cantidad.').verificar,
+    '13c. Material mixto: con contenido conceptual en el perfil, o con afirmaciones de riesgo fuera de los reactivos (resguardo ante un perfil equivocado), se verifica')
+  verificar(PERFILES.every(([n, perfil]) => !/evaluacion_con_riesgo|densidad/.test(seleccionarModelo(fx(n), { perfil, citas: [], aceptadas: new Set() }).regla)) && seleccionarModelo(fx('examen-sistema-solar'), { citas: [], aceptadas: new Set() }).modelo === 'claude-haiku-5-5',
+    '13d. Una sola política: sin citas y sin perfil → Haiku; ninguna regla por acumulación de afirmaciones sin citas')
 
   // 10. V2: observación en el Chat IA (bandera, una ejecución, sin cambiar lo entregado)
   const PREVIEW = { VERIFICACION_OBSERVACION: '1', VERCEL_ENV: 'preview' } as unknown as NodeJS.ProcessEnv
@@ -215,10 +276,10 @@ async function main() {
   const entrada = solicitud()
   const lineaObs = await observarVerificacion(clienteObs, sbFalso, entrada, PREVIEW)
   const repetida = await observarVerificacion(clienteObs, sbFalso, solicitud(), PREVIEW)
-  verificar(entrada.texto === material && /^\[VERIFICACION\] ruta=documento modelo=claude-haiku-5-5 regla=predeterminada estado=corregido propuestas=2 aplicadas=1 .*motivos=clave_sin_respaldo:1 .* llamadas=1 costo_usd=0\.0004 turno=t-1$/.test(lineaObs)
+  verificar(entrada.texto === material && /^\[VERIFICACION\] ruta=documento modelo=claude-haiku-5-5 regla=sin_perfil estado=corregido propuestas=2 aplicadas=1 .*motivos=clave_sin_respaldo:1 .* llamadas=1 costo_usd=0\.0004 turno=t-1$/.test(lineaObs)
     && !/Iguala|Hidalgo|Iturbide|3\/4/.test(lineaObs) && llamadasObs === 1 && rpcs.join() === 'buscar_acervo',
     '10c. Observación: una llamada, búsqueda en el acervo, consumo y motivos registrados SIN contenido; lo entregado no cambia')
-  verificar(repetida === '[VERIFICACION] ruta=documento omitido=ya_observado turno=t-1' && llamadasObs === 1, '10d. Una sola ejecución por turno y ejecución (reintento o reconexión en la misma instancia → omitido)')
+  verificar(repetida === '[VERIFICACION] ruta=documento omitido=ya_observado perfil=- turno=t-1' && llamadasObs === 1, '10d. Una sola ejecución por turno y ejecución (reintento o reconexión en la misma instancia → omitido)')
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   const usos = ruta.match(/observarVerificacion\([^)]*\)/g) ?? []
   verificar(/import \{ observacionActiva, observarVerificacion, type SolicitudObservacion \} from '@\/lib\/verificacion\/observacion'/.test(ruta) && !/from '@\/lib\/verificacion\/(verificador|seleccion)'/.test(ruta)

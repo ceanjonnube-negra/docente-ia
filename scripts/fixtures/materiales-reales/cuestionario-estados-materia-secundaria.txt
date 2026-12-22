@@ -1,0 +1,83 @@
+📝 ACTIVIDAD
+Fase: Fase 6 (Secundaria)
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Estados de agregación de la materia
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que el alumno explique las características de los estados de agregación de la materia a partir del comportamiento de sus partículas, identifique los cambios de estado y los relacione con variables como temperatura y presión en contextos científicos y cotidianos.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención y responde de forma clara, completa y con lenguaje científico en el espacio indicado.
+
+✏️ EJERCICIOS
+
+1. Define los tres estados de agregación de la materia y explica, en cada caso, cómo se comportan las partículas que los forman. Incluye un ejemplo de uso industrial o cotidiano para cada estado.
+
+Respuesta esperada:
+En el estado sólido las partículas están muy unidas y vibran en posiciones fijas, lo que le da forma y volumen definidos (ejemplo: el acero en la construcción). En el estado líquido las partículas están más separadas y pueden moverse entre sí, por lo que adoptan la forma del recipiente pero conservan su volumen (ejemplo: el agua en tuberías). En el estado gaseoso las partículas están muy alejadas y se mueven libremente en todas direcciones, sin forma ni volumen propios (ejemplo: el gas LP usado en cocinas).
+
+_______________________________________________
+_______________________________________________
+_______________________________________________
+_______________________________________________
+
+2. Explica la diferencia entre un líquido viscoso y uno volátil. Da un ejemplo de cada uno y describe qué propiedad de sus partículas explica ese comportamiento.
+
+Respuesta esperada:
+Un líquido viscoso fluye muy lentamente porque la cohesión entre sus partículas es alta (ejemplo: la miel o el aceite). Un líquido volátil se evapora con facilidad porque la cohesión entre sus partículas es baja y pasan fácilmente al estado gaseoso (ejemplo: la gasolina o el alcohol).
+
+_______________________________________________
+_______________________________________________
+_______________________________________________
+_______________________________________________
+
+3. Describe qué ocurre a nivel de partículas cuando el agua pasa del estado líquido al gaseoso por evaporación. ¿En qué se diferencia la evaporación de la ebullición?
+
+Respuesta esperada:
+Durante la evaporación, las partículas de la superficie del líquido que tienen mayor energía escapan hacia la fase gaseosa; ocurre a cualquier temperatura. En la ebullición, el cambio de estado ocurre en toda la masa del líquido simultáneamente, cuando se alcanza la temperatura de ebullición (100 °C para el agua a nivel del mar). En ambos casos las partículas adquieren suficiente energía para vencer las fuerzas de cohesión.
+
+_______________________________________________
+_______________________________________________
+_______________________________________________
+_______________________________________________
+
+4. ¿Cómo influye la presión en los cambios de estado de la materia? Explica con un ejemplo en qué situación la presión puede modificar el punto de ebullición de un líquido.
+
+Respuesta esperada:
+Al aumentar la presión sobre un líquido, se requiere más energía (mayor temperatura) para que sus partículas escapen al estado gaseoso, por lo que el punto de ebullición sube. Al disminuir la presión, el punto de ebullición baja. Ejemplo: en zonas de gran altitud, donde la presión atmosférica es menor, el agua hierve a temperaturas inferiores a 100 °C, lo que afecta el tiempo de cocción de los alimentos.
+
+_______________________________________________
+_______________________________________________
+_______________________________________________
+_______________________________________________
+
+5. Un trozo de hielo a −10 °C se coloca en un recipiente cerrado y se calienta progresivamente hasta convertirse en vapor. Describe cada cambio de estado que ocurre, el nombre del proceso y qué sucede con las partículas en cada etapa.
+
+Respuesta esperada:
+Primero, el hielo se calienta como sólido y sus partículas vibran con mayor energía. Al llegar a 0 °C ocurre la fusión: las partículas se separan lo suficiente para moverse con libertad y el hielo se convierte en agua líquida. Al continuar calentando, las partículas superficiales más energéticas escapan (evaporación). Al alcanzar 100 °C ocurre la ebullición: toda la masa líquida pasa al estado gaseoso (vaporización), y las partículas se separan ampliamente moviéndose de forma independiente.
+
+_______________________________________________
+_______________________________________________
+_______________________________________________
+_______________________________________________
+
+6. ¿Qué es la sublimación? Menciona una sustancia que la presente y explica en qué condiciones ocurre.
+
+Respuesta esperada:
+La sublimación es el cambio de estado directo de sólido a gaseoso, sin pasar por el estado líquido. El hielo seco (dióxido de carbono sólido) es un ejemplo común: a presión atmosférica normal pasa directamente a gas CO₂ sin fundirse. También el hielo común puede sublimarse en condiciones de baja presión y temperatura, como ocurre en la estratosfera.
+
+_______________________________________________
+_______________________________________________
+_______________________________________________
+_______________________________________________
+
+7. Analiza la siguiente situación: en una olla express la presión interior aumenta durante la cocción. ¿Qué efecto tiene esto sobre el punto de ebullición del agua y por qué los alimentos se cocinan más rápido? Relaciona tu respuesta con el comportamiento de las partículas.
+
+Respuesta esperada:
+Al aumentar la presión dentro de la olla, las partículas del agua necesitan más energía cinética para escapar al estado gaseoso, por lo que el punto de ebullición sube por encima de 100 °C (puede llegar a 120 °C aproximadamente). Al cocinarse a mayor temperatura, las reacciones químicas en los alimentos ocurren más rápido, reduciendo el tiempo de cocción. Esto demuestra que la presión es un factor determinante en los cambios de estado, además de la temperatura.
+
+_______________________________________________
+_______________________________________________
+_______________________________________________
+_______________________________________________

@@ -86,7 +86,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof fetch
 
 ;(async () => {
-  const { marcadorVersionDe, extraerVersionDe, mensajeDeRespuesta, sinTextoFinalParcial, marcadorDerivadoDe, extraerDerivadoDe } = await import('../lib/asistente/textoFinalChat')
+  const { marcadorVersionDe, extraerVersionDe, mensajeDeRespuesta, sinTextoFinalParcial, marcadorDerivadoDe, extraerDerivadoDe, marcadorFuentesConfirmadas } = await import('../lib/asistente/textoFinalChat')
   const { leerReferente, describirDocumento, compactarHistorialConReferente, validarReferente, referentePermiteEditar, resultadoEdicionReferente } = await import('../lib/chat/referenteDocumento')
   const { extraerTextoFinal } = await import('../lib/asistente/textoFinalChat')
   const { clasificarNivel0 } = await import('../lib/clasificadorNivel0')
@@ -255,6 +255,15 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const entregado = svc.mensajes.find((m) => m.id === 'msg-11') as (M & { documentoOrigenId?: string }) | undefined
     verificar(entregado?.documentoOrigenId === 'msg-9' && !entregado.versionDe && svc.documentoActivo?.id === 'msg-9',
       '6d. Entrega recuperada tras desconexión: el archivo queda derivado de su documento (documentoOrigenId), sin versión, y el documento sigue activo')
+    // Fuentes verificadas de una respuesta recuperada: las mismas que en vivo,
+    // sin marcadores en el texto y sin duplicarse al incorporar de nuevo.
+    const FUENTE = { tipo: 'acervo', identidad: 'edu:sep:prueba', autoridad: 'factual', titulo: 'Libro de prueba — SEP', url: 'https://ejemplo.invalid', pagina: 12, ciclo: '2025-2026', edicionAnterior: false, nota: 'p. 12', consultadoEn: '2026-12-22T00:00:00Z' }
+    const conFuentes = await recuperar(`${DOC2}${marcadorFuentesConfirmadas([FUENTE as never])}${marcadorVersionDe('doc-1')}\n[[TURNO:x]]`, 'msg-12') as (M & { fuentesConfirmadas?: { identidad: string }[] }) | undefined
+    svc.sincronizacionDiferida = { id: svc.conversacionActivaId, nuevos: [{ id: 'msg-12', rol: 'asistente', texto: DOC2, creadoEn: 4 }] }
+    svc.incorporarSincronizacion()
+    const conFuentes2 = svc.mensajes.filter((m) => m.id === 'msg-12') as (M & { fuentesConfirmadas?: unknown[] })[]
+    verificar(conFuentes?.fuentesConfirmadas?.length === 1 && conFuentes.fuentesConfirmadas[0].identidad === 'edu:sep:prueba' && !conFuentes.texto.includes('FUENTES_CONFIRMADAS') && conFuentes2.length === 1 && conFuentes2[0].fuentesConfirmadas?.length === 1,
+      '6f. Respuesta recuperada tras reconexión: conserva las mismas fuentes verificadas que en vivo, sin marcadores en el texto ni duplicados')
     const sinMarcador = await recuperar(DOC2, 'msg-10')
     verificar(!!sinMarcador && !sinMarcador.versionDe && !sinMarcador.documentoRaizId, '6c. Turno recuperado sin [[VERSION_DE]] (Nivel0 no editó): sin vínculo')
   }
