@@ -263,7 +263,10 @@ export const esTituloDeSeccion = (l: string) => esTitulo(l) && !NUMERADO.test(l)
 const PREFIJO_INTERNO_CLAVE = /^(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*[:=—–-]\s*/i
 function claveDe(crudo: string, inicio: number, fin: number, seccion: Clave['seccion']): Clave {
   const valor = crudo.replace(PREFIJO_INTERNO_CLAVE, '')
-  const m = valor.match(/^\(?([a-eA-E])\)\s*(.*)$/) ?? valor.match(/^([a-eA-E])\s*$/) ?? valor.match(/^([a-eA-E])[.:]\s+(.*)$/)
+  // Regla común: la letra sola, o seguida de un separador habitual y el
+  // valor: «c)», «(c)», «c.», «c:», «c —», «c –», «c -». Una palabra
+  // («a la mitad») nunca es una letra de respuesta: exige separador.
+  const m = valor.match(/^\(?([a-eA-E])\)\s*(.*)$/) ?? valor.match(/^([a-eA-E])\s*$/) ?? valor.match(/^([a-eA-E])[.:]\s+(.*)$/) ?? valor.match(/^([a-eA-E])\s*[—–-]\s*(.*)$/)
   return { letra: m ? m[1].toLowerCase() : null, valor: m ? (m[2] ?? '').trim() : valor.trim(), inicio, fin, seccion }
 }
 
@@ -681,12 +684,21 @@ export type LecturaPuntaje = { valor: number | null; total: number | null; rango
 const numeroDe = (t: string) => Number(t.replace(',', '.'))
 // Patrones compartidos (texto normalizado, sin acentos) de valor y total.
 const UNIDAD_PUNTAJE = String.raw`(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)s?(?:\s+correct[oa]s?)?`
-// Valor por reactivo: «cada pregunta vale 1 punto», «valor por pregunta: 1
-// punto», «valor: 1 punto por pregunta», «1 punto por reactivo».
-export const VALOR_PUNTAJE = String.raw`cada\s+${UNIDAD_PUNTAJE}\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?|valor\s+(?:por|de\s+cada)\s+${UNIDAD_PUNTAJE}\s*:?\s*(\d+(?:[.,]\d+)?)\s*puntos?|valor\s*:?\s*(\d+(?:[.,]\d+)?)\s*puntos?\s+(?:por|cada)\s+${UNIDAD_PUNTAJE}|(\d+(?:[.,]\d+)?)\s*puntos?\s+(?:por|cada)\s+${UNIDAD_PUNTAJE}`
+// Lectura canónica del valor por reactivo y del total. Además de las
+// etiquetas («Total: 10», «Puntaje total: 10 puntos», «sobre 10 puntos»), una
+// expresión natural cuenta si la palabra que la marca (total, máximo, sobre;
+// «cada» para el valor) está unida a la cifra CON SU UNIDAD solo por un
+// puente de vocabulario cerrado (verbos copulativos, artículos y sustantivos
+// de calificación): «El puntaje total es de 10 puntos», «un valor total de
+// 10 puntos», «La puntuación máxima es de 10 puntos», «En total se pueden
+// obtener 10 puntos», «10 puntos en total». Una cifra que solo comparte la
+// oración con «total» (o que cuenta reactivos) no lo es.
+const PUENTE = String.raw`(?:\s+(?:es|son|sera|seran|de|del|el|la|los|las|un|una|valor|puntaje|puntuacion|calificacion|nota|examen|prueba|evaluacion|instrumento|tiene|cuenta|con|asciende|a|equivale|se|puede|pueden|podra|podran|obtener|alcanzar|lograr|reunir|maximo|maxima|total|posible|que|alcanzable|obtenible)\b){0,6}`
+const CIFRA_PUNTAJE = String.raw`(\d+(?:[.,]\d+)?)`
+export const VALOR_PUNTAJE = String.raw`cada\s+(?:${UNIDAD_PUNTAJE}|una|uno)\s+(?:vale|valdra|tiene\s+un\s+valor\s+de|equivale\s+a)\s+${CIFRA_PUNTAJE}\s*puntos?|valor\s+(?:por|de\s+cada)\s+${UNIDAD_PUNTAJE}\s*:?\s*${CIFRA_PUNTAJE}\s*puntos?|valor\s*:?\s*${CIFRA_PUNTAJE}\s*puntos?\s+(?:por|cada)\s+${UNIDAD_PUNTAJE}|${CIFRA_PUNTAJE}\s*puntos?\s+(?:por|cada)\s+${UNIDAD_PUNTAJE}|${UNIDAD_PUNTAJE}\s+valen\s+${CIFRA_PUNTAJE}\s*puntos?|${CIFRA_PUNTAJE}\s*puntos?\s+cada\s+(?:una|uno)\b`
 // (Un total seguido de un sustantivo de reactivos es una CANTIDAD: «Total:
 // 10 preguntas».)
-export const TOTAL_PUNTAJE = String.raw`(?:total(?:\s+de\s+puntos)?|puntaje\s+(?:total|maximo)(?:\s+posible)?|puntos\s+posibles|maximo)\s*:?\s*(\d+(?:[.,]\d+)?)(?![\d.,])(?!\s*(?:preguntas?|reactivos?|ejercicios?|problemas?|items?|cuestiones|planteamientos)\b)\s*(?:puntos?)?|(\d+(?:[.,]\d+)?)\s*puntos\s+posibles|sobre\s+(\d+(?:[.,]\d+)?)\s*puntos`
+export const TOTAL_PUNTAJE = String.raw`(?:total(?:\s+de\s+puntos)?|puntaje\s+(?:total|maximo)(?:\s+posible)?|puntos\s+posibles|maximo)\s*:?\s*${CIFRA_PUNTAJE}(?![\d.,])(?!\s*(?:preguntas?|reactivos?|ejercicios?|problemas?|items?|cuestiones|planteamientos)\b)\s*(?:puntos?)?|\b(?:total(?:es)?|maxim[oa]s?|sobre)\b${PUENTE}\s*:?\s*${CIFRA_PUNTAJE}\s*puntos?\b|${CIFRA_PUNTAJE}\s*puntos\s+(?:posibles|en\s+total|totales|como\s+(?:maximo|total)|maximos)\b|sobre\s+${CIFRA_PUNTAJE}\s*puntos`
 // Cifra capturada (la primera alternativa que coincidió) y su posición.
 export const cifraDe = (m: RegExpMatchArray): { valor: number; texto: string; inicio: number } => {
   const g = m.slice(1).find((x) => x !== undefined)!
@@ -805,7 +817,9 @@ const NO_CUENTA = String.raw`\s*(?:minutos?|min\b|horas?|hrs?\b|opciones|incisos
 //   de cálculo», «responde 8 de las 10»), rango («preguntas 1 a 10») y
 //   ejemplo («por ejemplo, 3 ejercicios»).
 export type ReferenciaCifra = { valor: number; inicio: number; fin: number }
-export type ReferenciasEstructurales = { valores: ReferenciaCifra[]; totales: ReferenciaCifra[]; cantidades: ReferenciaCifra[]; dudosas: ('parcial' | 'rango' | 'ejemplo')[]; otras: number }
+// condicionado: el puntaje depende de algo más que valor × reactivos
+// (penalizaciones, bonos, puntos extra, ponderaciones o porcentajes).
+export type ReferenciasEstructurales = { valores: ReferenciaCifra[]; totales: ReferenciaCifra[]; cantidades: ReferenciaCifra[]; dudosas: ('parcial' | 'rango' | 'ejemplo')[]; otras: number; condicionado: boolean }
 export function referenciasEstructurales(texto: string): ReferenciasEstructurales | null {
   const e = estructuraDe(texto)
   let t = normal(texto)
@@ -817,6 +831,7 @@ export function referenciasEstructurales(texto: string): ReferenciasEstructurale
   const ultimo = e.reactivos[e.reactivos.length - 1]
   for (const s of e.secciones) if (s.tipo === 'puntaje' && (!ultimo || s.inicio > ultimo.inicio)) excluir.push([s.inicio, s.fin])
   for (const [a, b] of excluir) t = t.slice(0, a) + ' '.repeat(Math.max(0, b - a)) + t.slice(b)
+  const condicionado = t.split(/[;!?\n]|\.(?!\d)/).some((o) => /\b(?:punt|calific)/.test(o) && /\b(?:resta\w*|penaliz\w*|descuent\w*|negativ\w*|bono|bonus|extra|adicional(?:es)?|pondera\w*|porcentaje)\b|%/.test(o))
   const valores: ReferenciaCifra[] = []
   const totales: ReferenciaCifra[] = []
   const tomar = (re: RegExp, destino: ReferenciaCifra[]) => { for (const m of t.matchAll(re)) { const c = cifraDe(m); destino.push({ valor: c.valor, inicio: c.inicio, fin: c.inicio + c.texto.length }) } t = t.replace(re, (x) => ' '.repeat(x.length)) }
@@ -856,7 +871,7 @@ export function referenciasEstructurales(texto: string): ReferenciasEstructurale
     if (otra.test(resto.replace(/\d+\s*\/\s*\d+/g, ' '))) dudosas.add('parcial')
     cantidades.push({ valor: h.valor, inicio: h.inicio, fin: h.fin })
   }
-  return { valores, totales, cantidades, dudosas: [...dudosas], otras }
+  return { valores, totales, cantidades, dudosas: [...dudosas], otras, condicionado }
 }
 // Sección de puntaje (y escala) del documento según la estructura compartida.
 export function seccionDePuntaje(texto: string): { inicio: number; fin: number; texto: string } | null {

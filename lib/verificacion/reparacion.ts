@@ -41,7 +41,7 @@
 
 import type { ContextoEducativo } from '@/lib/acervo/evidencia'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
-import { explicacionNombraOtraLetra, PREFIJO_CLAVE, reemplazar, type SolicitudReparacion } from './correccion'
+import { explicacionNombraOtraLetra, reemplazar, reescribirClave, type SolicitudReparacion } from './correccion'
 import { AUTOCORRECCION, estructuraDe, racional, auditarReactivos, bloquesDe, palabrasMezcladas, reactivoEnPosicion, zonasDeReactivos, comparacionDe, polaridadDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
 import { motivoErrorApi } from './verificador'
 import { advertenciaDeResiduales, DEFECTOS_RESIDUALES, MAXIMO_RESIDUALES, type Residual } from './advertencia'
@@ -624,9 +624,9 @@ export function aplicarPropuesta(texto: string, r: Reactivo, p: Propuesta): stri
     const textoClave = nuevas.get(clave)!
     if (clave !== letraActual || textoClave !== r.opciones.get(clave)!.texto.trim()) {
       for (const c of r.claves) {
-        const prefijo = texto.slice(c.inicio, c.fin).match(PREFIJO_CLAVE)?.[0]
-        if (!prefijo) return null
-        cambios.push({ inicio: c.inicio, fin: c.fin, nuevo: `${prefijo}${clave}) ${textoClave}` })
+        const linea = reescribirClave(texto.slice(c.inicio, c.fin), clave, textoClave)
+        if (linea === null) return null
+        cambios.push({ inicio: c.inicio, fin: c.fin, nuevo: linea })
       }
     }
   }

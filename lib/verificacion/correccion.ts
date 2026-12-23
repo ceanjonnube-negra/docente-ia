@@ -64,7 +64,20 @@ function formatear(v: Q, original: string): string {
   return v[1] === 1 ? String(v[0]) : `${v[0]}/${v[1]}`
 }
 
-export const PREFIJO_CLAVE = /^(\s*(?:(?:_{2,}|\.{3,}|\(\s*\)|\[\s*\]|[☐□▢◻⬜])\s*)?(?:(?:pregunta|reactivo|ejercicio|problema)\s+)?\d{1,2}\s*(?:[—–\-.):]\s*|\s+)|\s*(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*:\s*)/i
+// Prefijo de un renglón de clave: número («5 — », «7. »), etiqueta
+// («Respuesta correcta: ») o ambos («7. Respuesta correcta: »).
+export const PREFIJO_CLAVE = /^((?:\s*(?:(?:_{2,}|\.{3,}|\(\s*\)|\[\s*\]|[☐□▢◻⬜])\s*)?(?:(?:pregunta|reactivo|ejercicio|problema)\s+)?\d{1,2}\s*(?:[—–\-.):]\s*|\s+))(?:\s*(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*:\s*)?|\s*(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*:\s*)/i
+// Renglón de clave reescrito con otra letra y su valor, CONSERVANDO el
+// prefijo y el separador del original («c — 4/8» → «b — 3/8», «(c) 4/8» →
+// «(b) 3/8»); sin valor escrito, la forma de siempre «b) 3/8». null si el
+// renglón no tiene un prefijo de clave reconocible.
+export function reescribirClave(linea: string, letra: string, valor: string): string | null {
+  const prefijo = linea.match(PREFIJO_CLAVE)?.[0]
+  if (!prefijo) return null
+  const m = linea.slice(prefijo.length).match(/^(\(?)([a-eA-E])(\)\s*|\s*[—–-]\s*|[.:]\s+)(.*)$/)
+  if (m && m[4].trim()) return `${prefijo}${m[1]}${m[2] === m[2].toUpperCase() ? letra.toUpperCase() : letra}${m[3]}${valor}`
+  return `${prefijo}${letra}) ${valor}`
+}
 export const reemplazar = (texto: string, inicio: number, fin: number, nuevo: string) => texto.slice(0, inicio) + nuevo + texto.slice(fin)
 
 // Problemas del material (claves comparables entre auditorías).
@@ -97,10 +110,9 @@ function corregirClave(texto: string, r: Reactivo): { nuevo: string | null; moti
   if (explicacionNombraOtraLetra(texto, r, letra)) return { nuevo: null, motivo: 'explicacion_contradictoria' }
   let nuevo = texto
   for (const c of [...r.claves].filter((x) => x.letra).sort((a, b) => b.inicio - a.inicio)) {
-    const linea = nuevo.slice(c.inicio, c.fin)
-    const prefijo = linea.match(PREFIJO_CLAVE)?.[0]
-    if (!prefijo) return { nuevo: null, motivo: 'formato_no_reconocido' }
-    nuevo = reemplazar(nuevo, c.inicio, c.fin, `${prefijo}${letra}) ${opcion.texto}`)
+    const linea = reescribirClave(nuevo.slice(c.inicio, c.fin), letra, opcion.texto)
+    if (linea === null) return { nuevo: null, motivo: 'formato_no_reconocido' }
+    nuevo = reemplazar(nuevo, c.inicio, c.fin, linea)
   }
   return { nuevo, motivo: 'unica_correcta' }
 }

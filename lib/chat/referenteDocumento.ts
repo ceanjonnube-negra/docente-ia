@@ -330,6 +330,7 @@ export function diagnosticoDeAnexo(texto: string): { plan: PlanAnexo | null; mot
   if (!refs) return sin('encabezado_no_legible')
   if (refs.dudosas.length) return sin(`cantidad_${refs.dudosas[0]}`)
   if (refs.cantidades.some((c) => c.valor !== rs.length)) return sin('cantidad_contradictoria')
+  if (refs.condicionado) return sin('puntaje_condicionado')
   if (refs.otras) return sin('puntos_no_reconocidos')
   const seccion = seccionDePuntaje(texto)
   const lecturaSeccion = seccion ? lecturaPuntaje(seccion.texto) : null
@@ -377,7 +378,7 @@ export function diagnosticoDeAnexo(texto: string): { plan: PlanAnexo | null; mot
 export function actualizarReferenciasDelAnexo(texto: string, plan: PlanAnexo, reactivos: number): { texto: string; actualizadas: number } | { motivo: string } {
   if (!plan.referencias.length) return { texto, actualizadas: 0 }
   const leidas = referenciasEstructurales(texto)
-  if (!leidas || leidas.dudosas.length || leidas.otras) return { motivo: 'referencias' }
+  if (!leidas || leidas.dudosas.length || leidas.otras || leidas.condicionado) return { motivo: 'referencias' }
   const enTexto = [...leidas.totales.map((x) => ({ tipo: 'total' as const, ...x })), ...leidas.cantidades.map((x) => ({ tipo: 'cantidad' as const, ...x }))].sort((a, b) => a.inicio - b.inicio)
   if (enTexto.length !== plan.referencias.length || enTexto.some((x, i) => x.tipo !== plan.referencias[i].tipo || x.valor !== plan.referencias[i].valor)) return { motivo: 'referencias' }
   const total = plan.valor !== null ? plan.valor * reactivos : null

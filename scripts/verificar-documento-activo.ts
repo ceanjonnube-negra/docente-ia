@@ -122,6 +122,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const { esPedidoDocumentoNuevo, documentoTrasPreambulo, esDocumentoFormal } = await import('../lib/asistente/documentos')
   const { extraerResiduales, extraerTextoFinal, mensajeDeRespuesta } = await import('../lib/asistente/textoFinalChat')
   const { sinMarcadoresDeOperacion } = await import('../lib/asistente/progresoOperacion')
+  const { reactivosDe } = await import('../lib/verificacion/reactivos')
   const { recomendarPorPerfil } = await import('../lib/verificacion/seleccion')
   const chat = await import('../app/api/chat/route')
 
@@ -659,6 +660,21 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       && m14!.texto.includes(R14.slice(R14.indexOf('PARTE A'), R14.indexOf('📊')).trim()) && !m14!.residuales && her14.length === 1 && (her14[0] as { heredada?: boolean }).heredada === true
       && registro.some((l) => /^\[ANEXO\] plan .*referencias_total=1 referencias_cantidad=1$/.test(l)) && registro.some((l) => /^\[ANEXO\] ensamblado .*referencias_total=1 referencias_cantidad=1 actualizadas=2 .*decision=ensamblado /.test(l)),
       '15k. Ronda 14: con la cantidad en las instrucciones va por anexo; el servidor actualiza «10 preguntas» y el total a 15; los diez originales intactos; versión, fuentes heredadas y sin residuales')
+    // Ronda 15: claves agrupadas «c — 12/16», cantidad y total en frase
+    // natural («El puntaje total es de 10 puntos») → anexo agrupado real.
+    const R15 = F('r15-t1-examen-claves-agrupadas-total-en-frase-4.txt')
+    const T15b = F('r15-t2-ampliado-claves-agrupadas.txt')
+    const rb15 = reactivosDe(T15b)
+    const ini15 = T15b.lastIndexOf('\n\n', rb15[10].inicio - 3) + 2
+    const fin15 = T15b.indexOf('\n📊 PUNTAJE')
+    const clave15 = T15b.indexOf('\n11. Respuesta correcta:') + 1
+    const pun15 = T15b.slice(fin15 + 1, T15b.indexOf('\n✅ CLAVE')).trim()
+    r = await ampliar(R15, `@@REACTIVOS_NUEVOS@@\n${T15b.slice(ini15, fin15).trim()}\n@@CLAVES_NUEVAS@@\n${T15b.slice(clave15).trim()}\n@@PUNTAJE@@\n${pun15}\n`, MSG14)
+    const m15 = mensajeDeRespuesta(r.texto)
+    const her15 = extraerFuentesConfirmadas(r.texto).fuentesConfirmadas ?? []
+    verificar(r.mensajeGenerado.includes('@@REACTIVOS_NUEVOS@@') && r.versionDe === 'msg-base' && m15!.texto === T15b && !m15!.residuales && her15.length === 1 && (her15[0] as { heredada?: boolean }).heredada === true
+      && registro.some((l) => /^\[ANEXO\] plan modo=agrupada .*referencias_total=1 referencias_cantidad=1$/.test(l)) && registro.some((l) => /^\[ANEXO\] ensamblado modo=agrupada .*referencias_total=1 referencias_cantidad=1 actualizadas=2 .*decision=ensamblado /.test(l)),
+      '15n. Ronda 15: claves agrupadas con «letra — valor» y total en frase natural van por ANEXO agrupado; el documento entregado es idéntico a la ampliación real; versión, fuente heredada y sin residuales')
     // Protección de conservación en la edición completa (el anexo no aplica).
     const T14b = F('r14-t2-edicion-completa-r9-alterado.txt')
     const PARCIAL = 'El examen consta de 10 preguntas de opción múltiple: cinco de comprensión conceptual y cinco de cálculo.'

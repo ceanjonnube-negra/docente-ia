@@ -205,7 +205,7 @@ const antesSeccion = (t: string) => t.slice(0, t.indexOf('PARTE 2'))
 verificar(antesSeccion(t13) === antesSeccion(R13).replace('Total: 10 puntos.', 'Total: 15 puntos.') && t13.slice(t13.indexOf('PARTE 2'), t13.indexOf('PARTE 3')).trim() === R13.slice(R13.indexOf('PARTE 2'), R13.indexOf('📊')).trim(),
   '11d. Ninguna modificación accidental: el encabezado solo cambia la cifra del total; todo lo demás anterior, byte a byte')
 const motivo13 = (t: string) => diagnosticoDeAnexo(t).motivo
-verificar(motivo13(R13.replace('Total: 10 puntos.', 'Total: 12 puntos.')) === 'total_contradictorio' && motivo13(R13.replace('Total: 10 puntos.', 'Total: 10 puntos. Bono: 2 puntos extra.')) === 'puntos_no_reconocidos'
+verificar(motivo13(R13.replace('Total: 10 puntos.', 'Total: 12 puntos.')) === 'total_contradictorio' && motivo13(R13.replace('Total: 10 puntos.', 'Total: 10 puntos. Bono: 2 puntos extra.')) === 'puntaje_condicionado' && motivo13(R13.replace('Total: 10 puntos.', 'Total: 10 puntos. Puntos de la Parte A: 4 puntos.')) === 'puntos_no_reconocidos'
   && motivo13(R13.replace('Valor: 1 punto por pregunta.', 'Valor: 2 puntos por pregunta.')) === 'valor_contradictorio' && motivo13(R13) === null,
   '11e. Referencias ambiguas o contradictorias (total distinto del canónico, cifra de puntos no reconocida, valor contradictorio) → sin plan, con motivo explícito')
 verificar('motivo' in actualizarReferenciasDelAnexo(a13.replace('Total: 10 puntos.', 'Total: 11 puntos.'), p13, 15),
@@ -304,6 +304,58 @@ const rest11 = restaurarConservados(R11b, alterado11)
 verificar(k3.length === 2 && alterado11 !== R11b && !!rest11 && rest11.restaurados.join() === '3' && rest11.texto === R11b,
   '13g. Claves agrupadas: el enunciado y la explicación (en la sección de claves) del reactivo 3 se restauran juntos; resultado idéntico al original')
 
+// 14. Totales en lenguaje natural (lector canónico: marca + puente cerrado + unidad)
+const TOT = 'Puntaje total: 10 puntos.'
+const conTotal = (frase: string) => R14.replace(TOT, frase)
+const totalLeido = (frase: string) => { const r = referenciasEstructurales(conTotal(frase)); return r ? r.totales.map((x) => x.valor).join() : 'null' }
+const totalActualizado = (frase: string, esperada: string) => { const x = anexo14(conTotal(frase)); return x.motivo === null && x.actualizadas === 2 && !!x.texto?.includes(esperada) }
+verificar(totalActualizado('El puntaje total es de 10 puntos.', 'El puntaje total es de 15 puntos.') && totalActualizado('El examen tiene un valor total de 10 puntos.', 'El examen tiene un valor total de 15 puntos.')
+  && totalActualizado('La puntuación máxima es de 10 puntos.', 'La puntuación máxima es de 15 puntos.') && totalActualizado('Se califica sobre 10 puntos.', 'Se califica sobre 15 puntos.')
+  && totalActualizado('En total se pueden obtener 10 puntos.', 'En total se pueden obtener 15 puntos.') && totalActualizado('Puedes obtener 10 puntos en total.', 'Puedes obtener 15 puntos en total.')
+  && totalActualizado('Se evalúa sobre un total de 10 puntos.', 'Se evalúa sobre un total de 15 puntos.') && totalActualizado('La calificación máxima posible es de 10 puntos.', 'La calificación máxima posible es de 15 puntos.'),
+  '14a. Totales naturales («es de», «valor total de», «puntuación máxima», «se califica sobre», «en total se pueden obtener», «puntos en total»…) se reconocen y el servidor los actualiza a 15 con la misma redacción')
+verificar(totalLeido('Hay un total de 10 preguntas y cada una vale 1 punto.') === '' && (() => { const x = anexo14(conTotal('Hay un total de 10 preguntas y cada una vale 1 punto.')); return x.motivo === null && !!x.texto?.includes('Hay un total de 15 preguntas y cada una vale 1 punto.') })()
+  && totalLeido('En total, la Parte A suma 5 puntos.') === '' && totalLeido('Total de alumnos: 30.') === '' && totalLeido('El total depende de la Parte A, que vale 5 puntos.') === '',
+  '14b. Una cifra que solo comparte la oración con «total» no es el total: «un total de 10 preguntas» es la cantidad (y se actualiza como tal), «cada una vale 1 punto» es el valor; «En total, la Parte A suma 5 puntos» y «Total de alumnos: 30» no son totales')
+const motivoTotal = (frase: string) => diagnosticoDeAnexo(conTotal(frase)).motivo
+verificar(motivoTotal('Puntaje total: 10 puntos. Las respuestas incorrectas restan 0.5 puntos.') === 'puntaje_condicionado' && motivoTotal('Puntaje total: 10 puntos, más 2 puntos extra por limpieza.') === 'puntaje_condicionado'
+  && motivoTotal('La Parte A tiene una ponderación del 60% del puntaje.') === 'puntaje_condicionado' && motivoTotal('Las respuestas en blanco tienen calificación negativa.') === 'puntaje_condicionado'
+  && motivoTotal('El puntaje total es de 12 puntos.') === 'total_contradictorio' && motivoTotal('El total es de 10 puntos y el máximo es de 12 puntos.') === 'total_contradictorio'
+  && motivoTotal('En total, la Parte A suma 5 puntos.') === 'puntos_no_reconocidos' && motivoTotal('Las preguntas difíciles valen 2 puntos.') === 'puntos_no_reconocidos',
+  '14c. Penalizaciones, bonos, ponderaciones, totales contradictorios y cifras de puntos sin función reconocida → sin plan, con motivo explícito')
+verificar(lecturaPuntaje('El puntaje total es de 15 puntos.').total === 15 && lecturaPuntaje('Cada una vale 2 puntos.').valor === 2 && lecturaPuntaje('Las preguntas valen 2 puntos cada una.').valor === 2 && lecturaPuntaje('Total: 10 preguntas.').total === null,
+  '14d. La sección de puntaje usa el mismo lector (total natural y valor «cada una vale», «valen N puntos cada una»)')
+// 15. Claves: regla común de letra + separador
+const reactivoSuma = (clave: string) => `1. ¿Cuánto es 1/2 + 1/4?\n\na) 2/6\nb) 3/4\nc) 2/4\nd) 1/8\n\nRespuesta correcta: ${clave}\nExplicación: Se convierte 1/2 en 2/4 y se suman los cuartos.`
+const FORMATOS = ['b — 3/4', 'b – 3/4', 'b - 3/4', 'b) 3/4', 'b. 3/4', 'b: 3/4', '(b) 3/4']
+verificar(FORMATOS.every((f) => { const r = reactivosDe(reactivoSuma(f))[0]; return r.claves.length === 1 && r.claves[0].letra === 'b' && r.claves[0].valor === '3/4' && !auditarReactivos(reactivoSuma(f)).problemas.length }),
+  '15a. «b — 3/4», «b – 3/4», «b - 3/4», «b) 3/4», «b. 3/4», «b: 3/4», «(b) 3/4»: letra b y valor 3/4; clave correcta, sin problemas')
+verificar(FORMATOS.every((f) => auditarReactivos(reactivoSuma(f.replace('b', 'c').replace('3/4', '2/4'))).problemas.some((x) => x.numero === 1 && x.problema === 'clave_incorrecta')),
+  '15b. La misma clave deliberadamente incorrecta («c — 2/4» en cada formato) se detecta en un reactivo calculable')
+const R15 = F('r15-t1-examen-claves-agrupadas-total-en-frase-4.txt')
+const R15mal = R15.replace('7. Respuesta correcta: c — 12/16', '7. Respuesta correcta: b — 9/16')
+const c15 = corregirMaterial(R15mal, {})
+verificar(estructuraDe(R15).reactivos.map((r) => r.claves.map((c) => c.letra).join('')).join('') === 'cccbbccbcb' && auditarReactivos(R15mal).problemas.some((x) => x.numero === 7 && x.problema === 'clave_incorrecta') && !auditarReactivos(R15).problemas.length
+  && c15.cambio && c15.texto === R15 && !auditarReactivos(c15.texto).problemas.length
+  && corregirMaterial(R15mal.replace('7. Respuesta correcta: b — 9/16', '7. Respuesta correcta: (b) 9/16'), {}).texto.includes('7. Respuesta correcta: (c) 12/16'),
+  '15c. Real R15 (claves agrupadas «c — 12/16»): las diez claves con letra; una clave incorrecta en ese formato se detecta y V3-A la corrige CONSERVANDO su formato (prefijo y separador): el resultado es el original exacto')
+verificar(reactivosDe(reactivoSuma('b').replace('Explicación: Se convierte', 'Explicación: a - b no aplica aquí; se convierte')).every((r) => r.claves.length === 1 && r.claves[0].letra === 'b')
+  && reactivosDe('1. ¿Qué es la mitad de 8?\n\na) 2\nb) 4\nc) 6\nd) 8\n\nRespuesta correcta: a la mitad le corresponde 4').every((r) => r.claves[0].letra === null),
+  '15d. Letras dentro de explicaciones o palabras («a la mitad…») no son claves: sin separador no hay letra')
+// 16. Real R15: anexo AGRUPADO con cantidad y total en frase natural
+const T15b = F('r15-t2-ampliado-claves-agrupadas.txt')
+const p15 = diagnosticoDeAnexo(R15).plan!
+verificar(!!p15 && p15.modo === 'agrupada' && p15.referencias.map((r) => `${r.tipo}:${R15.slice(r.inicio, r.fin)}`).join() === 'cantidad:10,total:10' && p15.claves?.titulo === '✅ CLAVE DE RESPUESTAS Y EXPLICACIONES',
+  '16a. Real R15: «consta de 10 preguntas … con cuatro opciones cada una» (cantidad; las opciones no cuentan) y «El puntaje total es de 10 puntos» (total) registrados; modo agrupado')
+const f15 = fragmento(R15, T15b, { conTitulo: true })
+const a15 = ensamblarAnexo(R15, p15, separarAnexo(f15, p15)!)
+const u15r = actualizarReferenciasDelAnexo(a15, p15, reactivosDe(a15).length)
+if ('motivo' in u15r) throw new Error(u15r.motivo)
+const u15 = u15r
+verificar(u15.actualizadas === 2 && u15.texto === T15b && validarAnexo(R15, u15.texto, p15, 5) === null && reactivosConservados(R15, u15.texto),
+  '16b. El anexo agrupado reproduce BYTE A BYTE la ampliación real (reactivos 11–15 en la PARTE 3, claves 11–15 al final, cantidad y total a 15, escala 0–15); los diez originales intactos')
+verificar(!(puntajeDelAnexo(R15, u15.texto, p15)?.problemas.length) && !residualesDe(u15.texto).length && contenidoConservado(R15, u15.texto, { nivel: 'primaria', grado: 4, fase: 4 } as never),
+  '16c. Puntaje y escala coherentes, sin residuales; contenido conservado (fuentes heredables)')
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }
 console.info('Todas las pruebas pasaron.')
