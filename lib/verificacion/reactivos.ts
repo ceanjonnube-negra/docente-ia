@@ -251,7 +251,9 @@ const OPERACION_ESCRITA = /^\s*(?:(?:operaci[oó]n|procedimiento|c[aá]lculo|des
 const VACIO = /^[\s_.\-–—]*$/
 const RENGLON_CLAVE = new RegExp(String.raw`^\s*${PREFIJO}(\d{1,2})\s*(?:[—–\-.):]\s*|\s+)(.+?)\s*$`, 'i')
 const esTitulo = (l: string) => /^\s*(?:#{1,6}\s|[\p{Extended_Pictographic}])/u.test(l) || (/[A-ZÁÉÍÓÚÑ]{4}/.test(l) && l.trim() === l.trim().toUpperCase() && !/[?¿]/.test(l) && l.trim().length < 70)
-const esTituloDeClaves = (l: string) => esTitulo(l) && /respuestas?|claves?|soluci[oó]n|solucionario/i.test(l)
+export const esTituloDeClaves = (l: string) => esTitulo(l) && /respuestas?|claves?|soluci[oó]n|solucionario/i.test(l)
+// Título de sección (no un reactivo numerado): delimita reactivos, claves y puntaje.
+export const esTituloDeSeccion = (l: string) => esTitulo(l) && !NUMERADO.test(l)
 
 // Prefijo interno de una clave («Reactivo 6 — Respuesta: c) 1/4», «6. Clave
 // correcta: b»): se quita antes de leer la letra, en línea o en la sección.

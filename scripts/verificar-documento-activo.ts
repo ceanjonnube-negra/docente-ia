@@ -137,6 +137,21 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     return { status: r.status, texto, generacion, mensajeGenerado: typeof u === 'string' ? u : JSON.stringify(u ?? ''), versionDe: extraerVersionDe(texto).versionDe }
   }
   const esEdicion = (m: string) => m.includes('Devuelve el documento COMPLETO')
+  const esAnexo = (m: string) => m.includes('@@REACTIVOS_NUEVOS@@')
+  // Fragmento de anexo (lo que escribe el generador) a partir de un material
+  // ampliado completo: reactivos nuevos, sus claves agrupadas y el puntaje.
+  const { planDeAnexo } = await import('../lib/chat/referenteDocumento')
+  const { reactivosDe: reactivosDeTexto } = await import('../lib/verificacion/reactivos')
+  const fragmentoNuevos = (base: string, completo: string) => {
+    const pb = planDeAnexo(base)!
+    const pc = planDeAnexo(completo)!
+    const rc = reactivosDeTexto(completo)
+    const reactivos = completo.slice(rc[pb.existentes].inicio, pc.insercionReactivos).trim()
+    const k = rc[pb.existentes].claves.find((c) => c.seccion === 'clave')
+    const claves = pb.modo === 'agrupada' && k && pc.claves ? completo.slice(k.inicio, pc.claves.insercion).trim() : ''
+    const puntaje = pb.puntaje && pc.puntaje ? completo.slice(pc.puntaje.inicio, pc.puntaje.fin).trim() : ''
+    return `@@REACTIVOS_NUEVOS@@\n${reactivos}\n${claves ? `@@CLAVES_NUEVAS@@\n${claves}\n` : ''}${puntaje ? `@@PUNTAJE@@\n${puntaje}\n` : ''}`
+  }
 
   // 1. Conciliación determinista (sin IA)
   const c = (o: Record<string, unknown>) => normalizarClasificacion({ nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, ...o } as never)
@@ -206,9 +221,9 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   r = await enviar('Hazlo para tercer grado')
   verificar(esEdicion(r.mensajeGenerado) && r.versionDe === 'msg-examen', '4f. Cambio de grado sobre el documento existente → versión')
   nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica' })]
-  generado = AMPLIADO
+  generado = planDeAnexo(EXAMEN) ? fragmentoNuevos(EXAMEN, AMPLIADO) : AMPLIADO
   r = await enviar('Agrégale dos preguntas más')
-  verificar(esEdicion(r.mensajeGenerado) && r.versionDe === 'msg-examen', '4g. Edición legítima de reactivos → versión')
+  verificar((esEdicion(r.mensajeGenerado) || esAnexo(r.mensajeGenerado)) && r.versionDe === 'msg-examen', '4g. Edición legítima de reactivos (anexo o edición completa) → versión')
   nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4 })]
   generado = FRACCIONES
   r = await enviar('Hazme ejercicios de fracciones')
@@ -375,10 +390,10 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   canonico = SUMA_ERR
   nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' } })]
   generado = `${SUMA_ERR}\n\n7. ¿Cuánto es 1/5 + 2/5?\na) 3/5\nb) 3/10`
-  r = await enviar('Agrégale un ejercicio más', { historial: [{ role: 'user', content: 'Hazme ejercicios' }, { role: 'assistant', content: SUMA_ERR }], documentoReferente: { id: 'msg-suma', texto: SUMA_ERR } })
+  r = await enviar('Agrégale un ejercicio más y cambia el título por «Práctica»', { historial: [{ role: 'user', content: 'Hazme ejercicios' }, { role: 'assistant', content: SUMA_ERR }], documentoReferente: { id: 'msg-suma', texto: SUMA_ERR } })
   const editadoFinal = mensajeDeRespuesta(r.texto)?.texto ?? ''
   verificar(editadoFinal.includes('5 — b) 9/12') && !r.texto.includes('5 — c) 7/12') && r.versionDe === 'msg-suma' && (r.texto.match(/\[\[VERSION_DE:/g) ?? []).length === 1 && registro.some((l) => l.startsWith('[CORRECCION] ruta=edicion aplicadas=1')),
-    '12c. Edición: la corrección queda DENTRO de la misma versión (una sola versión, texto final corregido)')
+    '12c. Edición completa (pedido con otros cambios): la corrección queda DENTRO de la misma versión (una sola versión, texto final corregido)')
   canonico = ''
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['conceptual'], riesgo: 'medio' } })]
   generado = 'La fotosíntesis transforma la luz en energía química.'
@@ -427,12 +442,12 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     '13c. T2: «para 6°» → contexto canónico 6°/F5 (generación y reparación); identidad CUESTIONARIO aunque el generador escribió ACTIVIDAD; R6 reparado')
   canonico = t2Final
   nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: MATERIAL })]
-  generado = T3; reparacionRuta = null; llamadasReparacion = []
+  generado = fragmentoNuevos(t2Final, T3); reparacionRuta = null; llamadasReparacion = []
   r = await enviar('Agrégale dos preguntas más.', { historial: [{ role: 'user', content: 'Hazme un cuestionario' }, { role: 'assistant', content: t2Final }], documentoReferente: { id: 'msg-cuestionario', texto: t2Final } })
   const t3Final = mensajeDeRespuesta(r.texto)?.texto ?? ''
   verificar(t3Final.startsWith('📝 CUESTIONARIO') && auditarReactivos(t3Final).reactivos === 8 && auditarReactivos(t3Final).problemas.length === 0 && r.versionDe === 'msg-cuestionario' && (r.texto.match(/\[\[VERSION_DE:/g) ?? []).length === 1
-    && !r.texto.includes('c) 2/4 × 2/4') && llamadasReparacion.length === 0 && registro.some((l) => l.startsWith('[REPARACION] ruta=edicion estado=reparado')),
-    '13d. T3 (edición): defecto heredado reparado DENTRO de la misma versión (una sola), identidad CUESTIONARIO conservada, sin texto provisional')
+    && !r.texto.includes('c) 2/4 × 2/4') && llamadasReparacion.length === 0 && t3Final.startsWith(t2Final.slice(0, reactivosDeTexto(t2Final).at(-1)!.fin)) && registro.some((l) => l.startsWith('[ANEXO] ensamblado')),
+    '13d. T3 (anexo): lo anterior sale del canónico ya reparado (el defecto que el generador repetía no entra), una sola versión, identidad CUESTIONARIO, sin texto provisional')
   canonico = ''
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
   generado = T5; reparacionRuta = { reparaciones: [] }; llamadasReparacion = []
@@ -484,11 +499,11 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     '13m. Ronda 6, T2 (sin claves): «3/0» sustituido; sin claves agregadas; identidad CUESTIONARIO; cero llamadas')
   canonico = r6t2
   nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: MATERIAL })]
-  generado = R6T3; llamadasReparacion = []
+  generado = fragmentoNuevos(r6t2, R6T3); llamadasReparacion = []
   r = await enviar('Agrégale cinco preguntas más conservando las diez anteriores', { historial: [{ role: 'user', content: 'Hazme un cuestionario' }, { role: 'assistant', content: r6t2 }], documentoReferente: { id: 'msg-cuestionario-r6', texto: r6t2 } })
   const r6t3 = mensajeDeRespuesta(r.texto)?.texto ?? ''
   verificar(r6t3.startsWith('📝 CUESTIONARIO') && auditarReactivos(r6t3).reactivos === 15 && !/\/0\b/.test(r.texto) && r.versionDe === 'msg-cuestionario-r6' && (r.texto.match(/\[\[VERSION_DE:/g) ?? []).length === 1 && llamadasReparacion.length === 0,
-    '13n. Ronda 6, T3 (edición): «3/0» heredado y «4/0» nuevo sustituidos DENTRO de una sola versión; identidad conservada; cero llamadas')
+    '13n. Ronda 6, T3 (anexo): lo anterior sale del canónico sin «3/0» y el «4/0» NUEVO se sustituye; una sola versión; identidad conservada; cero llamadas')
   canonico = ''
   delete process.env.CORRECCION_REPARACION
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
@@ -534,22 +549,80 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     // Continuidad de fuentes: ampliación que conserva T3 carácter por carácter.
     const FUENTE = { tipo: 'acervo', identidad: 'ref:sep:programa-sintetico-fase-4', autoridad: 'curricular', titulo: 'Programa sintético de la Fase 4 — SEP', url: 'https://www.gob.mx/sep', pagina: 12, ciclo: null, edicionAnterior: false, nota: 'p. 12', consultadoEn: '2026-12-22T00:00:00Z' }
     canonico = T3R8; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }
-    const editar = async (generadoEdicion: string) => {
+    const editar = async (generadoEdicion: string, msg = 'Agrega cinco reactivos de comprensión y conserva intactos los diez anteriores') => {
       nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS })]
       generado = generadoEdicion
-      return enviar('Agrega cinco reactivos de comprensión y conserva intactos los diez anteriores', { historial: [{ role: 'user', content: 'Hazme un examen' }, { role: 'assistant', content: T3R8 }], documentoReferente: { id: 'msg-fracciones', texto: T3R8 } })
+      return enviar(msg, { historial: [{ role: 'user', content: 'Hazme un examen' }, { role: 'assistant', content: T3R8 }], documentoReferente: { id: 'msg-fracciones', texto: T3R8 } })
     }
-    r = await editar(T4R8)
+    // Fragmento (anexo): reactivos 11–15 y la sección de puntaje del T4 real.
+    const fragmentoDe = (completo: string, existentes: number) => {
+      const ini = completo.search(new RegExp(`^(?:SECCI[ÓO]N [A-Z][^\\n]*\\n+)?${existentes + 1}\\. `, 'm'))
+      const p = completo.indexOf('📊 PUNTAJE')
+      return `@@REACTIVOS_NUEVOS@@\n${completo.slice(ini, p).trim()}\n@@PUNTAJE@@\n${completo.slice(p).trim()}\n`
+    }
+    r = await editar(fragmentoDe(T4R8, 10))
     const heredadas = extraerFuentesConfirmadas(r.texto).fuentesConfirmadas ?? []
     verificar(r.versionDe === 'msg-fracciones' && heredadas.length === 1 && (heredadas[0] as { heredada?: boolean }).heredada === true && (heredadas[0] as { identidad?: string }).identidad === FUENTE.identidad
       && registro.some((l) => l.startsWith('[FUENTES] ruta=edicion herencia=si heredadas=1')),
       '14e. Ampliación que conserva todo el contenido anterior: la fuente verificada se conserva como HEREDADA sin que el generador la vuelva a citar')
-    r = await editar(T4R8.replace(/\n2\. [\s\S]*?(?=\n3\. )/, '\n'))
+    r = await editar(T4R8.replace(/\n2\. [\s\S]*?(?=\n3\. )/, '\n'), 'Quita la pregunta 2 y agrega cinco reactivos')
     verificar(!(extraerFuentesConfirmadas(r.texto).fuentesConfirmadas ?? []).length && registro.some((l) => l.includes('[FUENTES] ruta=edicion herencia=no motivo=contenido_no_conservado')),
       '14f. Si se quitó contenido anterior no se hereda nada (política segura)')
     canonico = ''; contenidoCanonico = {}
     delete process.env.CORRECCION_DETERMINISTA; delete process.env.CORRECCION_REPARACION
     semanticaRuta = null
+  }
+
+  // 15. Ampliación por anexo con ensamblado determinista
+  {
+    const { extraerFuentesConfirmadas } = await import('../lib/asistente/textoFinalChat')
+    const F = (n: string) => readFileSync(`scripts/fixtures/materiales-reales/${n}`, 'utf8')
+    const T2 = F('r9-t2-examen-fracciones-equivalentes-4.txt')
+    const T3 = F('r9-t3-examen-fracciones-ampliado.txt')
+    const OPS = { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' }
+    const MSG9 = 'Agrega cinco preguntas más de comprensión conceptual sobre fracciones equivalentes, conserva intactas las diez preguntas anteriores, incluye cuatro opciones por cada pregunta nueva, sus respuestas correctas y explicaciones. Actualiza el puntaje total del examen.'
+    process.env.CORRECCION_DETERMINISTA = '1'; process.env.CORRECCION_REPARACION = '1'
+    const FUENTE = { tipo: 'acervo', identidad: 'ref:sep:programa-sintetico-fase-4', autoridad: 'curricular', titulo: 'Programa sintético de la Fase 4 — SEP', url: 'https://www.gob.mx/sep', pagina: null, ciclo: null, edicionAnterior: false, nota: null, consultadoEn: '2026-12-22T00:00:00Z' }
+    const ampliar = async (base: string, fragmento: string, msg: string) => {
+      canonico = base; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+      nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS })]
+      generado = fragmento
+      return enviar(msg, { historial: [{ role: 'user', content: 'Hazme un examen' }, { role: 'assistant', content: base }], documentoReferente: { id: 'msg-base', texto: base } })
+    }
+    const ini = T3.search(/^SECCIÓN C/m)
+    const p = T3.indexOf('📊 PUNTAJE')
+    const fragmento9 = `@@REACTIVOS_NUEVOS@@\n${T3.slice(ini, p).trim()}\n@@PUNTAJE@@\n${T3.slice(p).trim()}\n`
+    r = await ampliar(T2, fragmento9, MSG9)
+    const m9 = mensajeDeRespuesta(r.texto)
+    const generaciones = llamadas.filter((c) => c.stream).length
+    verificar(r.mensajeGenerado.includes('@@REACTIVOS_NUEVOS@@') && r.mensajeGenerado.includes('numerados del 11 al 15') && r.mensajeGenerado.includes('@@PUNTAJE@@') && !r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && generaciones === 1,
+      '15a. Ronda 9 (T2 → T3, intercalada): el generador recibe el prompt de anexo (solo lo nuevo: reactivos 11–15 y puntaje), una sola generación')
+    verificar(m9?.texto.trim() === T3.trim() && !m9!.texto.includes('@@') && r.versionDe === 'msg-base' && registro.some((l) => l.startsWith('[ANEXO] ensamblado modo=intercalada existentes=10 nuevos=5 puntaje=sustituido')),
+      '15b. El documento COMPLETO ensamblado (idéntico byte a byte al T3 real) es el mensaje y la versión nueva del referente; el fragmento nunca se entrega')
+    const her = extraerFuentesConfirmadas(r.texto).fuentesConfirmadas ?? []
+    verificar(her.length === 1 && (her[0] as { heredada?: boolean }).heredada === true && !m9!.residuales && llamadasReparacion.length === 0,
+      '15c. Fuentes anteriores heredadas (contenido conservado por construcción); residuales revalidados (ninguno); sin llamadas de reparación')
+    // Agrupada, con defectos en lo conservado: no se corrigen; lo nuevo sí.
+    const SUMA = F('actividad-suma-fracciones-con-errores.txt')
+    const frSuma = '@@REACTIVOS_NUEVOS@@\n7. ¿Cuánto es 1/2 + 1/4?\na) 2/6\nb) 3/4\nc) 2/4\nd) 1/8\n\n8. ¿Cuánto es 1/5 + 3/10?\na) 4/15\nb) 1/2\nc) 4/10\nd) 3/10\n@@CLAVES_NUEVAS@@\n7 — a) 2/6\n8 — b) 1/2\n'
+    r = await ampliar(SUMA, frSuma, 'Agrégale 2 ejercicios')
+    const ms = mensajeDeRespuesta(r.texto)
+    const final = ms?.texto ?? ''
+    verificar(final.startsWith(SUMA.slice(0, SUMA.indexOf('🔑')).trimEnd()) && final.includes('6 — b) 4/6 (equivalente a 2/3)\n7 — b) 3/4\n8 — b) 1/2') && final.includes('5 — c) 7/12') && final.indexOf('8. ¿Cuánto') < final.indexOf('🔑')
+      && JSON.stringify(ms?.residuales) === JSON.stringify([{ reactivo: 2, defecto: 'multiples_correctas' }, { reactivo: 5, defecto: 'clave_incorrecta' }, { reactivo: 6, defecto: 'multiples_correctas' }]) && llamadasReparacion.length === 0 && r.versionDe === 'msg-base',
+      '15d. Agrupada: reactivos y claves en su sección; la clave incorrecta NUEVA (7) se corrige; los defectos de lo conservado (2, 5, 6) NO se tocan y quedan revalidados como residuales')
+    // Fallos: sin reintento, documento vigente intacto, sin versión.
+    r = await ampliar(T2, T3, MSG9)
+    const fallo1 = mensajeDeRespuesta(r.texto)?.texto ?? ''
+    const unaGeneracion = llamadas.filter((c) => c.stream).length === 1
+    r = await ampliar(T2, fragmento9.replace(/\n15\. [\s\S]*?(?=\n📊|\n@@)/, '\n'), MSG9)
+    verificar(fallo1.startsWith('No pude agregar los reactivos') && unaGeneracion && !mensajeDeRespuesta(r.texto)?.texto.includes('11.') && !r.versionDe && registro.some((l) => l.startsWith('[ANEXO] rechazado motivo=cantidad:4')),
+      '15e. Generación que reescribe todo o trae 4 de 5 reactivos: se rechaza sin reintento, el documento vigente se conserva y no hay versión ni fragmento guardado')
+    // Pedido no inequívoco: flujo completo de siempre.
+    r = await ampliar(T2, T3, 'Agrega 2 preguntas y cambia la redacción de la 3')
+    verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && !registro.some((l) => l.startsWith('[ANEXO]')), '15f. Pedido con otros cambios: edición completa de siempre (sin anexo)')
+    canonico = ''; contenidoCanonico = {}
+    delete process.env.CORRECCION_DETERMINISTA; delete process.env.CORRECCION_REPARACION
   }
 
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')

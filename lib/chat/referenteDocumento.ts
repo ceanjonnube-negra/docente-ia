@@ -31,7 +31,7 @@ import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
-import { zonasDeReactivos } from '../verificacion/reactivos'
+import { esTituloDeClaves, esTituloDeSeccion, reactivosDe, zonasDeReactivos } from '../verificacion/reactivos'
 
 export const FORMATOS_ENTREGA = ['word', 'pdf', 'powerpoint', 'excel'] as const
 export type FormatoEntregaReferente = (typeof FORMATOS_ENTREGA)[number]
@@ -255,4 +255,213 @@ export function contenidoConservado(anterior: string, nuevo: string, canonico: C
   }
   const tema = (t: string) => t.split('\n').slice(0, 15).find((l) => /^\s*tema\s*:/i.test(l))?.trim() ?? null
   return tema(anterior) === tema(nuevo)
+}
+
+
+// ---------------------------------------------------------------------
+// Ampliación por ANEXO con ensamblado determinista. Cuando el docente pide
+// AGREGAR reactivos conservando los anteriores, el generador escribe solo lo
+// nuevo (reactivos, sus respuestas y explicaciones, y la sección de puntaje
+// actualizada) y el servidor lo inserta en el documento CANÓNICO: lo anterior
+// se conserva por construcción. Base reutilizable para ediciones parciales:
+// un plan (dónde se inserta qué), las partes generadas y un ensamblado puro.
+// Si la intención o el documento no permiten un ensamblado seguro, null: se
+// usa el flujo de edición completo de siempre.
+
+export type PlanAnexo = {
+  // intercalada: respuesta y explicación dentro de cada reactivo;
+  // agrupada: en una sección final de claves; sin_claves: cuestionario.
+  modo: 'intercalada' | 'agrupada' | 'sin_claves'
+  existentes: number
+  // Posición (fin del último renglón con contenido) donde se agregan los
+  // reactivos nuevos y, en «agrupada», sus claves.
+  insercionReactivos: number
+  // Separador entre bloques, el mismo que usa el documento («\n\n» o «\n»).
+  separadorReactivos: string
+  claves: { titulo: string; insercion: number; separador: string } | null
+  // Sección de puntaje o escala (se sustituye completa si el generador la da).
+  puntaje: { titulo: string; inicio: number; fin: number } | null
+}
+export const SEPARADORES_ANEXO = { reactivos: '@@REACTIVOS_NUEVOS@@', claves: '@@CLAVES_NUEVAS@@', puntaje: '@@PUNTAJE@@' } as const
+
+type Renglon = { texto: string; inicio: number; fin: number }
+const renglonesDe = (texto: string): Renglon[] => { let pos = 0; return texto.split('\n').map((l) => { const r = { texto: l, inicio: pos, fin: pos + l.length }; pos += l.length + 1; return r }) }
+// Fin del último renglón con contenido antes de «hasta».
+const finConContenido = (renglones: Renglon[], desde: number, hasta: number) => { let fin = desde; for (const r of renglones) if (r.inicio >= desde && r.fin <= hasta && r.texto.trim()) fin = r.fin; return fin }
+const ES_PUNTAJE = /puntaje|puntuaci[oó]n|calificaci[oó]n|escala|valoraci[oó]n|ponderaci[oó]n/i
+const SUSTANTIVO_REACTIVO = String.raw`(?:reactivos?|preguntas?|ejercicios?|problemas?|items?|incisos?)`
+const NUMEROS: Record<string, number> = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20 }
+const NUMERO = String.raw`(\d{1,2}|${Object.keys(NUMEROS).join('|')})`
+const valorNumero = (t: string) => (/^\d+$/.test(t) ? Number(t) : NUMEROS[t] ?? 0)
+
+export function planDeAnexo(texto: string): PlanAnexo | null {
+  const rs = reactivosDe(texto)
+  if (!rs.length || rs.some((r, i) => r.numero !== i + 1)) return null
+  const renglones = renglonesDe(texto)
+  const ultimo = rs[rs.length - 1]
+  const titulos = renglones.filter((r) => r.inicio > ultimo.inicio && esTituloDeSeccion(r.texto))
+  const finReactivos = titulos[0]?.inicio ?? texto.length
+  // Un encabezado que declara cuántos reactivos hay quedaría desactualizado.
+  const preambulo = texto.slice(0, rs[0].inicio).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  if (new RegExp(String.raw`\b(?:${rs.length}|${Object.keys(NUMEROS).filter((k) => NUMEROS[k] === rs.length).join('|') || '-'})\s+${SUSTANTIVO_REACTIVO}\b`).test(preambulo)) return null
+  // Puntaje declarado en el encabezado: fuera de la sección comprobable.
+  if (/\d+(?:[.,]\d+)?\s*puntos?\b/.test(preambulo)) return null
+  const tituloClaves = titulos.find((r) => esTituloDeClaves(r.texto)) ?? null
+  const enClave = rs.every((r) => r.claves.some((c) => c.seccion === 'clave') && !r.claves.some((c) => c.seccion === 'respuesta'))
+  const enLinea = rs.every((r) => r.claves.some((c) => c.seccion === 'respuesta') && !r.claves.some((c) => c.seccion === 'clave'))
+  const sinClaves = rs.every((r) => !r.claves.length)
+  const modo = tituloClaves && enClave ? 'agrupada' : !tituloClaves && enLinea ? 'intercalada' : !tituloClaves && sinClaves ? 'sin_claves' : null
+  if (!modo) return null
+  const siguiente = (desde: number) => titulos.find((r) => r.inicio > desde)?.inicio ?? texto.length
+  const tituloPuntaje = titulos.find((r) => ES_PUNTAJE.test(r.texto) && r !== tituloClaves) ?? null
+  if (titulos.filter((r) => ES_PUNTAJE.test(r.texto) && r !== tituloClaves).length > 1) return null
+  // Separador: lo que hay entre los dos últimos bloques (o claves) existentes.
+  const separador = (a: number | undefined, b: number | undefined) => (a !== undefined && b !== undefined && !/\n[ \t]*\n/.test(texto.slice(a, b)) ? '\n' : '\n\n')
+  const clavesFinales = rs.slice(-2).map((r) => r.claves.find((c) => c.seccion === 'clave'))
+  return {
+    modo,
+    existentes: rs.length,
+    insercionReactivos: finConContenido(renglones, rs[0].inicio, finReactivos),
+    // (el bloque anterior termina donde empieza el siguiente: se mide desde su último renglón con contenido)
+    separadorReactivos: rs.length > 1 ? separador(finConContenido(renglones, rs[rs.length - 2].inicio, ultimo.inicio), ultimo.inicio) : '\n\n',
+    claves: tituloClaves ? { titulo: tituloClaves.texto.trim(), insercion: finConContenido(renglones, tituloClaves.inicio, siguiente(tituloClaves.inicio)), separador: rs.length > 1 ? separador(clavesFinales[0]?.fin, clavesFinales[1]?.inicio) : '\n' } : null,
+    puntaje: tituloPuntaje ? { titulo: tituloPuntaje.texto.trim(), inicio: tituloPuntaje.inicio, fin: finConContenido(renglones, tituloPuntaje.inicio, siguiente(tituloPuntaje.inicio)) } : null,
+  }
+}
+
+// Pedido INEQUÍVOCO de agregar reactivos (sin otro cambio al contenido
+// existente). «Actualiza el puntaje» y «conserva intactas las anteriores» se
+// admiten; cambiar, quitar, reordenar o convertir lo existente, no.
+const VERBO_AGREGAR = String.raw`(?:agrega|anade|anexa|aumenta|incluye|suma|pon|mete)(?:le|me|les|selo|sela)?`
+const VERBO_CREAR = String.raw`(?:haz|hazme|crea|creame|escribe|escribeme|genera|generame|dame|redacta)`
+const MODIFICA = /\b(?:cambia|modifica|corrige|quita|elimina|borra|reemplaza|sustituye|reordena|ordena|mezcla|revuelve|traduce|adapta|simplifica|reescribe|mejora|arregla|convierte|edita|reduce|acorta)\w*/g
+export function solicitudDeAnexo(mensaje: string, existentes: number): { cantidad: number } | null {
+  const n = mensaje.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    // Ajustes del puntaje y conservación explícita: parte del anexo.
+    .replace(/\b(?:actualiza|ajusta|recalcula|corrige|cambia|modifica)\w*\s+(?:tambien\s+)?(?:el|la|los|las)?\s*(?:puntaje|puntuacion|calificacion|escala|total|valor|conversion)(?:\s+total)?\b/g, ' ')
+    .replace(/\b(?:sin|no)\s+(?:\w+\s+){0,2}(?:cambia|modifica|toca|altera|corrige|quita|elimina|borra|reemplaza|sustituye|reordena|reescribe)\w*/g, ' ')
+  if ((n.match(MODIFICA) ?? []).length) return null
+  // Varias cantidades («3 preguntas y 2 problemas»): no es inequívoco.
+  if (new RegExp(String.raw`(?:\by|,)\s+${NUMERO}\s+${SUSTANTIVO_REACTIVO}\b`).test(n)) return null
+  const pedidos = [
+    ...[...n.matchAll(new RegExp(String.raw`\b${VERBO_AGREGAR}\s+(?:otr[oa]s\s+)?${NUMERO}\s+${SUSTANTIVO_REACTIVO}\b`, 'g'))].map((m) => valorNumero(m[1])),
+    ...[...n.matchAll(new RegExp(String.raw`\b${VERBO_CREAR}\s+(?:otr[oa]s\s+${NUMERO}\s+${SUSTANTIVO_REACTIVO}|${NUMERO}\s+${SUSTANTIVO_REACTIVO}\s+(?:mas|adicionales|nuev[oa]s|extra)\b)`, 'g'))].map((m) => valorNumero(m[1] ?? m[2])),
+    ...[...n.matchAll(new RegExp(String.raw`\b(?:amplia|extiende|aumenta|lleva)\w*\s+(?:\w+\s+){0,3}?a\s+${NUMERO}\s+${SUSTANTIVO_REACTIVO}\b`, 'g'))].map((m) => valorNumero(m[1]) - existentes),
+  ]
+  if (pedidos.length !== 1 || !(pedidos[0] >= 1 && pedidos[0] <= 20)) return null
+  return { cantidad: pedidos[0] }
+}
+
+export type PartesAnexo = { reactivos: string; claves: string | null; puntaje: string | null }
+// Partes del texto generado (lo que haya antes del primer separador se
+// descarta: nunca forma parte del documento).
+export function separarAnexo(generado: string, plan: PlanAnexo): PartesAnexo | null {
+  const marcas = Object.entries(SEPARADORES_ANEXO).map(([k, v]) => ({ k, i: generado.indexOf(v), v })).filter((m) => m.i >= 0).sort((a, b) => a.i - b.i)
+  if (!marcas.length || marcas[0].k !== 'reactivos' || marcas.some((m) => generado.indexOf(m.v, m.i + 1) >= 0)) return null
+  const parte = (k: string) => { const j = marcas.findIndex((m) => m.k === k); if (j < 0) return null; const desde = marcas[j].i + marcas[j].v.length; return generado.slice(desde, marcas[j + 1]?.i ?? generado.length).trim() || null }
+  const reactivos = parte('reactivos')
+  const claves = parte('claves')
+  if (!reactivos || (plan.modo === 'agrupada') !== !!claves) return null
+  return { reactivos, claves, puntaje: plan.puntaje ? parte('puntaje') : null }
+}
+
+// Ensamblado puro: inserta lo nuevo en el documento canónico (de la posición
+// mayor a la menor, sin tocar nada más) y sustituye la sección de puntaje.
+export function ensamblarAnexo(documento: string, plan: PlanAnexo, partes: PartesAnexo): string {
+  // Una sección nueva con título siempre va separada por un renglón vacío.
+  const sepReactivos = esTituloDeSeccion(partes.reactivos.split('\n')[0]) ? '\n\n' : plan.separadorReactivos
+  const cambios: { inicio: number; fin: number; texto: string }[] = [{ inicio: plan.insercionReactivos, fin: plan.insercionReactivos, texto: `${sepReactivos}${partes.reactivos}` }]
+  if (plan.claves && partes.claves) cambios.push({ inicio: plan.claves.insercion, fin: plan.claves.insercion, texto: `${plan.claves.separador}${partes.claves}` })
+  if (plan.puntaje && partes.puntaje) cambios.push({ inicio: plan.puntaje.inicio, fin: plan.puntaje.fin, texto: partes.puntaje })
+  return cambios.sort((a, b) => b.inicio - a.inicio).reduce((t, c) => t.slice(0, c.inicio) + c.texto + t.slice(c.fin), documento)
+}
+
+// Validación del documento ensamblado; null si es seguro, si no el motivo.
+export function validarAnexo(documento: string, ensamblado: string, plan: PlanAnexo, cantidad: number): string | null {
+  const antes = reactivosDe(documento)
+  const rs = reactivosDe(ensamblado)
+  if (rs.length !== plan.existentes + cantidad) return `cantidad:${rs.length - plan.existentes}`
+  if (rs.some((r, i) => r.numero !== i + 1)) return 'numeracion'
+  // Conservación exacta de cada reactivo anterior (con su explicación).
+  if (!contenidoConservado(documento, ensamblado)) return 'conservacion'
+  const titulos = (t: string) => renglonesDe(t).filter((r) => esTituloDeClaves(r.texto)).length
+  if (titulos(ensamblado) !== titulos(documento)) return 'secciones'
+  const nuevos = rs.slice(plan.existentes)
+  const seccion = plan.modo === 'agrupada' ? 'clave' : 'respuesta'
+  if (plan.modo !== 'sin_claves' && nuevos.some((r) => !r.claves.some((c) => c.seccion === seccion))) return 'claves'
+  if (plan.modo === 'sin_claves' && nuevos.some((r) => r.claves.length)) return 'claves'
+  if (antes.every((r) => r.opciones.size >= 2) && nuevos.some((r) => r.opciones.size < 2)) return 'opciones'
+  // Explicaciones: si todos los anteriores la tienen, los nuevos también.
+  const zonas = zonasDeReactivos(ensamblado)
+  const conExplicacion = (t: string, r: (typeof rs)[number], zs: ReturnType<typeof zonasDeReactivos>) => {
+    const fijos = new Set([r.inicio, ...[...r.opciones.values()].map((o) => o.inicio), ...r.claves.map((c) => c.inicio)])
+    return zs.filter((z) => z.numero === r.numero).some((z) => renglonesDe(t.slice(z.inicio, z.fin)).some((l) => !fijos.has(z.inicio + l.inicio) && l.texto.trim().split(/\s+/).length >= 5))
+  }
+  const zonasAntes = zonasDeReactivos(documento)
+  if (antes.every((r) => conExplicacion(documento, r, zonasAntes)) && nuevos.some((r) => !conExplicacion(ensamblado, r, zonas))) return 'explicaciones'
+  // Sección de puntaje coherente con la nueva cantidad (o rechazo).
+  if (plan.puntaje) {
+    const final = planDeAnexo(ensamblado)?.puntaje
+    if (!final) return 'puntaje'
+    return puntajeIncoherente(documento.slice(plan.puntaje.inicio, plan.puntaje.fin), ensamblado.slice(final.inicio, final.fin), plan.existentes, rs.length)
+  }
+  return null
+}
+
+// ---------- Coherencia determinista de la sección de puntaje ----------
+// Lee valor por reactivo, total, escala de desempeño (rangos) y fórmulas de
+// conversión («÷ 12) × 10», «12 puntos = 10»). Con la cantidad final N:
+//   total = N × valor (el valor escrito o, si no lo hay, el que implica la
+//   sección anterior: total anterior ÷ reactivos anteriores);
+//   la escala cubre sin huecos ni traslapes de 0 al total (o a N si cuenta
+//   aciertos); las fórmulas usan el total nuevo; ninguna cifra restante
+//   repite el total o la cantidad ANTERIORES. Sin poder comprobarlo → motivo
+//   de rechazo (nunca se inventa ni se corrige una escala).
+type LecturaPuntaje = { valor: number | null; total: number | null; rangos: { bajo: number; alto: number; aciertos: boolean }[]; denominadores: number[]; ponderaciones: { puntos: number; desde: number | null; hasta: number | null }[]; resto: number[] }
+const numeroDe = (t: string) => Number(t.replace(',', '.'))
+function leerPuntaje(seccion: string): LecturaPuntaje {
+  let t = seccion.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const quitar = (re: RegExp, f: (m: RegExpMatchArray) => void) => { t = t.replace(re, (...a) => { f(a as unknown as RegExpMatchArray); return ' ' }) }
+  let valor: number | null = null
+  let total: number | null = null
+  const rangos: LecturaPuntaje['rangos'] = []
+  const denominadores: number[] = []
+  const ponderaciones: LecturaPuntaje['ponderaciones'] = []
+  // Ponderación por sección («Sección B — … (preguntas 6 a 10): 5 puntos»).
+  quitar(/^[ \t]*(?:seccion|parte|bloque|apartado)\b([^\n:]*):\s*(\d+(?:[.,]\d+)?)\s*puntos?[ \t]*$/gm, (m) => { const r = m[1].match(/(?:preguntas?|reactivos?|ejercicios?)\s+(\d+)\s*(?:a|al|-|–)\s*(\d+)/); ponderaciones.push({ puntos: numeroDe(m[2]), desde: r ? Number(r[1]) : null, hasta: r ? Number(r[2]) : null }) })
+  quitar(/cada\s+(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)s?(?:\s+correct[oa]s?)?\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?/g, (m) => { valor = numeroDe(m[1]) })
+  quitar(/total(?:\s+de\s+puntos)?\s*:?\s*(\d+(?:[.,]\d+)?)\s*puntos?/g, (m) => { total ??= numeroDe(m[1]) })
+  quitar(/^[ \t]*(\d+)\s*(?:-|–|—|a)\s*(\d+)\s*(puntos?|aciertos?|reactivos?|respuestas?(?:\s+correctas)?)?\s*[:=—–-]/gm, (m) => { const a = Number(m[1]); const b = Number(m[2]); rangos.push({ bajo: Math.min(a, b), alto: Math.max(a, b), aciertos: !!m[3] && !/^punto/.test(m[3]) }) })
+  quitar(/^[ \t]*(\d+)\s*(puntos?|aciertos?)\s*[:=—–-]/gm, (m) => { const a = Number(m[1]); rangos.push({ bajo: a, alto: a, aciertos: !/^punto/.test(m[2]) }) })
+  quitar(/(?:÷|\/|entre)\s*(\d+(?:[.,]\d+)?)\s*\)?\s*(?:[×x*]|por)\s*10\b/g, (m) => { denominadores.push(numeroDe(m[1])) })
+  quitar(/(\d+(?:[.,]\d+)?)\s*puntos?\s*=\s*10\b/g, (m) => { denominadores.push(numeroDe(m[1])) })
+  const resto = [...t.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => numeroDe(m[0]))
+  return { valor, total, rangos, denominadores, ponderaciones, resto }
+}
+export function puntajeIncoherente(anterior: string, nueva: string, existentes: number, cantidad: number): string | null {
+  const a = leerPuntaje(anterior)
+  const n = leerPuntaje(nueva)
+  const totalAnterior = a.total ?? (a.valor !== null ? a.valor * existentes : null)
+  const valor = n.valor ?? a.valor ?? (a.total !== null ? a.total / existentes : null)
+  const hayAlgo = n.total !== null || n.rangos.length || n.denominadores.length || n.ponderaciones.length
+  if (!hayAlgo) return null
+  if (valor === null) return 'puntaje_no_verificable'
+  const total = valor * cantidad
+  if (n.total !== null && Math.abs(n.total - total) > 1e-9) return 'puntaje_total'
+  if (n.rangos.length) {
+    if (!Number.isInteger(total) || new Set(n.rangos.map((r) => r.aciertos)).size > 1) return 'puntaje_no_verificable'
+    const tope = n.rangos[0].aciertos ? cantidad : total
+    const orden = [...n.rangos].sort((x, y) => x.bajo - y.bajo)
+    if (orden[0].bajo !== 0 || orden[orden.length - 1].alto !== tope || orden.some((r, i) => i > 0 && r.bajo !== orden[i - 1].alto + 1)) return 'puntaje_escala'
+  }
+  if (n.denominadores.some((d) => Math.abs(d - total) > 1e-9)) return 'puntaje_conversion'
+  if (n.ponderaciones.length) {
+    if (Math.abs(n.ponderaciones.reduce((s, p) => s + p.puntos, 0) - total) > 1e-9) return 'puntaje_ponderacion'
+    if (n.ponderaciones.every((p) => p.desde !== null)) {
+      const orden = [...n.ponderaciones].sort((x, y) => x.desde! - y.desde!)
+      if (orden[0].desde !== 1 || orden[orden.length - 1].hasta !== cantidad || orden.some((p, i) => (i > 0 && p.desde !== orden[i - 1].hasta! + 1) || Math.abs(p.puntos - (p.hasta! - p.desde! + 1) * valor) > 1e-9)) return 'puntaje_ponderacion'
+    } else if (n.ponderaciones.some((p) => p.desde !== null)) return 'puntaje_no_verificable'
+  }
+  if (n.resto.some((x) => (totalAnterior !== null && totalAnterior !== total && x === totalAnterior) || (existentes !== cantidad && x === existentes))) return 'puntaje_desactualizado'
+  return null
 }

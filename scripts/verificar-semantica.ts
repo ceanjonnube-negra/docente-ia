@@ -73,7 +73,7 @@ function simulado(respuesta: unknown | (() => unknown)) {
     && ['2πr', 'Δt = 5 s', 'μm', 'Москва'].every((t) => !palabrasMezcladas(t).length),
     '3a. texto_mezclado determinista (fórmulas y palabras en otro alfabeto excluidas); el texto no se translitera')
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
-  verificar(/if \(correccionActiva\(\) \|\| reparacionActiva\(\)\) \{\s*try \{ residuales = residualesDe\(actual, \{ opcionesEsperadas: opcionesSolicitadas\(String\(mensaje \?\? ''\)\), textoMezclado: true \}\)/.test(ruta) && !/semantica: semantico|afirmacion_dudosa/.test(ruta),
+  verificar(/if \(\(correccionActiva\(\) \|\| reparacionActiva\(\)\) && o\.residuales !== false\) \{\s*try \{ residuales = residualesDe\(actual, \{ opcionesEsperadas: opcionesSolicitadas\(String\(mensaje \?\? ''\)\), textoMezclado: true \}\)/.test(ruta) && !/semantica: semantico|afirmacion_dudosa/.test(ruta),
     '3b. En la ruta los residuales son solo deterministas (texto_mezclado ligado al control estructural); ninguno nace del juicio del modelo')
 
   // 4. V4 (configuración H) como capacidad: nunca modifica ni crea avisos

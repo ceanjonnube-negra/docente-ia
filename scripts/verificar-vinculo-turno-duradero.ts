@@ -164,8 +164,20 @@ const espera = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
   clasificacion = { intencion_principal: 'editar_documento_activo' }
   textoStream = `${DOC}\n\nCLAVE: 1/8, 1/2, 3/4.`
-  const edicion = await ruta({})
+  const edicion = await ruta({ mensaje: 'Agrégale la clave al final' })
   verificar(edicion?.versionDe === 'msg-7' && !('documentoRaizId' in (edicion ?? {})), 'B1. Ruta real: edición con referente válido → versionDe persistido por el servidor (sin depender del cliente)')
+  // Ampliación por anexo: lo guardado es el documento COMPLETO ensamblado
+  // (nunca el fragmento), como versión del referente.
+  {
+    textoStream = '@@REACTIVOS_NUEVOS@@\n2. Ordena de mayor a menor: 2/5, 1/5, 4/5.\n\n3. Ordena de menor a mayor: 5/6, 1/6, 3/6.\n'
+    const e = entorno()
+    const r = await conTurnoDuradero(peticion(cuerpo({ documentoReferente: { id: 'msg-7', texto: DOC }, mensaje: 'Agrégale dos ejercicios' })), (x) => chat.POST(x as never), e.deps)
+    await r.text(); await e.terminar()
+    const completado = e.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args as Record<string, unknown> | undefined
+    const guardado = String(completado?.p_texto_final ?? '')
+    verificar((completado?.p_contenido as Record<string, unknown> | undefined)?.versionDe === 'msg-7' && guardado.startsWith('📝 ACTIVIDAD: FRACCIONES\n\nGrado: 3°\n\n1. Ordena de menor a mayor: 3/4, 1/8, 1/2.\n\n2. Ordena de mayor a menor') && guardado.includes('3. Ordena de menor a mayor: 5/6') && guardado.trimEnd().endsWith('Comparte tu respuesta.') && !guardado.includes('@@'),
+      'B1b. Anexo con turno duradero: se guarda el documento completo ensamblado (antes del cierre), nunca el fragmento, como versión del referente')
+  }
   textoStream = DOC
   const identica = await ruta({ mensaje: 'Déjalo igual' })
   verificar(identica == null || (!('versionDe' in identica) && !('documentoOrigenId' in identica)), 'B2. Edición idéntica: sin versión nueva ni vínculo')

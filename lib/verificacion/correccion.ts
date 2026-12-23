@@ -136,7 +136,7 @@ function corregirResultado(texto: string, r: Reactivo): { nuevo: string | null; 
   return { nuevo: reemplazar(texto, inicio, inicio + ultimo[0].length, formatear(esperado, ultimo[0])), motivo: 'resultado_de_la_operacion' }
 }
 
-function corregirPuntaje(texto: string, reactivos: Reactivo[]): { nuevo: string | null; motivo: string } {
+export function corregirPuntaje(texto: string, reactivos: Reactivo[]): { nuevo: string | null; motivo: string } {
   if (!coherenciaDelMaterial(texto, reactivos.length).incoherencias.includes('puntaje_incoherente')) return { nuevo: null, motivo: 'no_aplica' }
   if (reactivos.some((r, i) => r.numero !== i + 1)) return { nuevo: null, motivo: 'numeracion_con_huecos' }
   const valor = texto.match(/cada\s+(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)(?:\s+correcta)?\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?/i)

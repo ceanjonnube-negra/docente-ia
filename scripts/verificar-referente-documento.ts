@@ -186,8 +186,8 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   {
     intencion = 'editar_documento_activo'
     filaCanonica = null
-    const r = await enviar({ ...voz, mensaje: 'Agrégale tres ejercicios', documentoReferente: { id: 'msg-2', texto: DOC } })
-    verificar(extraerVersionDe(r.texto).versionDe === 'msg-2' && registro.some((l) => l.includes('referente=no_persistido')) && r.generacionMensaje.includes('Agrégale tres ejercicios') && r.generacionMensaje.includes('Ordena de menor a mayor'),
+    const r = await enviar({ ...voz, mensaje: 'Agrégale tres ejercicios y cambia el título', documentoReferente: { id: 'msg-2', texto: DOC } })
+    verificar(extraerVersionDe(r.texto).versionDe === 'msg-2' && registro.some((l) => l.includes('referente=no_persistido')) && r.generacionMensaje.includes('Agrégale tres ejercicios y cambia el título') && r.generacionMensaje.includes('Ordena de menor a mayor'),
       '4f. Documento legítimamente nuevo (conversación propia, lectura correcta, copia aún no guardada): se edita con el texto del cliente')
     verificar(sinEdicion(await enviar({ channel: 'voice', mensaje: 'Agrégale tres ejercicios', documentoReferente: { id: 'msg-2', texto: DOC } }), 'sin_conversacion'),
       '4i. Sin conversación remota: no se edita (no hay fuente canónica que confirme el documento)')

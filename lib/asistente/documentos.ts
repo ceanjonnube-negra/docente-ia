@@ -641,6 +641,31 @@ ${MARCADOR_INSTRUCCION_EDICION}
 ${instruccion}`
 }
 
+// Ampliación por ANEXO (lib/chat/referenteDocumento.ts → planDeAnexo): el
+// generador escribe SOLO lo nuevo, entre separadores fijos; el servidor lo
+// inserta en el documento canónico (lo anterior se conserva por
+// construcción). Mismos marcadores de documento e instrucción que la edición.
+export function construirPromptAnexo(documentoTexto: string, instruccion: string, o: { existentes: number; cantidad: number; modo: 'intercalada' | 'agrupada' | 'sin_claves'; tituloClaves: string | null; tituloPuntaje: string | null }): string {
+  const desde = o.existentes + 1
+  const hasta = o.existentes + o.cantidad
+  const reactivos = o.modo === 'intercalada' ? ', cada uno con su respuesta y su explicación en el mismo formato que los anteriores' : o.modo === 'sin_claves' ? ', sin respuestas (como los anteriores)' : ', sin respuestas (van en la sección de claves)'
+  return `El maestro pidió AGREGAR ${o.cantidad} reactivo${o.cantidad === 1 ? '' : 's'} nuevo${o.cantidad === 1 ? '' : 's'} al documento siguiente, conservando intacto todo lo anterior. NO reescribas ni repitas el documento: el sistema conserva tal cual el contenido existente y le agrega lo que escribas. Escribe ÚNICAMENTE lo siguiente, en este orden, con cada separador solo en su renglón y sin ningún texto antes, entre ni después:
+
+@@REACTIVOS_NUEVOS@@
+Los reactivos nuevos, numerados del ${desde} al ${hasta}, con el mismo formato, estilo, número de opciones y estructura que los existentes${reactivos}. Si los anteriores están agrupados en secciones con título, puedes abrir una sección nueva con un título en el mismo estilo.
+${o.modo === 'agrupada' ? `@@CLAVES_NUEVAS@@
+Las respuestas y explicaciones de los reactivos ${desde} al ${hasta}, con el mismo formato que las de la sección «${o.tituloClaves}», sin repetir ese título.
+` : ''}${o.tituloPuntaje ? `@@PUNTAJE@@
+La sección «${o.tituloPuntaje}» COMPLETA, empezando con ese mismo título, actualizada para ${hasta} reactivos (totales, conversiones y escalas recalculados, mismo formato).
+` : ''}
+Los reactivos nuevos deben ser distintos de los existentes y coherentes con su tema, grado y propósito. Nunca modifiques, repitas ni renumeres los reactivos existentes.
+
+${INICIO_DOCUMENTO_EDICION}${documentoTexto}
+
+${MARCADOR_INSTRUCCION_EDICION}
+${instruccion}`
+}
+
 // A qué documento se refiere un pedido de editar y entregar:
 // - 'otro': nombra un documento distinto al último ("el oficio de la
 //   semana pasada", "el primer examen", "el otro documento") — nunca se
