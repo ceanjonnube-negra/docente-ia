@@ -10,7 +10,9 @@
 import { readFileSync } from 'node:fs'
 import { construirPromptAnexo } from '../lib/asistente/documentos'
 import { ensamblarAnexo, planDeAnexo, puntajeIncoherente, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo } from '../lib/chat/referenteDocumento'
-import { reactivosDe } from '../lib/verificacion/reactivos'
+import { auditarReactivos, coherenciaDelMaterial, estructuraDe, reactivosDe, zonasDeReactivos } from '../lib/verificacion/reactivos'
+import { corregirMaterial } from '../lib/verificacion/correccion'
+import { repararIntegridad, repararMaterial, residualesDe } from '../lib/verificacion/reparacion'
 
 let fallos = 0
 const verificar = (ok: boolean, nombre: string) => { console.info(`${ok ? '✓' : '✗'} ${nombre}`); if (!ok) fallos++ }
@@ -118,6 +120,32 @@ verificar(puntajeIncoherente('Total: 10 puntos\nSección A: 4 puntos\nSección B
   && puntajeIncoherente('Total: 10 puntos\nCalificación sobre 10', 'Total: 15 puntos\nSon 10 puntos de cálculo', 10, 15) === 'puntaje_desactualizado',
   '8e. Sin forma de comprobar (escala sin total ni valor), ponderaciones que no suman o cifras anteriores sobrantes → rechazo seguro')
 
+// 9. Ronda 11: claves agrupadas con subtítulos internos y escala separada
+;(async () => {
+const R11 = F('r11-t1-examen-fracciones-claves-subtitulos-4.txt')
+const e11 = estructuraDe(R11)
+const puntaje11 = e11.secciones.find((x) => x.tipo === 'puntaje')
+verificar(e11.reactivos.length === 10 && e11.reactivos.map((r) => r.claves.map((c) => c.letra).join('')).join('') === 'bcbadcbccb' && e11.confiable
+  && JSON.stringify(puntaje11?.titulos) === JSON.stringify(['📊 PUNTAJE', '📈 ESCALA DE DESEMPEÑO']) && e11.secciones.filter((x) => x.tipo === 'claves').length === 1,
+  '9a. Exactamente 10 reactivos, las 10 claves asociadas pese a los subtítulos «PARTE 1/2» de la clave; puntaje y escala como una unidad')
+verificar(!coherenciaDelMaterial(R11, 10).incoherencias.length && !auditarReactivos(R11).problemas.length && !residualesDe(R11, { opcionesEsperadas: 4, textoMezclado: true }).length
+  && zonasDeReactivos(R11).filter((z) => z.numero === 5).every((z) => !R11.slice(z.inicio, z.fin).includes('PARTE 2')),
+  '9b. Puntaje y escala válidos, sin advertencias falsas; la explicación de la clave 5 no absorbe el subtítulo «PARTE 2»')
+const c11 = corregirMaterial(repararIntegridad(R11, { opcionesEsperadas: 4, fase: 4 }).texto, { destino: { nivel: 'primaria', grado: 4, fase: 4 } })
+const r11 = await repararMaterial({ messages: { create: async () => { throw new Error('sin IA') } } } as never, c11.texto, c11.reparacion)
+verificar(r11.texto === R11 && R11.includes('b) 8/12') && !r11.reactivos.length,
+  '9c. R7 original («multiplicando … por 4», b) 8/12) intacto en todo el recorrido (integridad, V3-A, reparación)')
+const p11 = planDeAnexo(R11)!
+const fr11 = '@@REACTIVOS_NUEVOS@@\nPARTE 3: APLICACIÓN\n\n11. ¿Cuál de las siguientes fracciones es equivalente a 3/5?\na) 6/10\nb) 5/3\nc) 3/10\nd) 4/6\n\n12. Marta tiene 2/4 de pizza y Juan 1/2. ¿Quién tiene más?\na) Marta\nb) Juan\nc) Tienen la misma cantidad\nd) No se puede saber\n@@CLAVES_NUEVAS@@\nPARTE 3: APLICACIÓN\n\n11. Respuesta correcta: a\nSe multiplica 3 × 2 = 6 y 5 × 2 = 10, obteniendo 6/10, que es equivalente a 3/5.\n\n12. Respuesta correcta: c\n2/4 y 1/2 son equivalentes, así que ambos tienen la misma cantidad de pizza.\n@@PUNTAJE@@\n📊 PUNTAJE\nCada pregunta correcta vale 1 punto.\nTotal: 12 puntos.\n\n📈 ESCALA DE DESEMPEÑO\n11-12 puntos: Excelente. Comprende y aplica con seguridad el concepto de fracciones equivalentes.\n8-10 puntos: Bueno. Domina la mayor parte del tema con pequeñas áreas de oportunidad.\n6-7 puntos: En desarrollo. Comprende algunos aspectos; requiere práctica adicional.\n0-5 puntos: Necesita apoyo. Se recomienda reforzar el concepto desde representaciones concretas y gráficas.\n'
+const t11 = ensamblarAnexo(R11, p11, separarAnexo(fr11, p11)!)
+const n11 = estructuraDe(t11)
+verificar(p11.modo === 'agrupada' && p11.puntaje!.titulo === '📊 PUNTAJE» y «📈 ESCALA DE DESEMPEÑO' && validarAnexo(R11, t11, p11, 2) === null && n11.reactivos.length === 12 && n11.confiable
+  && n11.reactivos.map((r) => r.claves.map((c) => c.letra).join('')).join('') === 'bcbadcbccbac' && t11.indexOf('12. Marta') < t11.indexOf('📊 PUNTAJE') && t11.trimEnd().endsWith('misma cantidad de pizza.')
+  && t11.startsWith(R11.slice(0, p11.insercionReactivos)) && !auditarReactivos(t11).problemas.length,
+  '9d. Anexo con claves agrupadas, subtítulos internos y escala separada: reactivos antes del puntaje, claves al final, puntaje y escala sustituidos juntos; lo anterior intacto')
+verificar(validarAnexo(R11, ensamblarAnexo(R11, p11, separarAnexo(fr11.replace('11-12 puntos: Excelente', '9-10 puntos: Excelente'), p11)!), p11, 2) === 'puntaje_escala',
+  '9e. Escala que no se actualizó con el total nuevo → rechazo')
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }
 console.info('Todas las pruebas pasaron.')
+})()

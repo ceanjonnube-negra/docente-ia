@@ -133,6 +133,22 @@ async function recorrido(t: string) {
   verificar(R2sinRef !== R2orig && rr2b.texto !== R2sinRef && rr2b.llamadas === 0 && !residualesDe(rr2b.texto).some((x) => x.reactivo === 2) && rr2b.detalle === 'r2.programatica.aplicada.validada' && R2sinRef.includes('La opción a) 4/8 se simplifica a 1/2'),
     '11b. Sin la referencia obsoleta, la misma reparación se aplica; «a) 4/8» en la explicación de OTRO reactivo (R5) no interfiere')
 
+  // 12. Restricciones de procedimiento, factor, numerador, unidad o representación
+  const r7 = item('¿Qué fracción equivalente a 2/3 se obtiene multiplicando numerador y denominador por 4?', ['1/3', '8/12', '4/6', '3/6'], 'b')
+  const rr7 = await recorrido(r7)
+  verificar(!problemas(r7) && rr7.texto === r7 && rr7.llamadas === 0 && !problemas(item('¿Qué fracción equivalente a 1/2 tiene numerador 3? Escribe la que tenga con numerador 3.', ['3/6', '2/4', '1/3', '4/8'], 'a'))
+    && !problemas(item('¿Qué fracción equivalente a 1/2 se ubica en la recta numérica en el mismo punto?', ['2/4', '3/6', '1/3', '1/5'], 'a')),
+    '12a. R7 (ronda 11): «multiplicando … por 4» restringe la forma → abstención; la respuesta correcta 8/12 nunca se elimina')
+  // 13. Estructura no confiable: sin modificaciones automáticas
+  const dup = M('1. ¿Cuánto es 1/2 + 1/4?\na) 3/4\nb) 6/8\nc) 1/8\nd) 2/6\n\nRespuesta correcta: a\n\n1. ¿Cuánto es 1/3 + 1/3?\na) 2/3\nb) 2/6\nc) 1/9\nd) 4/6\n\nRespuesta correcta: b')
+  const rdup = await recorrido(dup)
+  verificar(problemas(dup).includes('numeracion_duplicada') && problemas(dup).includes('multiples_correctas') && rdup.texto === dup && rdup.llamadas === 0 && !v3a(dup).cambio,
+    '13a. Numeración repetida: los defectos se detectan, pero ni V3-A ni la reparación modifican nada')
+  // 14. Invariante: la explicación respalda el valor de la opción → no se sustituye
+  const respaldo = item('¿Cuál fracción es equivalente a 2/3?', ['1/3', '8/12', '4/6', '3/6'], 'b').replace('\n\nRespuesta correcta: b', '\nExplicación: 2 × 4 = 8 y 3 × 4 = 12, obteniendo 8/12.')
+  verificar(aceptarReparacion(respaldo, respaldo.replace('b) 8/12', 'b) 5/6'), 1) === 'explicacion_desactualizada' && aceptarReparacion(respaldo, respaldo.replace('c) 4/6', 'c) 5/6'), 1) !== 'explicacion_desactualizada',
+    '14a. Sin clave escrita, la opción cuyo valor respalda la explicación (sin letra) no se sustituye; otra opción sí puede repararse')
+
   console.info('')
   if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }
   console.info('Todas las pruebas pasaron.')

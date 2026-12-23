@@ -31,7 +31,7 @@ import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
-import { esTituloDeClaves, esTituloDeSeccion, reactivosDe, zonasDeReactivos } from '../verificacion/reactivos'
+import { esTituloDeClaves, esTituloDeSeccion, estructuraDe, reactivosDe, zonasDeReactivos } from '../verificacion/reactivos'
 
 export const FORMATOS_ENTREGA = ['word', 'pdf', 'powerpoint', 'excel'] as const
 export type FormatoEntregaReferente = (typeof FORMATOS_ENTREGA)[number]
@@ -288,44 +288,50 @@ type Renglon = { texto: string; inicio: number; fin: number }
 const renglonesDe = (texto: string): Renglon[] => { let pos = 0; return texto.split('\n').map((l) => { const r = { texto: l, inicio: pos, fin: pos + l.length }; pos += l.length + 1; return r }) }
 // Fin del último renglón con contenido antes de «hasta».
 const finConContenido = (renglones: Renglon[], desde: number, hasta: number) => { let fin = desde; for (const r of renglones) if (r.inicio >= desde && r.fin <= hasta && r.texto.trim()) fin = r.fin; return fin }
-const ES_PUNTAJE = /puntaje|puntuaci[oó]n|calificaci[oó]n|escala|valoraci[oó]n|ponderaci[oó]n/i
 const SUSTANTIVO_REACTIVO = String.raw`(?:reactivos?|preguntas?|ejercicios?|problemas?|items?|incisos?)`
 const NUMEROS: Record<string, number> = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20 }
 const NUMERO = String.raw`(\d{1,2}|${Object.keys(NUMEROS).join('|')})`
 const valorNumero = (t: string) => (/^\d+$/.test(t) ? Number(t) : NUMEROS[t] ?? 0)
 
 export function planDeAnexo(texto: string): PlanAnexo | null {
-  const rs = reactivosDe(texto)
-  if (!rs.length || rs.some((r, i) => r.numero !== i + 1)) return null
+  // Misma interpretación estructural que el análisis (estructuraDe): sin una
+  // asociación confiable reactivo–clave no hay ensamblado seguro.
+  const estructura = estructuraDe(texto)
+  const rs = estructura.reactivos
+  if (!rs.length || !estructura.confiable || rs.some((r, i) => r.numero !== i + 1)) return null
   const renglones = renglonesDe(texto)
   const ultimo = rs[rs.length - 1]
-  const titulos = renglones.filter((r) => r.inicio > ultimo.inicio && esTituloDeSeccion(r.texto))
-  const finReactivos = titulos[0]?.inicio ?? texto.length
+  const posteriores = estructura.secciones.filter((s) => s.inicio > ultimo.inicio)
+  const finReactivos = posteriores[0]?.inicio ?? texto.length
   // Un encabezado que declara cuántos reactivos hay quedaría desactualizado.
   const preambulo = texto.slice(0, rs[0].inicio).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
   if (new RegExp(String.raw`\b(?:${rs.length}|${Object.keys(NUMEROS).filter((k) => NUMEROS[k] === rs.length).join('|') || '-'})\s+${SUSTANTIVO_REACTIVO}\b`).test(preambulo)) return null
-  // Puntaje declarado en el encabezado: fuera de la sección comprobable.
-  if (/\d+(?:[.,]\d+)?\s*puntos?\b/.test(preambulo)) return null
-  const tituloClaves = titulos.find((r) => esTituloDeClaves(r.texto)) ?? null
+  // Puntaje declarado en el encabezado (fuera de la sección comprobable): el
+  // valor por reactivo sigue vigente al ampliar; cualquier otra cifra de
+  // puntos (un total) quedaría desactualizada.
+  if (/\d+(?:[.,]\d+)?\s*puntos?\b/.test(preambulo.replace(/cada\s+(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)s?(?:\s+correct[oa]s?)?\s+vale\s+\d+(?:[.,]\d+)?\s*puntos?/g, ' '))) return null
+  const claves = posteriores.filter((s) => s.tipo === 'claves')
+  const puntajes = posteriores.filter((s) => s.tipo === 'puntaje')
+  if (claves.length > 1 || puntajes.length > 1) return null
+  const seccionClaves = claves[0] ?? null
   const enClave = rs.every((r) => r.claves.some((c) => c.seccion === 'clave') && !r.claves.some((c) => c.seccion === 'respuesta'))
   const enLinea = rs.every((r) => r.claves.some((c) => c.seccion === 'respuesta') && !r.claves.some((c) => c.seccion === 'clave'))
   const sinClaves = rs.every((r) => !r.claves.length)
-  const modo = tituloClaves && enClave ? 'agrupada' : !tituloClaves && enLinea ? 'intercalada' : !tituloClaves && sinClaves ? 'sin_claves' : null
+  const modo = seccionClaves && enClave ? 'agrupada' : !seccionClaves && enLinea ? 'intercalada' : !seccionClaves && sinClaves ? 'sin_claves' : null
   if (!modo) return null
-  const siguiente = (desde: number) => titulos.find((r) => r.inicio > desde)?.inicio ?? texto.length
-  const tituloPuntaje = titulos.find((r) => ES_PUNTAJE.test(r.texto) && r !== tituloClaves) ?? null
-  if (titulos.filter((r) => ES_PUNTAJE.test(r.texto) && r !== tituloClaves).length > 1) return null
   // Separador: lo que hay entre los dos últimos bloques (o claves) existentes.
   const separador = (a: number | undefined, b: number | undefined) => (a !== undefined && b !== undefined && !/\n[ \t]*\n/.test(texto.slice(a, b)) ? '\n' : '\n\n')
   const clavesFinales = rs.slice(-2).map((r) => r.claves.find((c) => c.seccion === 'clave'))
+  const puntaje = puntajes[0] ?? null
   return {
     modo,
     existentes: rs.length,
     insercionReactivos: finConContenido(renglones, rs[0].inicio, finReactivos),
     // (el bloque anterior termina donde empieza el siguiente: se mide desde su último renglón con contenido)
     separadorReactivos: rs.length > 1 ? separador(finConContenido(renglones, rs[rs.length - 2].inicio, ultimo.inicio), ultimo.inicio) : '\n\n',
-    claves: tituloClaves ? { titulo: tituloClaves.texto.trim(), insercion: finConContenido(renglones, tituloClaves.inicio, siguiente(tituloClaves.inicio)), separador: rs.length > 1 ? separador(clavesFinales[0]?.fin, clavesFinales[1]?.inicio) : '\n' } : null,
-    puntaje: tituloPuntaje ? { titulo: tituloPuntaje.texto.trim(), inicio: tituloPuntaje.inicio, fin: finConContenido(renglones, tituloPuntaje.inicio, siguiente(tituloPuntaje.inicio)) } : null,
+    claves: seccionClaves ? { titulo: seccionClaves.titulos[0], insercion: finConContenido(renglones, seccionClaves.inicio, seccionClaves.fin), separador: rs.length > 1 ? separador(clavesFinales[0]?.fin, clavesFinales[1]?.inicio) : '\n' } : null,
+    // Puntaje y escala contiguos: una unidad (todos sus títulos, en orden).
+    puntaje: puntaje ? { titulo: puntaje.titulos.join('» y «'), inicio: puntaje.inicio, fin: finConContenido(renglones, puntaje.inicio, puntaje.fin) } : null,
   }
 }
 

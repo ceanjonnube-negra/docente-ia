@@ -656,7 +656,7 @@ Los reactivos nuevos, numerados del ${desde} al ${hasta}, con el mismo formato, 
 ${o.modo === 'agrupada' ? `@@CLAVES_NUEVAS@@
 Las respuestas y explicaciones de los reactivos ${desde} al ${hasta}, con el mismo formato que las de la sección «${o.tituloClaves}», sin repetir ese título.
 ` : ''}${o.tituloPuntaje ? `@@PUNTAJE@@
-La sección «${o.tituloPuntaje}» COMPLETA, empezando con ese mismo título, actualizada para ${hasta} reactivos (totales, conversiones y escalas recalculados, mismo formato).
+${o.tituloPuntaje.includes('» y «') ? `Las secciones «${o.tituloPuntaje}» COMPLETAS, en ese orden y con esos mismos títulos` : `La sección «${o.tituloPuntaje}» COMPLETA, empezando con ese mismo título`}, actualizada${o.tituloPuntaje.includes('» y «') ? 's' : ''} para ${hasta} reactivos (totales, conversiones y escalas recalculados con el mismo criterio y formato; no cambies los niveles ni sus descripciones).
 ` : ''}
 Los reactivos nuevos deben ser distintos de los existentes y coherentes con su tema, grado y propósito. Nunca modifiques, repitas ni renumeres los reactivos existentes.
 

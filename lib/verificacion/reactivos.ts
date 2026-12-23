@@ -165,7 +165,10 @@ const PROPIEDAD = /\b(?:denominador|numerador|multiplo|m\.?\s?c\.?\s?m\b|minimo 
 // un denominador dado…): ahí dos opciones del mismo valor son distintas a
 // propósito (9/12 y 3/4). En cualquier otra pregunta, dos opciones del mismo
 // valor sí son un defecto, aunque no se pueda calcular la respuesta.
-const FORMA = /\b(?:simplific|minima expresion|irreducible|mas (?:simple|sencill|reducid)|sin simplificar|fraccion impropia|numero mixto|con denominador \d+|en (?:medios|tercios|cuartos|quintos|sextos|septimos|octavos|novenos|decimos|centesimos)\b|en forma de|decimal|porcentaje|se escribe|se lee|representacion grafica)/
+// También las restricciones que fijan el resultado más allá de su valor: un
+// procedimiento o factor («multiplicando … por 4»), un numerador o
+// denominador, una unidad o una representación concreta.
+const FORMA = /\b(?:simplific|minima expresion|irreducible|mas (?:simple|sencill|reducid)|sin simplificar|(?:multiplic|divid|amplific|reduc)\w*\b[^?]*\b(?:por|entre)\s+(?:\d+|el mismo|un mismo)|con numerador \d+|recta numerica|grafic|dibujo|en (?:mili|centi|deci|kilo)?(?:metros|gramos|litros)\b|en (?:minutos|horas|segundos|dias|semanas)\b|fraccion impropia|numero mixto|con denominador \d+|en (?:medios|tercios|cuartos|quintos|sextos|septimos|octavos|novenos|decimos|centesimos)\b|en forma de|decimal|porcentaje|se escribe|se lee|representacion grafica)/
 // Se lee el enunciado COMPLETO: un calificativo entre paréntesis («(en su
 // mínima expresión)») restringe la pregunta igual que fuera de ellos.
 export const preguntaPorForma = (enunciado: string) => FORMA.test(normal(enunciado))
@@ -264,28 +267,70 @@ function claveDe(crudo: string, inicio: number, fin: number, seccion: Clave['sec
   return { letra: m ? m[1].toLowerCase() : null, valor: m ? (m[2] ?? '').trim() : valor.trim(), inicio, fin, seccion }
 }
 
-export function reactivosDe(texto: string): Reactivo[] {
+// ---------- Interpretación estructural compartida ----------
+// UNA lectura del documento para el análisis, la corrección, la reparación,
+// el puntaje, los residuales y el ensamblado por anexo:
+//   - secciones: encabezado, reactivos, claves, puntaje (puntaje y escala
+//     contiguos son UNA unidad lógica, con sus títulos) y otras;
+//   - un título dentro de la sección de claves es un SUBTÍTULO (no la cierra)
+//     si por su función lo es: lo que sigue son claves de reactivos que
+//     existen («PARTE 2: CÁLCULO» ⏎ «6. Respuesta correcta: c»). No depende
+//     de emojis ni de Markdown;
+//   - confiable: numeración única y cada clave de la sección asociada a un
+//     reactivo existente, y en un documento con sección de claves, todos sus
+//     reactivos con clave. Sin confianza, ninguna modificación automática
+//     que dependa de esa interpretación (la detección sigue).
+export const ES_PUNTAJE = /puntaje|puntuaci[oó]n|calificaci[oó]n|escala|valoraci[oó]n|ponderaci[oó]n|desempe[nñ]o/i
+export type TipoSeccion = 'encabezado' | 'reactivos' | 'claves' | 'puntaje' | 'otra'
+// subtitulos: posiciones de los subtítulos internos (p. ej. «PARTE 2» en la clave).
+export type Seccion_ = { tipo: TipoSeccion; titulos: string[]; inicio: number; fin: number; subtitulos: number[] }
+export type Estructura = { reactivos: Reactivo[]; secciones: Seccion_[]; confiable: boolean; motivo: string | null }
+const PREFIJO_CLAVE_EN_SECCION = /^(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)/i
+function esRenglonDeClave(linea: string, reactivos: Reactivo[]): boolean {
+  const m = linea.match(RENGLON_CLAVE)
+  if (!m || !reactivos.some((r) => r.numero === Number(m[1]))) return false
+  return PREFIJO_CLAVE_EN_SECCION.test(m[2].trim()) || claveDe(m[2], 0, 0, 'clave').letra !== null
+}
+export function estructuraDe(texto: string): Estructura {
   const reactivos: Reactivo[] = []
+  const secciones: Seccion_[] = [{ tipo: 'encabezado', titulos: [], inicio: 0, fin: texto.length, subtitulos: [] }]
   let actual: Reactivo | null = null
   let enClaves = false
+  let clavesHuerfanas = 0
   // Tras un renglón vacío, el reactivo sigue solo si continúa con una opción
   // o su respuesta (p. ej. «1. 3/4 − 1/8 = ___» ⏎ ⏎ «Respuesta: …»); otro
   // texto ya no le pertenece.
   let trasVacio = false
-  let pos = 0
-  for (const linea of texto.split('\n')) {
-    const inicio = pos
-    const fin = pos + linea.length
-    pos = fin + 1
+  const lineas = texto.split('\n')
+  const inicios: number[] = []
+  { let p = 0; for (const l of lineas) { inicios.push(p); p += l.length + 1 } }
+  const abrir = (tipo: TipoSeccion, titulo: string, inicio: number) => {
+    const ultima = secciones[secciones.length - 1]
+    ultima.fin = inicio
+    // Puntaje seguido de escala (o de otro título de puntaje): una unidad.
+    if (tipo === 'puntaje' && ultima.tipo === 'puntaje') { ultima.titulos.push(titulo.trim()); ultima.subtitulos.push(inicio); ultima.fin = texto.length; return }
+    secciones.push({ tipo, titulos: [titulo.trim()], inicio, fin: texto.length, subtitulos: [] })
+  }
+  for (let i = 0; i < lineas.length; i++) {
+    const linea = lineas[i]
+    const inicio = inicios[i]
+    const fin = inicio + linea.length
     if (esTitulo(linea) && !NUMERADO.test(linea)) {
-      enClaves = esTituloDeClaves(linea)
       if (actual) { actual.fin = inicio; actual = null }
+      // Subtítulo de la sección de claves: lo que sigue son claves.
+      if (enClaves && !esTituloDeClaves(linea) && !ES_PUNTAJE.test(linea)) {
+        const siguiente = lineas.slice(i + 1).find((l) => l.trim() && !(esTitulo(l) && !NUMERADO.test(l)))
+        if (siguiente !== undefined && esRenglonDeClave(siguiente, reactivos)) { const s = secciones[secciones.length - 1]; s.titulos.push(linea.trim()); s.subtitulos.push(inicio); continue }
+      }
+      enClaves = esTituloDeClaves(linea)
+      abrir(enClaves ? 'claves' : ES_PUNTAJE.test(linea) ? 'puntaje' : 'otra', linea, inicio)
       continue
     }
     if (enClaves) {
       const m = linea.match(RENGLON_CLAVE)
       const destino = m ? reactivos.find((r) => r.numero === Number(m[1])) : undefined
       if (m && destino) destino.claves.push(claveDe(m[2], inicio, fin, 'clave'))
+      else if (m && esRenglonDeClave(`${m[1]}. ${m[2]}`, [{ numero: Number(m[1]) } as Reactivo])) clavesHuerfanas++
       continue
     }
     const n = linea.match(NUMERADO)
@@ -294,6 +339,8 @@ export function reactivosDe(texto: string): Reactivo[] {
       if (actual) actual.fin = inicio
       actual = { numero: Number(n[1]), inicio, fin, enunciado: n[2].trim(), opciones: new Map(), apariciones: [], claves: [], operaciones: [] }
       reactivos.push(actual)
+      const s = secciones[secciones.length - 1]
+      if (s.tipo === 'otra' || s.tipo === 'encabezado') s.tipo = 'reactivos'
       continue
     }
     if (!actual) continue
@@ -308,8 +355,17 @@ export function reactivosDe(texto: string): Reactivo[] {
     const o = linea.match(OPCION)
     if (o) { const letra = (o[1] ?? o[2] ?? o[3]).toLowerCase(); actual.apariciones!.push({ letra, texto: o[4], inicio, fin }); actual.opciones.set(letra, { texto: o[4], inicio, fin }); continue }
   }
-  return reactivos
+  // El encabezado termina donde empieza el primer reactivo (si está en él).
+  const numeros = reactivos.map((r) => r.numero)
+  const hayClaves = secciones.some((s) => s.tipo === 'claves')
+  const motivo = new Set(numeros).size !== numeros.length ? 'numeracion_duplicada'
+    : clavesHuerfanas ? 'claves_sin_reactivo'
+    : hayClaves && reactivos.some((r) => r.opciones.size >= 2 && !r.claves.length) ? 'reactivo_sin_clave'
+    : null
+  return { reactivos, secciones, confiable: !motivo, motivo }
 }
+export const reactivosDe = (texto: string): Reactivo[] => estructuraDe(texto).reactivos
+export const seccionesDe = (texto: string): Seccion_[] => estructuraDe(texto).secciones
 
 // Reactivo y sección de una posición del texto.
 export function ubicar(reactivos: Reactivo[], indice: number): { reactivo: Reactivo | null; seccion: Seccion } {
@@ -375,10 +431,14 @@ export function integridadDe(r: Reactivo, o: { opcionesEsperadas?: number | null
 // sección de claves (desde su renglón de clave hasta la clave siguiente).
 // Sirve para ubicar un fragmento en su reactivo.
 export function zonasDeReactivos(texto: string): { numero: number; inicio: number; fin: number }[] {
-  const reactivos = reactivosDe(texto)
+  const { reactivos, secciones } = estructuraDe(texto)
   const zonas = reactivos.map((r) => ({ numero: r.numero, inicio: r.inicio, fin: r.fin }))
   const claves = reactivos.flatMap((r) => r.claves.filter((c) => c.seccion === 'clave').map((c) => ({ numero: r.numero, inicio: c.inicio }))).sort((a, b) => a.inicio - b.inicio)
-  claves.forEach((c, i) => zonas.push({ numero: c.numero, inicio: c.inicio, fin: claves[i + 1]?.inicio ?? texto.length }))
+  // La explicación de una clave llega hasta la clave siguiente o el fin de su
+  // sección de claves (nunca abarca el puntaje u otra sección posterior).
+  // Un subtítulo interno («PARTE 2») tampoco pertenece a la explicación anterior.
+  const finDeSeccion = (pos: number) => { const s = secciones.find((x) => x.tipo === 'claves' && pos >= x.inicio && pos < x.fin); return Math.min(s?.fin ?? texto.length, ...(s?.subtitulos.filter((p) => p > pos) ?? [])) }
+  claves.forEach((c, i) => zonas.push({ numero: c.numero, inicio: c.inicio, fin: Math.min(claves[i + 1]?.inicio ?? texto.length, finDeSeccion(c.inicio)) }))
   return zonas
 }
 export const reactivoEnPosicion = (zonas: ReturnType<typeof zonasDeReactivos>, pos: number) => zonas.find((z) => pos >= z.inicio && pos < z.fin)?.numero ?? null

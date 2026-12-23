@@ -38,7 +38,7 @@
 // acotada futura, cuyo resultado deberá pasar otra vez por este motor.
 
 import { compararContexto, type ContextoEducativo } from '@/lib/acervo/evidencia'
-import { auditarReactivos, coherenciaDelMaterial, evaluarReactivo, iguales, operacionDe, racional, reactivosDe, resultadosEscritos, type Problema, type Reactivo } from './reactivos'
+import { auditarReactivos, coherenciaDelMaterial, estructuraDe, evaluarReactivo, iguales, operacionDe, racional, reactivosDe, resultadosEscritos, type Problema, type Reactivo } from './reactivos'
 
 export const correccionActiva = (env = process.env) => env.CORRECCION_DETERMINISTA === '1'
 export const CONFIG_CORRECCION = { metadatos: false }
@@ -208,14 +208,19 @@ export function corregirMaterial(texto: string, opciones: { destino?: ContextoEd
     correcciones.push({ tipo, reactivo, resultado: r.resultado, motivo: r.resultado === 'aplicada' ? intento.motivo : 'introduce_inconsistencia' })
   }
   const sinProblema = (n: number, problema: Problema) => (t: string) => !auditarReactivos(t).problemas.some((p) => p.numero === n && p.problema === problema)
+  // Estructura no confiable (numeración repetida, claves sin reactivo o
+  // reactivos sin su clave): ninguna corrección que dependa de la asociación
+  // reactivo–clave ni del número de reactivos; la detección sigue.
+  const estructura = estructuraDe(actual)
+  if (!estructura.confiable) correcciones.push({ tipo: 'clave', reactivo: null, resultado: 'rechazada', motivo: `estructura_no_confiable:${estructura.motivo}` })
   // Una pasada por reactivo (las posiciones se recalculan tras cada cambio).
-  for (const numero of reactivosDe(actual).map((r) => r.numero)) {
+  for (const numero of estructura.confiable ? reactivosDe(actual).map((r) => r.numero) : []) {
     const r = reactivosDe(actual).find((x) => x.numero === numero)
     if (r) registrar('clave', numero, corregirClave(actual, r), sinProblema(numero, 'clave_incorrecta'))
     const r2 = reactivosDe(actual).find((x) => x.numero === numero)
     if (r2) registrar('resultado_operacion', numero, corregirResultado(actual, r2), (t) => { const x = reactivosDe(t).find((y) => y.numero === numero); return !!x && evaluarReactivo(x).problemas.length === 0 })
   }
-  registrar('puntaje_total', null, corregirPuntaje(actual, reactivosDe(actual)), (t) => !coherenciaDelMaterial(t, reactivosDe(t).length).incoherencias.includes('puntaje_incoherente'))
+  if (estructura.confiable) registrar('puntaje_total', null, corregirPuntaje(actual, reactivosDe(actual)), (t) => !coherenciaDelMaterial(t, reactivosDe(t).length).incoherencias.includes('puntaje_incoherente'))
   registrar('escala_rubrica', null, corregirEscala(actual), (t) => !coherenciaDelMaterial(t, 0).incoherencias.some((i) => i.startsWith('escala_')))
   registrar('metadatos_fase', null, corregirMetadatos(actual, opciones.destino ?? null), (t) => !compararContexto(t, opciones.destino!).discrepancias.includes('encabezado_incorrecto'))
   // V3-B: lo que exige reescribir contenido, agrupado por material.

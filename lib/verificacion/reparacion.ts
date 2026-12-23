@@ -42,7 +42,7 @@
 import type { ContextoEducativo } from '@/lib/acervo/evidencia'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { explicacionNombraOtraLetra, PREFIJO_CLAVE, reemplazar, type SolicitudReparacion } from './correccion'
-import { AUTOCORRECCION, auditarReactivos, bloquesDe, palabrasMezcladas, reactivoEnPosicion, zonasDeReactivos, comparacionDe, polaridadDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
+import { AUTOCORRECCION, estructuraDe, racional, auditarReactivos, bloquesDe, palabrasMezcladas, reactivoEnPosicion, zonasDeReactivos, comparacionDe, polaridadDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
 import { motivoErrorApi } from './verificador'
 import { advertenciaDeResiduales, DEFECTOS_RESIDUALES, MAXIMO_RESIDUALES, type Residual } from './advertencia'
 
@@ -106,6 +106,8 @@ function esperadoDe(r: Reactivo): Q | null {
 // en forma de letra (la clave se reescribe sin ambigüedad), con algún defecto
 // elegible. Sin claves explícitas (cuestionario) también se reparan.
 export function reactivosParaReparar(texto: string, reparacion: SolicitudReparacion): ReactivoSolicitado[] {
+  // Sin una asociación confiable reactivo–clave–explicación no se repara nada.
+  if (!estructuraDe(texto).confiable) return []
   const porReactivo = new Map<number, DefectoReparable[]>()
   for (const h of reparacion.hallazgos) if (h.reactivo !== null && REPARABLES.has(h.tipo)) porReactivo.set(h.reactivo, [...(porReactivo.get(h.reactivo) ?? []), h.tipo as DefectoReparable])
   const reactivos = reactivosDe(texto)
@@ -373,6 +375,7 @@ export function referenciaObsoleta(antes: string, despues: string, numero: numbe
   const sustituidas = [...a.opciones].filter(([l, o]) => d.opciones.has(l) && d.opciones.get(l)!.texto.trim() !== o.texto.trim() && o.texto.trim())
   if (!sustituidas.length) return false
   const renglonesOpcion = new Set((d.apariciones ?? [...d.opciones.values()]).map((o) => o.inicio))
+  const sinClave = !a.claves.some((c) => c.letra)
   const zonas = zonasDeReactivos(despues).filter((z) => z.numero === numero)
   for (const z of zonas) {
     let pos = z.inicio
@@ -380,8 +383,16 @@ export function referenciaObsoleta(antes: string, despues: string, numero: numbe
       const esOpcion = renglonesOpcion.has(pos)
       pos += linea.length + 1
       if (esOpcion) continue
+      // El enunciado no es explicación.
+      if (pos - linea.length - 1 === d.inicio) continue
       for (const [letra, o] of sustituidas) {
         const viejo = escapar(o.texto)
+        // Sin clave escrita, la explicación es la única evidencia de la
+        // respuesta: si cita el valor de la opción sustituida («… obteniendo
+        // 8/12»), aunque no nombre su letra, sustituirla podría quitar la
+        // respuesta correcta. (Con clave, la opción de la clave nunca se toca
+        // y un valor intermedio del procedimiento no la respalda.)
+        if (sinClave && racional(o.texto.trim()) && new RegExp(`(?<![\\d/.,])${viejo}(?![\\d/]|[.,]\\d)`, 'u').test(linea)) return true
         if (new RegExp(`(?<![\\p{L}\\d])\\(?${letra}\\)\\s*[:=—–-]?\\s*${viejo}(?![\\d/])|\\bopci[oó]n\\s+\\(?${letra}\\)?[\\s:,—–-]{0,4}${viejo}(?![\\d/])`, 'iu').test(linea)) return true
       }
     }
@@ -486,11 +497,13 @@ export function repararIntegridad(texto: string, o: { opcionesEsperadas?: number
   const resultados: ResultadoIntegridad[] = []
   const repetidos = (t: string) => { const vistos = new Set<number>(); return new Set(reactivosDe(t).map((r) => r.numero).filter((n) => vistos.has(n) || !vistos.add(n))) }
   const numeros = [...new Set(reactivosDe(actual).map((r) => r.numero))]
+  // Estructura no confiable: los defectos se registran, nada se modifica.
+  const confiable = estructuraDe(actual).confiable
   for (const numero of numeros) {
     for (const defecto of ORDEN_INTEGRIDAD) {
       const r = reactivosDe(actual).find((x) => x.numero === numero)
       if (!r || !integridadDe(r, { opcionesEsperadas: o.opcionesEsperadas, numerosRepetidos: repetidos(actual) }).includes(defecto)) continue
-      const intento = defecto === 'numeracion_duplicada' || defecto === 'cantidad_opciones' || defecto === 'opciones_duplicadas' ? { motivo: 'sin_reparacion_inequivoca' } : repararDefecto(actual, r, defecto, o.fase ?? null)
+      const intento = !confiable ? { motivo: 'estructura_no_confiable' } : defecto === 'numeracion_duplicada' || defecto === 'cantidad_opciones' || defecto === 'opciones_duplicadas' ? { motivo: 'sin_reparacion_inequivoca' } : repararDefecto(actual, r, defecto, o.fase ?? null)
       const motivo = 'texto' in intento ? aceptarEstructural(actual, intento.texto, numero, defecto) : intento.motivo
       if ('texto' in intento && !motivo) { actual = intento.texto; resultados.push({ numero, defecto, resultado: 'reparada', motivo: 'validada' }) } else resultados.push({ numero, defecto, resultado: 'residual', motivo: motivo! })
     }
