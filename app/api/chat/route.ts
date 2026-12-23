@@ -10,7 +10,7 @@ import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesd
 import { MENSAJE_AJUSTE_SIN_IDENTIDAD } from '@/lib/planeacion/aprobarAjuste'
 import { alcanceDeInstruccion, mencionaCurricular, baseVigente, construirBorradorAjustado, contextoParaAjuste, continuarAjuste, huellaBorrador, registrarAjuste, ETIQUETA_AJUSTE, type BaseAjuste } from '@/lib/planeacion/modificarPlaneacion'
 import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferenciaPlaneacion, pideModificar, resolverModificacionGuardada, ultimaRespuestaEsPregunta, versionConsultada } from '@/lib/planeacion/consultaPlaneaciones'
-import { MARCADOR_DOCUMENTO_RECUPERADO, conIdentidadMaterial, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tipoMaterialDelTexto, tipoMaterialExplicito, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
+import { detectarSolicitudVersion, referenciaDocumento, MARCADOR_DOCUMENTO_RECUPERADO, conIdentidadMaterial, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tipoMaterialDelTexto, tipoMaterialExplicito, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
@@ -64,7 +64,7 @@ import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeRef
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
-import { archivosDerivadosCanonicos, compactarHistorialConReferente, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
+import { archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { ensamblarEdicion, lineaAlcance, lineaEdicion, mapaDelDocumento, totalDeAmpliacion, totalesDeMensaje, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
@@ -213,6 +213,10 @@ const MENSAJE_PARCIAL_NO_SEGURA = 'No pude aplicar ese cambio sin arriesgar el r
 // versión que aparente corregirlo.
 const MENSAJE_DEFECTO_PERSISTENTE = 'No logré corregir ese error sin modificar otras partes del documento, así que lo dejé como estaba. Puedes indicarme con más detalle cómo corregirlo.'
 const mensajeDeRechazo = (motivo: string) => (motivo === 'defecto_persistente' || motivo === 'defecto_nuevo' ? MENSAJE_DEFECTO_PERSISTENTE : MENSAJE_PARCIAL_NO_SEGURA)
+// Pedido que requiere contenido de una versión ANTERIOR: no se reconstruye
+// lo que no se puede verificar (mismo texto que la respuesta segura P2a del
+// cliente para «editar»).
+const MENSAJE_VERSION_ANTERIOR = 'Necesito identificar con seguridad qué documento o versión anterior quieres modificar. No modifiqué ningún documento.'
 const MENSAJE_CONSERVACION_NO_SEGURA = 'No pude aplicar el cambio sin modificar el contenido que pediste conservar, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.'
 const MENSAJE_REFERENTE_NO_VERIFICADO = 'No pude verificar ese documento en este momento, así que no lo modifiqué. Intenta de nuevo en unos segundos.'
 const MENSAJE_EDICION_SIN_DOCUMENTO = 'No encuentro el contenido de ese documento en esta conversación, así que no lo modifiqué ni generé un archivo con una versión anterior. Pégame el texto o pídeme generarlo de nuevo y aplico el cambio.'
@@ -695,6 +699,15 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   let anexoDelTurno: { plan: PlanAnexo; cantidad: number } | null = null
   // Edición PARCIAL por parches (lib/chat/edicionParcial.ts): plan del turno.
   let parcialDelTurno: PlanEdicion | null = null
+  // El pedido necesita contenido HISTÓRICO: lo detectan los mismos detectores
+  // deterministas del cliente (detectarSolicitudVersion: «la versión
+  // anterior», «como estaba», «deshaz el cambio»; referenciaDocumento →
+  // 'otro': «el primer examen») o lo marca Nivel0 (referencia_version_anterior).
+  // La generación conserva entonces el historial completo, como siempre. Solo
+  // una referencia explícita a una VERSIÓN (no un «ayer» o «el lunes», que
+  // pueden ser parte del pedido) impide reconstruir zonas (abajo).
+  let versionAnteriorDelTurno = detectarSolicitudVersion(String(mensaje ?? '')) !== null
+  let conservarVersionesDelTurno = versionAnteriorDelTurno || referenciaDocumento(String(mensaje ?? '')) === 'otro'
   // Vínculo del resultado con el referente, para guardarlo con el mensaje en
   // un turno duradero: solo con un referente válido (con copia canónica que
   // completar_turno_chat pueda comprobar); el cliente sigue reconciliando.
@@ -1125,6 +1138,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Acervo educativo (F2): evidencia del turno y presentación de sus fuentes
   // citadas (solo las que pasan las comprobaciones deterministas).
   let evidenciaAcervo: EvidenciaAcervo | null = null
+  // Tamaño de la evidencia agregada al contexto (telemetría de la generación).
+  let caracteresEvidencia = 0
   // Generación educativa elegible (por lo que el turno GENERA, no por una
   // etiqueta): material o explicación nuevos, planeación, documento o una
   // edición que cambia contenido; nunca una entrega o conversión sin cambios.
@@ -1727,7 +1742,8 @@ ${partes.claves}` : partes.reactivos
         // sale del documento ensamblado (CASO 3).
         if (!anexoDelTurno && !tipoHerramientaEfectivo) {
           // Alcance recibido (solo operaciones e identificadores validados).
-          console.log(`[NIVEL0] alcance=${clasificacion.alcance_edicion ? lineaAlcance(clasificacion.alcance_edicion.cambios) : 'omitido'}`)
+          console.log(`[NIVEL0] alcance=${clasificacion.alcance_edicion ? lineaAlcance(clasificacion.alcance_edicion.cambios) : 'omitido'}${clasificacion.alcance_edicion?.referencia_version_anterior ? ' version_anterior=si' : ''}`)
+          if (clasificacion.alcance_edicion?.referencia_version_anterior) versionAnteriorDelTurno = conservarVersionesDelTurno = true
           const decision: ReturnType<typeof planificarEdicion> = clasificacion.alcance_edicion ? planificarEdicion(referente.texto, clasificacion.alcance_edicion, null, { conservacionExplicita: conservacionExplicita(String(mensaje ?? '')), totalesMensaje: totalesDeMensaje(String(mensaje ?? '')) }) : { via: 'aclaracion', motivo: 'alcance_omitido', objetivos: [] }
           console.log(lineaEdicion(decision))
           const aviso = mensajeDeDecision(decision, mapaDelDocumento(referente.texto))
@@ -1736,6 +1752,13 @@ ${partes.claves}` : partes.reactivos
             anexoDelTurno = { plan: planAnexo, cantidad: decision.cantidad }
             mensajeConDocumento = construirPromptAnexo(referente.texto, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: decision.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })
             console.log(`[ANEXO] plan modo=${planAnexo.modo} existentes=${planAnexo.existentes} solicitados=${decision.cantidad} puntaje=${planAnexo.puntaje ? 'si' : 'no'} referencias_total=${planAnexo.referencias.filter((r) => r.tipo === 'total').length} referencias_cantidad=${planAnexo.referencias.filter((r) => r.tipo === 'cantidad').length} origen=alcance`)
+          }
+          // Una edición parcial que tendría que GENERAR contenido de una
+          // versión anterior no puede comprobar que reproduce el original:
+          // no se reconstruye; aclaración (las operaciones deterministas sí siguen).
+          if (decision.via === 'parches' && decision.plan.generar.some((g) => g.motivo === 'solicitada') && versionAnteriorDelTurno) {
+            console.log('[EDICION] via=aclaracion motivo=version_anterior_no_verificable')
+            return respuestaTexto(MENSAJE_VERSION_ANTERIOR)
           }
           if (decision.via === 'parches') {
             parcialDelTurno = decision.plan
@@ -2082,7 +2105,11 @@ ${partes.claves}` : partes.reactivos
         // fuentes anteriores solo se prefieren y se presentan únicamente si se
         // vuelven a citar. Sin IA; sin términos de tema o sin fragmentos
         // pertinentes no hay evidencia (precisión educativa igual).
-        if (acervoActivo() && contextoEducativoDelTurno) {
+        // Edición parcial puramente estructural (sin zonas de contenido por
+        // generar): no hace falta evidencia curricular.
+        const soloEstructural = !!parcialDelTurno && parcialDelTurno.generar.every((g) => g.motivo === 'dependencia')
+        if (soloEstructural) console.log('[ACERVO] omitido motivo=edicion_estructural')
+        if (acervoActivo() && contextoEducativoDelTurno && !soloEstructural) {
           try {
             const temaEdicion = edicionConContenido ? temaDelDocumento(edicionConContenido.texto) : null
             const consultaAcervo = temaEdicion ? `${temaEdicion.tema} ${String(mensaje ?? '')} ${temaEdicion.frecuentes}` : String(mensaje ?? '')
@@ -2091,6 +2118,7 @@ ${partes.claves}` : partes.reactivos
             const bloqueAcervo = evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : ''
             // La precisión ya va en todo turno educativo (arriba); aquí solo la evidencia.
             if (bloqueAcervo) contextoEnriquecido += `\n\n${bloqueAcervo}`
+            caracteresEvidencia = bloqueAcervo.length
             console.log(`[ACERVO] intencion=${clasificacion.intencion_principal} fase=${evidenciaAcervo?.fase ?? '-'} terminos=${evidenciaAcervo?.terminos.join(',') ?? '-'} recuperados=${evidenciaAcervo?.recuperados ?? 0} piezas=${evidenciaAcervo?.piezas.map((x) => `${x.clave}:${x.fragmento.identidad}${x.fragmento.pagina ? `@${x.fragmento.pagina}` : ''}${x.complementaria ? '(complementaria)' : ''}`).join(',') || '-'} caracteres=${bloqueAcervo.length} ms=${evidenciaAcervo?.ms ?? 0}`)
           } catch (e) {
             evidenciaAcervo = null
@@ -2649,6 +2677,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
       candidatoVisual ? instruccionVisual(candidatoVisual) : '',
     ],
   })
+  // Operaciones sobre el documento activo: historial sin versiones completas
+  // redundantes (el snapshot canónico va en la instrucción del turno).
+  const compactacion = edicionDelReferente && referente ? historialParaGeneracion(historialMensajes, referente, { conservarVersiones: conservarVersionesDelTurno }) : null
+  const historialGeneracion = compactacion?.historial ?? historialMensajes
   const parametrosClaude = {
     model: 'claude-sonnet-4-6' as const,
     // Antes en 3000 — un documento largo real (una planeación de 10 días
@@ -2675,7 +2707,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         }
       : {}),
     messages: [
-      ...historialMensajes,
+      ...historialGeneracion,
       {
         role: 'user' as const,
         // varias imágenes: un bloque 'image' por foto (Claude las lee
@@ -2715,6 +2747,16 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
     ],
   }
 
+  // Contexto de la generación por componente (tokens ESTIMADOS ≈ caracteres/4;
+  // los reales y la caché los da [USO_CHAT]). Sin contenido.
+  if (compactacion) {
+    const est = (n: number) => Math.round(n / 4)
+    const dinamico = parametrosClaude.system.filter((b) => !('cache_control' in b && b.cache_control)).reduce((t, b) => t + b.text.length, 0)
+    const instruccion = typeof mensajeConDocumento === 'string' ? mensajeConDocumento.length : 0
+    const antes = est(compactacion.caracteresAntes + dinamico + instruccion)
+    const despues = est(compactacion.caracteresDespues + dinamico + instruccion)
+    console.log(`[CONTEXTO_GENERACION] ruta=${parcialDelTurno ? 'parcial' : anexoDelTurno ? 'anexo' : 'edicion'} historial_original=${est(compactacion.caracteresAntes)} historial_compacto=${est(compactacion.caracteresDespues)} instruccion=${est(instruccion)} zonas=${parcialDelTurno?.generar.length ?? '-'} evidencia=${est(caracteresEvidencia)} sistema_no_cacheado=${est(dinamico)} estimado_antes=${antes} estimado_despues=${despues} reduccion=${antes ? Math.round((1 - despues / antes) * 100) : 0}% historico=${conservarVersionesDelTurno ? 'si' : 'no'} (tokens estimados; reales en [USO_CHAT])`)
+  }
   // [IMAGEN][MODELO] — log temporal de auditoría del pipeline de
   // imágenes: cuántos bloques 'image' de verdad quedaron en el mensaje
   // que se le manda a Claude, justo antes de cualquiera de las

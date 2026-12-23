@@ -158,16 +158,33 @@ function esDocumentoEspecializado(texto: string): boolean {
 // versiones anteriores de documentos (cualquier otro documento formal
 // genérico) por su título, en el mismo orden: Nivel0 conserva qué documento
 // se mostró en cada turno sin cargar su contenido completo.
-export function compactarHistorialConReferente<T extends { role: string; content: string }>(historial: T[], referente: ReferenteDocumento | null): T[] {
+export function compactarHistorialConReferente<T extends { role: string; content: string }>(historial: T[], referente: ReferenteDocumento | null, o: { activo?: (titulo: string) => string } = {}): T[] {
   if (!referente) return historial
   const documento = normal(referente.texto)
   const { titulo } = describirDocumento(referente.texto)
   return historial.map((h) => {
     if (h.role !== 'assistant') return h
-    if (normal(h.content).includes(documento)) return { ...h, content: `[DOCUMENTO ACTIVO: «${titulo}» — ver «DOCUMENTO ACTIVO» en el contexto]` }
+    if (normal(h.content).includes(documento)) return { ...h, content: o.activo ? o.activo(titulo) : `[DOCUMENTO ACTIVO: «${titulo}» — ver «DOCUMENTO ACTIVO» en el contexto]` }
     if (esDocumentoFormal(h.content) && !esDocumentoEspecializado(h.content)) return { ...h, content: `[DOCUMENTO ANTERIOR: «${describirDocumento(h.content).titulo}»]` }
     return h
   })
+}
+
+// Historial para la GENERACIÓN de una operación sobre el documento activo
+// (edición parcial, corrección, anexo o edición completa del referente). El
+// snapshot canónico vigente va en la instrucción del turno: el historial no
+// repite versiones completas (compactarHistorialConReferente, el mismo
+// criterio que Nivel0). Memoria sin otra llamada: los mensajes del docente
+// (preferencias, restricciones, instrucciones) y las respuestas
+// conversacionales del asistente se conservan COMPLETOS: solo se compactan
+// las versiones documentales redundantes. conservarVersiones (el pedido se
+// refiere a contenido histórico): historial completo, como siempre. Nada
+// persistido cambia.
+export function historialParaGeneracion<T extends { role: string; content: string }>(historial: T[], referente: ReferenteDocumento, o: { conservarVersiones?: boolean } = {}): { historial: T[]; caracteresAntes: number; caracteresDespues: number } {
+  const caracteres = (h: T[]) => h.reduce((t, x) => t + x.content.length, 0)
+  if (o.conservarVersiones) return { historial, caracteresAntes: caracteres(historial), caracteresDespues: caracteres(historial) }
+  const compacto = compactarHistorialConReferente(historial, referente, { activo: (titulo) => `[DOCUMENTO VIGENTE: «${titulo}» — su contenido actual va en la instrucción de este turno]` })
+  return { historial: compacto, caracteresAntes: caracteres(historial), caracteresDespues: caracteres(compacto) }
 }
 
 // Identidad documental del resultado de una edición. La pertenencia la

@@ -872,6 +872,74 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     x = await parcial(V6, `@@ZONA:R10@@\n${V6.slice(z10[0].inicio, z10[0].fin)}\n@@ZONA:R10.clave@@\n${V6.slice(z10[1].inicio, z10[1].fin).replace('Para simplificar', 'Al simplificar')}`, M7, P7)
     verificar(reparadaEnZona && x.generaciones === 1 && (x.mensaje?.texto ?? '').startsWith('No logré corregir ese error sin modificar otras partes del documento') && !x.versionDe && registro.some((l) => l.includes('[EDICION] rechazado') && l.includes('motivo=defecto_persistente')),
       '16v. Si la generación deja el defecto, V3-B lo repara SOLO en la zona cuando es seguro; si aun así persiste: documento vigente (con su advertencia), sin versión engañosa ni reintento')
+    // ---------- Contexto de generación compacto (operaciones documentales) ----------
+    // Conversación real de la ronda 16: versiones completas anteriores en el
+    // historial y una preferencia del docente FUERA de los últimos seis turnos.
+    const BASE16 = F('r16-t1-examen-claves-agrupadas-pregunta-mayusculas-4.txt')
+    const PREFERENCIA = 'Para todo lo que hagamos en esta conversación usa números pequeños y lenguaje sencillo para mis alumnos.'
+    const EXPLICACION_LARGA = 'De acuerdo, usaré números pequeños y lenguaje sencillo. ' + 'Para fracciones equivalentes conviene partir de material concreto, como tiras de papel y pizzas dibujadas, antes de pasar a la notación. '.repeat(12) + 'FIN-EXPLICACION'
+    const HIST16 = [
+      { role: 'user', content: PREFERENCIA }, { role: 'assistant', content: EXPLICACION_LARGA },
+      { role: 'user', content: 'Elabora un examen de fracciones equivalentes para cuarto grado' }, { role: 'assistant', content: BASE16 },
+      { role: 'user', content: 'Cambia únicamente la pregunta 7 por un problema de pizzas' }, { role: 'assistant', content: BASE16.replace('¿Cuál de estas parejas', '¿Qué pareja') },
+      { role: 'user', content: 'Aumenta la dificultad de las preguntas 3 y 5' }, { role: 'assistant', content: V2 },
+      { role: 'user', content: 'Elimina la pregunta 4' }, { role: 'assistant', content: V2 },
+      { role: 'user', content: 'Mejora las instrucciones' }, { role: 'assistant', content: V2 },
+      { role: 'user', content: 'Agrega tres preguntas' }, { role: 'assistant', content: V6 },
+    ]
+    const conHistorial = async (alcance: unknown, fragmentos: string, texto = M7) => {
+      canonico = V6; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+      nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: alcance })]
+      generado = fragmentos
+      const res = await enviar(texto, { historial: HIST16, documentoReferente: { id: 'msg-base', texto: V6 } })
+      const gen = llamadas.find((c) => c.stream)
+      return { ...res, generada: !!gen, mensajes: JSON.stringify(gen?.messages ?? []), mensaje: mensajeDeRespuesta(res.texto), contexto: registro.find((l) => l.startsWith('[CONTEXTO_GENERACION]')) ?? '' }
+    }
+    const veces2 = (t: string, sub: string) => t.split(sub).length - 1
+    const FR7 = `@@ZONA:R10@@\n${R10OK}\n@@ZONA:R10.clave@@\n${K10OK}`
+    let y = await conHistorial(P7, FR7)
+    const mensajesCompactos = y.mensajes
+    const reduccion = Number(y.contexto.match(/reduccion=(\d+)%/)?.[1] ?? 0)
+    verificar(y.mensaje?.texto === V6.slice(0, z10[0].inicio) + R10OK + V6.slice(z10[0].fin, z10[1].inicio) + K10OK + V6.slice(z10[1].fin) && y.versionDe === 'msg-base' && !y.mensaje?.residuales
+      && !mensajesCompactos.includes('¿Cuál de estas parejas de fracciones NO son equivalentes?') && veces2(mensajesCompactos, 'Una receta necesita 3/6 de taza de azúcar') === 1 && !mensajesCompactos.includes('¿Cuál de las siguientes fracciones es equivalente a 1/2?') && mensajesCompactos.includes('[DOCUMENTO ANTERIOR: «📝 EXAMEN»]') && mensajesCompactos.includes('[DOCUMENTO VIGENTE: «📝 EXAMEN»')
+      && mensajesCompactos.includes(PREFERENCIA) && mensajesCompactos.includes(JSON.stringify(EXPLICACION_LARGA).slice(1, -1)) && mensajesCompactos.includes('Cambia únicamente la pregunta 7 por un problema de pizzas') && reduccion >= 50,
+      '16w. Prueba 7 con la conversación real: la generación NO recibe versiones completas anteriores (ni la vigente repetida); conserva literal la preferencia del docente, la respuesta conversacional larga y las instrucciones; mismo documento, versión y residuales; reducción ≥ 50 %')
+    const ACLARA_VERSION = 'Necesito identificar con seguridad qué documento o versión anterior quieres modificar. No modifiqué ningún documento.'
+    y = await conHistorial({ ...P7, referencia_version_anterior: true }, FR7)
+    const conMarca = !y.generada && y.texto.includes(ACLARA_VERSION) && registro.includes('[EDICION] via=aclaracion motivo=version_anterior_no_verificable')
+    y = await conHistorial(P7, FR7, 'Regresa la pregunta 10 a como estaba antes')
+    const sinMarca = !y.generada && y.texto.includes(ACLARA_VERSION)
+    verificar(conMarca && sinMarca,
+      '16x. Zonas por generar que dependen de una versión ANTERIOR (marca de Nivel0 o, sin ella, el detector determinista detectarSolicitudVersion): no se reconstruyen como si fueran el original — aclaración, sin generar ni cambiar el documento')
+    y = await conHistorial(P7, FR7, 'Corrige el error de la pregunta 10 como te pedí ayer')
+    verificar(y.generada && y.mensajes.includes('¿Cuál de estas parejas de fracciones NO son equivalentes?') && y.contexto.includes('historico=si') && y.contexto.includes('reduccion=0%') && y.mensaje?.texto === V6.slice(0, z10[0].inicio) + R10OK + V6.slice(z10[0].fin, z10[1].inicio) + K10OK + V6.slice(z10[1].fin),
+      '16x2. Referencia temporal a otro momento («ayer», referenciaDocumento → otro): la edición sigue, pero con el historial completo de siempre (sin compactar)')
+    process.env.ACERVO_EDUCATIVO = '1'
+    x = await parcial(V2, `@@ZONA:S5+S6@@\n${escala18}`, M18, REAL18)
+    const rpcEstructural = rpcs.filter((q) => q.nombre === 'buscar_acervo').length
+    const acervoOmitido = registro.some((l) => l === '[ACERVO] omitido motivo=edicion_estructural')
+    x = await parcial(R14, `@@ZONA:R7@@\n${R7N}`, 'Cambia la pregunta 7', SUST7)
+    const rpcContenido = rpcs.filter((q) => q.nombre === 'buscar_acervo').length
+    delete process.env.ACERVO_EDUCATIVO
+    verificar(rpcEstructural === 0 && acervoOmitido && rpcContenido > 0,
+      '16y. Evidencia proporcional: eliminar con ajuste de escala (solo estructural) no recupera evidencia; generar contenido nuevo (sustituir R7) sí')
+    // Alcance: anexo y edición completa reciben el documento UNA vez (en la
+    // instrucción); la conversación general conserva su historial tal cual.
+    const veces = (t: string, sub: string) => t.split(sub).length - 1
+    const marcaV6 = 'Una receta necesita 3/6 de taza de azúcar'
+    canonico = V6; nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] } })]; generado = '@@REACTIVOS_NUEVOS@@\nX'
+    let z = await enviar('Agrega dos preguntas más al final', { historial: HIST16, documentoReferente: { id: 'msg-base', texto: V6 } })
+    const enAnexo = JSON.stringify(llamadas.find((c) => c.stream)?.messages ?? [])
+    canonico = V6; nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'reformular', objetivo: ['documento'] }] } })]; generado = V6
+    z = await enviar('Hazlo para tercer grado', { historial: HIST16, documentoReferente: { id: 'msg-base', texto: V6 } })
+    const enCompleta = JSON.stringify(llamadas.find((c) => c.stream)?.messages ?? [])
+    canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general' })]; generado = 'Claro.'
+    z = await enviar('¿Qué opinas de las fracciones equivalentes?', { historial: HIST16, documentoReferente: undefined })
+    const enConversacion = JSON.stringify(llamadas.find((c) => c.stream)?.messages ?? [])
+    verificar(enAnexo.includes('@@REACTIVOS_NUEVOS@@') && veces(enAnexo, marcaV6) === 1 && !enAnexo.includes('¿Cuál de estas parejas de fracciones NO son equivalentes?') && enAnexo.includes(PREFERENCIA)
+      && enCompleta.includes('Devuelve el documento COMPLETO') && veces(enCompleta, marcaV6) === 1 && !enCompleta.includes('¿Cuál de estas parejas de fracciones NO son equivalentes?')
+      && veces(enConversacion, marcaV6) === 1 && enConversacion.includes('¿Cuál de estas parejas de fracciones NO son equivalentes?') && !!z,
+      '16z. Anexo y edición completa: el documento vigente llega UNA sola vez (en la instrucción) y sin versiones anteriores, con la preferencia del docente; la conversación general conserva su historial completo (fuera del alcance)')
     // Pedido no inequívoco: flujo completo de siempre.
     r = await ampliar(T2, T3, 'Agrega 2 preguntas y cambia la redacción de la 3')
     verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && !registro.some((l) => l.startsWith('[ANEXO]')) && !registro.some((l) => l.startsWith('[CONSERVACION]')), '15f. Pedido con otros cambios: edición completa de siempre (sin anexo ni restauración)')

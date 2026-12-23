@@ -9,7 +9,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { type OpcionesPlan, aplicarEdicion, ensamblarEdicion, lineaAlcance, totalesDeMensaje, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
-import { conservacionExplicita, describirDocumento } from '../lib/chat/referenteDocumento'
+import { compactarHistorialConReferente, conservacionExplicita, describirDocumento, historialParaGeneracion } from '../lib/chat/referenteDocumento'
 import { residualesDe } from '../lib/verificacion/reparacion'
 import { alcanceValido, conciliarDocumentoActivo, normalizarClasificacion, type ClasificacionNivel0 } from '../lib/clasificadorNivel0'
 import { aplicarParches, conservaFuera, huellaDe, validarParches } from '../lib/chat/parches'
@@ -448,6 +448,26 @@ const conDos = (r: string) => { const x = ensamblarEdicion(DOS, pDos, Object.fro
 verificar(mapaDelDocumento(DOS).defectos.filter((x) => x.reactivo === 10).map((x) => x.defecto).sort().join() === 'opciones_equivalentes,operacion_incorrecta' && JSON.stringify(pDos.defectos) === '[{"numero":10,"solicitados":["opciones_equivalentes"],"previos":["opciones_equivalentes","operacion_incorrecta"]}]'
   && conDos(R10OK) === 'ok:operacion_incorrecta' && conDos(R10Z) === 'defecto_persistente' && conDos(R10OK.replace('c) 2/3', 'c) 2/5')) === 'defecto_persistente' && conDos(R10OK.replace('c) 2/3', 'c) 3/0')) === 'defecto_nuevo',
   '19e. Validación proporcional: corregir solo las opciones de R10 resuelve el defecto solicitado aunque R10 conserve otro defecto previo NO autorizado (queda como residual); si el solicitado persiste (también como otra pareja equivalente) o aparece uno de otro tipo (denominador cero) → documento vigente')
+
+// 20. Contexto de generación compacto (historial sin versiones completas redundantes)
+const BASE16 = F('r16-t1-examen-claves-agrupadas-pregunta-mayusculas-4.txt')
+const PREF = 'Para todo lo que hagamos usa números pequeños y lenguaje sencillo.'
+const LARGA = 'Claro. ' + 'Te explico con calma cómo pensar las fracciones equivalentes. '.repeat(20)
+const u = (c: string) => ({ role: 'user', content: c }), a = (c: string) => ({ role: 'assistant', content: c })
+const H16 = [u(PREF), a(LARGA), u('Elabora un examen de fracciones equivalentes'), a(BASE16), u('Cambia la pregunta 7'), a(BASE16.replace('¿Cuál de estas parejas', '¿Qué pareja')), u('Aumenta la dificultad de la 3 y la 5'), a(V2), u('Elimina la 4'), a(V2), u('Mejora las instrucciones'), a(V2), u('Agrega tres preguntas'), a(V6)]
+const est = (n: number) => Math.round(n / 4)
+const h7 = historialParaGeneracion(H16, { id: 'x', texto: V6 } as never)
+const textoH7 = h7.historial.map((x) => x.content).join('\n')
+verificar(h7.historial.length === H16.length && h7.historial.filter((x) => x.role === 'user').every((x, i) => x.content === H16.filter((y) => y.role === 'user')[i].content)
+  && textoH7.includes('[DOCUMENTO VIGENTE: «📝 EXAMEN»') && (textoH7.match(/\[DOCUMENTO ANTERIOR: «📝 EXAMEN»\]/g) ?? []).length === 5 && !textoH7.includes('Lupita cortó') && h7.historial[1].content === LARGA,
+  '20a. Historial para generación: mensajes del docente y respuestas conversacionales COMPLETOS (también fuera de los últimos seis turnos); solo las versiones completas → referencia; la vigente señalada, no repetida')
+const completo = historialParaGeneracion(H16, { id: 'x', texto: V6 } as never, { conservarVersiones: true })
+verificar(completo.historial === H16 && completo.caracteresAntes === completo.caracteresDespues && JSON.stringify(compactarHistorialConReferente(H16, { id: 'x', texto: V6 } as never)) === JSON.stringify(H16.map((x) => (x.role === 'assistant' && x.content === V6 ? { ...x, content: '[DOCUMENTO ACTIVO: «📝 EXAMEN» — ver «DOCUMENTO ACTIVO» en el contexto]' } : x.role === 'assistant' && x.content.length > 3000 ? { ...x, content: '[DOCUMENTO ANTERIOR: «📝 EXAMEN»]' } : x))),
+  '20b. Referencia a una versión anterior → historial completo (sin sustituirla por la vigente); Nivel0 conserva exactamente su compactación de siempre')
+const porPrueba = ([[4, 6], [5, 8], [6, 10], [7, 14]] as const).map(([n, k]) => { const r = historialParaGeneracion(H16.slice(0, k), { id: 'x', texto: k === 14 ? V6 : V2 } as never); return `P${n}:${est(r.caracteresAntes)}→${est(r.caracteresDespues)}` })
+console.info(`   · historial estimado por prueba (tokens ≈ caracteres/4): ${porPrueba.join(' · ')}`)
+verificar(porPrueba.every((x) => { const [, a2, b2] = x.match(/:(\d+)→(\d+)/)!.map(Number); return b2 < a2 * 0.2 }),
+  '20c. Pruebas 4–7 de la ronda 16 (historial reconstruido con los fixtures reales): el historial de la generación baja más de 80 % en todas')
 
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }

@@ -128,7 +128,9 @@ export type Aspecto = 'enunciado' | 'opciones' | 'clave' | 'explicacion'
 // (opciones y explicación); lo no incluido se conserva.
 // opciones_protegidas: letras de opciones que el docente pidió conservar.
 export type CambioSolicitado = { operacion: Operacion; objetivo: string[]; aspecto?: Aspecto | null; aspectos?: Aspecto[] | null; opciones_protegidas?: string[] | null; destino?: { antesDe?: string; despuesDe?: string } | null; cantidad?: number | null; total?: number | null }
-export type AlcanceEdicion = { cambios: CambioSolicitado[] }
+// referencia_version_anterior: el pedido se refiere al contenido de una
+// versión ANTERIOR (no la vigente): la generación conserva el historial completo.
+export type AlcanceEdicion = { cambios: CambioSolicitado[]; referencia_version_anterior?: boolean }
 
 export type ParcheEdicion = Parche & { origen: 'solicitado' | 'dependencia'; unidad: string }
 // contexto: rango de SOLO LECTURA que la generación necesita (enunciado y
