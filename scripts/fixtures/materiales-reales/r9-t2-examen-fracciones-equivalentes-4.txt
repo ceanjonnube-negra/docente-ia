@@ -1,0 +1,115 @@
+📝 EXAMEN
+Fase: Fase 4
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Fracciones equivalentes
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que los alumnos reconozcan el concepto de equivalencia entre fracciones, identifiquen fracciones equivalentes mediante representaciones gráficas y procedimientos numéricos, y apliquen este conocimiento en situaciones de medición y reparto.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención. En las preguntas de comprensión, elige la opción que mejor explique la idea. En los ejercicios de cálculo, resuelve la operación y elige la respuesta correcta. Encierra en un círculo la letra de tu respuesta.
+
+✏️ REACTIVOS
+
+SECCIÓN A — COMPRENSIÓN DEL CONCEPTO DE EQUIVALENCIA
+
+1. ¿Qué significa que dos fracciones sean equivalentes?
+a) Que tienen el mismo numerador
+b) Que tienen el mismo denominador
+c) Que representan la misma cantidad, aunque estén escritas de forma diferente
+d) Que una fracción es mayor que la otra
+
+Respuesta correcta: c
+Explicación: Dos fracciones son equivalentes cuando representan exactamente la misma parte de un entero, aunque sus numeradores y denominadores sean distintos. Por ejemplo, 1/2 y 4/8 se ven diferentes, pero ambas representan la mitad de un todo.
+
+2. Una pizza se divide en 4 rebanadas iguales y comes 2. Tu amigo tiene una pizza del mismo tamaño dividida en 8 rebanadas y come 4. ¿Comieron la misma cantidad?
+a) No, porque los números son diferentes
+b) Sí, porque 2/4 y 4/8 son fracciones equivalentes
+c) No, porque tu amigo comió más rebanadas
+d) Sí, pero solo por casualidad
+
+Respuesta correcta: b
+Explicación: 2/4 y 4/8 representan la misma parte del entero: la mitad de cada pizza. Aunque el número de rebanadas cambia, la cantidad comida es igual porque la pizza es del mismo tamaño. Esto ilustra el significado real de la equivalencia: mismo valor, distinta escritura.
+
+3. ¿Cuál de las siguientes imágenes describe mejor lo que son las fracciones equivalentes?
+a) Una barra dividida en 2 partes con 1 sombreada, y otra barra dividida en 4 partes con 1 sombreada
+b) Una barra dividida en 2 partes con 1 sombreada, y otra barra dividida en 4 partes con 2 sombreadas
+c) Una barra dividida en 3 partes con 2 sombreadas, y otra barra dividida en 6 partes con 2 sombreadas
+d) Una barra dividida en 8 partes con 4 sombreadas, y otra barra dividida en 8 partes con 3 sombreadas
+
+Respuesta correcta: b
+Explicación: La opción b muestra 1/2 y 2/4: en ambas barras del mismo tamaño, la parte sombreada ocupa exactamente la mitad. Las opciones a y c no muestran la misma parte del entero, y la d tiene el mismo denominador pero distinto numerador, por lo que representan cantidades diferentes.
+
+4. ¿Cuál de las siguientes afirmaciones es verdadera sobre las fracciones equivalentes?
+a) Siempre tienen el mismo denominador
+b) Se pueden obtener multiplicando o dividiendo el numerador y el denominador por el mismo número entero distinto de cero
+c) Solo existen dos fracciones equivalentes para cada fracción
+d) Solo se pueden obtener sumando el mismo número al numerador y al denominador
+
+Respuesta correcta: b
+Explicación: Para obtener una fracción equivalente se multiplica o divide el numerador y el denominador por un mismo número entero (distinto de cero). Esto funciona porque se mantiene la proporción entre ambos términos. Sumar el mismo número al numerador y al denominador no produce fracciones equivalentes.
+
+5. ¿Por qué 1/2 y 3/6 son fracciones equivalentes?
+a) Porque la diferencia entre numerador y denominador es la misma en las dos
+b) Porque los dos denominadores son pares
+c) Porque al multiplicar 1 × 3 = 3 y 2 × 3 = 6, se mantiene la misma proporción entre numerador y denominador
+d) Porque ambas fracciones tienen un 1 en alguno de sus términos
+
+Respuesta correcta: c
+Explicación: Al multiplicar tanto el numerador como el denominador de 1/2 por el mismo número (en este caso 3), se obtiene 3/6. Como se aplicó la misma operación a los dos términos, la relación entre ellos no cambia y la fracción representa la misma cantidad.
+
+SECCIÓN B — EJERCICIOS DE CÁLCULO
+
+6. ¿Cuál es la fracción equivalente a 1/2 con denominador 8?
+a) 2/8
+b) 3/8
+c) 4/8
+d) 6/8
+
+Respuesta correcta: c
+Explicación: Para pasar del denominador 2 al denominador 8 se multiplica por 4. La misma operación se aplica al numerador: 1 × 4 = 4. Por lo tanto, 1/2 = 4/8. Ambas fracciones representan la mitad del entero.
+
+7. Completa la equivalencia: 3/4 = ___/8
+a) 5
+b) 6
+c) 7
+d) 4
+
+Respuesta correcta: b
+Explicación: Para pasar del denominador 4 al denominador 8 se multiplica por 2. Se aplica lo mismo al numerador: 3 × 2 = 6. Por lo tanto, 3/4 = 6/8. Las dos fracciones representan la misma parte del entero.
+
+8. ¿Cuál de las siguientes fracciones NO es equivalente a 2/4?
+a) 1/2
+b) 4/8
+c) 3/6
+d) 3/8
+
+Respuesta correcta: d
+Explicación: Para verificar la equivalencia se revisa si existe un número entero por el que se pueda multiplicar o dividir numerador y denominador de 2/4 para obtener cada opción. 2/4 simplificada es 1/2. 4/8 simplificada es 1/2. 3/6 simplificada es 1/2. Pero 3/8 simplificada no es 1/2 (3 y 8 no guardan esa proporción), por lo que no es equivalente.
+
+9. ¿Cuánto vale el numerador que falta? 2/3 = ___/9
+a) 4
+b) 5
+c) 6
+d) 3
+
+Respuesta correcta: c
+Explicación: Para pasar del denominador 3 al denominador 9 se multiplica por 3. Se aplica la misma operación al numerador: 2 × 3 = 6. Por lo tanto, 2/3 = 6/9. Las dos fracciones representan la misma parte del entero.
+
+10. Suma: 1/2 + 3/8 = ¿cuánto es?
+a) 4/10
+b) 4/8
+c) 7/8
+d) 5/8
+
+Respuesta correcta: c
+Explicación: Para sumar fracciones con distinto denominador se busca una fracción equivalente de 1/2 con denominador 8: 1/2 = 4/8. Ahora la suma es 4/8 + 3/8 = 7/8. Este procedimiento muestra que las fracciones equivalentes tienen un uso directo en las operaciones con fracciones.
+
+📊 PUNTAJE
+Cada reactivo correcto vale 1 punto.
+Total: 10 puntos
+9-10 puntos: Excelente
+7-8 puntos: Bueno
+5-6 puntos: Suficiente
+0-4 puntos: Necesita reforzamiento

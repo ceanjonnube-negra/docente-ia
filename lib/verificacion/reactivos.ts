@@ -165,18 +165,61 @@ const PROPIEDAD = /\b(?:denominador|numerador|multiplo|m\.?\s?c\.?\s?m\b|minimo 
 // un denominador dado…): ahí dos opciones del mismo valor son distintas a
 // propósito (9/12 y 3/4). En cualquier otra pregunta, dos opciones del mismo
 // valor sí son un defecto, aunque no se pueda calcular la respuesta.
-const FORMA = /\b(?:simplific|minima expresion|irreducible|fraccion impropia|numero mixto|con denominador \d+|en (?:medios|tercios|cuartos|quintos|sextos|septimos|octavos|novenos|decimos|centesimos)\b|en forma de|decimal|porcentaje|se escribe|se lee|representacion grafica)/
-export const preguntaPorForma = (enunciado: string) => FORMA.test(normal(sinAclaraciones(enunciado)))
+const FORMA = /\b(?:simplific|minima expresion|irreducible|mas (?:simple|sencill|reducid)|sin simplificar|fraccion impropia|numero mixto|con denominador \d+|en (?:medios|tercios|cuartos|quintos|sextos|septimos|octavos|novenos|decimos|centesimos)\b|en forma de|decimal|porcentaje|se escribe|se lee|representacion grafica)/
+// Se lee el enunciado COMPLETO: un calificativo entre paréntesis («(en su
+// mínima expresión)») restringe la pregunta igual que fuera de ellos.
+export const preguntaPorForma = (enunciado: string) => FORMA.test(normal(enunciado))
 // «¿Cuál es equivalente a 1/4?», «igual a 3/5»: objetivo = ese valor (si no
 // se pide además una forma concreta).
+// Si al número le sigue un operador («igual a 1/2 + 1/4»), el objetivo es la
+// operación completa (camino directo), nunca su primer término.
 export function objetivoDeIgualdad(enunciado: string): Q | null {
   if (preguntaPorForma(enunciado)) return null
-  const m = normal(sinAclaraciones(enunciado)).match(/\b(?:equivalentes?|igual(?:es)?)\s+a\s+(\d+(?:\s*\/\s*\d+)?)(?!\s*[\d/])/)
+  const m = normal(sinAclaraciones(enunciado)).match(/\b(?:equivalentes?|igual(?:es)?)\s+a\s+(\d+(?:\s*\/\s*\d+)?)(?!\s*(?:[\d/+\-−–×·*÷:]|x\s))/)
   return m ? racional(m[1]) : null
 }
 export function objetivoDelEnunciado(enunciado: string): Objetivo {
-  return PROPIEDAD.test(normal(sinAclaraciones(enunciado))) ? 'propiedad' : 'resultado'
+  return PROPIEDAD.test(normal(enunciado)) ? 'propiedad' : 'resultado'
 }
+
+// ---------- Polaridad del predicado ----------
+// Una sola decisión para todo lo que juzga una respuesta (detección, V3-A,
+// reparación programática e IA, validación posterior y residuales). Se lee el
+// enunciado COMPLETO, con sus paréntesis:
+//   afirmativa: ninguna marca de negación, excepción ni falsedad.
+//   negativa: UNA sola negación, ligada al verbo del predicado dentro de la
+//     pregunta («¿Cuál … NO es/da/cumple…?»), o una excepción explícita sobre
+//     el conjunto («Todas … son …, excepto:»). La correcta es el complemento
+//     exacto de las opciones que cumplen el predicado.
+//   ambigua: cualquier otra marca («falsa», «incorrecta», «errónea», doble
+//     negación, negación fuera de la pregunta, en una cláusula subordinada o
+//     entre paréntesis, «todas menos…»): el motor se abstiene.
+export type Polaridad = 'afirmativa' | 'negativa' | 'ambigua'
+const NEGACION = /\b(?:no|nunca|jamas|tampoco|ningun[oa]?|ni)\b/g
+const HAY_NEGACION = /\b(?:no|nunca|jamas|tampoco|ningun[oa]?|ni)\b/
+const EXCEPCION = /\b(?:excepto|salvo|a excepcion de)\b/g
+const FALSEDAD = /\b(?:incorrect[oa]s?|fals[oa]s?|erroneo|erronea|erroneos|erroneas|equivocad[oa]s?)\b|\btod[oa]s\b.*\bmenos\b/
+const VERBO_PREDICADO = String.raw`(?:es|son|sea|sean|da|dan|tiene|tienen|representa|representan|corresponde|corresponden|cumple|cumplen|equivale|equivalen|resulta|resultan|esta|estan|se\s+obtiene|se\s+obtienen)`
+const NEGATIVA_DIRECTA = new RegExp(String.raw`^\s*(?:¿\s*)?(?:(?:en|con|de)\s+)?(?:cual(?:es)?|que)\b[^,;:()]*?\bno\s+${VERBO_PREDICADO}\b[^,;:()]*\??\s*$`)
+const NEGATIVA_EXCEPCION = /\btod[oa]s\b[^?¿()]*\b(?:excepto|salvo|a excepcion de)\b/
+export function polaridadDe(enunciado: string): Polaridad {
+  const t = normal(enunciado.replace(/^\s*\d{1,2}\s*[.)]\s*/, ''))
+  if (FALSEDAD.test(t)) return 'ambigua'
+  const negaciones = (t.match(NEGACION) ?? []).length
+  const excepciones = (t.match(EXCEPCION) ?? []).length
+  if (!negaciones && !excepciones) return 'afirmativa'
+  if (negaciones + excepciones > 1) return 'ambigua'
+  if (excepciones) return NEGATIVA_EXCEPCION.test(t) ? 'negativa' : 'ambigua'
+  // La negación debe estar en la pregunta (lo que sigue al último «¿») y ser
+  // su predicado principal; nada fuera de la pregunta puede negarse.
+  const i = t.lastIndexOf('¿')
+  const pregunta = i >= 0 ? t.slice(i).replace(/\?[\s\S]*$/, '?') : t
+  if (i >= 0 && HAY_NEGACION.test(t.slice(0, i))) return 'ambigua'
+  return NEGATIVA_DIRECTA.test(pregunta) ? 'negativa' : 'ambigua'
+}
+// Correctas según la polaridad: las que cumplen (afirmativa) o el complemento
+// exacto (negativa; las opciones ya están todas evaluadas por el llamador).
+const segunPolaridad = (letras: readonly string[], cumplen: readonly string[], polaridad: Polaridad) => (polaridad === 'negativa' ? letras.filter((l) => !cumplen.includes(l)) : [...cumplen])
 
 export type Clave = { letra: string | null; valor: string; inicio: number; fin: number; seccion: 'respuesta' | 'clave' }
 export type Reactivo = {
@@ -373,6 +416,8 @@ export type EstadoReactivo = {
   // La respuesta se comprueba contra el enunciado (directo o inverso).
   verificable: boolean
   tipo: 'directo' | 'inverso' | 'comparacion' | 'igualdad' | null
+  // Polaridad del enunciado (polaridadDe): con «ambigua» no hay conclusión.
+  polaridad: Polaridad
   correctas: string[]
   letraClave: string | null
   // Aritmética explícita de la solución (no prueba el planteamiento).
@@ -436,17 +481,22 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
     if (!p.correcto) { operaciones.incorrectas++; problemas.push('operacion_incorrecta') }
     resultadoEscrito = p.final
   }
-  const base: EstadoReactivo = { numero: r.numero, verificable: false, tipo: null, correctas: [], letraClave, operaciones, problemas }
+  const polaridad = polaridadDe(r.enunciado)
+  const base: EstadoReactivo = { numero: r.numero, verificable: false, tipo: null, polaridad, correctas: [], letraClave, operaciones, problemas }
   // Integridad primero: con anomalías estructurales no hay conclusión por
   // valores (la vista por letra no es confiable), pero el defecto queda.
   const integridad = integridadDe(r).filter((d) => d !== 'cantidad_opciones' && d !== 'numeracion_duplicada')
   if (integridad.length) return { ...base, problemas: [...new Set([...problemas, ...integridad])] }
+  // Polaridad ambigua: ninguna conclusión sobre la respuesta (ni clave, ni
+  // correctas, ni opciones equivalentes); la aritmética explícita y la
+  // estructura siguen comprobándose.
+  if (polaridad === 'ambigua') return { ...base, problemas: [...new Set(problemas)] }
   // Condición exacta sobre cada opción («mayor que ambos factores»): se
   // comprueba aunque la pregunta no pida un valor.
   const comparacion = comparacionDe(r.enunciado)
   const operaciones_ = comparacion && r.opciones.size >= 2 ? [...r.opciones].map(([l, o]) => [l, operacionBinaria(o.texto)] as const) : []
   if (comparacion && operaciones_.length && operaciones_.every(([, o]) => o)) {
-    const correctas = operaciones_.filter(([, o]) => cumpleComparacion(o!, comparacion)).map(([l]) => l)
+    const correctas = segunPolaridad(operaciones_.map(([l]) => l), operaciones_.filter(([, o]) => cumpleComparacion(o!, comparacion)).map(([l]) => l), polaridad)
     if (!correctas.length) problemas.push('sin_opcion_correcta')
     if (correctas.length > 1) problemas.push('multiples_correctas')
     for (const c of r.claves) if (c.letra && !correctas.includes(c.letra)) problemas.push('clave_incorrecta')
@@ -458,13 +508,15 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
     const unidadI = unidadComun([...r.opciones.values()].map((o) => o.texto))
     const valoresI = [...r.opciones].map(([l, o]) => [l, valorDe(o.texto, unidadI)] as const)
     if (valoresI.every(([, v]) => v)) {
-      const correctas = valoresI.filter(([, v]) => iguales(v, igualdad)).map(([l]) => l)
+      const correctas = segunPolaridad(valoresI.map(([l]) => l), valoresI.filter(([, v]) => iguales(v, igualdad)).map(([l]) => l), polaridad)
       if (!correctas.length) problemas.push('sin_opcion_correcta')
       if (correctas.length > 1) problemas.push('multiples_correctas')
       for (const c of r.claves) if (c.letra && !correctas.includes(c.letra)) problemas.push('clave_incorrecta')
+      // Distractores del mismo valor: defecto solo en afirmativa (en negativa
+      // los distractores cumplen el predicado y pueden valer lo mismo).
       const grupos = new Map<string, string[]>()
       for (const [l, v] of valoresI) if (!iguales(v, igualdad)) grupos.set(`${v![0]}/${v![1]}`, [...(grupos.get(`${v![0]}/${v![1]}`) ?? []), l])
-      if ([...grupos.values()].some((ls) => ls.length > 1)) problemas.push('opciones_equivalentes')
+      if (polaridad === 'afirmativa' && [...grupos.values()].some((ls) => ls.length > 1)) problemas.push('opciones_equivalentes')
       return { ...base, verificable: true, tipo: 'igualdad', correctas, problemas: [...new Set(problemas)] }
     }
   }
@@ -472,7 +524,7 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
   // opciones del mismo valor siguen siendo un defecto, salvo que se pregunte
   // por una forma concreta.
   if (objetivoDelEnunciado(r.enunciado) === 'propiedad') {
-    if (r.opciones.size >= 2 && !preguntaPorForma(r.enunciado)) {
+    if (polaridad === 'afirmativa' && r.opciones.size >= 2 && !preguntaPorForma(r.enunciado)) {
       const unidadP = unidadComun([...r.opciones.values()].map((o) => o.texto))
       const valoresP = [...r.opciones.values()].map((o) => { const op = operacionBinaria(o.texto); return op ? valorOperacion(op) : valorDe(o.texto, unidadP) })
       if (valoresP.every((v) => v) && new Set(valoresP.map((v) => `${v![0]}/${v![1]}`)).size < valoresP.length) problemas.push('opciones_equivalentes')
@@ -491,15 +543,17 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
     const grupos = new Map<string, string[]>()
     for (const [letra, v] of valores) { const k = `${v![0]}/${v![1]}`; grupos.set(k, [...(grupos.get(k) ?? []), letra]) }
     const claveEsperada = esperado ? `${esperado[0]}/${esperado[1]}` : null
-    if ([...grupos].some(([k, ls]) => ls.length > 1 && k !== claveEsperada)) problemas.push('opciones_equivalentes')
+    if (polaridad === 'afirmativa' && [...grupos].some(([k, ls]) => ls.length > 1 && k !== claveEsperada)) problemas.push('opciones_equivalentes')
     if (!esperado) return { ...base, problemas: [...new Set(problemas)] }
-    const correctas = valores.filter(([, v]) => iguales(v, esperado)).map(([l]) => l)
+    const correctas = segunPolaridad(valores.map(([l]) => l), valores.filter(([, v]) => iguales(v, esperado)).map(([l]) => l), polaridad)
     if (!correctas.length) problemas.push('sin_opcion_correcta')
     if (correctas.length > 1) problemas.push('multiples_correctas')
     for (const c of r.claves) if (c.letra && !correctas.includes(c.letra)) problemas.push('clave_incorrecta')
     return { ...base, verificable: true, tipo: directo ? 'directo' : 'inverso', correctas, problemas: [...new Set(problemas)] }
   }
   const respuestas = r.claves.filter((c) => c.valor)
+  // Respuesta abierta: el complemento no existe; solo se juzga en afirmativa.
+  if (polaridad !== 'afirmativa') return { ...base, problemas: [...new Set(problemas)] }
   // Problema redactado: sin operación en el enunciado, solo se comprueba que
   // la respuesta coincida con la operación escrita (no el planteamiento).
   if (!directo) {

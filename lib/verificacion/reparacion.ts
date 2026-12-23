@@ -42,7 +42,7 @@
 import type { ContextoEducativo } from '@/lib/acervo/evidencia'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { explicacionNombraOtraLetra, PREFIJO_CLAVE, reemplazar, type SolicitudReparacion } from './correccion'
-import { AUTOCORRECCION, auditarReactivos, bloquesDe, palabrasMezcladas, reactivoEnPosicion, zonasDeReactivos, comparacionDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
+import { AUTOCORRECCION, auditarReactivos, bloquesDe, palabrasMezcladas, reactivoEnPosicion, zonasDeReactivos, comparacionDe, polaridadDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
 import { motivoErrorApi } from './verificador'
 import { advertenciaDeResiduales, DEFECTOS_RESIDUALES, MAXIMO_RESIDUALES, type Residual } from './advertencia'
 
@@ -87,7 +87,13 @@ export type ResultadoReparacion = {
 }
 
 // Valor correcto calculado de un reactivo (directo o inverso), si existe.
+// La reparación solo actúa con polaridad AFIRMATIVA (polaridadDe): en una
+// pregunta negativa o ambigua no hay valor «correcto» que fabricar ni
+// distractores que sustituir; el defecto, si es real, queda como residual.
+const afirmativa = (r: Reactivo) => polaridadDe(r.enunciado) === 'afirmativa'
+const comparacionAfirmativa = (r: Reactivo) => (afirmativa(r) ? comparacionDe(r.enunciado) : null)
 function esperadoDe(r: Reactivo): Q | null {
+  if (!afirmativa(r)) return null
   const directo = operacionDe(r.enunciado)
   if (directo) return directo
   const igualdad = objetivoDeIgualdad(r.enunciado)
@@ -106,12 +112,12 @@ export function reactivosParaReparar(texto: string, reparacion: SolicitudReparac
   const salida: ReactivoSolicitado[] = []
   for (const [numero, defectos] of porReactivo) {
     const r = reactivos.find((x) => x.numero === numero)
-    if (!r || r.opciones.size < 2 || r.claves.some((c) => !c.letra)) continue
+    if (!r || r.opciones.size < 2 || r.claves.some((c) => !c.letra) || !afirmativa(r)) continue
     const e = evaluarReactivo(r)
     const unidad = unidadComun([...r.opciones.values()].map((o) => o.texto))
     const valores = [...r.opciones].map(([l, o]) => [l, valorDe(o.texto, unidad)] as const)
     const esperado = esperadoDe(r)
-    const comparacion = comparacionDe(r.enunciado)
+    const comparacion = comparacionAfirmativa(r)
     const sinClave = !r.claves.length
     const diagnostico: string[] = []
     if (comparacion) diagnostico.push(`Condición exacta: el resultado debe ser ${comparacion === 'mayor_que_ambos' ? 'mayor' : 'menor'} que ambos factores. La cumplen: ${e.correctas.join(', ') || 'ninguna'}.`)
@@ -172,7 +178,7 @@ type Plan = { conservar: Set<string>; reemplazar: string[]; semantica: 'verifica
 // Qué opciones se conservan y cuáles se sustituyen; null si no hay una
 // decisión inequívoca (va a IA o queda pendiente).
 function planDe(r: Reactivo, defectos: DefectoReparable[]): Plan | null {
-  if (defectos.includes('sin_opcion_correcta') || defectos.includes('explicacion_contradictoria')) return null
+  if (defectos.includes('sin_opcion_correcta') || defectos.includes('explicacion_contradictoria') || !afirmativa(r)) return null
   const e = evaluarReactivo(r)
   const clave = r.claves.length ? e.letraClave : null
   if (r.claves.length && !clave) return null
@@ -237,7 +243,7 @@ function sustituto(r: Reactivo, letra: string, textos: Map<string, string>, fase
   const valorTexto = (t: string): Q | null => { const op = operacionBinaria(t); return op ? valorOperacion(op) : valorDe(t, unidad) }
   const valoresOtros = otros.map(valorTexto)
   const esperado = esperadoDe(r)
-  const comparacion = comparacionDe(r.enunciado)
+  const comparacion = comparacionAfirmativa(r)
   const distinto = (v: Q | null) => !!v && v[0] > 0 && !valoresOtros.some((w) => iguales(w, v)) && !(esperado && iguales(esperado, v))
   const trabajados = denominadoresDe([r.enunciado, ...otros])
   const maximo = Math.max(...valoresOtros.filter((v): v is Q => !!v).map((v) => v[0] / v[1]), esperado ? esperado[0] / esperado[1] : 0)
@@ -385,7 +391,7 @@ function repararDefecto(texto: string, r: Reactivo, defecto: DefectoIntegridad, 
       const opciones = b.map((x) => ({ ...x, texto: valorFinalAutocorregido(x.texto) ?? x.texto }))
       if (opciones.some((x) => DENOMINADOR_CERO.test(x.texto) || !x.texto.trim() || AUTOCORRECCION.test(x.texto))) return false
       const e = evaluarReactivo(conOpciones(r, opciones))
-      return e.verificable && e.correctas.length === 1 && (!e.letraClave || e.letraClave === e.correctas[0])
+      return e.verificable && e.polaridad === 'afirmativa' && e.correctas.length === 1 && (!e.letraClave || e.letraClave === e.correctas[0])
     })
     if (validos.length !== 1) return { motivo: validos.length ? 'varios_bloques_validos' : 'sin_bloque_comprobable' }
     return { texto: quitarRenglones(texto, bloques.filter((b) => b !== validos[0]).flat()) }
@@ -422,7 +428,7 @@ function repararDefecto(texto: string, r: Reactivo, defecto: DefectoIntegridad, 
     const invalidas = [...r.opciones].filter(([, o]) => (defecto === 'denominador_cero' ? DENOMINADOR_CERO.test(o.texto) : !o.texto.trim() || /^[\s_.\-–—]*$/.test(o.texto)))
     if (r.claves.some((c) => c.letra && invalidas.some(([l]) => l === c.letra))) return { motivo: 'clave_en_opcion_invalida' }
     const sinInvalidas = conOpciones(r, [...r.opciones].filter(([l]) => !invalidas.some(([x]) => x === l)).map(([letra, o]) => ({ letra, ...o })))
-    if (!esperadoDe(sinInvalidas) && !comparacionDe(r.enunciado)) return { motivo: 'resultado_no_calculable' }
+    if (!esperadoDe(sinInvalidas) && !comparacionAfirmativa(r)) return { motivo: 'resultado_no_calculable' }
     const textos = new Map([...r.opciones].map(([l, o]) => [l, o.texto]))
     const cambios: { inicio: number; fin: number; nuevo: string }[] = []
     for (const [letra, o] of invalidas) {
@@ -606,6 +612,7 @@ export function aceptarReparacion(antes: string, despues: string, numero: number
   if (d.enunciado !== a.enunciado) return 'enunciado_modificado'
   if ([...d.opciones.keys()].join() !== [...a.opciones.keys()].join()) return 'opciones_modificadas'
   if (d.claves.length !== a.claves.length) return 'claves_modificadas'
+  if (!afirmativa(a)) return 'polaridad_no_afirmativa'
   const ea = evaluarReactivo(a)
   const ed = evaluarReactivo(d)
   if (ed.problemas.some((p) => OBJETIVOS.has(p))) return `persiste:${ed.problemas.filter((p) => OBJETIVOS.has(p)).join('+')}`
@@ -658,7 +665,7 @@ export async function repararMaterial(cliente: ClienteMensajes, texto: string, r
   // 2. IA: solo los bloques pendientes, una llamada. Un reactivo sin clave ni
   // valor calculable no tiene ancla verificable: no se envía.
   const pendientes = reactivosParaReparar(actual, { ...reparacion, hallazgos: reparacion.hallazgos.filter((h) => h.reactivo !== null && paraIA.includes(h.reactivo)) })
-    .filter((s) => { const r = reactivosDe(actual).find((x) => x.numero === s.numero)!; return r.claves.length || esperadoDe(r) || comparacionDe(r.enunciado) })
+    .filter((s) => { const r = reactivosDe(actual).find((x) => x.numero === s.numero)!; return r.claves.length || esperadoDe(r) || comparacionAfirmativa(r) })
   for (const n of paraIA) if (!pendientes.some((s) => s.numero === n)) reactivos.push({ numero: n, resultado: 'no_reparable', motivo: 'sin_ancla_verificable' })
   const cierre = (extra: Partial<ResultadoReparacion> = {}): ResultadoReparacion => {
     const cambios = cambiosPorRenglon(texto, actual)

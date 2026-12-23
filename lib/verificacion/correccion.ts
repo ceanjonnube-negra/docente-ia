@@ -82,6 +82,9 @@ export function aplicarConValidacion(texto: string, nuevo: string, resuelto: (t:
 function corregirClave(texto: string, r: Reactivo): { nuevo: string | null; motivo: string } {
   const e = evaluarReactivo(r)
   if (!e.verificable || !e.problemas.includes('clave_incorrecta')) return { nuevo: null, motivo: 'no_aplica' }
+  // La clave solo se reescribe con polaridad afirmativa: en negativa el
+  // defecto se detecta (complemento exacto) pero queda como residual.
+  if (e.polaridad !== 'afirmativa') return { nuevo: null, motivo: 'polaridad_no_afirmativa' }
   if (e.correctas.length !== 1 || e.problemas.some((p) => p === 'multiples_correctas' || p === 'sin_opcion_correcta' || p === 'opciones_equivalentes')) return { nuevo: null, motivo: 'ambigua' }
   const letra = e.correctas[0]
   const opcion = r.opciones.get(letra)!

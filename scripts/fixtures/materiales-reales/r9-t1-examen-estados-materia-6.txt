@@ -1,0 +1,111 @@
+📝 EXAMEN
+Fase: Fase 5
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Estados de la materia y sus cambios
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que los alumnos identifiquen las características de los estados de la materia, reconozcan los cambios de estado y comprendan las condiciones que los provocan, aplicando el pensamiento científico.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención y encierra en un círculo la letra de la respuesta correcta. Trabaja de forma individual y con honestidad.
+
+✏️ REACTIVOS
+
+1. ¿Cuál de las siguientes propiedades corresponde únicamente al estado sólido?
+a) No tiene forma propia
+b) Tiene forma y volumen definidos
+c) Sus partículas se mueven libremente
+d) Se expande para ocupar cualquier recipiente
+
+Respuesta correcta: b
+Explicación: En el estado sólido, las partículas están muy juntas y vibran en posiciones fijas, lo que da al sólido una forma y un volumen propios que no cambian fácilmente aunque se le cambie de recipiente.
+
+2. ¿Qué nombre recibe el cambio de estado del agua cuando pasa de líquido a gas por debajo de su punto de ebullición?
+a) Condensación
+b) Fusión
+c) Evaporación
+d) Sublimación
+
+Respuesta correcta: c
+Explicación: La evaporación ocurre en la superficie de un líquido a cualquier temperatura, antes de llegar al punto de ebullición. Es diferente a la ebullición, que ocurre en toda la masa del líquido al alcanzar los 100 °C a nivel del mar.
+
+3. Cuando el vapor de agua del ambiente entra en contacto con un vaso frío y se forman gotitas en su exterior, ¿qué cambio de estado ocurre?
+a) Evaporación
+b) Condensación
+c) Sublimación
+d) Solidificación
+
+Respuesta correcta: b
+Explicación: La condensación es el paso del estado gaseoso al líquido. Ocurre cuando el vapor de agua pierde energía al entrar en contacto con una superficie más fría, lo que reduce el movimiento de sus partículas hasta que se agrupan en forma de gotitas líquidas.
+
+4. ¿Qué ocurre con las partículas de una sustancia cuando recibe calor?
+a) Se acercan más entre sí y se detienen
+b) Pierden masa y desaparecen
+c) Se mueven con mayor rapidez y se separan
+d) Cambian de color y se vuelven más pesadas
+
+Respuesta correcta: c
+Explicación: El calor es energía que se transfiere a las partículas de una sustancia. Al recibirlo, las partículas aumentan su energía cinética, es decir, se mueven más rápido y se alejan unas de otras, lo que puede provocar un cambio de estado.
+
+5. ¿Cuál de los siguientes es un ejemplo de solidificación?
+a) El hielo que se derrite bajo el sol
+b) La ropa mojada que se seca al viento
+c) El agua que se convierte en hielo en el congelador
+d) El vapor que sale de una olla con agua hirviendo
+
+Respuesta correcta: c
+Explicación: La solidificación es el cambio de estado líquido a sólido. Ocurre cuando un líquido pierde suficiente energía térmica (se enfría) hasta que sus partículas disminuyen tanto su movimiento que quedan en posiciones fijas, como cuando el agua se congela.
+
+6. ¿En cuál de los tres estados de la materia las partículas están más separadas y se mueven con mayor libertad?
+a) Sólido
+b) Líquido
+c) Gaseoso
+d) En los tres por igual
+
+Respuesta correcta: c
+Explicación: En el estado gaseoso las partículas tienen muy poca atracción entre sí y se mueven a grandes velocidades en todas direcciones, ocupando todo el espacio disponible. Por eso los gases no tienen forma ni volumen propio.
+
+7. El hielo seco (dióxido de carbono sólido) pasa directamente de sólido a gas sin convertirse en líquido. ¿Cómo se llama este cambio de estado?
+a) Fusión
+b) Ebullición
+c) Sublimación
+d) Condensación
+
+Respuesta correcta: c
+Explicación: La sublimación es el cambio directo del estado sólido al gaseoso sin pasar por el estado líquido. Ocurre en sustancias como el hielo seco o el yodo sólido, bajo ciertas condiciones de temperatura y presión.
+
+8. ¿Qué cambio de estado experimenta la mantequilla cuando se calienta en un sartén?
+a) Sublimación
+b) Fusión
+c) Condensación
+d) Evaporación
+
+Respuesta correcta: b
+Explicación: La fusión es el cambio del estado sólido al líquido. Ocurre cuando una sustancia sólida absorbe suficiente calor para que sus partículas rompan las fuerzas que las mantenían en posición fija y comiencen a moverse con mayor libertad.
+
+9. ¿Cuál de las siguientes afirmaciones describe correctamente al estado líquido?
+a) Tiene forma fija e independiente del recipiente
+b) Sus partículas no se mueven en absoluto
+c) Tiene volumen definido pero adopta la forma del recipiente que lo contiene
+d) Se expande hasta llenar completamente cualquier espacio
+
+Respuesta correcta: c
+Explicación: Las partículas de un líquido están más juntas que en un gas, pero con suficiente libertad para deslizarse unas sobre otras. Por eso el líquido mantiene su volumen pero no su forma: adopta la forma del recipiente donde se encuentra.
+
+10. ¿Cuál de los siguientes cambios de estado implica que una sustancia absorbe energía del ambiente?
+a) Condensación
+b) Solidificación
+c) Deposición (paso de gas a sólido)
+d) Evaporación
+
+Respuesta correcta: d
+Explicación: Los cambios de estado que van de un estado con menor energía a uno con mayor energía —como evaporación, fusión y sublimación— requieren absorber energía del entorno. La evaporación, por ejemplo, absorbe calor del ambiente o de la superficie donde ocurre, razón por la cual sentimos frío al salir mojados de una alberca.
+
+📊 PUNTAJE
+Cada reactivo correcto vale 1 punto.
+Total: 10 puntos
+9-10 puntos: Excelente
+7-8 puntos: Bueno
+5-6 puntos: Suficiente
+0-4 puntos: Necesita reforzamiento
