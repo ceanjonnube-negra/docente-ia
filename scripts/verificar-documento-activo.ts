@@ -633,6 +633,20 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const m12b = mensajeDeRespuesta(r.texto)
     verificar(r.versionDe === 'msg-base' && (m12b?.residuales ?? []).map((x) => `${x.reactivo}.${x.defecto}`).sort().join() === 'null.escala_con_huecos,null.escala_incompleta' && m12b!.texto.includes('1-7 puntos: Necesita apoyo') && m12b!.texto.includes('9-10 puntos: En desarrollo') && registro.some((l) => l.includes('decision=ensamblado_con_advertencia')),
       '15h. Escala con un hueco interno (no resoluble sin inventar): no se normaliza nada; se entrega el documento completo con sus residuales (hueco e inicio en 1) y su advertencia; nunca se descarta el trabajo válido')
+    // Ronda 13: total en las instrucciones → anexo (no edición completa);
+    // el servidor actualiza solo esa cifra; fuentes heredadas; versión.
+    const R13 = F('r13-t1-examen-total-en-instrucciones-4.txt')
+    const n13 = Array.from({ length: 5 }, (_, i) => `${11 + i}. ¿Qué significa que dos fracciones sean equivalentes en el caso ${i + 1}?\n\na) Que tienen el mismo numerador\nb) Que representan la misma parte del entero\nc) Que tienen el mismo denominador\nd) Que suman un entero\n\nRespuesta correcta: b\nExplicación: Dos fracciones equivalentes representan la misma parte del entero aunque se escriban distinto.`).join('\n\n')
+    const sec13 = R13.slice(R13.indexOf('📊')).replace('Total: 10 puntos', 'Total: 15 puntos').replace('9 — 10 puntos', '14 — 15 puntos').replace('7 — 8 puntos', '11 — 13 puntos').replace('5 — 6 puntos', '8 — 10 puntos').replace('0 — 4 puntos', '0 — 7 puntos')
+    r = await ampliar(R13, `@@REACTIVOS_NUEVOS@@\nPARTE 3 — COMPRENSIÓN CONCEPTUAL (AMPLIACIÓN)\n\n${n13}\n@@PUNTAJE@@\n${sec13}\n`, MSG12)
+    const m13 = mensajeDeRespuesta(r.texto)
+    const her13 = extraerFuentesConfirmadas(r.texto).fuentesConfirmadas ?? []
+    verificar(r.mensajeGenerado.includes('@@REACTIVOS_NUEVOS@@') && r.versionDe === 'msg-base' && m13!.texto.includes('Valor: 1 punto por pregunta. Total: 15 puntos.') && m13!.texto.startsWith(R13.slice(0, R13.indexOf('Total: 10'))) && !m13!.residuales
+      && her13.length === 1 && (her13[0] as { heredada?: boolean }).heredada === true && registro.some((l) => /^\[ANEXO\] plan .*referencias_total=1/.test(l)) && registro.some((l) => /^\[ANEXO\] ensamblado .*referencias_total=1 actualizadas=1 .*decision=ensamblado /.test(l)),
+      '15i. Ronda 13: con el total en las instrucciones va por anexo; el servidor lo actualiza a 15 (solo esa cifra); versión, fuentes heredadas y sin residuales')
+    r = await ampliar(R13.replace('Total: 10 puntos.', 'Total: 12 puntos.'), T3, MSG12)
+    verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && registro.some((l) => l.startsWith('[ANEXO] sin_plan motivo=total_contradictorio solicitados=5')),
+      '15j. Total contradictorio en las instrucciones: edición completa de siempre, con el motivo registrado')
     // Pedido no inequívoco: flujo completo de siempre.
     r = await ampliar(T2, T3, 'Agrega 2 preguntas y cambia la redacción de la 3')
     verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && !registro.some((l) => l.startsWith('[ANEXO]')), '15f. Pedido con otros cambios: edición completa de siempre (sin anexo)')

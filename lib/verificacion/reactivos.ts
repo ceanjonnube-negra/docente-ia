@@ -680,8 +680,17 @@ export type Incoherencia = 'puntaje_incoherente' | 'escala_fuera_de_rango' | 'es
 export type LecturaPuntaje = { valor: number | null; total: number | null; rangos: { bajo: number; alto: number; aciertos: boolean; inicio: number; abierto?: 'inferior' | 'superior' }[]; denominadores: number[]; ponderaciones: { puntos: number; desde: number | null; hasta: number | null }[]; penalizacion: boolean; resto: number[] }
 const numeroDe = (t: string) => Number(t.replace(',', '.'))
 // Patrones compartidos (texto normalizado, sin acentos) de valor y total.
-export const VALOR_PUNTAJE = String.raw`cada\s+(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)s?(?:\s+correct[oa]s?)?\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?`
+const UNIDAD_PUNTAJE = String.raw`(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)s?(?:\s+correct[oa]s?)?`
+// Valor por reactivo: «cada pregunta vale 1 punto», «valor por pregunta: 1
+// punto», «valor: 1 punto por pregunta», «1 punto por reactivo».
+export const VALOR_PUNTAJE = String.raw`cada\s+${UNIDAD_PUNTAJE}\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?|valor\s+(?:por|de\s+cada)\s+${UNIDAD_PUNTAJE}\s*:?\s*(\d+(?:[.,]\d+)?)\s*puntos?|valor\s*:?\s*(\d+(?:[.,]\d+)?)\s*puntos?\s+(?:por|cada)\s+${UNIDAD_PUNTAJE}|(\d+(?:[.,]\d+)?)\s*puntos?\s+(?:por|cada)\s+${UNIDAD_PUNTAJE}`
 export const TOTAL_PUNTAJE = String.raw`(?:total(?:\s+de\s+puntos)?|puntaje\s+(?:total|maximo)(?:\s+posible)?|puntos\s+posibles|maximo)\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:puntos?)?|(\d+(?:[.,]\d+)?)\s*puntos\s+posibles|sobre\s+(\d+(?:[.,]\d+)?)\s*puntos`
+// Cifra capturada (la primera alternativa que coincidió) y su posición.
+export const cifraDe = (m: RegExpMatchArray): { valor: number; texto: string; inicio: number } => {
+  const g = m.slice(1).find((x) => x !== undefined)!
+  const inicio = m.index! + m[0].search(new RegExp(`(?<![\\d.,])${g.replace(/[.]/g, '\\.')}(?![\\d])`))
+  return { valor: numeroDe(g), texto: g, inicio }
+}
 export const textoNormal = (t: string) => normal(t)
 export function lecturaPuntaje(seccion: string): LecturaPuntaje {
   // Mismas posiciones que el original (la normalización solo quita acentos).
@@ -693,8 +702,8 @@ export function lecturaPuntaje(seccion: string): LecturaPuntaje {
   const denominadores: number[] = []
   const ponderaciones: LecturaPuntaje['ponderaciones'] = []
   borrar(/^[ \t]*(?:seccion|parte|bloque|apartado)\b([^\n:]*):\s*(\d+(?:[.,]\d+)?)\s*puntos?[ \t.]*$/gm, (m) => { const r = m[1].match(/(?:preguntas?|reactivos?|ejercicios?)\s+(\d+)\s*(?:a|al|-|–)\s*(\d+)/); ponderaciones.push({ puntos: numeroDe(m[2]), desde: r ? Number(r[1]) : null, hasta: r ? Number(r[2]) : null }) })
-  borrar(new RegExp(VALOR_PUNTAJE, 'g'), (m) => { valor = numeroDe(m[1]) })
-  borrar(new RegExp(TOTAL_PUNTAJE, 'g'), (m) => { total ??= numeroDe(m[1] ?? m[2] ?? m[3]) })
+  borrar(new RegExp(VALOR_PUNTAJE, 'g'), (m) => { valor = cifraDe(m).valor })
+  borrar(new RegExp(TOTAL_PUNTAJE, 'g'), (m) => { total ??= cifraDe(m).valor })
   borrar(/^([ \t]*)(\d+)\s*(?:-|–|—|a)\s*(\d+)\s*(puntos?|aciertos?|reactivos?|respuestas?(?:\s+correctas)?)?\s*[:=—–-]/gm, (m) => {
     const a = Number(m[2]); const b = Number(m[3])
     // Posición del límite inferior (para una normalización de un solo número).
@@ -759,6 +768,23 @@ export function evaluarPuntaje(seccion: string, n: number, anterior: { seccion: 
   }
   return { lectura: l, verificable, total, minimo, problemas: [...problemas] }
 }
+// Referencias al puntaje FUERA de su sección (encabezado e instrucciones,
+// antes del primer reactivo), con la posición exacta de cada cifra: valores
+// por reactivo, totales y cualquier otra cifra de puntos no reconocida.
+export type ReferenciasPuntaje = { valores: { valor: number; inicio: number; fin: number }[]; totales: { valor: number; inicio: number; fin: number }[]; otras: number }
+export function referenciasDePuntaje(texto: string): ReferenciasPuntaje | null {
+  const e = estructuraDe(texto)
+  const fin = e.reactivos[0]?.inicio ?? 0
+  const original = texto.slice(0, fin)
+  let t = normal(original)
+  if (t.length !== original.length) return null
+  const valores: ReferenciasPuntaje['valores'] = []
+  const totales: ReferenciasPuntaje['totales'] = []
+  const tomar = (re: RegExp, destino: ReferenciasPuntaje['valores']) => { for (const m of t.matchAll(re)) { const c = cifraDe(m); destino.push({ valor: c.valor, inicio: c.inicio, fin: c.inicio + c.texto.length }) } t = t.replace(re, (x) => ' '.repeat(x.length)) }
+  tomar(new RegExp(VALOR_PUNTAJE, 'g'), valores)
+  tomar(new RegExp(TOTAL_PUNTAJE, 'g'), totales)
+  return { valores, totales, otras: (t.match(/\d+(?:[.,]\d+)?\s*puntos?\b/g) ?? []).length }
+}
 // Sección de puntaje (y escala) del documento según la estructura compartida.
 export function seccionDePuntaje(texto: string): { inicio: number; fin: number; texto: string } | null {
   const e = estructuraDe(texto)
@@ -772,14 +798,21 @@ export function seccionDePuntaje(texto: string): { inicio: number; fin: number; 
 export function coherenciaDelMaterial(texto: string, reactivos: number): { incoherencias: Incoherencia[]; rubrica: { criterios: number; minimo: number; maximo: number; rangos: number } | null } {
   const incoherencias: Incoherencia[] = []
   const n = normal(texto)
-  const valor = n.match(new RegExp(VALOR_PUNTAJE))
+  const valorM = n.match(new RegExp(VALOR_PUNTAJE))
+  const valor = valorM ? [valorM[0], cifraDe(valorM).texto] : null
   const totalM = n.match(new RegExp(TOTAL_PUNTAJE))
-  const total = totalM ? [totalM[0], totalM[1] ?? totalM[2] ?? totalM[3]] : null
+  const total = totalM ? [totalM[0], cifraDe(totalM).texto] : null
   // Examen con sección de puntaje: lectura canónica (total, escala desde el
   // mínimo alcanzable, conversiones, ponderaciones). Sin sección, la
   // comprobación de siempre (valor × reactivos = total).
   const seccion = reactivos > 0 ? seccionDePuntaje(texto) : null
-  if (seccion) incoherencias.push(...evaluarPuntaje(seccion.texto, reactivos).problemas)
+  if (seccion) {
+    const ev = evaluarPuntaje(seccion.texto, reactivos)
+    incoherencias.push(...ev.problemas)
+    // Un total en las instrucciones debe coincidir con el de la sección.
+    const refs = referenciasDePuntaje(texto)
+    if (ev.total !== null && refs?.totales.some((x) => Math.abs(x.valor - ev.total!) > 1e-9) && !incoherencias.includes('puntaje_incoherente')) incoherencias.push('puntaje_incoherente')
+  }
   else if (valor && total && reactivos > 0 && Math.abs(reactivos * Number(valor[1].replace(',', '.')) - Number(total[1].replace(',', '.'))) > 1e-9) incoherencias.push('puntaje_incoherente')
   // Rúbrica: criterios numerados con niveles puntuados «(4)» y una escala de rangos.
   const bloques = texto.split(/^(?=\s*(?:criterio|aspecto|indicador|dimensi[oó]n)\s*\d{1,2}\b)/im).filter((b) => /^\s*(?:criterio|aspecto|indicador|dimensi[oó]n)\s*\d{1,2}\b/i.test(b))

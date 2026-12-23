@@ -38,7 +38,7 @@
 // acotada futura, cuyo resultado deberá pasar otra vez por este motor.
 
 import { compararContexto, type ContextoEducativo } from '@/lib/acervo/evidencia'
-import { auditarReactivos, coherenciaDelMaterial, estructuraDe, evaluarPuntaje, evaluarReactivo, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, VALOR_PUNTAJE, iguales, operacionDe, racional, reactivosDe, resultadosEscritos, type Problema, type Reactivo } from './reactivos'
+import { auditarReactivos, coherenciaDelMaterial, estructuraDe, evaluarPuntaje, evaluarReactivo, cifraDe, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, VALOR_PUNTAJE, iguales, operacionDe, racional, reactivosDe, resultadosEscritos, type Problema, type Reactivo } from './reactivos'
 
 export const correccionActiva = (env = process.env) => env.CORRECCION_DETERMINISTA === '1'
 export const CONFIG_CORRECCION = { metadatos: false }
@@ -144,13 +144,14 @@ export function corregirPuntaje(texto: string, reactivos: Reactivo[]): { nuevo: 
   const n = textoNormal(texto)
   const valores = [...n.matchAll(new RegExp(VALOR_PUNTAJE, 'g'))]
   const totales = [...n.matchAll(new RegExp(TOTAL_PUNTAJE, 'g'))]
-  if (valores.length !== 1 || totales.length !== 1 || n.length !== texto.length) return { nuevo: null, motivo: 'ambigua' }
-  const correcto = reactivos.length * Number(valores[0][1].replace(',', '.'))
-  const t = totales[0]
-  const cifra = t[1] ?? t[2] ?? t[3]
-  if (Math.abs(Number(cifra.replace(',', '.')) - correcto) < 1e-9) return { nuevo: null, motivo: 'no_aplica' }
-  const inicio = t.index! + (t[1] ? t[0].indexOf(cifra, t[0].search(/\d/)) : t[0].indexOf(cifra))
-  return { nuevo: reemplazar(texto, inicio, inicio + cifra.length, Number.isInteger(correcto) ? String(correcto) : String(correcto).replace('.', ',')), motivo: 'valor_por_reactivo' }
+  // Varias referencias (instrucciones y sección) solo si todas dicen lo mismo.
+  const vs = valores.map(cifraDe)
+  const ts = totales.map(cifraDe)
+  if (!vs.length || !ts.length || new Set(vs.map((v) => v.valor)).size !== 1 || new Set(ts.map((t) => t.valor)).size !== 1 || n.length !== texto.length) return { nuevo: null, motivo: 'ambigua' }
+  const correcto = reactivos.length * vs[0].valor
+  if (Math.abs(ts[0].valor - correcto) < 1e-9) return { nuevo: null, motivo: 'no_aplica' }
+  const cifra = Number.isInteger(correcto) ? String(correcto) : String(correcto).replace('.', ',')
+  return { nuevo: [...ts].sort((a, b) => b.inicio - a.inicio).reduce((t, c) => reemplazar(t, c.inicio, c.inicio + c.texto.length, cifra), texto), motivo: 'valor_por_reactivo' }
 }
 
 // Escala de un EXAMEN que empieza en 1 cuando el mínimo alcanzable es 0

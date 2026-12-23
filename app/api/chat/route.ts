@@ -64,7 +64,7 @@ import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeRef
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
-import { archivosDerivadosCanonicos, compactarHistorialConReferente, contenidoConservado, describirDocumento, ensamblarAnexo, leerReferente, planDeAnexo, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
+import { archivosDerivadosCanonicos, compactarHistorialConReferente, contenidoConservado, describirDocumento, actualizarTotalesDelAnexo, diagnosticoDeAnexo, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
@@ -1248,6 +1248,9 @@ ${partes.claves}` : partes.reactivos
     // suficiente (total = reactivos × valor; escala de examen desde 0 si el
     // mínimo alcanzable es comprobable); si no, se entrega con su residual.
     const normalizaciones: string[] = []
+    // Referencias al total en las instrucciones (registradas en el plan).
+    const referencias = actualizarTotalesDelAnexo(texto, plan, reactivosDe(texto).length)
+    texto = referencias.texto
     const total = corregirPuntaje(texto, reactivosDe(texto))
     if (total.nuevo) { texto = total.nuevo; normalizaciones.push('total') }
     const escala = corregirEscalaExamen(texto, reactivosDe(texto).length)
@@ -1264,7 +1267,7 @@ ${partes.claves}` : partes.reactivos
     const l = evaluacion?.lectura
     const lectura = l ? `total=${l.total ?? '-'} valor=${l.valor ?? '-'} esperado=${evaluacion!.total ?? '-'} minimo=${evaluacion!.minimo ?? '-'} escala=${[...l.rangos].sort((x, y) => x.bajo - y.bajo).map((r) => `${r.bajo}-${r.alto}`).join(',') || '-'} conversion=${l.denominadores.join(',') || '-'} ponderaciones=${l.ponderaciones.map((x) => x.puntos).join(',') || '-'} comprobado=${evaluacion!.verificable ? 'si' : 'no'}` : 'sin_seccion'
     const secundarios = (evaluacion?.problemas ?? []).length || (evaluacion && !evaluacion.verificable)
-    console.log(`[ANEXO] ensamblado modo=${plan.modo} existentes=${plan.existentes} nuevos=${cantidad} puntaje=${partes.puntaje ? 'sustituido' : 'sin_cambio'} ${lectura} normalizacion=${normalizaciones.join('+') || '-'} residuales=${residuales.map((x) => `${x.reactivo ?? 'm'}.${x.defecto}`).join(',') || '-'} decision=${secundarios ? 'ensamblado_con_advertencia' : 'ensamblado'} ms=${Date.now() - t0}`)
+    console.log(`[ANEXO] ensamblado modo=${plan.modo} existentes=${plan.existentes} nuevos=${cantidad} puntaje=${partes.puntaje ? 'sustituido' : 'sin_cambio'} ${lectura} referencias_total=${plan.referenciasTotal.length} actualizadas=${referencias.actualizadas} normalizacion=${normalizaciones.join('+') || '-'} residuales=${residuales.map((x) => `${x.reactivo ?? 'm'}.${x.defecto}`).join(',') || '-'} decision=${secundarios ? 'ensamblado_con_advertencia' : 'ensamblado'} ms=${Date.now() - t0}`)
     return { texto, cambios: consolidado.cambios, residuales }
   }
   // Renglones que cambió la corrección: las citas que los respaldaban se
@@ -1599,12 +1602,15 @@ ${partes.claves}` : partes.reactivos
         // Agregar reactivos conservando los anteriores (pedido inequívoco y
         // documento con ensamblado seguro): solo se genera lo nuevo. Con un
         // formato de entrega se usa el flujo completo de siempre.
-        const planAnexo = !clasificacion.formato_documento_activo && !tipoHerramientaEfectivo ? planDeAnexo(referente.texto) : null
-        const pedidoAnexo = planAnexo ? solicitudDeAnexo(String(mensaje ?? ''), planAnexo.existentes) : null
+        const diagnosticoAnexo = !clasificacion.formato_documento_activo && !tipoHerramientaEfectivo ? diagnosticoDeAnexo(referente.texto) : null
+        const planAnexo = diagnosticoAnexo?.plan ?? null
+        const pedidoAnexo = diagnosticoAnexo ? solicitudDeAnexo(String(mensaje ?? ''), planAnexo?.existentes ?? reactivosDe(referente.texto).length) : null
+        // Pedido de anexo que el documento no admite: motivo (sin contenido).
+        if (pedidoAnexo && !planAnexo) console.log(`[ANEXO] sin_plan motivo=${diagnosticoAnexo?.motivo ?? '-'} solicitados=${pedidoAnexo.cantidad}`)
         if (planAnexo && pedidoAnexo) {
           anexoDelTurno = { plan: planAnexo, cantidad: pedidoAnexo.cantidad }
           mensajeConDocumento = construirPromptAnexo(referente.texto, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: pedidoAnexo.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })
-          console.log(`[ANEXO] plan modo=${planAnexo.modo} existentes=${planAnexo.existentes} solicitados=${pedidoAnexo.cantidad} puntaje=${planAnexo.puntaje ? 'si' : 'no'}`)
+          console.log(`[ANEXO] plan modo=${planAnexo.modo} existentes=${planAnexo.existentes} solicitados=${pedidoAnexo.cantidad} puntaje=${planAnexo.puntaje ? 'si' : 'no'} referencias_total=${planAnexo.referenciasTotal.length}`)
         }
         // Edición y entrega en un formato: la edición se genera una sola vez
         // y el archivo sale del resultado (CASO 3, más abajo).

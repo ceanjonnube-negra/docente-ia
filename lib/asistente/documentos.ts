@@ -652,7 +652,7 @@ export function construirPromptAnexo(documentoTexto: string, instruccion: string
   return `El maestro pidió AGREGAR ${o.cantidad} reactivo${o.cantidad === 1 ? '' : 's'} nuevo${o.cantidad === 1 ? '' : 's'} al documento siguiente, conservando intacto todo lo anterior. NO reescribas ni repitas el documento: el sistema conserva tal cual el contenido existente y le agrega lo que escribas. Escribe ÚNICAMENTE lo siguiente, en este orden, con cada separador solo en su renglón y sin ningún texto antes, entre ni después:
 
 @@REACTIVOS_NUEVOS@@
-Los reactivos nuevos, numerados del ${desde} al ${hasta}, con el mismo formato, estilo, número de opciones y estructura que los existentes${reactivos}. Si los anteriores están agrupados en secciones con título, puedes abrir una sección nueva con un título en el mismo estilo.
+Los reactivos nuevos, numerados del ${desde} al ${hasta}, con el mismo formato, estilo, número de opciones y estructura que los existentes${reactivos}. Si los anteriores están agrupados en secciones con título y los nuevos no corresponden a la última sección (por ejemplo, se piden preguntas conceptuales y la última es de cálculo), ábreles una sección nueva con un título apropiado en el mismo estilo; nunca los insertes entre los anteriores ni los renumeres.
 ${o.modo === 'agrupada' ? `@@CLAVES_NUEVAS@@
 Las respuestas y explicaciones de los reactivos ${desde} al ${hasta}, con el mismo formato que las de la sección «${o.tituloClaves}», sin repetir ese título.
 ` : ''}${o.tituloPuntaje ? `@@PUNTAJE@@

@@ -9,7 +9,7 @@
 
 import { readFileSync } from 'node:fs'
 import { construirPromptAnexo } from '../lib/asistente/documentos'
-import { contenidoConservado, ensamblarAnexo, planDeAnexo, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo } from '../lib/chat/referenteDocumento'
+import { actualizarTotalesDelAnexo, contenidoConservado, diagnosticoDeAnexo, ensamblarAnexo, planDeAnexo, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo } from '../lib/chat/referenteDocumento'
 import { auditarReactivos, coherenciaDelMaterial, estructuraDe, evaluarPuntaje, lecturaPuntaje, reactivosDe, seccionDePuntaje, zonasDeReactivos } from '../lib/verificacion/reactivos'
 import { corregirEscalaExamen, corregirMaterial } from '../lib/verificacion/correccion'
 import { repararIntegridad, repararMaterial, residualesDe } from '../lib/verificacion/reparacion'
@@ -180,6 +180,35 @@ verificar(p11.modo === 'agrupada' && p11.puntaje!.titulo === '📊 PUNTAJE» y �
 const e11b = ensamblarAnexo(R11, p11, separarAnexo(fr11.replace('11-12 puntos: Excelente', '9-10 puntos: Excelente'), p11)!)
 verificar(validarAnexo(R11, e11b, p11, 2) === null && pp(R11, e11b, p11).includes('escala_'),
   '9e. Escala que no se actualizó con el total nuevo → se entrega con residual de escala (defecto secundario)')
+// 11. Ronda 13: total declarado en las instrucciones (fuera de la sección)
+const R13 = F('r13-t1-examen-total-en-instrucciones-4.txt')
+const d13 = diagnosticoDeAnexo(R13)
+const p13 = d13.plan!
+verificar(!!p13 && p13.modo === 'intercalada' && p13.referenciasTotal.length === 1 && p13.referenciasTotal[0].valor === 10 && p13.valor === 1 && R13.slice(p13.referenciasTotal[0].inicio, p13.referenciasTotal[0].fin) === '10'
+  && lecturaPuntaje('Valor por pregunta: 1 punto').valor === 1 && lecturaPuntaje('Valor: 1 punto por pregunta. Total: 10 puntos.').valor === 1 && lecturaPuntaje('2 puntos por reactivo').valor === 2,
+  '11a. Plan válido: «Valor: 1 punto por pregunta» y «Valor por pregunta: 1 punto» se leen como valor; «Total: 10 puntos» de las instrucciones queda registrado con su posición exacta')
+const nuevos13 = Array.from({ length: 5 }, (_, i) => `${11 + i}. ¿Qué significa que dos fracciones sean equivalentes en el caso ${i + 1}?\n\na) Que tienen el mismo numerador\nb) Que representan la misma parte del entero\nc) Que tienen el mismo denominador\nd) Que suman un entero\n\nRespuesta correcta: b\nExplicación: Dos fracciones equivalentes representan la misma parte del entero aunque se escriban distinto.`).join('\n\n')
+const seccion13 = '📊 PUNTAJE Y ESCALA DE DESEMPEÑO\n\nValor por pregunta: 1 punto\nTotal: 15 puntos\n\n14 — 15 puntos: Excelente. El alumno comprende y calcula fracciones equivalentes con seguridad en situaciones conceptuales y de cálculo.\n\n11 — 13 puntos: Bueno. El alumno domina los procedimientos principales; puede reforzar la comprensión gráfica o la conversión en situaciones de medición.\n\n8 — 10 puntos: En desarrollo. El alumno identifica algunas equivalencias, pero requiere acompañamiento para consolidar el procedimiento de multiplicar numerador y denominador.\n\n0 — 7 puntos: Necesita apoyo. Se recomienda retomar la idea de fracción como parte de un entero y trabajar con material concreto y representaciones gráficas antes de avanzar.'
+const f13 = `@@REACTIVOS_NUEVOS@@\nPARTE 3 — COMPRENSIÓN CONCEPTUAL (AMPLIACIÓN)\n\n${nuevos13}\n@@PUNTAJE@@\n${seccion13}\n`
+const a13 = ensamblarAnexo(R13, p13, separarAnexo(f13, p13)!)
+const u13 = actualizarTotalesDelAnexo(a13, p13, reactivosDe(a13).length)
+const t13 = u13.texto
+const r13 = reactivosDe(t13)
+verificar(validarAnexo(R13, t13, p13, 5) === null && u13.actualizadas === 1 && r13.length === 15 && r13.map((r) => r.numero).join() === Array.from({ length: 15 }, (_, i) => i + 1).join() && contenidoConservado(R13, t13)
+  && t13.indexOf('11. ¿Qué significa') > t13.indexOf('10. Un listón') && t13.indexOf('PARTE 3') > t13.indexOf('PARTE 2'),
+  '11b. Anexo 10 → 15: los diez originales idénticos (numeración, orden, enunciados, opciones, claves y explicaciones); los nuevos en 11–15, en una sección nueva al final')
+verificar(t13.includes('Valor: 1 punto por pregunta. Total: 15 puntos.') && t13.includes('Valor por pregunta: 1 punto\nTotal: 15 puntos') && !(puntajeDelAnexo(R13, t13, p13)?.problemas.length) && !residualesDe(t13).length && evaluarPuntaje(seccionDePuntaje(t13)!.texto, 15).total === 15,
+  '11c. Ambos totales en 15 (instrucciones por el servidor, sección por el generador), valor por pregunta en 1, escala 0–15 coherente, sin residuales')
+// Ninguna cifra ajena cambia: fuera de lo insertado y de la sección, la única diferencia es «10» → «15».
+const antesSeccion = (t: string) => t.slice(0, t.indexOf('PARTE 2')) 
+verificar(antesSeccion(t13) === antesSeccion(R13).replace('Total: 10 puntos.', 'Total: 15 puntos.') && t13.slice(t13.indexOf('PARTE 2'), t13.indexOf('PARTE 3')).trim() === R13.slice(R13.indexOf('PARTE 2'), R13.indexOf('📊')).trim(),
+  '11d. Ninguna modificación accidental: el encabezado solo cambia la cifra del total; todo lo demás anterior, byte a byte')
+const motivo13 = (t: string) => diagnosticoDeAnexo(t).motivo
+verificar(motivo13(R13.replace('Total: 10 puntos.', 'Total: 12 puntos.')) === 'total_contradictorio' && motivo13(R13.replace('Total: 10 puntos.', 'Total: 10 puntos. Bono: 2 puntos extra.')) === 'puntos_no_reconocidos'
+  && motivo13(R13.replace('Valor: 1 punto por pregunta.', 'Valor: 2 puntos por pregunta.')) === 'valor_contradictorio' && motivo13(R13) === null,
+  '11e. Referencias ambiguas o contradictorias (total distinto del canónico, cifra de puntos no reconocida, valor contradictorio) → sin plan, con motivo explícito')
+verificar(actualizarTotalesDelAnexo(a13.replace('Total: 10 puntos.', 'Total: 11 puntos.'), p13, 15).actualizadas === 0,
+  '11f. Si la referencia ya no dice exactamente lo registrado, no se toca')
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }
 console.info('Todas las pruebas pasaron.')

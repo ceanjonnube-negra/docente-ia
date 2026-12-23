@@ -31,7 +31,7 @@ import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
-import { esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, lecturaPuntaje, reactivosDe, seccionDePuntaje, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
+import { esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, lecturaPuntaje, reactivosDe, referenciasDePuntaje, seccionDePuntaje, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 
 export const FORMATOS_ENTREGA = ['word', 'pdf', 'powerpoint', 'excel'] as const
 export type FormatoEntregaReferente = (typeof FORMATOS_ENTREGA)[number]
@@ -281,6 +281,11 @@ export type PlanAnexo = {
   claves: { titulo: string; insercion: number; separador: string } | null
   // Sección de puntaje o escala (se sustituye completa si el generador la da).
   puntaje: { titulo: string; inicio: number; fin: number } | null
+  // Referencias inequívocas al total FUERA de la sección (instrucciones), con
+  // su posición exacta: el servidor las actualiza (valor × reactivos finales).
+  referenciasTotal: { inicio: number; fin: number; valor: number }[]
+  // Valor canónico por reactivo (null si el documento no lo declara).
+  valor: number | null
 }
 export const SEPARADORES_ANEXO = { reactivos: '@@REACTIVOS_NUEVOS@@', claves: '@@CLAVES_NUEVAS@@', puntaje: '@@PUNTAJE@@' } as const
 
@@ -294,36 +299,56 @@ const NUMERO = String.raw`(\d{1,2}|${Object.keys(NUMEROS).join('|')})`
 const valorNumero = (t: string) => (/^\d+$/.test(t) ? Number(t) : NUMEROS[t] ?? 0)
 
 export function planDeAnexo(texto: string): PlanAnexo | null {
+  return diagnosticoDeAnexo(texto).plan
+}
+// Plan o motivo explícito por el que el documento no admite el anexo
+// (telemetría sin contenido).
+export function diagnosticoDeAnexo(texto: string): { plan: PlanAnexo | null; motivo: string | null } {
+  const sin = (motivo: string) => ({ plan: null, motivo })
   // Misma interpretación estructural que el análisis (estructuraDe): sin una
   // asociación confiable reactivo–clave no hay ensamblado seguro.
   const estructura = estructuraDe(texto)
   const rs = estructura.reactivos
-  if (!rs.length || !estructura.confiable || rs.some((r, i) => r.numero !== i + 1)) return null
+  if (!rs.length) return sin('sin_reactivos')
+  if (!estructura.confiable) return sin(`estructura_no_confiable:${estructura.motivo}`)
+  if (rs.some((r, i) => r.numero !== i + 1)) return sin('numeracion')
   const renglones = renglonesDe(texto)
   const ultimo = rs[rs.length - 1]
   const posteriores = estructura.secciones.filter((s) => s.inicio > ultimo.inicio)
   const finReactivos = posteriores[0]?.inicio ?? texto.length
   // Un encabezado que declara cuántos reactivos hay quedaría desactualizado.
   const preambulo = texto.slice(0, rs[0].inicio).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-  if (new RegExp(String.raw`\b(?:${rs.length}|${Object.keys(NUMEROS).filter((k) => NUMEROS[k] === rs.length).join('|') || '-'})\s+${SUSTANTIVO_REACTIVO}\b`).test(preambulo)) return null
-  // Puntaje declarado en el encabezado (fuera de la sección comprobable): el
-  // valor por reactivo sigue vigente al ampliar; cualquier otra cifra de
-  // puntos (un total) quedaría desactualizada.
-  if (/\d+(?:[.,]\d+)?\s*puntos?\b/.test(preambulo.replace(/cada\s+(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)s?(?:\s+correct[oa]s?)?\s+vale\s+\d+(?:[.,]\d+)?\s*puntos?/g, ' '))) return null
+  if (new RegExp(String.raw`\b(?:${rs.length}|${Object.keys(NUMEROS).filter((k) => NUMEROS[k] === rs.length).join('|') || '-'})\s+${SUSTANTIVO_REACTIVO}\b`).test(preambulo)) return sin('encabezado_con_cantidad')
+  // Puntaje en el encabezado (lectura canónica): el valor por reactivo sigue
+  // vigente; un total que coincide con el canónico se actualiza después;
+  // cualquier otra cifra de puntos, o un total contradictorio, descarta.
+  const refs = referenciasDePuntaje(texto)
+  if (!refs) return sin('encabezado_no_legible')
+  if (refs.otras) return sin('puntos_no_reconocidos')
+  const seccion = seccionDePuntaje(texto)
+  const lecturaSeccion = seccion ? lecturaPuntaje(seccion.texto) : null
+  const valores = [...refs.valores.map((v) => v.valor), ...(lecturaSeccion?.valor !== null && lecturaSeccion ? [lecturaSeccion.valor] : [])]
+  if (new Set(valores).size > 1) return sin('valor_contradictorio')
+  const valor = valores[0] ?? null
+  if (refs.totales.length) {
+    const totalCanonico = valor !== null ? valor * rs.length : null
+    if (totalCanonico === null) return sin('valor_no_comprobable')
+    if ((lecturaSeccion?.total != null && Math.abs(lecturaSeccion.total - totalCanonico) > 1e-9) || refs.totales.some((x) => Math.abs(x.valor - totalCanonico) > 1e-9)) return sin('total_contradictorio')
+  }
   const claves = posteriores.filter((s) => s.tipo === 'claves')
   const puntajes = posteriores.filter((s) => s.tipo === 'puntaje')
-  if (claves.length > 1 || puntajes.length > 1) return null
+  if (claves.length > 1 || puntajes.length > 1) return sin('secciones_repetidas')
   const seccionClaves = claves[0] ?? null
   const enClave = rs.every((r) => r.claves.some((c) => c.seccion === 'clave') && !r.claves.some((c) => c.seccion === 'respuesta'))
   const enLinea = rs.every((r) => r.claves.some((c) => c.seccion === 'respuesta') && !r.claves.some((c) => c.seccion === 'clave'))
   const sinClaves = rs.every((r) => !r.claves.length)
   const modo = seccionClaves && enClave ? 'agrupada' : !seccionClaves && enLinea ? 'intercalada' : !seccionClaves && sinClaves ? 'sin_claves' : null
-  if (!modo) return null
+  if (!modo) return sin('claves_mezcladas')
   // Separador: lo que hay entre los dos últimos bloques (o claves) existentes.
   const separador = (a: number | undefined, b: number | undefined) => (a !== undefined && b !== undefined && !/\n[ \t]*\n/.test(texto.slice(a, b)) ? '\n' : '\n\n')
   const clavesFinales = rs.slice(-2).map((r) => r.claves.find((c) => c.seccion === 'clave'))
   const puntaje = puntajes[0] ?? null
-  return {
+  return { motivo: null, plan: {
     modo,
     existentes: rs.length,
     insercionReactivos: finConContenido(renglones, rs[0].inicio, finReactivos),
@@ -332,7 +357,24 @@ export function planDeAnexo(texto: string): PlanAnexo | null {
     claves: seccionClaves ? { titulo: seccionClaves.titulos[0], insercion: finConContenido(renglones, seccionClaves.inicio, seccionClaves.fin), separador: rs.length > 1 ? separador(clavesFinales[0]?.fin, clavesFinales[1]?.inicio) : '\n' } : null,
     // Puntaje y escala contiguos: una unidad (todos sus títulos, en orden).
     puntaje: puntaje ? { titulo: puntaje.titulos.join('» y «'), inicio: puntaje.inicio, fin: finConContenido(renglones, puntaje.inicio, puntaje.fin) } : null,
+    referenciasTotal: refs.totales,
+    valor,
+  } }
+}
+
+// Actualiza SOLO las referencias al total registradas en el plan (fuera de la
+// sección), si siguen diciendo exactamente lo mismo: nada más se toca.
+export function actualizarTotalesDelAnexo(texto: string, plan: PlanAnexo, reactivos: number): { texto: string; actualizadas: number } {
+  if (!plan.referenciasTotal.length || plan.valor === null) return { texto, actualizadas: 0 }
+  const total = plan.valor * reactivos
+  const cifra = Number.isInteger(total) ? String(total) : String(total).replace('.', ',')
+  let actualizadas = 0
+  for (const r of [...plan.referenciasTotal].sort((a, b) => b.inicio - a.inicio)) {
+    if (Number(texto.slice(r.inicio, r.fin).replace(',', '.')) !== r.valor) continue
+    texto = texto.slice(0, r.inicio) + cifra + texto.slice(r.fin)
+    actualizadas++
   }
+  return { texto, actualizadas }
 }
 
 // Pedido INEQUÍVOCO de agregar reactivos (sin otro cambio al contenido
@@ -420,5 +462,9 @@ export function puntajeDelAnexo(documento: string, ensamblado: string, plan: Pla
   const final = seccionDePuntaje(ensamblado)
   const cantidad = reactivosDe(ensamblado).length
   if (!final) return { lectura: lecturaPuntaje(''), verificable: false, total: null, minimo: null, problemas: [] }
-  return evaluarPuntaje(final.texto, cantidad, { seccion: documento.slice(plan.puntaje.inicio, plan.puntaje.fin), n: plan.existentes })
+  const ev = evaluarPuntaje(final.texto, cantidad, { seccion: documento.slice(plan.puntaje.inicio, plan.puntaje.fin), n: plan.existentes })
+  // Totales de las instrucciones contra el total final.
+  const refs = referenciasDePuntaje(ensamblado)
+  if (ev.total !== null && refs?.totales.some((x) => Math.abs(x.valor - ev.total!) > 1e-9) && !ev.problemas.includes('puntaje_incoherente')) ev.problemas.push('puntaje_incoherente')
+  return ev
 }
