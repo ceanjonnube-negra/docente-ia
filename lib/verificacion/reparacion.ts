@@ -361,6 +361,34 @@ const quitarRenglones = (texto: string, renglones: { inicio: number; fin: number
   for (const x of [...renglones].sort((p, q) => q.inicio - p.inicio)) t = t.slice(0, x.inicio) + t.slice(Math.min(t.length, x.fin + 1))
   return t
 }
+// Coherencia de una reparación que sustituye opciones: ninguna referencia
+// explícita a la letra sustituida con su texto ANTERIOR puede quedar en la
+// zona del reactivo (su bloque y su explicación agrupada en la clave final),
+// excluidos los propios renglones de opción. Solo ese reactivo.
+const escapar = (t: string) => t.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s*\\?\/\s*/g, '\\s*\\/\\s*').replace(/\s+/g, '\\s+')
+export function referenciaObsoleta(antes: string, despues: string, numero: number): boolean {
+  const a = reactivosDe(antes).find((x) => x.numero === numero)
+  const d = reactivosDe(despues).find((x) => x.numero === numero)
+  if (!a || !d) return false
+  const sustituidas = [...a.opciones].filter(([l, o]) => d.opciones.has(l) && d.opciones.get(l)!.texto.trim() !== o.texto.trim() && o.texto.trim())
+  if (!sustituidas.length) return false
+  const renglonesOpcion = new Set((d.apariciones ?? [...d.opciones.values()]).map((o) => o.inicio))
+  const zonas = zonasDeReactivos(despues).filter((z) => z.numero === numero)
+  for (const z of zonas) {
+    let pos = z.inicio
+    for (const linea of despues.slice(z.inicio, z.fin).split('\n')) {
+      const esOpcion = renglonesOpcion.has(pos)
+      pos += linea.length + 1
+      if (esOpcion) continue
+      for (const [letra, o] of sustituidas) {
+        const viejo = escapar(o.texto)
+        if (new RegExp(`(?<![\\p{L}\\d])\\(?${letra}\\)\\s*[:=—–-]?\\s*${viejo}(?![\\d/])|\\bopci[oó]n\\s+\\(?${letra}\\)?[\\s:,—–-]{0,4}${viejo}(?![\\d/])`, 'iu').test(linea)) return true
+      }
+    }
+  }
+  return false
+}
+
 // Una reparación estructural se acepta si resuelve su defecto, no crea
 // anomalías nuevas en ningún reactivo, no cambia enunciados ni claves, y el
 // resto del material conserva sus problemas.
@@ -377,6 +405,7 @@ function aceptarEstructural(antes: string, despues: string, numero: number, defe
   const nuevos = [...firma(rd, despues)].filter((x) => !previos.has(x) && !x.startsWith(`r${numero}.`))
   if (nuevos.length) return 'problema_nuevo'
   if (integridadDe(d).some((x) => !integridadDe(a).includes(x))) return 'problema_nuevo'
+  if (referenciaObsoleta(antes, despues, numero)) return 'explicacion_desactualizada'
   return null
 }
 
@@ -461,7 +490,7 @@ export function repararIntegridad(texto: string, o: { opcionesEsperadas?: number
     for (const defecto of ORDEN_INTEGRIDAD) {
       const r = reactivosDe(actual).find((x) => x.numero === numero)
       if (!r || !integridadDe(r, { opcionesEsperadas: o.opcionesEsperadas, numerosRepetidos: repetidos(actual) }).includes(defecto)) continue
-      const intento = defecto === 'numeracion_duplicada' || defecto === 'cantidad_opciones' ? { motivo: 'sin_reparacion_inequivoca' } : repararDefecto(actual, r, defecto, o.fase ?? null)
+      const intento = defecto === 'numeracion_duplicada' || defecto === 'cantidad_opciones' || defecto === 'opciones_duplicadas' ? { motivo: 'sin_reparacion_inequivoca' } : repararDefecto(actual, r, defecto, o.fase ?? null)
       const motivo = 'texto' in intento ? aceptarEstructural(actual, intento.texto, numero, defecto) : intento.motivo
       if ('texto' in intento && !motivo) { actual = intento.texto; resultados.push({ numero, defecto, resultado: 'reparada', motivo: 'validada' }) } else resultados.push({ numero, defecto, resultado: 'residual', motivo: motivo! })
     }
@@ -500,7 +529,9 @@ export function residualesDe(texto: string, o: { opcionesEsperadas?: number | nu
   const validos = new Set<string>(DEFECTOS_RESIDUALES)
   const zonas = o.textoMezclado ? zonasDeReactivos(texto) : []
   const lista: Residual[] = [
-    ...a.problemas.filter((p) => validos.has(p.problema) && p.numero >= 1 && p.numero <= 99).map((p) => ({ reactivo: p.numero, defecto: p.problema as Residual['defecto'] })),
+    // Opciones literalmente duplicadas: diagnóstico interno propio, residual
+    // existente «opciones_equivalentes» (sin cambio de esquema).
+    ...a.problemas.map((p) => (p.problema === 'opciones_duplicadas' ? { ...p, problema: 'opciones_equivalentes' as const } : p)).filter((p) => validos.has(p.problema) && p.numero >= 1 && p.numero <= 99).map((p) => ({ reactivo: p.numero, defecto: p.problema as Residual['defecto'] })),
     ...a.material.filter((m) => validos.has(m)).map((m) => ({ reactivo: null, defecto: m as Residual['defecto'] })),
     ...(o.textoMezclado ? palabrasMezcladas(texto).map((p) => { const n = reactivoEnPosicion(zonas, p.posicion); return { reactivo: n !== null && n >= 1 && n <= 99 ? n : null, defecto: 'texto_mezclado' as const } }) : []),
     ...(o.semantica ?? []).filter((r) => r.defecto === 'afirmacion_dudosa'),
@@ -634,6 +665,9 @@ export function aceptarReparacion(antes: string, despues: string, numero: number
     if (iguales_ < a.opciones.size - Math.floor(a.opciones.size / 2)) return 'sin_ancla_verificable'
   }
   if (ed.letraClave && explicacionNombraOtraLetra(despues, d, ed.letraClave)) return 'explicacion_contradictoria'
+  // Programática o IA: una explicación que sigue citando la opción sustituida
+  // con su valor anterior deja el reactivo incoherente.
+  if (referenciaObsoleta(antes, despues, numero)) return 'explicacion_desactualizada'
   // Ningún problema nuevo en el resto del material.
   const firma = (t: string) => new Set([...auditarReactivos(t).problemas.filter((p) => p.numero !== numero).map((p) => `r${p.numero}.${p.problema}`), ...auditarReactivos(t).material])
   const previos = firma(antes)
@@ -659,6 +693,10 @@ export async function repararMaterial(cliente: ClienteMensajes, texto: string, r
     if ('texto' in p && !motivo) {
       actual = p.texto
       reactivos.push({ numero: s.numero, resultado: 'aplicada', motivo: 'validada', via: 'programatica', ...(p.semantica === 'pendiente' ? { semantica: 'pendiente' as const } : {}) })
+    } else if (motivo === 'explicacion_desactualizada') {
+      // Sin reescribir explicaciones con otra llamada: se conserva el original
+      // y el defecto queda como residual.
+      reactivos.push({ numero: s.numero, resultado: 'rechazada', motivo, via: 'programatica' })
     } else paraIA.push(s.numero)
   }
   const programaticas = reactivos.length

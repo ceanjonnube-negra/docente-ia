@@ -331,7 +331,7 @@ export const tramosDe = (r: Reactivo): [number, number][] => [[r.inicio, r.fin],
 // Integridad estructural (antes de cualquier cálculo): un reactivo con alguna
 // de estas anomalías no se evalúa por valores hasta repararla; nunca queda
 // como «no verificable» en silencio.
-export type DefectoIntegridad = 'bloque_duplicado' | 'letras_repetidas' | 'opcion_vacia' | 'denominador_cero' | 'opcion_autocorregida' | 'clave_sin_opcion' | 'numeracion_duplicada' | 'cantidad_opciones'
+export type DefectoIntegridad = 'bloque_duplicado' | 'opciones_duplicadas' | 'letras_repetidas' | 'opcion_vacia' | 'denominador_cero' | 'opcion_autocorregida' | 'clave_sin_opcion' | 'numeracion_duplicada' | 'cantidad_opciones'
 export const DEFECTOS_INTEGRIDAD: readonly DefectoIntegridad[] = ['bloque_duplicado', 'letras_repetidas', 'opcion_vacia', 'denominador_cero', 'opcion_autocorregida', 'clave_sin_opcion', 'numeracion_duplicada', 'cantidad_opciones']
 export const DENOMINADOR_CERO = /\b\d+\s*\/\s*0+\b(?![.,]\d)/
 // Autocorrección del generador dentro de una opción («4/16 no, mejor: 3/16»).
@@ -342,6 +342,7 @@ export function bloquesDe(r: Reactivo): NonNullable<Reactivo['apariciones']>[] {
   for (const a of r.apariciones ?? []) { if (a.letra === 'a' || !bloques.length) bloques.push([]); bloques[bloques.length - 1].push(a) }
   return bloques
 }
+const textoComparable = (t: string) => plano(t).normalize('NFC').toLowerCase().replace(/\s+/g, ' ').replace(/\s*([/*÷+-])\s*/g, '$1').replace(/[\s.;,]+$/, '').trim()
 export function integridadDe(r: Reactivo, o: { opcionesEsperadas?: number | null; numerosRepetidos?: ReadonlySet<number> } = {}): DefectoIntegridad[] {
   const defectos = new Set<DefectoIntegridad>()
   const apariciones = r.apariciones ?? []
@@ -355,6 +356,14 @@ export function integridadDe(r: Reactivo, o: { opcionesEsperadas?: number | null
     if (AUTOCORRECCION.test(a.texto)) defectos.add('opcion_autocorregida')
   }
   if (r.opciones.size && r.claves.some((c) => c.letra && !r.opciones.has(c.letra))) defectos.add('clave_sin_opcion')
+  // Duplicación LITERAL (texto idéntico tras normalización conservadora:
+  // espacios, mayúsculas, signos finales y variantes de −/×), distinta de la
+  // equivalencia matemática entre opciones diferentes. Independiente de la
+  // polaridad; con letras repetidas o bloques duplicados ya hay otro defecto.
+  if (!defectos.has('bloque_duplicado') && !defectos.has('letras_repetidas')) {
+    const textos = [...r.opciones.values()].map((x) => textoComparable(x.texto)).filter(Boolean)
+    if (new Set(textos).size !== textos.length) defectos.add('opciones_duplicadas')
+  }
   if (o.numerosRepetidos?.has(r.numero)) defectos.add('numeracion_duplicada')
   if (o.opcionesEsperadas && r.opciones.size >= 2 && !defectos.has('bloque_duplicado') && new Set(letras).size !== o.opcionesEsperadas) defectos.add('cantidad_opciones')
   return [...defectos]
@@ -485,8 +494,12 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
   const base: EstadoReactivo = { numero: r.numero, verificable: false, tipo: null, polaridad, correctas: [], letraClave, operaciones, problemas }
   // Integridad primero: con anomalías estructurales no hay conclusión por
   // valores (la vista por letra no es confiable), pero el defecto queda.
-  const integridad = integridadDe(r).filter((d) => d !== 'cantidad_opciones' && d !== 'numeracion_duplicada')
+  // Las opciones duplicadas no impiden evaluar por valores (cada letra sigue
+  // siendo única), pero el defecto se conserva en cualquier polaridad.
+  const integridadTotal = integridadDe(r)
+  const integridad = integridadTotal.filter((d) => d !== 'cantidad_opciones' && d !== 'numeracion_duplicada' && d !== 'opciones_duplicadas')
   if (integridad.length) return { ...base, problemas: [...new Set([...problemas, ...integridad])] }
+  if (integridadTotal.includes('opciones_duplicadas')) problemas.push('opciones_duplicadas')
   // Polaridad ambigua: ninguna conclusión sobre la respuesta (ni clave, ni
   // correctas, ni opciones equivalentes); la aritmética explícita y la
   // estructura siguen comprobándose.

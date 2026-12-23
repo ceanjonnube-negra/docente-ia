@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs'
 import { corregirMaterial } from '../lib/verificacion/correccion'
 import { auditarReactivos, polaridadDe, reactivosDe } from '../lib/verificacion/reactivos'
-import { aceptarReparacion, repararMaterial, residualesDe } from '../lib/verificacion/reparacion'
+import { aceptarReparacion, repararMaterial, residualesDe, type ResultadoReparacion } from '../lib/verificacion/reparacion'
 
 let fallos = 0
 const verificar = (ok: boolean, nombre: string) => { console.info(`${ok ? '✓' : '✗'} ${nombre}`); if (!ok) fallos++ }
@@ -25,8 +25,8 @@ const cliente = { messages: { create: async () => { llamadas++; return { content
 async function recorrido(t: string) {
   llamadas = 0
   const c = v3a(t)
-  const r = await repararMaterial(cliente, c.texto, c.reparacion)
-  return { texto: r.texto, llamadas, residuales: residualesDe(r.texto).map((x) => x.defecto).sort().join(',') }
+  const r: ResultadoReparacion = await repararMaterial(cliente, c.texto, c.reparacion)
+  return { texto: r.texto, llamadas, residuales: residualesDe(r.texto).map((x) => x.defecto).sort().join(','), detalle: r.reactivos.map((x) => `r${x.numero}.${x.via}.${x.resultado}.${x.motivo}`).join(';') }
 }
 
 ;(async () => {
@@ -109,6 +109,29 @@ async function recorrido(t: string) {
   // 9. Validación posterior a una reparación: nunca en polaridad no afirmativa
   verificar(aceptarReparacion(n3, n3.replace('a) 2/4', 'a) 2/7'), 1) === 'polaridad_no_afirmativa' && aceptarReparacion(am, am.replace('d) 9/12', 'd) 1/9'), 1) === 'polaridad_no_afirmativa',
     '9a. aceptarReparacion rechaza cualquier cambio a un reactivo negativo o ambiguo')
+
+  // 10. Duplicación literal (integridad, cualquier polaridad) — ronda 10, R4
+  const R10 = readFileSync('scripts/fixtures/materiales-reales/r10-t1-examen-fracciones-polaridad-4.txt', 'utf8')
+  const enR = (t: string, n: number) => auditarReactivos(t).problemas.filter((p) => p.numero === n).map((p) => p.problema).sort().join(',')
+  const rr4 = await recorrido(R10)
+  verificar(enR(R10, 4) === 'opciones_duplicadas' && JSON.stringify(residualesDe(R10)) === JSON.stringify([{ reactivo: 4, defecto: 'opciones_equivalentes' }]) && rr4.texto === R10 && rr4.llamadas === 0,
+    '10a. R4 real (negativa, a) y d) = 2/8): duplicación literal detectada (diagnóstico propio, residual opciones_equivalentes); la pregunta negativa no se modifica')
+  const dupA = item('¿Cuál fracción es equivalente a 1/2?', ['2/4', '1/3', '2/5', '1 / 3.'], 'a')
+  const dupAmb = item('¿Cuál afirmación es falsa?', ['2/8', '4/16', '3/9', '2/8'], 'c')
+  verificar(problemas(dupA) === 'opciones_duplicadas,opciones_equivalentes' && problemas(dupAmb) === 'opciones_duplicadas' && !v3a(dupAmb).cambio
+    && !problemas(item('¿Cuál fracción NO es equivalente a 1/4?', ['2/8', '4/16', '3/9', '3/12'], 'c')) && !problemas(R9T2),
+    '10b. Duplicación literal en afirmativa y ambigua (normalización conservadora: «1 / 3.» = «1/3»); distractores equivalentes distintos de una negativa: sin defecto')
+
+  // 11. Coherencia de reparaciones — ronda 10, R2 (a) 4/8 sustituida por 3/8)
+  const R2orig = R10.replace('a) 3/8\nb) 6/8', 'a) 4/8\nb) 6/8')
+  const rr2 = await recorrido(R2orig)
+  verificar(enR(R2orig, 2) === 'opciones_equivalentes' && rr2.texto === R2orig && rr2.llamadas === 0 && residualesDe(rr2.texto).some((x) => x.reactivo === 2 && x.defecto === 'opciones_equivalentes') && rr2.detalle.includes('r2.programatica.rechazada.explicacion_desactualizada')
+    && aceptarReparacion(R2orig, R10, 2) === 'explicacion_desactualizada',
+    '11a. R2 real: la sustitución que dejaba «La opción a) 4/8…» en la explicación final se rechaza; se conserva el original, sin llamada a IA, con residual')
+  const R2sinRef = R2orig.replace(' La opción a) 4/8 equivale a 1/2, no a 3/4.', '')
+  const rr2b = await recorrido(R2sinRef)
+  verificar(R2sinRef !== R2orig && rr2b.texto !== R2sinRef && rr2b.llamadas === 0 && !residualesDe(rr2b.texto).some((x) => x.reactivo === 2) && rr2b.detalle === 'r2.programatica.aplicada.validada' && R2sinRef.includes('La opción a) 4/8 se simplifica a 1/2'),
+    '11b. Sin la referencia obsoleta, la misma reparación se aplica; «a) 4/8» en la explicación de OTRO reactivo (R5) no interfiere')
 
   console.info('')
   if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }

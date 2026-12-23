@@ -85,7 +85,7 @@ function corregirClave(texto: string, r: Reactivo): { nuevo: string | null; moti
   // La clave solo se reescribe con polaridad afirmativa: en negativa el
   // defecto se detecta (complemento exacto) pero queda como residual.
   if (e.polaridad !== 'afirmativa') return { nuevo: null, motivo: 'polaridad_no_afirmativa' }
-  if (e.correctas.length !== 1 || e.problemas.some((p) => p === 'multiples_correctas' || p === 'sin_opcion_correcta' || p === 'opciones_equivalentes')) return { nuevo: null, motivo: 'ambigua' }
+  if (e.correctas.length !== 1 || e.problemas.some((p) => p === 'multiples_correctas' || p === 'sin_opcion_correcta' || p === 'opciones_equivalentes' || p === 'opciones_duplicadas')) return { nuevo: null, motivo: 'ambigua' }
   const letra = e.correctas[0]
   const opcion = r.opciones.get(letra)!
   const esperado = racional(opcion.texto.replace(/\([^)]*\p{L}[^)]*\)/gu, '').trim()) ?? null

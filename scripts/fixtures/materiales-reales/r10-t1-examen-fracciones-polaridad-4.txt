@@ -1,0 +1,86 @@
+📝 EXAMEN
+Fase: Fase 4
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Fracciones equivalentes y mínima expresión
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que el alumno identifique fracciones equivalentes, reconozca cuándo dos fracciones no son equivalentes y determine cuándo una fracción está expresada en su mínima expresión.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención. Encierra en un círculo la letra de la respuesta correcta. Solo hay una respuesta correcta por pregunta.
+
+✏️ REACTIVOS
+
+FRACCIONES EQUIVALENTES
+
+1. ¿Cuál de las siguientes fracciones es equivalente a 1/2?
+
+a) 2/5
+b) 3/8
+c) 4/8
+d) 3/5
+
+2. ¿Cuál de las siguientes fracciones es equivalente a 3/4?
+
+a) 3/8
+b) 6/8
+c) 5/8
+d) 2/4
+
+FRACCIONES QUE NO SON EQUIVALENTES
+
+3. ¿Cuál de las siguientes fracciones NO es equivalente a 2/3?
+
+a) 4/6
+b) 6/9
+c) 8/12
+d) 3/6
+
+4. ¿Cuál de las siguientes fracciones NO es equivalente a 1/4?
+
+a) 2/8
+b) 4/16
+c) 3/9
+d) 2/8
+
+MÍNIMA EXPRESIÓN
+
+5. ¿Cuál de las siguientes fracciones está en su mínima expresión?
+
+a) 4/8
+b) 6/9
+c) 1/3
+d) 2/4
+
+6. ¿Cuál de las siguientes fracciones está en su mínima expresión?
+
+a) 4/6
+b) 6/8
+c) 3/9
+d) 3/5
+
+📊 PUNTAJE
+Cada pregunta vale 2 puntos.
+Total: 12 puntos = 10 (calificación sobre 10)
+Se convierte así: (puntos obtenidos ÷ 12) × 10
+
+✅ RESPUESTAS CORRECTAS Y EXPLICACIONES
+
+Pregunta 1 — Respuesta correcta: c) 4/8
+4/8 es equivalente a 1/2 porque al multiplicar numerador y denominador de 1/2 por 4 se obtiene 4/8. Las opciones a) y d) tienen denominadores que no son múltiplos de 2, así que no pueden ser equivalentes a 1/2. La opción b) tampoco lo es: 3 × 2 = 6, no 8.
+
+Pregunta 2 — Respuesta correcta: b) 6/8
+6/8 es equivalente a 3/4 porque al multiplicar numerador y denominador de 3/4 por 2 se obtiene 6/8. La opción a) 4/8 equivale a 1/2, no a 3/4. La opción c) 5/8 no tiene relación de proporcionalidad con 3/4. La opción d) 2/4 equivale a 1/2.
+
+Pregunta 3 — Respuesta correcta: d) 3/6
+3/6 se simplifica a 1/2, que es distinto de 2/3. Las otras tres opciones sí son equivalentes a 2/3: 4/6 (multiplicando por 2), 6/9 (multiplicando por 3) y 8/12 (multiplicando por 4).
+
+Pregunta 4 — Respuesta correcta: c) 3/9
+3/9 se simplifica a 1/3, que es distinto de 1/4. Las opciones a) y d) son la misma fracción (2/8), ambas equivalentes a 1/4 (multiplicando por 2). La opción b) 4/16 también es equivalente a 1/4 (multiplicando por 4).
+
+Pregunta 5 — Respuesta correcta: c) 1/3
+1/3 está en mínima expresión porque 1 y 3 no tienen ningún divisor común mayor que 1. La opción a) 4/8 se simplifica a 1/2. La opción b) 6/9 se simplifica a 2/3. La opción d) 2/4 se simplifica a 1/2.
+
+Pregunta 6 — Respuesta correcta: d) 3/5
+3/5 está en mínima expresión porque 3 y 5 no tienen divisores comunes aparte del 1. La opción a) 4/6 se simplifica a 2/3. La opción b) 6/8 se simplifica a 3/4. La opción c) 3/9 se simplifica a 1/3.
