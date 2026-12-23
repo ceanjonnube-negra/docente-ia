@@ -956,6 +956,25 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     verificar(mensajeDeRespuesta(anexo17.texto)?.texto?.startsWith('No pude agregar los reactivos') === true && fuentesDe(anexo17.texto).length === 0 && !anexo17.versionDe && !mensajeDeRespuesta(anexo17.texto)?.residuales
       && !regAnexo.some((l) => l.startsWith('[PRECISION]')) && regAnexo.some((l) => l.startsWith('[ANEXO] rechazado')),
       '17c. Anexo RECHAZADO que citó el acervo: sin fuentes, versión, residuales ni precisión del fragmento descartado')
+    // ---------- Calidad verificable: telemetría por criterio (ronda 18) ----------
+    const V8 = readFileSync('scripts/fixtures/ediciones/r18-t1-v8-sustituir-r10-manzanas.txt', 'utf8')
+    const V9 = readFileSync('scripts/fixtures/ediciones/r18-t2-v9-anexo-r13-opciones-equivalentes.txt', 'utf8')
+    const iPunt = V9.indexOf('📊 PUNTAJE'), iClaves = V9.indexOf('🔑 CLAVE'), iR13 = V9.search(/^13\. /m), iK13 = V9.indexOf('PREGUNTA 13 —')
+    const fragmento18 = `@@REACTIVOS_NUEVOS@@\n${V9.slice(iR13, iPunt).trim()}\n@@CLAVES_NUEVAS@@\n${V9.slice(iK13).trim()}\n@@PUNTAJE@@\n${V9.slice(iPunt, iClaves).trim()}`
+    canonico = V8; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 3 }] } })]; generado = fragmento18
+    const anexo18 = await enviar('Agrega tres preguntas nuevas al final del examen', { historial: [], documentoReferente: { id: 'msg-base', texto: V8 } })
+    const regAnexo18 = [...registro]
+    const calidad = (l: string[]) => l.filter((x) => x.startsWith('[CALIDAD]'))
+    const huella = calidad(regAnexo18)[0]?.match(/criterios=(\S+)/)?.[1]
+    canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general' })]; generado = 'Claro, con gusto.'
+    await enviar('¿Qué opinas de las fracciones equivalentes?', { historial: [] })
+    const regConv = [...registro]
+    verificar(mensajeDeRespuesta(anexo18.texto)?.texto === V9 && JSON.stringify(mensajeDeRespuesta(anexo18.texto)?.residuales) === JSON.stringify([{ reactivo: 13, defecto: 'opciones_equivalentes' }])
+      && calidad(regAnexo18).some((l) => l.includes('ruta=anexo') && l.includes('reactivos=3') && l.includes('generacion=opciones_distintas:1') && l.includes('entrega=opciones_distintas:1') && l.includes('defectos=1->1'))
+      && !!huella && calidad(regExito).some((l) => l.includes(`criterios=${huella}`) && l.includes('generacion=-') && l.includes('entrega=-'))
+      && !calidad(regConv).length && ![...calidad(regAnexo18), ...calidad(regExito)].some((l) => /harina|manzana|panader|kilo|uvas/i.test(l)),
+      '17d. Anexo real de la ronda 18 (v8 + fragmento generado): mismo v9 byte a byte con el residual de R13; [CALIDAD] por criterio antes y después de la reparación, con la huella de los criterios, sin contenido; nada en la conversación general')
     // Alcance: anexo y edición completa reciben el documento UNA vez (en la
     // instrucción); la conversación general conserva su historial tal cual.
     const veces = (t: string, sub: string) => t.split(sub).length - 1

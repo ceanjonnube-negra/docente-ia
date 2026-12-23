@@ -658,7 +658,7 @@ Las respuestas y explicaciones de los reactivos ${desde} al ${hasta}, con el mis
 ` : ''}${o.tituloPuntaje ? `@@PUNTAJE@@
 ${o.tituloPuntaje.includes('» y «') ? `Las secciones «${o.tituloPuntaje}» COMPLETAS, en ese orden y con esos mismos títulos` : `La sección «${o.tituloPuntaje}» COMPLETA, empezando con ese mismo título`}, actualizada${o.tituloPuntaje.includes('» y «') ? 's' : ''} para ${hasta} reactivos (totales, conversiones y escalas recalculados con el mismo criterio y formato; no cambies los niveles ni sus descripciones).
 ` : ''}
-Los reactivos nuevos deben ser distintos de los existentes y coherentes con su tema, grado y propósito. Nunca modifiques, repitas ni renumeres los reactivos existentes.
+Los reactivos nuevos deben ser distintos de los existentes, coherentes con su tema, grado y propósito y cumplir la CALIDAD VERIFICABLE del sistema. Nunca modifiques, repitas ni renumeres los reactivos existentes.
 
 ${INICIO_DOCUMENTO_EDICION}${documentoTexto}
 
@@ -676,7 +676,7 @@ export function construirPromptParcial(instruccion: string, o: { encabezado: str
 
 ${o.zonas.map((z) => `@@ZONA:${z.id}@@`).join('\n')}
 
-Conserva el formato, el estilo, la numeración y el nivel del documento. No modifiques nada que no pida la acción de cada zona y no escribas partes de otras zonas.
+Conserva el formato, el estilo, la numeración y el nivel del documento. No modifiques nada que no pida la acción de cada zona y no escribas partes de otras zonas.${o.zonas.some((z) => /^R\d+/.test(z.id)) ? ' Los reactivos que escribas cumplen la CALIDAD VERIFICABLE del sistema.' : ''}
 ${o.encabezado ? `\nEncabezado del documento (contexto: tema, grado y fase):\n${o.encabezado}\n` : ''}
 ${zonas}
 

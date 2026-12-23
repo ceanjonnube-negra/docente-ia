@@ -22,6 +22,7 @@
 import { aplicarParches, conservaFuera, huellaDe, validarParches, type Parche, type Rango } from './parches'
 import { cifraDe, coherenciaDelMaterial, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, type Reactivo } from '../verificacion/reactivos'
 import { corregirClave, reescribirClave } from '../verificacion/correccion'
+import { criterioDeDefecto } from '../verificacion/criterios'
 import { aceptarReparacion, repararReactivoProgramatico, residualesDe, type DefectoReparable } from '../verificacion/reparacion'
 import type { Residual } from '../verificacion/advertencia'
 
@@ -1156,7 +1157,7 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
     const r = estructuraDe(texto).reactivos.find((x) => x.numero === k)
     const iguales = r && tipos.includes('opciones_equivalentes') ? [...r.opciones].filter(([, o], i, todas) => todas.some(([, p], j) => j !== i && racional(p.texto.trim()) && racional(o.texto.trim()) && iguales_(racional(p.texto.trim())!, racional(o.texto.trim())!))).map(([l]) => `${l})`) : []
     const protegidasG = plan.protegidas[g.numero] ?? []
-    return ` Error detectado que debes corregir: ${tipos.map(nombreDefecto).join(', ')}${iguales.length ? ` (las opciones ${iguales.join(' y ')} representan el mismo valor; debe quedar una sola opción correcta y las demás distintas entre sí)` : ''}.${protegidasG.length ? ` Conserva exactamente las opciones ${protegidasG.map((l) => `${l})`).join(' y ')}.` : ''}`
+    return ` Error detectado que debes corregir: ${tipos.map(nombreDefecto).join(', ')}${iguales.length ? ` (las opciones ${iguales.join(' y ')} representan el mismo valor; debe quedar una sola opción correcta y las demás distintas entre sí)` : ''}.${[...new Set(tipos.map((t) => criterioDeDefecto(t)?.texto).filter(Boolean))].map((t) => ` Criterio: ${t}`).join('')}${protegidasG.length ? ` Conserva exactamente las opciones ${protegidasG.map((l) => `${l})`).join(' y ')}.` : ''}`
   }
   const m = plan.reactivos?.despues ?? mapa.reactivos
   // Cantidad final cuando la edición la cambia (zonas que la mencionan).

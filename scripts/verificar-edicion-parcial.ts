@@ -11,7 +11,10 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { type OpcionesPlan, aplicarEdicion, ensamblarEdicion, lineaAlcance, totalesDeMensaje, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
 import { compactarHistorialConReferente, conservacionExplicita, describirDocumento, historialParaGeneracion } from '../lib/chat/referenteDocumento'
 import { residualesDe } from '../lib/verificacion/reparacion'
-import { construirPromptParcial } from '../lib/asistente/documentos'
+import { construirPromptAnexo, construirPromptParcial } from '../lib/asistente/documentos'
+import { CRITERIOS_CALIDAD, BLOQUE_CALIDAD_VERIFICABLE, DEFECTOS_FUERA_DE_CRITERIOS, catalogoCubierto, conteoPorCriterio, criterioDeDefecto } from '../lib/verificacion/criterios'
+import { DEFECTOS_RESIDUALES } from '../lib/verificacion/advertencia'
+import { SISTEMA_CHAT_ESTATICO } from '../lib/asistente/sistemaChat'
 import { alcanceValido, conciliarDocumentoActivo, normalizarClasificacion, type ClasificacionNivel0 } from '../lib/clasificadorNivel0'
 import { aplicarParches, conservaFuera, huellaDe, validarParches } from '../lib/chat/parches'
 import { auditarReactivos, estructuraDe, evaluarPuntaje, reactivosDe, referenciasEstructurales, seccionDePuntaje, zonasDeReactivos } from '../lib/verificacion/reactivos'
@@ -518,6 +521,38 @@ const casos17: [string, string, string, string][] = [
 const detalles = casos17.map(([n, r, k, regla]) => { const x = ensamblar17(r, k); return { n, ok: 'motivo' in x && x.motivo === 'claves' && !!x.detalle?.includes(regla) && !/kilo|uvas|Ana|mercado/.test(x.detalle ?? ''), d: 'motivo' in x ? `${x.motivo} ${x.detalle ?? ''}` : 'ensamblado' } })
 for (const d of detalles) console.info(`   · ${d.n}: ${d.d}`)
 verificar(detalles.every((d) => d.ok), '21e. Claves inválidas → rechazo seguro «claves» con la regla específica e indicadores estructurales (cantidades, secciones, letras), sin texto del reactivo')
+
+// 22. Calidad verificable: generación, validación y reparación con los mismos criterios
+{
+  const enCriterios = CRITERIOS_CALIDAD.flatMap((c) => [...c.defectos])
+  verificar(catalogoCubierto() && enCriterios.every((d) => (DEFECTOS_RESIDUALES as readonly string[]).includes(d)) && new Set(enCriterios).size === enCriterios.length && !DEFECTOS_FUERA_DE_CRITERIOS.some((d) => enCriterios.includes(d)),
+    '22a. Catálogo único: cada defecto que detectan los motores (DEFECTOS_RESIDUALES) tiene exactamente un criterio de generación o una exclusión explícita (V4)')
+  const textos = CRITERIOS_CALIDAD.map((c) => c.texto).join(' ')
+  verificar(/2\/4 y 1\/2; 0\.5, 50 % y 1\/2/.test(textos) && /Exactamente una opción correcta/.test(textos) && /nunca descarta como incorrecta una opción que también es válida/.test(textos) && /distractores son errores plausibles/.test(textos) && /escala va de 0 al total/.test(textos)
+    && /No la impongas a preguntas abiertas, rúbricas, planeaciones ni otros recursos/.test(BLOQUE_CALIDAD_VERIFICABLE) && /nivel, grado, fase, propósito y contexto curricular/.test(BLOQUE_CALIDAD_VERIFICABLE),
+    '22b. Los 8 principios: opciones distintas (fracción, decimal, porcentaje), una correcta, coherencia sin justificar como incorrecta una válida, operaciones y distractores, puntaje y escala, alcance por tipo de material y contexto curricular')
+  const veces = SISTEMA_CHAT_ESTATICO.split(BLOQUE_CALIDAD_VERIFICABLE).length - 1
+  console.info(`   · bloque en la parte cacheable: ${BLOQUE_CALIDAD_VERIFICABLE.length} caracteres (≈ ${Math.round(BLOQUE_CALIDAD_VERIFICABLE.length / 4)} tokens estimados)`)
+  verificar(veces === 1 && SISTEMA_CHAT_ESTATICO.indexOf(BLOQUE_CALIDAD_VERIFICABLE) > SISTEMA_CHAT_ESTATICO.indexOf('CUESTIONARIO (pidió un cuestionario)'),
+    '22c. El bloque va UNA vez en el sistema estático (cacheable), junto a los formatos de examen, actividad y cuestionario')
+  const pAnexo = construirPromptAnexo(V7, 'Agrega tres', { existentes: 12, cantidad: 3, modo: 'agrupada', tituloClaves: '🔑 CLAVE DE RESPUESTAS CON EXPLICACIONES', tituloPuntaje: null })
+  const pReactivo = construirPromptParcial('x', zonasParaPrompt(V7, ps))
+  const dS = planificarEdicion(V7, { cambios: [{ operacion: 'reformular', objetivo: ['S3'] }] } as never)
+  const pSeccion = dS.via === 'parches' ? construirPromptParcial('x', zonasParaPrompt(V7, dS.plan)) : ''
+  verificar(pAnexo.includes('cumplir la CALIDAD VERIFICABLE del sistema') && pReactivo.includes('cumplen la CALIDAD VERIFICABLE del sistema') && !!pSeccion && !pSeccion.includes('CALIDAD VERIFICABLE') && !pAnexo.includes(BLOQUE_CALIDAD_VERIFICABLE) && !pReactivo.includes(BLOQUE_CALIDAD_VERIFICABLE),
+    '22d. Anexo y zonas de reactivo remiten al bloque (sin repetirlo); una zona que no es reactivo (instrucciones) no lo menciona')
+  const dC = planificarEdicion(V6, { cambios: [{ operacion: 'corregir', objetivo: ['R10'], aspectos: ['opciones', 'explicacion'] }] } as never)
+  const iC = dC.via === 'parches' ? zonasParaPrompt(V6, dC.plan).zonas.find((z) => z.id === 'R10')?.indicacion ?? '' : ''
+  verificar(iC.includes('Error detectado que debes corregir: opciones equivalentes') && iC.includes(`Criterio: ${criterioDeDefecto('opciones_equivalentes')!.texto}`),
+    '22e. Corrección por zona: el defecto detectado llega con el MISMO criterio que la generación')
+  const V9 = readFileSync('scripts/fixtures/ediciones/r18-t2-v9-anexo-r13-opciones-equivalentes.txt', 'utf8')
+  const V8 = readFileSync('scripts/fixtures/ediciones/r18-t1-v8-sustituir-r10-manzanas.txt', 'utf8')
+  const porMaterial = materiales.map((f) => residualesDe(F(f)))
+  const total = conteoPorCriterio(porMaterial.flat())
+  console.info(`   · 48 materiales reales: ${porMaterial.filter((r) => r.length).length} con defectos · por criterio ${total}`)
+  verificar(conteoPorCriterio(residualesDe(V9)) === 'opciones_distintas:1' && conteoPorCriterio(residualesDe(V8)) === '-' && !total.includes('otro'),
+    '22f. Telemetría por criterio sin contenido: R13 real (ronda 18) → opciones_distintas:1; v8 sin defectos; los 48 materiales reales sin defectos fuera del catálogo')
+}
 
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }

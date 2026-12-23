@@ -1,0 +1,68 @@
+// lib/verificacion/criterios.ts
+//
+// Criterios de CALIDAD VERIFICABLE de los materiales educativos (sin IA).
+// Son la misma lista cerrada de defectos que detectan y reparan los motores
+// deterministas (DEFECTOS_RESIDUALES: integridad, V3-A/V3-B, reparación,
+// puntaje y escala), expresada como restricción de generación: lo que el
+// sistema comprueba es exactamente lo que se le pide al modelo. Un criterio
+// nuevo nace de un defecto del catálogo, nunca de un caso particular.
+
+import { DEFECTOS_RESIDUALES, type DefectoResidual, type Residual } from './advertencia'
+
+export type CriterioCalidad = { id: string; defectos: readonly DefectoResidual[]; texto: string }
+
+export const CRITERIOS_CALIDAD: readonly CriterioCalidad[] = [
+  {
+    id: 'opciones_distintas',
+    defectos: ['opciones_equivalentes', 'bloque_duplicado', 'letras_repetidas', 'opcion_vacia', 'opcion_autocorregida', 'cantidad_opciones', 'denominador_cero'],
+    texto: 'Opciones realmente distintas: ninguna vale lo mismo que otra, tampoco escrita de otra forma (2/4 y 1/2; 0.5, 50 % y 1/2), sin letras repetidas ni opciones vacías, con la cantidad de opciones pedida y sin expresiones indefinidas (denominador cero).',
+  },
+  {
+    id: 'una_correcta',
+    defectos: ['multiples_correctas', 'sin_opcion_correcta', 'clave_sin_opcion', 'clave_incorrecta'],
+    texto: 'Exactamente una opción correcta cuando el reactivo pide elegir una; la clave señala esa opción con su letra y su texto exactos.',
+  },
+  {
+    id: 'coherencia',
+    defectos: ['respuesta_incorrecta', 'respuesta_inconsistente_con_operacion'],
+    texto: 'Enunciado, opciones, respuesta y explicación coherentes: la explicación demuestra la respuesta marcada y nunca descarta como incorrecta una opción que también es válida; si al explicar notas que otra opción también lo es, cambia esa opción, no la justificación.',
+  },
+  {
+    id: 'operaciones',
+    defectos: ['operacion_incorrecta', 'procedimiento_incorrecto'],
+    texto: 'Cada operación y procedimiento escrito es correcto (compruébalo antes de escribirlo); los distractores son errores plausibles para el grado, no valores absurdos ni equivalentes a la respuesta.',
+  },
+  {
+    id: 'puntaje',
+    defectos: ['numeracion_duplicada', 'puntaje_incoherente', 'escala_fuera_de_rango', 'escala_con_huecos', 'escala_traslapada', 'escala_incompleta'],
+    texto: 'Numeración consecutiva; si hay puntaje, el total corresponde a la cantidad de reactivos y su valor, y la escala va de 0 al total sin huecos ni traslapes.',
+  },
+]
+
+// Defectos del catálogo que NO son criterios de generación: los señala otra
+// capa (alfabetos mezclados, afirmaciones de la revisión semántica).
+export const DEFECTOS_FUERA_DE_CRITERIOS: readonly DefectoResidual[] = ['texto_mezclado', 'afirmacion_dudosa']
+
+// Bloque ESTABLE (va en la parte cacheable del sistema). Aplica solo a lo que
+// el sistema puede comprobar; las preguntas abiertas, rúbricas, planeaciones
+// y demás recursos conservan sus propias reglas.
+export const BLOQUE_CALIDAD_VERIFICABLE = `CALIDAD VERIFICABLE — aplica SOLO a reactivos de respuesta cerrada (opción múltiple, respuesta única, operaciones) y a materiales con puntaje o escala: exámenes, cuestionarios y actividades con respuesta cerrada, también al agregar o modificar reactivos. No la impongas a preguntas abiertas, rúbricas, planeaciones ni otros recursos. El sistema comprueba en lo que entregas:
+${CRITERIOS_CALIDAD.map((c) => `- ${c.texto}`).join('\n')}
+Siempre con el nivel, grado, fase, propósito y contexto curricular del material.`
+
+// Criterio que corresponde a un defecto (corrección por zona y reparación).
+export function criterioDeDefecto(defecto: string): CriterioCalidad | null {
+  return CRITERIOS_CALIDAD.find((c) => (c.defectos as readonly string[]).includes(defecto)) ?? null
+}
+
+// Todo defecto del catálogo tiene criterio o está excluido explícitamente.
+export function catalogoCubierto(): boolean {
+  return DEFECTOS_RESIDUALES.every((d) => !!criterioDeDefecto(d) || DEFECTOS_FUERA_DE_CRITERIOS.includes(d))
+}
+
+// Telemetría sin contenido: defectos por criterio («opciones_distintas:1»).
+export function conteoPorCriterio(residuales: readonly Pick<Residual, 'defecto'>[]): string {
+  const conteo = new Map<string, number>()
+  for (const r of residuales) { const id = criterioDeDefecto(r.defecto)?.id ?? 'otro'; conteo.set(id, (conteo.get(id) ?? 0) + 1) }
+  return [...conteo].map(([k, n]) => `${k}:${n}`).join(',') || '-'
+}

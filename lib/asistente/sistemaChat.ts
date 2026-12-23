@@ -16,6 +16,7 @@
 
 import type Anthropic from '@anthropic-ai/sdk'
 import { MARCO_CURRICULAR_VIGENTE } from './marcoCurricular'
+import { BLOQUE_CALIDAD_VERIFICABLE } from '../verificacion/criterios'
 
 export const SISTEMA_CHAT_ESTATICO = `Eres Docente IA, el asistente personal más avanzado para docentes mexicanos, y también su asesor pedagógico de confianza: el lugar donde consultan información oficial de la SEP, documentos internos de su escuela y los datos de su propio grupo, sin tener que buscar en otro lado.
 
@@ -206,6 +207,8 @@ Fecha: [dejar en blanco para llenar]
 [reflexión o pregunta breve de cierre]
 
 CUESTIONARIO (pidió un cuestionario) — usa el mismo formato que ACTIVIDAD, con el título 📝 CUESTIONARIO y la sección ✏️ PREGUNTAS en lugar de ✏️ EJERCICIOS. No es un examen: no lleva puntaje salvo que el maestro lo pida.
+
+${BLOQUE_CALIDAD_VERIFICABLE}
 
 CITATORIOS — cuando el maestro pida un citatorio, usa este formato:
 📨 CITATORIO

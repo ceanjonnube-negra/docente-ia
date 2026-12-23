@@ -30,6 +30,7 @@ import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
 import { reactivosDe, zonasDeReactivos } from '@/lib/verificacion/reactivos'
+import { huellaDe } from '@/lib/chat/parches'
 import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial, corregirPuntaje, lineaCorreccion } from '@/lib/verificacion/correccion'
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
 import { cambiosPorRenglon, LIMITES_REPARACION, lineaIntegridad, lineaReparacion, nivelesDeValidacion, opcionesSolicitadas, repararIntegridad, repararMaterial, reparacionActiva, residualesDe } from '@/lib/verificacion/reparacion'
@@ -64,6 +65,7 @@ import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeRef
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
+import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
 import { archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { ensamblarEdicion, lineaAlcance, lineaEdicion, mapaDelDocumento, totalDeAmpliacion, totalesDeMensaje, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
@@ -217,6 +219,8 @@ const mensajeDeRechazo = (motivo: string) => (motivo === 'defecto_persistente' |
 // lo que no se puede verificar (mismo texto que la respuesta segura P2a del
 // cliente para «editar»).
 const MENSAJE_VERSION_ANTERIOR = 'Necesito identificar con seguridad qué documento o versión anterior quieres modificar. No modifiqué ningún documento.'
+// Huella de los criterios de calidad vigentes (telemetría [CALIDAD]).
+const HUELLA_CRITERIOS = huellaDe(BLOQUE_CALIDAD_VERIFICABLE).split('-').pop()
 const MENSAJE_CONSERVACION_NO_SEGURA = 'No pude aplicar el cambio sin modificar el contenido que pediste conservar, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.'
 const MENSAJE_REFERENTE_NO_VERIFICADO = 'No pude verificar ese documento en este momento, así que no lo modifiqué. Intenta de nuevo en unos segundos.'
 const MENSAJE_EDICION_SIN_DOCUMENTO = 'No encuentro el contenido de ese documento en esta conversación, así que no lo modifiqué ni generé un archivo con una versión anterior. Pégame el texto o pídeme generarlo de nuevo y aplico el cambio.'
@@ -1244,6 +1248,17 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       try { residuales = residualesDe(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true }) } catch { residuales = [] }
       diferirResidualesAlTurno(residuales)
     }
+    // Calidad verificable (sin contenido): defectos del catálogo por criterio
+    // en lo GENERADO y en lo ENTREGADO, con la huella de los criterios vigentes
+    // (compara la frecuencia antes y después de la prevención).
+    try {
+      const reactivos = reactivosDe(actual).length
+      if (reactivos) {
+        const generacion = residualesDe(original, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true })
+        const entrega = o.residuales !== false && (correccionActiva() || reparacionActiva()) ? residuales : residualesDe(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true })
+        console.log(`[CALIDAD] ruta=${ruta} criterios=${HUELLA_CRITERIOS} reactivos=${reactivos} generacion=${conteoPorCriterio(generacion)} entrega=${conteoPorCriterio(entrega)} defectos=${generacion.length}->${entrega.length}`)
+      }
+    } catch { /* solo registro */ }
     // Cambios por renglón (también si una reparación quitó renglones), para
     // revalidar las citas sobre el texto definitivo.
     return { texto: actual, cambio: actual !== original, cambios: cambiosPorRenglon(original, actual), residuales }
