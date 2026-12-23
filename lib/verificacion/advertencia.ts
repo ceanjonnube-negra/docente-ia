@@ -15,6 +15,9 @@ export const DEFECTOS_RESIDUALES = [
   'bloque_duplicado', 'letras_repetidas', 'opcion_vacia', 'denominador_cero', 'opcion_autocorregida', 'clave_sin_opcion', 'numeracion_duplicada', 'cantidad_opciones',
   'multiples_correctas', 'sin_opcion_correcta', 'clave_incorrecta', 'opciones_equivalentes', 'respuesta_incorrecta', 'procedimiento_incorrecto', 'operacion_incorrecta', 'respuesta_inconsistente_con_operacion',
   'puntaje_incoherente', 'escala_fuera_de_rango', 'escala_con_huecos', 'escala_traslapada', 'escala_incompleta',
+  // V4 (migración 20261227000000): texto con alfabetos mezclados y afirmaciones
+  // que la revisión semántica señaló sin que exista prueba (nunca «error»).
+  'texto_mezclado', 'afirmacion_dudosa',
 ] as const
 export type DefectoResidual = (typeof DEFECTOS_RESIDUALES)[number]
 // reactivo: número del reactivo, o null si el defecto es de todo el material.
@@ -58,6 +61,8 @@ const DEL_REACTIVO: Partial<Record<DefectoResidual, string>> = {
   clave_sin_opcion: 'tiene una clave que no corresponde a ninguna opción',
   numeracion_duplicada: 'tiene la numeración repetida',
   cantidad_opciones: 'no tiene la cantidad de opciones que pediste',
+  texto_mezclado: 'tiene una palabra con caracteres de otro alfabeto',
+  afirmacion_dudosa: 'tiene una afirmación que conviene revisar',
 }
 const DEL_MATERIAL: Partial<Record<DefectoResidual, string>> = {
   puntaje_incoherente: 'el puntaje total no coincide con el valor por reactivo',
@@ -65,6 +70,8 @@ const DEL_MATERIAL: Partial<Record<DefectoResidual, string>> = {
   escala_con_huecos: 'la escala de la rúbrica tiene huecos',
   escala_traslapada: 'la escala de la rúbrica tiene rangos traslapados',
   escala_incompleta: 'la escala de la rúbrica no cubre todo el puntaje posible',
+  texto_mezclado: 'hay una palabra con caracteres de otro alfabeto',
+  afirmacion_dudosa: 'hay una afirmación que conviene revisar',
 }
 
 // Texto de la advertencia a partir de los residuales del servidor (null si

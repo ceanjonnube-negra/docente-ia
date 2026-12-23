@@ -107,3 +107,35 @@ export function lineaPrecision(m: MetricasPrecision, contexto: { ruta: string; e
   const r = m.porRespaldo
   return `[PRECISION] ruta=${contexto.ruta} evidencia=${contexto.evidencia} afirmaciones=${m.afirmaciones} con_riesgo=${m.conRiesgo} absolutos=${m.senales.absoluto} condicionales=${m.senales.condicional} cifras=${m.senales.cifra} tecnicos=${m.senales.tecnico} cita_aceptada=${r.cita_aceptada.afirmaciones}/${r.cita_aceptada.conRiesgo} cita_rechazada=${r.cita_rechazada.afirmaciones}/${r.cita_rechazada.conRiesgo} sin_respaldo=${r.sin_respaldo.afirmaciones}/${r.sin_respaldo.conRiesgo}`
 }
+
+// ---------------------------------------------------------------------
+// Señales de REVISIÓN semántica (V4): orientan al verificador hacia
+// oraciones con generalizaciones, relaciones causales, condiciones
+// necesarias, afirmaciones absolutas, definiciones o equivalencias entre
+// términos y comparaciones. Son marcadores del idioma, transversales a
+// niveles y asignaturas (ninguna palabra de un tema). NO son errores: la
+// mayoría de las oraciones marcadas son correctas.
+export type SenalRevision = 'absoluto' | 'causal' | 'condicion_necesaria' | 'equivalencia_o_definicion' | 'generalizacion_de_clase' | 'comparacion'
+const PATRONES_REVISION: [SenalRevision, RegExp][] = [
+  ['absoluto', /\b(todos?|todas?|ningun[oa]?|nadie|nunca|jamas|siempre|solo|solamente|unicamente|exclusiv\w*|cualquier[a]?|completamente|totalmente|indefinidamente|imposible|necesariamente)\b/],
+  ['causal', /\b(porque|debido a|se debe a|por eso|por lo que|por lo tanto|ya que|gracias a|provoca|causa|origina|hace que|lo que (?:le )?(?:da|permite|hace|explica)|esto explica|explica por que)\b/],
+  ['condicion_necesaria', /\b(necesita|necesitan|requiere|requieren|es necesario|hace falta|solo si|unicamente si|siempre que|basta con|al aumentar|al disminuir|cuando\b[^.]{0,60}\blo suficiente)\b/],
+  ['equivalencia_o_definicion', /\b(tambien (?:se )?(?:conoce|llama|denomina)|conocid[oa]s? (?:tambien )?como|es decir|es lo mismo que|equivale a|sinonimo|se le llama|es el mismo (?:principio|proceso|fenomeno))\b|^(?:el|la|los|las) [^,.]{3,40} (?:es|son) (?:una? |el |la )?[a-z]+cion\b/],
+  ['generalizacion_de_clase', /^(?:los|las) \w+(?: \w+)? (?:son|tienen|se \w+|pueden|no tienen|siempre)\b/],
+  ['comparacion', /\b(?:mas|menos|mayor|menor) [^.]{0,40}\bque\b|\bel (?:mas|menos)\b|\blos (?:mas|menos)\b/],
+]
+const normalRevision = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+export function senalesDeRevision(oracion: string): SenalRevision[] {
+  const n = normalRevision(oracion)
+  return PATRONES_REVISION.filter(([, r]) => r.test(n)).map(([k]) => k)
+}
+// Lista breve para el verificador: oraciones marcadas por zona de reactivo
+// (bloque + su explicación en la clave), con tope por reactivo y total.
+export function senalesParaRevision(zonas: { numero: number; texto: string }[], o: { porReactivo?: number; total?: number } = {}): string {
+  const lineas: string[] = []
+  for (const z of zonas) {
+    const marcadas = afirmacionesDe(z.texto).filter((x) => x.length > 25).map((x) => ({ x, s: senalesDeRevision(x) })).filter((y) => y.s.length).slice(0, o.porReactivo ?? 4)
+    for (const y of marcadas) lineas.push(`R${z.numero} [${y.s.join(', ')}] «${y.x.slice(0, 150)}»`)
+  }
+  return lineas.slice(0, o.total ?? 60).join('\n')
+}

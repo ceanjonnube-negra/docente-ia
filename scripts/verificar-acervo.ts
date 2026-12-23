@@ -171,8 +171,8 @@ verificar(pOk.validas.has('E1') && !pMal.validas.size && /250/.test(pMal.descart
   '10f. Un párrafo citado se valida oración por oración: un dato de otra oración del párrafo sin respaldo descarta la cita; un reactivo con año erróneo también')
 verificar(/Cuando uses información de un fragmento, escribe su clave/.test(bloque) && /al final de la oración, del párrafo o del reactivo/.test(bloque) && /prevalece el fragmento, dentro de su contexto/.test(bloque) && !/SOLO si/.test(bloque),
   '10g. Instrucción de cita en positivo (oración, párrafo o reactivo) y prioridad de la evidencia pertinente, con la autoridad curricular SEP')
-verificar(/con claridad y naturalidad, sin muletillas de duda/.test(INSTRUCCION_PRECISION_EDUCATIVA) && /excepción relevante/.test(INSTRUCCION_PRECISION_EDUCATIVA) && INSTRUCCION_PRECISION_EDUCATIVA.length < 500
-  && /if \(evidenciaAcervo\) contextoEnriquecido \+= `\\n\\n\$\{INSTRUCCION_PRECISION_EDUCATIVA\}`/.test(readFileSync('app/api/chat/route.ts', 'utf8')),
+verificar(/con claridad y naturalidad, sin muletillas de duda/.test(INSTRUCCION_PRECISION_EDUCATIVA) && /excepción relevante/.test(INSTRUCCION_PRECISION_EDUCATIVA) && INSTRUCCION_PRECISION_EDUCATIVA.length < 800
+  && /Precisión en TODA generación educativa \(con o sin acervo\)\.\n\s+contextoEnriquecido \+= `\\n\\n\$\{INSTRUCCION_PRECISION_EDUCATIVA\}`/.test(readFileSync('app/api/chat/route.ts', 'utf8')) && /una sola respuesta defendible/.test(INSTRUCCION_PRECISION_EDUCATIVA),
   '10h. Precisión en todo turno educativo con tema (con o sin evidencia), breve y sin volver inseguro al asistente')
 
 // ============================================================

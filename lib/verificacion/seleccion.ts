@@ -32,8 +32,8 @@
 // equipo): las correcciones futuras (V3) se limitan a lo objetivo.
 import type { Cita } from '@/lib/acervo/citas'
 import type { PerfilContenido } from '@/lib/clasificadorNivel0'
-import { afirmacionesDe, analizarRiesgo } from '@/lib/acervo/riesgo'
-import { auditarReactivos, esMaterialEstructurado, reactivosDe, type Auditoria } from './reactivos'
+import { afirmacionesDe, analizarRiesgo, senalesDeRevision } from '@/lib/acervo/riesgo'
+import { auditarReactivos, esMaterialEstructurado, reactivosDe, zonasDeReactivos, type Auditoria } from './reactivos'
 import { MODELO_VERIFICADOR, MODELO_VERIFICADOR_REFORZADO, verificarContenido, type ResultadoVerificacion } from './verificador'
 
 export const CONFIG_SELECCION = {
@@ -118,4 +118,19 @@ export async function verificarMaterial(cliente: Parameters<typeof verificarCont
     return { resultado: await verificarContenido(cliente, { ...entrada, modelo: MODELO_VERIFICADOR_REFORZADO }), seleccion, respaldoTecnico: true, previo: resultado }
   }
   return { resultado, seleccion, respaldoTecnico: false }
+}
+
+// V4: contenido CONCEPTUAL pendiente dentro de los reactivos (explicaciones,
+// justificaciones o procedimientos en prosa, en su bloque o en la clave),
+// aunque todo su cálculo sea verificable. Un material mixto (operaciones
+// correctas con explicaciones conceptuales) NO queda cubierto solo por el
+// cálculo. Se excluyen enunciados, opciones y renglones de clave; cuenta la
+// prosa sustancial (8+ palabras) o con señales de revisión.
+const RENGLON_NO_EXPLICATIVO = /^\s*(?:(?:reactivo|pregunta|ejercicio)\s+)?\d{1,2}\s*[.):—–-]|^\s*(?:\([a-eA-E]\)|[a-e][).]|[A-E]\))\s|^\s*(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*:\s*\(?[a-eA-E]?\)?[^a-záéíóúñ]*$/i
+export function contenidoConceptualPendiente(texto: string): boolean {
+  for (const z of zonasDeReactivos(texto)) {
+    const prosa = texto.slice(z.inicio, z.fin).split('\n').filter((l) => l.trim() && !RENGLON_NO_EXPLICATIVO.test(l)).join('\n')
+    if (afirmacionesDe(prosa).some((o) => (o.match(/\p{L}{2,}/gu) ?? []).length >= 8 || senalesDeRevision(o).length > 0)) return true
+  }
+  return false
 }

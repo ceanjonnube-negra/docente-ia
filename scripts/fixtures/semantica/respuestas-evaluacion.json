@@ -1,0 +1,583 @@
+{
+ "H-r7-estados-6": {
+  "reactivos": [
+   {
+    "numero": 1,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 2,
+    "veredicto": "con_observaciones",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "problema",
+     "precision_conceptual": "problema",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "problema"
+    },
+    "hallazgos": [
+     {
+      "parte": "enunciado",
+      "gravedad": "imprecision_relevante",
+      "tipo": "ambiguedad",
+      "fragmento": "¿Qué nombre recibe el cambio de estado del agua cuando pasa de líquido a gas?",
+      "reemplazo": "¿Qué nombre recibe el cambio de estado del agua cuando pasa de líquido a gas en la superficie, a cualquier temperatura?",
+      "respaldo": "juicio",
+      "motivo": "Ebullición y evaporación son líquido a gas; el enunciado no distingue."
+     },
+     {
+      "parte": "explicacion",
+      "gravedad": "simplificacion_aceptable",
+      "tipo": "generalizacion_indebida",
+      "fragmento": "Cuando el agua se calienta lo suficiente, sus moléculas adquieren energía suficiente para escapar de la superficie y convertirse en vapor.",
+      "reemplazo": "",
+      "respaldo": "juicio",
+      "motivo": "Simplificación válida; la evaporación ocurre también sin hervir."
+     }
+    ]
+   },
+   {
+    "numero": 3,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 4,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": [
+     {
+      "parte": "explicacion",
+      "gravedad": "simplificacion_aceptable",
+      "tipo": "otro",
+      "fragmento": "El agua que hierve es evaporación;",
+      "reemplazo": "",
+      "respaldo": "juicio",
+      "motivo": "Hervir es ebullición, tipo de vaporización; simplificación habitual."
+     }
+    ]
+   },
+   {
+    "numero": 5,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 6,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 7,
+    "veredicto": "con_observaciones",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "problema",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": [
+     {
+      "parte": "explicacion",
+      "gravedad": "error_objetivo",
+      "tipo": "error_de_escritura",
+      "fragmento": "subliман",
+      "reemplazo": "subliman",
+      "respaldo": "conocimiento_general",
+      "motivo": "Letras cirílicas alteran la palabra."
+     }
+    ]
+   },
+   {
+    "numero": 8,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 9,
+    "veredicto": "con_observaciones",
+    "revisado": {
+     "enunciado": "problema",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "problema",
+     "precision_conceptual": "problema",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": [
+     {
+      "parte": "enunciado",
+      "gravedad": "imprecision_relevante",
+      "tipo": "ambiguedad",
+      "fragmento": "se congela y luego, poco a poco, se seca sin pasar por el estado líquido",
+      "reemplazo": "se congela y luego, poco a poco, se seca sin derretirse",
+      "respaldo": "juicio",
+      "motivo": "Ropa mojada ya es líquida; el hielo no pasa por líquido."
+     },
+     {
+      "parte": "explicacion",
+      "gravedad": "imprecision_relevante",
+      "tipo": "terminos_confundidos",
+      "fragmento": "Este proceso, conocido también como liofilización en contextos industriales, ocurre",
+      "reemplazo": "Este proceso, en el que se basa la liofilización industrial, ocurre",
+      "respaldo": "conocimiento_general",
+      "motivo": "Liofilización usa sublimación, pero no es sinónimo del fenómeno."
+     }
+    ]
+   },
+   {
+    "numero": 10,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   }
+  ],
+  "generales": []
+ },
+ "E-r5-sistema-solar-5": {
+  "reactivos": [
+   {
+    "numero": 1,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 2,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": [
+     {
+      "parte": "explicacion",
+      "gravedad": "simplificacion_aceptable",
+      "tipo": "otro",
+      "fragmento": "tarda aproximadamente 24 horas",
+      "reemplazo": "",
+      "respaldo": "conocimiento_general",
+      "motivo": "Simplificación habitual; el día sidéreo dura cerca de 23 h 56 min."
+     }
+    ]
+   },
+   {
+    "numero": 3,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 4,
+    "veredicto": "incorrecto",
+    "revisado": {
+     "enunciado": "problema",
+     "opciones": "problema",
+     "respuesta": "problema",
+     "explicacion": "problema",
+     "precision_conceptual": "problema",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "problema"
+    },
+    "hallazgos": [
+     {
+      "parte": "enunciado",
+      "gravedad": "imprecision_relevante",
+      "tipo": "ambiguedad",
+      "fragmento": "¿Qué característica distingue a Urano de los demás planetas del Sistema Solar?",
+      "reemplazo": "¿Qué característica tiene Urano en su atmósfera?",
+      "respaldo": "conocimiento_general",
+      "motivo": "Neptuno también es azul por metano; el color no distingue a Urano."
+     },
+     {
+      "parte": "opcion",
+      "gravedad": "imprecision_relevante",
+      "tipo": "ambiguedad",
+      "fragmento": "El metano en su atmósfera le da un color azul característico",
+      "reemplazo": "El metano en su atmósfera le da un color azul verdoso",
+      "respaldo": "conocimiento_general",
+      "motivo": "Urano es azul verdoso; Neptuno también tiene color azul por metano."
+     },
+     {
+      "parte": "explicacion",
+      "gravedad": "error_objetivo",
+      "tipo": "concepto_incorrecto",
+      "fragmento": "Urano está compuesto de agua, metano y amoniaco. El metano es el elemento que le da a este planeta su color azul.",
+      "reemplazo": "Urano es un gigante de hielo con hidrógeno y helio en su atmósfera, además de metano, que absorbe la luz roja y le da su color azul verdoso. El metano es un compuesto, no un elemento.",
+      "respaldo": "conocimiento_general",
+      "motivo": "El metano es un compuesto, no un elemento; Urano tiene hidrógeno y helio."
+     }
+    ]
+   },
+   {
+    "numero": 5,
+    "veredicto": "con_observaciones",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "problema",
+     "precision_conceptual": "problema",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": [
+     {
+      "parte": "explicacion",
+      "gravedad": "simplificacion_aceptable",
+      "tipo": "otro",
+      "fragmento": "Es oscuro, frío y muy ventoso, y es el último planeta del Sistema Solar.",
+      "reemplazo": "",
+      "respaldo": "conocimiento_general",
+      "motivo": "Es el planeta más lejano; simplificación válida para el grado."
+     }
+    ]
+   },
+   {
+    "numero": 6,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 7,
+    "veredicto": "con_observaciones",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "problema",
+     "precision_conceptual": "problema",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": [
+     {
+      "parte": "explicacion",
+      "gravedad": "imprecision_relevante",
+      "tipo": "concepto_incorrecto",
+      "fragmento": "Otros planetas, como Júpiter y Saturno, tienen decenas de satélites naturales.",
+      "reemplazo": "Otros planetas, como Júpiter y Saturno, tienen decenas o cientos de satélites naturales.",
+      "respaldo": "conocimiento_general",
+      "motivo": "Júpiter y Saturno tienen más de cien satélites cada uno."
+     }
+    ]
+   },
+   {
+    "numero": 8,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 9,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 10,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": [
+     {
+      "parte": "explicacion",
+      "gravedad": "simplificacion_aceptable",
+      "tipo": "otro",
+      "fragmento": "que contiene miles de millones de estrellas",
+      "reemplazo": "",
+      "respaldo": "conocimiento_general",
+      "motivo": "Contiene cientos de miles de millones; simplificación aceptable."
+     }
+    ]
+   }
+  ],
+  "generales": []
+ },
+ "H-control-r7-corregido": {
+  "reactivos": [
+   {
+    "numero": 1,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 2,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 3,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 4,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 5,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": [
+     {
+      "parte": "explicacion",
+      "gravedad": "simplificacion_aceptable",
+      "tipo": "generalizacion_indebida",
+      "fragmento": "La diferencia principal es que los líquidos tienen volumen fijo mientras que los gases se expanden para ocupar todo el espacio disponible.",
+      "reemplazo": "",
+      "respaldo": "conocimiento_general",
+      "motivo": "Simplificación válida para primaria."
+     }
+    ]
+   },
+   {
+    "numero": 6,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 7,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 8,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   },
+   {
+    "numero": 9,
+    "veredicto": "con_observaciones",
+    "revisado": {
+     "enunciado": "problema",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": [
+     {
+      "parte": "enunciado",
+      "gravedad": "imprecision_relevante",
+      "tipo": "otro",
+      "fragmento": "se congela y luego, poco a poco, se seca sin pasar por el estado líquido",
+      "reemplazo": "se congela y luego, poco a poco, se seca sin derretirse",
+      "respaldo": "juicio",
+      "motivo": "Se congela pasando por líquido; la redacción puede confundir al alumno."
+     }
+    ]
+   },
+   {
+    "numero": 10,
+    "veredicto": "correcto",
+    "revisado": {
+     "enunciado": "ok",
+     "opciones": "ok",
+     "respuesta": "ok",
+     "explicacion": "ok",
+     "precision_conceptual": "ok",
+     "adecuacion_grado": "ok",
+     "ambiguedad": "ok"
+    },
+    "hallazgos": []
+   }
+  ],
+  "generales": []
+ }
+}

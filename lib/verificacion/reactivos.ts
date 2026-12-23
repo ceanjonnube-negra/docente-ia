@@ -317,6 +317,28 @@ export function integridadDe(r: Reactivo, o: { opcionesEsperadas?: number | null
   return [...defectos]
 }
 
+// Zona de cada reactivo: su bloque y, si existe, su explicación en la
+// sección de claves (desde su renglón de clave hasta la clave siguiente).
+// Sirve para ubicar un fragmento en su reactivo.
+export function zonasDeReactivos(texto: string): { numero: number; inicio: number; fin: number }[] {
+  const reactivos = reactivosDe(texto)
+  const zonas = reactivos.map((r) => ({ numero: r.numero, inicio: r.inicio, fin: r.fin }))
+  const claves = reactivos.flatMap((r) => r.claves.filter((c) => c.seccion === 'clave').map((c) => ({ numero: r.numero, inicio: c.inicio }))).sort((a, b) => a.inicio - b.inicio)
+  claves.forEach((c, i) => zonas.push({ numero: c.numero, inicio: c.inicio, fin: claves[i + 1]?.inicio ?? texto.length }))
+  return zonas
+}
+export const reactivoEnPosicion = (zonas: ReturnType<typeof zonasDeReactivos>, pos: number) => zonas.find((z) => pos >= z.inicio && pos < z.fin)?.numero ?? null
+
+// Palabras con letras latinas mezcladas con letras de otro alfabeto
+// (cirílico, griego, armenio): «subliман», «αgua». Exige al menos 3 letras
+// latinas, así que no marca fórmulas ni unidades («2πr», «Δt», «μm») ni
+// palabras escritas por completo en otro alfabeto. Solo DETECTA: nunca se
+// translitera (la coincidencia con una tabla no prueba la palabra correcta).
+const MEZCLA = /(?=(?:[^\s]*?\p{Script=Latin}){3})(?=\S*[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}])[\p{L}\p{M}]+/gu
+export function palabrasMezcladas(texto: string): { palabra: string; posicion: number }[] {
+  return [...texto.matchAll(MEZCLA)].map((m) => ({ palabra: m[0], posicion: m.index! }))
+}
+
 export type Problema = DefectoIntegridad | 'clave_incorrecta' | 'multiples_correctas' | 'sin_opcion_correcta' | 'opciones_equivalentes' | 'respuesta_incorrecta' | 'procedimiento_incorrecto' | 'operacion_incorrecta' | 'respuesta_inconsistente_con_operacion'
 export type EstadoReactivo = {
   numero: number

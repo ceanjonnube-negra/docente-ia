@@ -28,6 +28,8 @@ import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrup
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, type Cita } from '@/lib/acervo/citas'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
+import { contenidoConceptualPendiente, esMaterial, seleccionarModelo } from '@/lib/verificacion/seleccion'
+import { lineaSemantica, semanticaActiva, verificarSemantico, type ResultadoSemantico } from '@/lib/verificacion/verificador'
 import { reactivosDe } from '@/lib/verificacion/reactivos'
 import { ajustarCitas, correccionActiva, corregirMaterial, lineaCorreccion } from '@/lib/verificacion/correccion'
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
@@ -1139,6 +1141,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   //      provisional (reparar), con latidos mientras se espera (latir).
   // Solo en generaciones educativas con contexto canónico. Cualquier falla
   // conserva el texto del paso anterior.
+  // V4 ejecutada (o aplicable) en este turno: sustituye a la observación.
+  let semanticaDelTurno = false
   const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; residuales: Residual[] }> => {
     const original = texto
     if (!contextoEducativoDelTurno) return { texto, cambio: false, cambios: [], residuales: [] }
@@ -1187,13 +1191,35 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         }
       }
     }
-    // Revalidación final y niveles (estructura, cálculo, semántica pendiente).
-    if (integridad.length || semanticaPendiente) { try { console.log(lineaIntegridad(integridad, ruta, nivelesDeValidacion(actual, semanticaPendiente), msIntegridad)) } catch { /* solo registro */ } }
+    // V4 (CORRECCION_SEMANTICA): revisión semántica por reactivo, UNA llamada
+    // que sustituye a la observación. Nunca modifica el material; sus errores
+    // objetivos ubicados quedan como «afirmacion_dudosa». Se omite cuando el
+    // cálculo cubre todo y no hay contenido conceptual pendiente (misma regla
+    // de selección: los materiales mixtos con explicaciones sí se revisan).
+    let semantico: ResultadoSemantico | null = null
+    if (semanticaActiva() && esMaterial(actual)) {
+      semanticaDelTurno = true
+      if (seleccionarModelo(actual, { perfil: perfilContenidoDelTurno }).verificar || contenidoConceptualPendiente(actual)) {
+        o.antesDeReparar?.()
+        const latido = o.latir ? setInterval(o.latir, 5_000) : null
+        try {
+          semantico = await verificarSemantico(medirCliente(client, telemetriaUso, 'herramienta'), { texto: actual, contexto: contextoEducativoDelTurno, senal: cancelacion.señal })
+          console.log(lineaSemantica(semantico, ruta))
+        } catch (e) {
+          console.error(`[SEMANTICA] sin revisión (${(e as Error).name}); se entrega el material sin ella`)
+        } finally {
+          if (latido) clearInterval(latido)
+        }
+      }
+    }
+    // Revalidación final y niveles (estructura, cálculo, semántica pendiente,
+    // revisada por modelo, respaldada, hallazgos no resueltos, verificación).
+    if (integridad.length || semanticaPendiente || semantico) { try { console.log(lineaIntegridad(integridad, ruta, nivelesDeValidacion(actual, semanticaPendiente, semantico), msIntegridad)) } catch { /* solo registro */ } }
     // Residuales del material DEFINITIVO (única fuente de la advertencia): se
     // guardan con el mensaje del turno y viajan en [[RESIDUALES]].
     let residuales: Residual[] = []
-    if (correccionActiva() || reparacionActiva()) {
-      try { residuales = residualesDe(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')) }) } catch { residuales = [] }
+    if (correccionActiva() || reparacionActiva() || semanticaActiva()) {
+      try { residuales = residualesDe(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), ...(semanticaActiva() ? { textoMezclado: true, semantica: semantico?.estado === 'revisado' ? semantico.dudosas : [] } : {}) }) } catch { residuales = [] }
       diferirResidualesAlTurno(residuales)
     }
     // Cambios por renglón (también si una reparación quitó renglones), para
@@ -1208,7 +1234,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     if (evidenciaAcervo) {
       try { console.log(lineaPrecision(metricasPrecision(analizarRiesgo(texto, citas, aceptadas)), { ruta, evidencia: evidenciaAcervo.piezas.length })) } catch { /* observación: nunca afecta el turno */ }
     }
-    if (observacionActiva() && !observacionDelTurno) observacionDelTurno = { texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo, perfil: perfilContenidoDelTurno, citas, aceptadas, turno: identidadTurno ? { turnoId: identidadTurno.turnoId, ejecucionId: identidadTurno.ejecucionId } : null }
+    // Nunca dos verificaciones del mismo material: si V4 lo revisó (o le
+    // correspondía), no se programa la observación.
+    if (observacionActiva() && !observacionDelTurno && !semanticaDelTurno) observacionDelTurno = { texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo, perfil: perfilContenidoDelTurno, citas, aceptadas, turno: identidadTurno ? { turnoId: identidadTurno.turnoId, ejecucionId: identidadTurno.ejecucionId } : null }
   }
   // Presentación de la evidencia canónica en que se basa una respuesta del
   // modelo (continuidad u orientación): se emite al cierre, tras las fuentes.
@@ -1837,6 +1865,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           contextoEducativoDelTurno = destino
           const indicacion = textoContextoDestino(destino)
           if (indicacion) contextoEnriquecido += `\n\n${indicacion}`
+          // Precisión en TODA generación educativa (con o sin acervo).
+          contextoEnriquecido += `\n\n${INSTRUCCION_PRECISION_EDUCATIVA}`
           console.log(`[CONTEXTO_EDUCATIVO] origen=${destino.origen} nivel=${destino.nivel ?? '-'} grado=${destino.grado ?? '-'} fase=${destino.fase ?? '-'}`)
         } catch (e) {
           console.error('[CONTEXTO_EDUCATIVO] sin contexto del grupo:', (e as Error).message)
@@ -1854,8 +1884,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
             const preferidas = edicionConContenido ? new Set(fuentesReferidasLeidas.filter((f) => f.tipo === 'acervo').map((f) => `${f.identidad}@${f.pagina ?? ''}`)) : undefined
             evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, consultaAcervo, { faseGrupo: contextoEducativoDelTurno.fase, contextoGrupo: contextoEducativoDelTurno, contextoFijo: contextoEducativoDelTurno, curricular: true, preferidas })
             const bloqueAcervo = evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : ''
-            // Turno educativo con tema: precisión siempre; evidencia si la hay.
-            if (evidenciaAcervo) contextoEnriquecido += `\n\n${INSTRUCCION_PRECISION_EDUCATIVA}`
+            // La precisión ya va en todo turno educativo (arriba); aquí solo la evidencia.
             if (bloqueAcervo) contextoEnriquecido += `\n\n${bloqueAcervo}`
             console.log(`[ACERVO] intencion=${clasificacion.intencion_principal} fase=${evidenciaAcervo?.fase ?? '-'} terminos=${evidenciaAcervo?.terminos.join(',') ?? '-'} recuperados=${evidenciaAcervo?.recuperados ?? 0} piezas=${evidenciaAcervo?.piezas.map((x) => `${x.clave}:${x.fragmento.identidad}${x.fragmento.pagina ? `@${x.fragmento.pagina}` : ''}${x.complementaria ? '(complementaria)' : ''}`).join(',') || '-'} caracteres=${bloqueAcervo.length} ms=${evidenciaAcervo?.ms ?? 0}`)
           } catch (e) {

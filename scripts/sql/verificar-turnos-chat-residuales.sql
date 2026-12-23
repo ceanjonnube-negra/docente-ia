@@ -83,6 +83,28 @@ insert into resultados (nombre, ok) values ('3b. Los mensajes históricos no cam
   (select texto from public.mensajes_chat where id = :'CA' || ':m2') = 'Otra pregunta' and not ((select contenido from public.mensajes_chat where id = :'CA' || ':m2') ? 'residuales'));
 reset role;
 
+-- V4 (20261227000000): los dos tipos nuevos se aceptan; otros siguen rechazados.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false) \gset
+select public.adquirir_turno_chat('req-r-0002', :'CA', :'CA' || ':m2', repeat('2', 64), 1::smallint, null, 210) as r2 \gset
+select :'r2'::jsonb->>'ejecucion_id' as e2, :'r2'::jsonb->'turno'->>'id' as t2 \gset
+reset role;
+set role service_role;
+insert into resultados (nombre, ok) values ('4a. V4: un tipo fuera de la lista ampliada sigue rechazado (atómico)',
+  public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t2', :'e2', 'crudo', 'Texto', '{"residuales":[{"reactivo":3,"defecto":"error_semantico"}]}')) like '%contenido_invalido%'
+  and (select estado from public.turnos_chat where id = :'t2') = 'generating');
+select public.completar_turno_chat(:'t2', :'e2', 'crudo', 'Examen de ciencias…', true, null, jsonb_build_object('fuentesConfirmadas', jsonb_build_array(:'FUENTE'::jsonb), 'residuales', '[{"reactivo":7,"defecto":"texto_mezclado"},{"reactivo":9,"defecto":"afirmacion_dudosa"},{"reactivo":null,"defecto":"afirmacion_dudosa"}]'::jsonb)) as c2 \gset
+insert into resultados (nombre, ok) values ('4b. V4: texto_mezclado y afirmacion_dudosa se guardan en la MISMA inserción, con fuentes y metadatos del turno',
+  (:'c2'::jsonb->>'resultado') = 'completado'
+  and (select contenido->'residuales'->0->>'defecto' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t2') = 'texto_mezclado'
+  and (select jsonb_array_length(contenido->'residuales') from public.mensajes_chat where id = :'CA' || ':turno-' || :'t2') = 3
+  and (select contenido->'fuentesConfirmadas'->0->>'tipo' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t2') = 'acervo');
+insert into resultados (nombre, ok) values ('4c. V4: permisos de completar_turno_chat intactos (solo service_role) y los mensajes anteriores no cambian',
+  not has_function_privilege('authenticated', 'public.completar_turno_chat(uuid,uuid,text,text,boolean,jsonb,jsonb)', 'execute')
+  and has_function_privilege('service_role', 'public.completar_turno_chat(uuid,uuid,text,text,boolean,jsonb,jsonb)', 'execute')
+  and (select jsonb_array_length(contenido->'residuales') from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1') = 3);
+reset role;
+
 \echo == Resultados
 select n, case when ok then '✓' else '✗' end as r, nombre from public.resultados order by n;
 select count(*) filter (where not ok) as fallidas from public.resultados \gset

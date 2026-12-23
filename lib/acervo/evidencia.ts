@@ -244,7 +244,9 @@ export function rotuloEdicion(ciclo: string | null, vigente: string): string {
 
 // Precisión en todo turno educativo con tema, haya o no evidencia: claridad
 // donde el conocimiento está bien establecido; matices solo donde existen.
-export const INSTRUCCION_PRECISION_EDUCATIVA = 'PRECISIÓN EDUCATIVA: lo que está bien establecido, dilo con claridad y naturalidad, sin muletillas de duda. Evita reglas absolutas o atajos («si pasa X, siempre es Y») cuando tienen excepciones conocidas; si una generalización tiene una excepción relevante para el tema, menciónala en pocas palabras. No inventes reglas para recordar ni detalles técnicos de los que no estés seguro.'
+// Precisión de toda generación educativa (cualquier nivel, campo formativo o
+// asignatura), con o sin evidencia del acervo: prevención desde el origen.
+export const INSTRUCCION_PRECISION_EDUCATIVA = 'PRECISIÓN EDUCATIVA: lo que está bien establecido, dilo con claridad y naturalidad, sin muletillas de duda. Evita reglas absolutas o atajos («si pasa X, siempre es Y») cuando tienen excepciones conocidas; si una generalización tiene una excepción relevante para el tema, menciónala en pocas palabras. No inventes reglas para recordar ni detalles técnicos de los que no estés seguro. En la clave y sus explicaciones usa cada término técnico con su significado exacto: no presentes como sinónimos términos cercanos ni afirmes causas o condiciones necesarias que no lo sean. Cada reactivo debe tener una sola respuesta defendible, no anticiparla en el enunciado y corresponder al tema y propósito del material.'
 
 export function bloqueEvidenciaAcervo(e: EvidenciaAcervo): string {
   if (!e.piezas.length) return ''

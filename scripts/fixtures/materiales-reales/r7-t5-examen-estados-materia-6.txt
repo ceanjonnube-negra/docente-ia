@@ -1,0 +1,116 @@
+📝 EXAMEN
+Fase: Fase 5
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Estados de la materia y sus cambios
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que el alumno identifique las características de los tres estados de la materia, reconozca los cambios de estado que ocurren por efecto de la temperatura y los relacione con fenómenos y situaciones de la vida cotidiana.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención. Elige la opción que consideres correcta y márcala con una X. Solo hay una respuesta correcta por pregunta.
+
+✏️ REACTIVOS
+
+1. ¿Cuál de las siguientes propiedades corresponde a los sólidos?
+
+a) Tienen forma y volumen variables.
+b) Tienen forma fija y volumen definido.
+c) No tienen forma ni volumen propios.
+d) Toman la forma del recipiente que los contiene.
+
+2. ¿Qué nombre recibe el cambio de estado del agua cuando pasa de líquido a gas?
+
+a) Condensación
+b) Fusión
+c) Evaporación
+d) Solidificación
+
+3. Cuando el vapor de agua del ambiente entra en contacto con una superficie fría, como un vaso con hielo, se forman pequeñas gotas de agua. ¿Qué cambio de estado ocurre en ese proceso?
+
+a) Evaporación
+b) Condensación
+c) Fusión
+d) Sublimación
+
+4. ¿Cuál de los siguientes ejemplos corresponde al cambio de estado llamado fusión?
+
+a) El agua que hierve en una olla.
+b) El hielo que se convierte en agua líquida.
+c) El vapor que se convierte en lluvia.
+d) El agua que se congela en el refrigerador.
+
+5. ¿Qué tienen en común los líquidos y los gases?
+
+a) Ambos tienen volumen fijo.
+b) Ambos tienen forma definida.
+c) Ambos se adaptan a la forma del recipiente que los contiene.
+d) Ambos son incompresibles.
+
+6. ¿Cuál de los siguientes cambios de estado ocurre cuando el agua líquida se convierte en hielo?
+
+a) Evaporación
+b) Condensación
+c) Fusión
+d) Solidificación
+
+7. La naftalina es una sustancia que pasa directamente del estado sólido al estado gaseoso sin convertirse en líquido. ¿Cómo se llama este cambio de estado?
+
+a) Sublimación
+b) Condensación
+c) Fusión
+d) Evaporación
+
+8. ¿Cuál de las siguientes afirmaciones describe mejor a los gases?
+
+a) Tienen volumen fijo pero forma variable.
+b) Tienen forma y volumen propios.
+c) Sus partículas están muy unidas y no se mueven.
+d) No tienen forma ni volumen propios y se expanden para llenar cualquier recipiente.
+
+9. En un día muy frío, la ropa mojada que se cuelga afuera se congela y luego, poco a poco, se seca sin pasar por el estado líquido. ¿Qué fenómeno explica esto?
+
+a) Evaporación
+b) Condensación
+c) Sublimación
+d) Fusión
+
+10. ¿Qué le sucede a las partículas de una sustancia cuando se le aplica calor?
+
+a) Se acercan más entre sí y se mueven menos.
+b) Se unen fuertemente y forman un sólido.
+c) Se mueven con mayor velocidad y se separan más entre sí.
+d) Dejan de moverse por completo.
+
+
+🔑 CLAVE DE RESPUESTAS CON EXPLICACIÓN CIENTÍFICA
+
+REACTIVO 1 — Respuesta: b) Tienen forma fija y volumen definido.
+Los sólidos se caracterizan porque sus partículas están muy juntas y en posiciones fijas, lo que les da una forma propia que no cambia al pasarlos de un recipiente a otro, y un volumen que tampoco varía. Los líquidos toman la forma del recipiente pero conservan su volumen; los gases no tienen ni forma ni volumen propios.
+
+REACTIVO 2 — Respuesta: c) Evaporación
+La evaporación es el proceso por el cual una sustancia pasa del estado líquido al estado gaseoso debido al aumento de temperatura. Cuando el agua se calienta lo suficiente, sus moléculas adquieren energía suficiente para escapar de la superficie y convertirse en vapor. La condensación es el proceso inverso.
+
+REACTIVO 3 — Respuesta: b) Condensación
+La condensación ocurre cuando el vapor de agua (gas) pierde energía al entrar en contacto con una superficie fría y vuelve al estado líquido. Las gotitas que aparecen en el exterior de un vaso frío son un ejemplo cotidiano de este cambio de estado.
+
+REACTIVO 4 — Respuesta: b) El hielo que se convierte en agua líquida.
+La fusión es el cambio de estado que ocurre cuando una sustancia sólida absorbe calor y pasa al estado líquido. El hielo se funde al ganar energía térmica. El agua que hierve es evaporación; el vapor que se convierte en lluvia es condensación; el agua que se congela es solidificación.
+
+REACTIVO 5 — Respuesta: c) Ambos se adaptan a la forma del recipiente que los contiene.
+Los líquidos y los gases son fluidos: sus partículas tienen mayor libertad de movimiento que las de los sólidos, por lo que toman la forma del recipiente. La diferencia principal es que los líquidos tienen volumen fijo mientras que los gases se expanden para ocupar todo el espacio disponible.
+
+REACTIVO 6 — Respuesta: d) Solidificación
+La solidificación ocurre cuando una sustancia líquida pierde calor y sus partículas disminuyen su movimiento hasta ordenarse en posiciones fijas, pasando al estado sólido. Es el proceso inverso a la fusión. El agua se solidifica a 0 °C bajo condiciones normales de presión.
+
+REACTIVO 7 — Respuesta: a) Sublimación
+La sublimación es el cambio de estado en el que una sustancia pasa directamente del estado sólido al estado gaseoso sin pasar por el estado líquido. La naftalina y el hielo seco (dióxido de carbono sólido) son ejemplos conocidos de sustancias que subliман en condiciones normales.
+
+REACTIVO 8 — Respuesta: d) No tienen forma ni volumen propios y se expanden para llenar cualquier recipiente.
+Los gases se caracterizan porque sus partículas tienen muy poca atracción entre sí y se mueven con gran velocidad y libertad, lo que les permite expandirse y ocupar todo el volumen del recipiente que los contiene. Por eso no tienen forma ni volumen definidos.
+
+REACTIVO 9 — Respuesta: c) Sublimación
+Cuando la ropa congelada se seca sin pasar por el estado líquido, ocurre sublimación: el hielo pasa directamente al estado gaseoso. Este proceso, conocido también como liofilización en contextos industriales, ocurre cuando la temperatura es muy baja y la presión lo permite, y es el mismo principio con el que funciona el secado en frío de alimentos.
+
+REACTIVO 10 — Respuesta: c) Se mueven con mayor velocidad y se separan más entre sí.
+El calor es una forma de energía que, al ser absorbida por una sustancia, aumenta la energía cinética de sus partículas: se mueven más rápido y la distancia entre ellas se incrementa. Esto explica por qué las sustancias pasan de sólido a líquido y de líquido a gas al aumentar la temperatura, y el proceso inverso al disminuirla.

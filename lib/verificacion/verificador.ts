@@ -36,6 +36,11 @@ import { APIConnectionTimeoutError, APIError, APIUserAbortError } from '@anthrop
 import { datosVerificables, palabras, raiz } from '@/lib/acervo/citas'
 import type { PiezaEvidencia } from '@/lib/acervo/evidencia'
 import { auditarReactivos, evaluarReactivo, reactivosDe, tramosDe, ubicar, type Auditoria, type Reactivo, type Seccion } from './reactivos'
+import { senalesParaRevision } from '@/lib/acervo/riesgo'
+import type { ContextoEducativo } from '@/lib/acervo/evidencia'
+import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
+import { reactivoEnPosicion, zonasDeReactivos } from './reactivos'
+import type { Residual } from './advertencia'
 
 export { claveCalculada } from './reactivos'
 
@@ -403,4 +408,150 @@ export function lineaAuditoria(r: Pick<ResultadoVerificacion, 'auditoria' | 'det
 export function lineaVerificacion(r: ResultadoVerificacion, ruta: string, seleccion?: { regla: string; respaldoTecnico?: boolean }): string {
   const cuenta = (xs: string[]) => Object.entries(xs.reduce<Record<string, number>>((a, k) => ({ ...a, [k]: (a[k] ?? 0) + 1 }), {})).map(([k, v]) => `${k}:${v}`).join(',') || '-'
   return `[VERIFICACION] ruta=${ruta} modelo=${r.modelo}${seleccion ? ` regla=${seleccion.regla}${seleccion.respaldoTecnico ? ' respaldo_tecnico=si' : ''}` : ''} estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} propuestas=${r.aplicadas.length + r.rechazadas.length} aplicadas=${r.aplicadas.length} tipos=${cuenta(r.aplicadas.map((c) => c.tipo))} sin_dato=${r.aplicadas.filter((c) => c.variante === 'sin_dato').length} respaldos=${r.respaldos.length} consultas=${r.consultas} sin_corregir=${r.rechazadas.length} motivos=${cuenta(r.rechazadas.map((x) => x.motivo))} tipos_sin_corregir=${cuenta(r.rechazadas.map((x) => x.correccion.tipo))} abstenciones=${r.abstenciones} detalle=${r.detalle.slice(0, LIMITES_VERIFICACION.correcciones + 4).map((d) => `${d.reactivo ? `r${d.reactivo}` : '-'}.${d.seccion}.${d.tipo}.${d.resultado}`).join(';') || '-'} ${lineaAuditoria(r)} entrada=${r.uso.entrada} salida=${r.uso.salida}${r.uso.razonamiento !== undefined ? ` razonamiento=${r.uso.razonamiento}` : ''} ms=${r.ms}`
+}
+
+
+// =====================================================================
+// V4: revisión SEMÁNTICA por reactivo (interruptor CORRECCION_SEMANTICA).
+// Una sola llamada por material (Sonnet 5.5, esfuerzo bajo), que SUSTITUYE
+// a la observación cuando se ejecuta. Revisión estructurada: cada reactivo
+// con su enunciado, opciones, respuesta, explicación, precisión conceptual,
+// adecuación al grado y ambigüedad, orientada por señales deterministas
+// (riesgo.ts) que NO son errores. NUNCA modifica el material: la
+// clasificación del modelo no prueba un error. Solo los hallazgos
+// «error_objetivo» cuyo fragmento EXACTO está en la zona de su reactivo se
+// registran como residual «afirmacion_dudosa» (advertencia, no error
+// comprobado); las imprecisiones y simplificaciones solo se registran.
+// Las correcciones respaldadas por documentos quedan fuera de este alcance.
+// Ante falla, límite de tiempo o respuesta inválida: sin reintento, sin
+// residuales inventados y sin declarar revisada la semántica.
+// =====================================================================
+export const semanticaActiva = (env = process.env) => env.CORRECCION_SEMANTICA === '1'
+export const MODELO_SEMANTICO = 'claude-sonnet-5-5'
+export const LIMITES_SEMANTICA = { tiempoMs: 20_000, tokensSalida: 4_000, esfuerzo: 'low' as const, caracteresEntrada: 24_000 }
+
+const ESTADO_ASPECTO = { type: 'string', enum: ['ok', 'problema', 'no_aplica'] }
+const HALLAZGO_SEMANTICO = {
+  type: 'object',
+  properties: {
+    parte: { type: 'string', enum: ['enunciado', 'opcion', 'respuesta', 'explicacion', 'texto'] },
+    gravedad: { type: 'string', enum: ['error_objetivo', 'imprecision_relevante', 'simplificacion_aceptable'] },
+    tipo: { type: 'string', enum: ['concepto_incorrecto', 'terminos_confundidos', 'generalizacion_indebida', 'presuposicion_falsa', 'requisito_o_causa_falsa', 'fuera_de_tema_o_grado', 'ambiguedad', 'error_de_escritura', 'otro'] },
+    fragmento: { type: 'string', description: 'Fragmento EXACTO del material, copiado carácter por carácter.' },
+    reemplazo: { type: 'string', description: 'Reemplazo mínimo sugerido; cadena vacía si es simplificación aceptable.' },
+    respaldo: { type: 'string', enum: ['documental', 'conocimiento_general', 'juicio'] },
+    motivo: { type: 'string', description: 'Motivo breve (15 palabras como máximo).' },
+  },
+  required: ['parte', 'gravedad', 'tipo', 'fragmento', 'reemplazo', 'respaldo', 'motivo'],
+  additionalProperties: false,
+}
+const ESQUEMA_SEMANTICO = {
+  type: 'object',
+  properties: {
+    reactivos: { type: 'array', items: { type: 'object', properties: {
+      numero: { type: 'integer' },
+      veredicto: { type: 'string', enum: ['correcto', 'con_observaciones', 'incorrecto'] },
+      revisado: { type: 'object', properties: { enunciado: ESTADO_ASPECTO, opciones: ESTADO_ASPECTO, respuesta: ESTADO_ASPECTO, explicacion: ESTADO_ASPECTO, precision_conceptual: ESTADO_ASPECTO, adecuacion_grado: ESTADO_ASPECTO, ambiguedad: ESTADO_ASPECTO }, required: ['enunciado', 'opciones', 'respuesta', 'explicacion', 'precision_conceptual', 'adecuacion_grado', 'ambiguedad'], additionalProperties: false },
+      hallazgos: { type: 'array', items: HALLAZGO_SEMANTICO },
+    }, required: ['numero', 'veredicto', 'revisado', 'hallazgos'], additionalProperties: false } },
+    generales: { type: 'array', items: HALLAZGO_SEMANTICO, description: 'Hallazgos fuera de los reactivos (encabezado, propósito, puntaje).' },
+  },
+  required: ['reactivos', 'generales'],
+  additionalProperties: false,
+}
+export function instruccionesSemanticas(): string {
+  return [
+    'Eres revisor científico y pedagógico de materiales educativos para educación básica en México (cualquier nivel, campo formativo o asignatura). Revisa CADA reactivo, uno por uno y sin omitir ninguno (incluye su clave y su explicación aunque estén en otra sección).',
+    'En cada reactivo evalúa: enunciado, opciones, respuesta marcada, explicación, precisión conceptual, adecuación al grado indicado, y ambigüedad o generalizaciones indebidas.',
+    'Clasifica cada hallazgo: error_objetivo (afirmación falsa o respuesta equivocada); imprecision_relevante (induce un concepto equivocado, confunde términos cercanos o generaliza indebidamente); simplificacion_aceptable (simplificación habitual y válida para el grado: no la corrijas, reemplazo vacío).',
+    'No corrijas estilo ni redacción. Copia el fragmento EXACTO y propone el reemplazo mínimo que conserve el propósito, el nivel y la respuesta correcta cuando sea posible.',
+    'respaldo: «documental» solo si se te entregó un documento que lo respalda (en esta revisión no hay documentos); «conocimiento_general» si es un hecho establecido; «juicio» si es tu criterio.',
+    'Recibirás SEÑALES automáticas: oraciones con generalizaciones, relaciones causales, condiciones necesarias, afirmaciones absolutas, definiciones o equivalencias entre términos, y comparaciones. Son una orientación, NO errores: la mayoría serán correctas. En cada una comprueba si lo afirmado vale en general o solo en ciertos casos, si la causa o la condición es real y necesaria, si dos términos cercanos se confunden y si la definición es exacta.',
+    'Si un reactivo no tiene problemas, márcalo «correcto» sin hallazgos. Responde solo con el JSON del esquema.',
+  ].join('\n')
+}
+
+export type HallazgoRegistrado = { reactivo: number | null; parte: string; gravedad: string; tipo: string; respaldo: string; ubicado: boolean }
+export type ResultadoSemantico = {
+  estado: 'revisado' | 'error' | 'omitido'
+  motivoError?: string
+  revisados: number
+  total: number
+  hallazgos: HallazgoRegistrado[]
+  dudosas: Residual[]
+  senales: number
+  uso: { entrada: number; salida: number }
+  costoUsd: number | null
+  ms: number
+}
+
+const contextoTexto = (c: ContextoEducativo | null | undefined) => (c && (c.nivel || c.fase) ? [c.nivel, c.grado ? `${c.grado}°` : '', c.fase ? `fase ${c.fase}` : ''].filter(Boolean).join(' · ') : 'no indicado')
+
+export async function verificarSemantico(cliente: ClienteMensajes, entrada: { texto: string; contexto?: ContextoEducativo | null; senal?: AbortSignal }): Promise<ResultadoSemantico> {
+  const t0 = Date.now()
+  const texto = entrada.texto
+  const zonas = zonasDeReactivos(texto)
+  const numeros = [...new Set(reactivosDe(texto).map((r) => r.numero))]
+  const base: ResultadoSemantico = { estado: 'omitido', revisados: 0, total: numeros.length, hallazgos: [], dudosas: [], senales: 0, uso: { entrada: 0, salida: 0 }, costoUsd: 0, ms: 0 }
+  if (!numeros.length || texto.length > LIMITES_SEMANTICA.caracteresEntrada) return { ...base, motivoError: !numeros.length ? 'sin_reactivos' : 'longitud', ms: Date.now() - t0 }
+  const porNumero = numeros.map((n) => ({ numero: n, texto: zonas.filter((z) => z.numero === n).map((z) => texto.slice(z.inicio, z.fin)).join('\n') }))
+  const senales = senalesParaRevision(porNumero)
+  const conteoSenales = senales ? senales.split('\n').length : 0
+  type Respuesta = { content?: { type: string; text?: string }[]; stop_reason?: string; usage?: { input_tokens?: number; output_tokens?: number } }
+  let respuesta: Respuesta
+  try {
+    respuesta = await cliente.messages.create({
+      model: MODELO_SEMANTICO,
+      max_tokens: LIMITES_SEMANTICA.tokensSalida,
+      system: instruccionesSemanticas(),
+      output_config: { effort: LIMITES_SEMANTICA.esfuerzo, format: { type: 'json_schema', schema: ESQUEMA_SEMANTICO } },
+      messages: [{ role: 'user', content: `CONTEXTO: ${contextoTexto(entrada.contexto)}\n\nMATERIAL:\n<<<\n${texto}\n>>>\n\nSEÑALES (orientación, no errores):\n${senales || '—'}` }],
+    } as never, { timeout: LIMITES_SEMANTICA.tiempoMs, maxRetries: 0, ...(entrada.senal ? { signal: entrada.senal } : {}) } as never) as Respuesta
+  } catch (e) {
+    // Sin uso reportado: costo desconocido (nunca cero) y sin residuales.
+    return { ...base, estado: 'error', motivoError: motivoErrorApi(e), senales: conteoSenales, costoUsd: null, ms: Date.now() - t0 }
+  }
+  const uso = { entrada: respuesta.usage?.input_tokens ?? 0, salida: respuesta.usage?.output_tokens ?? 0 }
+  const costoUsd = respuesta.usage ? costoEstimadoUsd(MODELO_SEMANTICO, { entrada: uso.entrada, salida: uso.salida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) : null
+  const fallo = (motivo: string): ResultadoSemantico => ({ ...base, estado: 'error', motivoError: motivo, senales: conteoSenales, uso, costoUsd, ms: Date.now() - t0 })
+  if (respuesta.stop_reason === 'max_tokens') return fallo('truncado')
+  if (respuesta.stop_reason === 'refusal') return fallo('negativa')
+  let datos: { reactivos?: unknown; generales?: unknown } | undefined
+  try { datos = JSON.parse(respuesta.content?.find((b) => b.type === 'text')?.text ?? '') } catch { datos = undefined }
+  if (!datos || !Array.isArray(datos.reactivos) || !Array.isArray(datos.generales)) return fallo('json_invalido')
+  type H = { parte?: unknown; gravedad?: unknown; tipo?: unknown; fragmento?: unknown; respaldo?: unknown }
+  const valido = (h: H) => !!h && typeof h.fragmento === 'string' && ['error_objetivo', 'imprecision_relevante', 'simplificacion_aceptable'].includes(String(h.gravedad))
+  // Ubicación: el fragmento debe existir TAL CUAL dentro de la zona del
+  // reactivo indicado (o, para los generales, fuera de toda zona).
+  const ubicarFragmento = (fragmento: string, reactivo: number | null): boolean => {
+    const f = fragmento.trim()
+    if (f.length < 3) return false
+    for (let i = texto.indexOf(f); i !== -1; i = texto.indexOf(f, i + 1)) if (reactivoEnPosicion(zonas, i) === reactivo) return true
+    return false
+  }
+  const revisados = new Set<number>()
+  const hallazgos: HallazgoRegistrado[] = []
+  const dudosas = new Map<string, Residual>()
+  const registrar = (h: H, reactivo: number | null) => {
+    if (!valido(h)) return
+    const ubicado = ubicarFragmento(String(h.fragmento), reactivo)
+    hallazgos.push({ reactivo, parte: String(h.parte ?? ''), gravedad: String(h.gravedad), tipo: String(h.tipo ?? ''), respaldo: String(h.respaldo ?? ''), ubicado })
+    // Solo errores objetivos ubicados; los de escritura los cubre la
+    // detección determinista de alfabetos mezclados.
+    if (h.gravedad === 'error_objetivo' && ubicado && h.tipo !== 'error_de_escritura') dudosas.set(`${reactivo}`, { reactivo, defecto: 'afirmacion_dudosa' })
+  }
+  for (const r of datos.reactivos as { numero?: unknown; hallazgos?: unknown }[]) {
+    const n = Number(r?.numero)
+    if (!numeros.includes(n)) continue
+    revisados.add(n)
+    for (const h of Array.isArray(r.hallazgos) ? r.hallazgos as H[] : []) registrar(h, n)
+  }
+  for (const h of datos.generales as H[]) registrar(h, null)
+  return { estado: 'revisado', revisados: revisados.size, total: numeros.length, hallazgos, dudosas: [...dudosas.values()], senales: conteoSenales, uso, costoUsd, ms: Date.now() - t0 }
+}
+
+// Telemetría sin contenido (sin fragmentos, opciones ni reemplazos).
+export function lineaSemantica(r: ResultadoSemantico, ruta: string): string {
+  const cuenta = (g: string) => r.hallazgos.filter((h) => h.gravedad === g).length
+  return `[SEMANTICA] ruta=${ruta} estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} modelo=${MODELO_SEMANTICO} esfuerzo=${LIMITES_SEMANTICA.esfuerzo} revisados=${r.revisados}/${r.total} hallazgos=objetivo:${cuenta('error_objetivo')},imprecision:${cuenta('imprecision_relevante')},aceptable:${cuenta('simplificacion_aceptable')} no_ubicados=${r.hallazgos.filter((h) => !h.ubicado).length} dudosas=${r.dudosas.length} respaldo_documental=0 senales=${r.senales} entrada=${r.uso.entrada} salida=${r.uso.salida} ms=${r.ms} costo_usd=${r.costoUsd ?? 'desconocido'}`
 }

@@ -309,9 +309,9 @@ async function main() {
   verificar(/^\[VERIFICACION\] ruta=documento omitido=ya_observado perfil=- contexto=destino:F5\.primaria\.5,declarado:[^ ]+,discrepancias:[^ ]+ turno=t-1$/.test(repetida) && llamadasObs === 1, '10d. Una sola ejecución por turno y ejecución (reintento o reconexión en la misma instancia → omitido)')
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   const usos = ruta.match(/observarVerificacion\([^)]*\)/g) ?? []
-  verificar(/import \{ observacionActiva, observarVerificacion, type SolicitudObservacion \} from '@\/lib\/verificacion\/observacion'/.test(ruta) && !/from '@\/lib\/verificacion\/(verificador|seleccion)'/.test(ruta)
+  verificar(/import \{ observacionActiva, observarVerificacion, type SolicitudObservacion \} from '@\/lib\/verificacion\/observacion'/.test(ruta) && /import \{ lineaSemantica, semanticaActiva, verificarSemantico, type ResultadoSemantico \} from '@\/lib\/verificacion\/verificador'/.test(ruta) && !/verificarContenido|verificarMaterial/.test(ruta)
     && usos.length === 1 && /after\(async \(\) => \{\s*if \(!observacionDelTurno\) return\s*const linea = await observarVerificacion\(client, supabaseRAG, observacionDelTurno\)\s*if \(linea\) console\.log\(linea\)/.test(ruta),
-    '10e. En la ruta solo entra el módulo de observación, dentro de after(): su resultado solo se registra (no toca la respuesta)')
+    '10e. La observación solo entra dentro de after() (solo se registra); del verificador la ruta usa únicamente la revisión semántica V4 (nunca la corrección de la observación)')
 
   console.log('')
   if (fallos) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }

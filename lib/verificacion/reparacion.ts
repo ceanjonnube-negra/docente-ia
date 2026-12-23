@@ -42,7 +42,7 @@
 import type { ContextoEducativo } from '@/lib/acervo/evidencia'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { explicacionNombraOtraLetra, PREFIJO_CLAVE, reemplazar, type SolicitudReparacion } from './correccion'
-import { AUTOCORRECCION, auditarReactivos, bloquesDe, comparacionDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
+import { AUTOCORRECCION, auditarReactivos, bloquesDe, palabrasMezcladas, reactivoEnPosicion, zonasDeReactivos, comparacionDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
 import { motivoErrorApi } from './verificador'
 import { advertenciaDeResiduales, DEFECTOS_RESIDUALES, MAXIMO_RESIDUALES, type Residual } from './advertencia'
 
@@ -467,12 +467,16 @@ export function repararIntegridad(texto: string, o: { opcionesEsperadas?: number
 
 // Niveles de validación del texto definitivo (nunca se declara una
 // validación semántica que no ocurrió).
-export function nivelesDeValidacion(texto: string, semanticaPendiente: number): string {
+// semantica: resultado de V4 (null si no se ejecutó). Revisada por modelo no
+// es validada; la respaldada documentalmente está desactivada (0).
+export function nivelesDeValidacion(texto: string, semanticaPendiente: number, semantica: { estado: string; revisados: number; total: number; dudosas: unknown[] } | null = null): string {
   const reactivos = reactivosDe(texto)
   const estados = reactivos.map(evaluarReactivo)
   const estructura = reactivos.filter((r) => !integridadDe(r).length).length
   const calculo = estados.filter((e) => e.verificable && !e.problemas.length).length
-  return `estructura_ok=${estructura}/${reactivos.length} calculo_ok=${calculo} semantica_pendiente=${semanticaPendiente} semantica_validada=0`
+  const verificacion = !semantica || semantica.estado === 'omitido' ? 'no_aplica' : semantica.estado === 'error' ? 'fallida' : semantica.revisados < semantica.total ? 'incompleta' : 'completa'
+  const revisada = semantica?.estado === 'revisado' ? semantica.revisados : 0
+  return `estructura_ok=${estructura}/${reactivos.length} calculo_ok=${calculo} semantica_pendiente=${semanticaPendiente} semantica_revisada_modelo=${revisada} semantica_respaldada=0 semantica_validada=0 hallazgos_no_resueltos=${semantica?.dudosas.length ?? 0} verificacion_semantica=${verificacion}`
 }
 
 export function lineaIntegridad(resultados: ResultadoIntegridad[], ruta: string, niveles: string, ms: number): string {
@@ -483,12 +487,18 @@ export function lineaIntegridad(resultados: ResultadoIntegridad[], ruta: string,
 // Defectos objetivos que el material DEFINITIVO conserva (después de todas
 // las reparaciones): la única fuente de verdad de la advertencia del docente.
 // Incluye requisitos del pedido que el cliente no conoce (cantidad de opciones).
-export function residualesDe(texto: string, o: { opcionesEsperadas?: number | null } = {}): Residual[] {
+// V4 (con su interruptor; requiere la migración 20261227000000): palabras con
+// alfabetos mezclados (detección determinista, sin transliterar) y las
+// afirmaciones dudosas que la revisión semántica ubicó (nunca «errores»).
+export function residualesDe(texto: string, o: { opcionesEsperadas?: number | null; textoMezclado?: boolean; semantica?: Residual[] } = {}): Residual[] {
   const a = auditarReactivos(texto, o)
   const validos = new Set<string>(DEFECTOS_RESIDUALES)
+  const zonas = o.textoMezclado ? zonasDeReactivos(texto) : []
   const lista: Residual[] = [
     ...a.problemas.filter((p) => validos.has(p.problema) && p.numero >= 1 && p.numero <= 99).map((p) => ({ reactivo: p.numero, defecto: p.problema as Residual['defecto'] })),
     ...a.material.filter((m) => validos.has(m)).map((m) => ({ reactivo: null, defecto: m as Residual['defecto'] })),
+    ...(o.textoMezclado ? palabrasMezcladas(texto).map((p) => { const n = reactivoEnPosicion(zonas, p.posicion); return { reactivo: n !== null && n >= 1 && n <= 99 ? n : null, defecto: 'texto_mezclado' as const } }) : []),
+    ...(o.semantica ?? []).filter((r) => r.defecto === 'afirmacion_dudosa'),
   ]
   return lista.filter((r, i) => lista.findIndex((x) => x.reactivo === r.reactivo && x.defecto === r.defecto) === i).slice(0, MAXIMO_RESIDUALES)
 }
