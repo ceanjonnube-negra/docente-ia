@@ -38,12 +38,12 @@
 // acotada futura, cuyo resultado deberá pasar otra vez por este motor.
 
 import { compararContexto, type ContextoEducativo } from '@/lib/acervo/evidencia'
-import { auditarReactivos, coherenciaDelMaterial, estructuraDe, evaluarReactivo, iguales, operacionDe, racional, reactivosDe, resultadosEscritos, type Problema, type Reactivo } from './reactivos'
+import { auditarReactivos, coherenciaDelMaterial, estructuraDe, evaluarPuntaje, evaluarReactivo, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, VALOR_PUNTAJE, iguales, operacionDe, racional, reactivosDe, resultadosEscritos, type Problema, type Reactivo } from './reactivos'
 
 export const correccionActiva = (env = process.env) => env.CORRECCION_DETERMINISTA === '1'
 export const CONFIG_CORRECCION = { metadatos: false }
 
-export type TipoCorreccion = 'clave' | 'resultado_operacion' | 'puntaje_total' | 'escala_rubrica' | 'metadatos_fase'
+export type TipoCorreccion = 'clave' | 'resultado_operacion' | 'puntaje_total' | 'escala_rubrica' | 'escala_examen' | 'metadatos_fase'
 export type ResultadoCorreccion = 'aplicada' | 'revertida' | 'rechazada'
 export type CorreccionDeterminista = { tipo: TipoCorreccion; reactivo: number | null; resultado: ResultadoCorreccion; motivo: string }
 export type TipoHallazgoV3B = 'multiples_correctas' | 'opciones_equivalentes' | 'sin_opcion_correcta' | 'explicacion_contradictoria' | 'escala_incoherente' | 'contenido_incompatible' | 'metadatos_incoherentes' | 'operacion_incorrecta'
@@ -136,16 +136,40 @@ function corregirResultado(texto: string, r: Reactivo): { nuevo: string | null; 
   return { nuevo: reemplazar(texto, inicio, inicio + ultimo[0].length, formatear(esperado, ultimo[0])), motivo: 'resultado_de_la_operacion' }
 }
 
+// Total del puntaje = reactivos × valor por reactivo, con la lectura canónica
+// (VALOR_PUNTAJE, TOTAL_PUNTAJE): solo se reescribe la cifra del total.
 export function corregirPuntaje(texto: string, reactivos: Reactivo[]): { nuevo: string | null; motivo: string } {
   if (!coherenciaDelMaterial(texto, reactivos.length).incoherencias.includes('puntaje_incoherente')) return { nuevo: null, motivo: 'no_aplica' }
   if (reactivos.some((r, i) => r.numero !== i + 1)) return { nuevo: null, motivo: 'numeracion_con_huecos' }
-  const valor = texto.match(/cada\s+(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)(?:\s+correcta)?\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?/i)
-  const totales = [...texto.matchAll(/(total\s*:?\s*)(\d+(?:[.,]\d+)?)(\s*puntos?)/gi)]
-  if (!valor || totales.length !== 1 || totales[0].index === undefined) return { nuevo: null, motivo: 'ambigua' }
-  const correcto = reactivos.length * Number(valor[1].replace(',', '.'))
+  const n = textoNormal(texto)
+  const valores = [...n.matchAll(new RegExp(VALOR_PUNTAJE, 'g'))]
+  const totales = [...n.matchAll(new RegExp(TOTAL_PUNTAJE, 'g'))]
+  if (valores.length !== 1 || totales.length !== 1 || n.length !== texto.length) return { nuevo: null, motivo: 'ambigua' }
+  const correcto = reactivos.length * Number(valores[0][1].replace(',', '.'))
   const t = totales[0]
-  const inicio = t.index! + t[1].length
-  return { nuevo: reemplazar(texto, inicio, inicio + t[2].length, Number.isInteger(correcto) ? String(correcto) : String(correcto).replace('.', ',')), motivo: 'valor_por_reactivo' }
+  const cifra = t[1] ?? t[2] ?? t[3]
+  if (Math.abs(Number(cifra.replace(',', '.')) - correcto) < 1e-9) return { nuevo: null, motivo: 'no_aplica' }
+  const inicio = t.index! + (t[1] ? t[0].indexOf(cifra, t[0].search(/\d/)) : t[0].indexOf(cifra))
+  return { nuevo: reemplazar(texto, inicio, inicio + cifra.length, Number.isInteger(correcto) ? String(correcto) : String(correcto).replace('.', ',')), motivo: 'valor_por_reactivo' }
+}
+
+// Escala de un EXAMEN que empieza en 1 cuando el mínimo alcanzable es 0
+// (comprobable: valor por reactivo conocido, sin penalizaciones) y todo lo
+// demás es coherente: solo el límite inferior pasa a 0. Niveles,
+// descripciones y demás límites intactos. Nunca en rúbricas (otro mínimo).
+export function corregirEscalaExamen(texto: string, cantidad: number): { nuevo: string | null; motivo: string } {
+  const s = seccionDePuntaje(texto)
+  if (!s || !cantidad) return { nuevo: null, motivo: 'no_aplica' }
+  const ev = evaluarPuntaje(s.texto, cantidad)
+  if (!ev.problemas.includes('escala_incompleta')) return { nuevo: null, motivo: 'no_aplica' }
+  if (ev.minimo !== 0 || !ev.verificable) return { nuevo: null, motivo: 'minimo_no_comprobable' }
+  const inferior = [...ev.lectura.rangos].sort((x, y) => x.bajo - y.bajo)[0]
+  const pos = s.inicio + inferior.inicio
+  if (inferior.bajo !== 1 || texto[pos] !== '1' || /\d/.test(texto[pos + 1] ?? '')) return { nuevo: null, motivo: 'ambigua' }
+  const nuevo = reemplazar(texto, pos, pos + 1, '0')
+  const despues = seccionDePuntaje(nuevo)
+  if (!despues || evaluarPuntaje(despues.texto, cantidad).problemas.length) return { nuevo: null, motivo: 'ambigua' }
+  return { nuevo, motivo: 'escala_desde_cero' }
 }
 
 const RANGO_ESCALA = /^(\s*)(\d+)(\s*(?:-|–|—|a)\s*)(\d+)(?=\s*(?:puntos?)?\s*[:=—–-])/gim
@@ -222,6 +246,7 @@ export function corregirMaterial(texto: string, opciones: { destino?: ContextoEd
   }
   if (estructura.confiable) registrar('puntaje_total', null, corregirPuntaje(actual, reactivosDe(actual)), (t) => !coherenciaDelMaterial(t, reactivosDe(t).length).incoherencias.includes('puntaje_incoherente'))
   registrar('escala_rubrica', null, corregirEscala(actual), (t) => !coherenciaDelMaterial(t, 0).incoherencias.some((i) => i.startsWith('escala_')))
+  if (estructura.confiable) registrar('escala_examen', null, corregirEscalaExamen(actual, reactivosDe(actual).length), (t) => !coherenciaDelMaterial(t, reactivosDe(t).length).incoherencias.includes('escala_incompleta'))
   registrar('metadatos_fase', null, corregirMetadatos(actual, opciones.destino ?? null), (t) => !compararContexto(t, opciones.destino!).discrepancias.includes('encabezado_incorrecto'))
   // V3-B: lo que exige reescribir contenido, agrupado por material.
   const auditoria = auditarReactivos(actual)

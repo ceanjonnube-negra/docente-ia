@@ -31,7 +31,7 @@ import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
-import { esTituloDeClaves, esTituloDeSeccion, estructuraDe, reactivosDe, zonasDeReactivos } from '../verificacion/reactivos'
+import { esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, lecturaPuntaje, reactivosDe, seccionDePuntaje, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 
 export const FORMATOS_ENTREGA = ['word', 'pdf', 'powerpoint', 'excel'] as const
 export type FormatoEntregaReferente = (typeof FORMATOS_ENTREGA)[number]
@@ -396,6 +396,8 @@ export function validarAnexo(documento: string, ensamblado: string, plan: PlanAn
   const seccion = plan.modo === 'agrupada' ? 'clave' : 'respuesta'
   if (plan.modo !== 'sin_claves' && nuevos.some((r) => !r.claves.some((c) => c.seccion === seccion))) return 'claves'
   if (plan.modo === 'sin_claves' && nuevos.some((r) => r.claves.length)) return 'claves'
+  // Si todas las claves anteriores señalan una letra, las nuevas también.
+  if (antes.every((r) => r.claves.some((c) => c.letra)) && nuevos.some((r) => !r.claves.some((c) => c.letra))) return 'claves'
   if (antes.every((r) => r.opciones.size >= 2) && nuevos.some((r) => r.opciones.size < 2)) return 'opciones'
   // Explicaciones: si todos los anteriores la tienen, los nuevos también.
   const zonas = zonasDeReactivos(ensamblado)
@@ -405,69 +407,18 @@ export function validarAnexo(documento: string, ensamblado: string, plan: PlanAn
   }
   const zonasAntes = zonasDeReactivos(documento)
   if (antes.every((r) => conExplicacion(documento, r, zonasAntes)) && nuevos.some((r) => !conExplicacion(ensamblado, r, zonas))) return 'explicaciones'
-  // Sección de puntaje coherente con la nueva cantidad (o rechazo).
-  if (plan.puntaje) {
-    const final = planDeAnexo(ensamblado)?.puntaje
-    if (!final) return 'puntaje'
-    return puntajeIncoherente(documento.slice(plan.puntaje.inicio, plan.puntaje.fin), ensamblado.slice(final.inicio, final.fin), plan.existentes, rs.length)
-  }
+  // Solo defectos CRÍTICOS: el puntaje y la escala son secundarios
+  // (puntajeDelAnexo): se resuelven o se advierten, nunca tiran el trabajo.
   return null
 }
 
-// ---------- Coherencia determinista de la sección de puntaje ----------
-// Lee valor por reactivo, total, escala de desempeño (rangos) y fórmulas de
-// conversión («÷ 12) × 10», «12 puntos = 10»). Con la cantidad final N:
-//   total = N × valor (el valor escrito o, si no lo hay, el que implica la
-//   sección anterior: total anterior ÷ reactivos anteriores);
-//   la escala cubre sin huecos ni traslapes de 0 al total (o a N si cuenta
-//   aciertos); las fórmulas usan el total nuevo; ninguna cifra restante
-//   repite el total o la cantidad ANTERIORES. Sin poder comprobarlo → motivo
-//   de rechazo (nunca se inventa ni se corrige una escala).
-type LecturaPuntaje = { valor: number | null; total: number | null; rangos: { bajo: number; alto: number; aciertos: boolean }[]; denominadores: number[]; ponderaciones: { puntos: number; desde: number | null; hasta: number | null }[]; resto: number[] }
-const numeroDe = (t: string) => Number(t.replace(',', '.'))
-function leerPuntaje(seccion: string): LecturaPuntaje {
-  let t = seccion.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-  const quitar = (re: RegExp, f: (m: RegExpMatchArray) => void) => { t = t.replace(re, (...a) => { f(a as unknown as RegExpMatchArray); return ' ' }) }
-  let valor: number | null = null
-  let total: number | null = null
-  const rangos: LecturaPuntaje['rangos'] = []
-  const denominadores: number[] = []
-  const ponderaciones: LecturaPuntaje['ponderaciones'] = []
-  // Ponderación por sección («Sección B — … (preguntas 6 a 10): 5 puntos»).
-  quitar(/^[ \t]*(?:seccion|parte|bloque|apartado)\b([^\n:]*):\s*(\d+(?:[.,]\d+)?)\s*puntos?[ \t]*$/gm, (m) => { const r = m[1].match(/(?:preguntas?|reactivos?|ejercicios?)\s+(\d+)\s*(?:a|al|-|–)\s*(\d+)/); ponderaciones.push({ puntos: numeroDe(m[2]), desde: r ? Number(r[1]) : null, hasta: r ? Number(r[2]) : null }) })
-  quitar(/cada\s+(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)s?(?:\s+correct[oa]s?)?\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?/g, (m) => { valor = numeroDe(m[1]) })
-  quitar(/total(?:\s+de\s+puntos)?\s*:?\s*(\d+(?:[.,]\d+)?)\s*puntos?/g, (m) => { total ??= numeroDe(m[1]) })
-  quitar(/^[ \t]*(\d+)\s*(?:-|–|—|a)\s*(\d+)\s*(puntos?|aciertos?|reactivos?|respuestas?(?:\s+correctas)?)?\s*[:=—–-]/gm, (m) => { const a = Number(m[1]); const b = Number(m[2]); rangos.push({ bajo: Math.min(a, b), alto: Math.max(a, b), aciertos: !!m[3] && !/^punto/.test(m[3]) }) })
-  quitar(/^[ \t]*(\d+)\s*(puntos?|aciertos?)\s*[:=—–-]/gm, (m) => { const a = Number(m[1]); rangos.push({ bajo: a, alto: a, aciertos: !/^punto/.test(m[2]) }) })
-  quitar(/(?:÷|\/|entre)\s*(\d+(?:[.,]\d+)?)\s*\)?\s*(?:[×x*]|por)\s*10\b/g, (m) => { denominadores.push(numeroDe(m[1])) })
-  quitar(/(\d+(?:[.,]\d+)?)\s*puntos?\s*=\s*10\b/g, (m) => { denominadores.push(numeroDe(m[1])) })
-  const resto = [...t.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => numeroDe(m[0]))
-  return { valor, total, rangos, denominadores, ponderaciones, resto }
-}
-export function puntajeIncoherente(anterior: string, nueva: string, existentes: number, cantidad: number): string | null {
-  const a = leerPuntaje(anterior)
-  const n = leerPuntaje(nueva)
-  const totalAnterior = a.total ?? (a.valor !== null ? a.valor * existentes : null)
-  const valor = n.valor ?? a.valor ?? (a.total !== null ? a.total / existentes : null)
-  const hayAlgo = n.total !== null || n.rangos.length || n.denominadores.length || n.ponderaciones.length
-  if (!hayAlgo) return null
-  if (valor === null) return 'puntaje_no_verificable'
-  const total = valor * cantidad
-  if (n.total !== null && Math.abs(n.total - total) > 1e-9) return 'puntaje_total'
-  if (n.rangos.length) {
-    if (!Number.isInteger(total) || new Set(n.rangos.map((r) => r.aciertos)).size > 1) return 'puntaje_no_verificable'
-    const tope = n.rangos[0].aciertos ? cantidad : total
-    const orden = [...n.rangos].sort((x, y) => x.bajo - y.bajo)
-    if (orden[0].bajo !== 0 || orden[orden.length - 1].alto !== tope || orden.some((r, i) => i > 0 && r.bajo !== orden[i - 1].alto + 1)) return 'puntaje_escala'
-  }
-  if (n.denominadores.some((d) => Math.abs(d - total) > 1e-9)) return 'puntaje_conversion'
-  if (n.ponderaciones.length) {
-    if (Math.abs(n.ponderaciones.reduce((s, p) => s + p.puntos, 0) - total) > 1e-9) return 'puntaje_ponderacion'
-    if (n.ponderaciones.every((p) => p.desde !== null)) {
-      const orden = [...n.ponderaciones].sort((x, y) => x.desde! - y.desde!)
-      if (orden[0].desde !== 1 || orden[orden.length - 1].hasta !== cantidad || orden.some((p, i) => (i > 0 && p.desde !== orden[i - 1].hasta! + 1) || Math.abs(p.puntos - (p.hasta! - p.desde! + 1) * valor) > 1e-9)) return 'puntaje_ponderacion'
-    } else if (n.ponderaciones.some((p) => p.desde !== null)) return 'puntaje_no_verificable'
-  }
-  if (n.resto.some((x) => (totalAnterior !== null && totalAnterior !== total && x === totalAnterior) || (existentes !== cantidad && x === existentes))) return 'puntaje_desactualizado'
-  return null
+// Puntaje y escala del documento ampliado con la lectura canónica
+// (evaluarPuntaje), comparados con la sección anterior (valor implícito y
+// cifras anteriores sobrantes). null si el documento no tiene esa sección.
+export function puntajeDelAnexo(documento: string, ensamblado: string, plan: PlanAnexo): EvaluacionPuntaje | null {
+  if (!plan.puntaje) return null
+  const final = seccionDePuntaje(ensamblado)
+  const cantidad = reactivosDe(ensamblado).length
+  if (!final) return { lectura: lecturaPuntaje(''), verificable: false, total: null, minimo: null, problemas: [] }
+  return evaluarPuntaje(final.texto, cantidad, { seccion: documento.slice(plan.puntaje.inicio, plan.puntaje.fin), n: plan.existentes })
 }

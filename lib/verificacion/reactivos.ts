@@ -669,12 +669,118 @@ export function observarClaves(estados: EstadoReactivo[], opcionesPorReactivo = 
 // Coherencia del material (estructural): puntaje por reactivo × cantidad =
 // total; escalas de rúbricas dentro del rango posible, sin huecos ni traslapes.
 export type Incoherencia = 'puntaje_incoherente' | 'escala_fuera_de_rango' | 'escala_con_huecos' | 'escala_traslapada' | 'escala_incompleta'
+// ---------- Lectura canónica del puntaje y la escala ----------
+// UNA interpretación para la generación (residuales), V3-A (normalización)
+// y la ampliación por anexo: valor por reactivo, total (total, puntaje
+// máximo, puntos posibles, «sobre N puntos»), escala de desempeño (rangos),
+// fórmulas de conversión y ponderaciones por sección. Las cifras que no
+// pertenecen a nada de eso quedan en «resto».
+// rangos: abierto «inferior» («menos de 5 puntos») llega al mínimo alcanzable;
+// abierto «superior» («más de 12») llega al tope. inicio −1: sin cifra escrita.
+export type LecturaPuntaje = { valor: number | null; total: number | null; rangos: { bajo: number; alto: number; aciertos: boolean; inicio: number; abierto?: 'inferior' | 'superior' }[]; denominadores: number[]; ponderaciones: { puntos: number; desde: number | null; hasta: number | null }[]; penalizacion: boolean; resto: number[] }
+const numeroDe = (t: string) => Number(t.replace(',', '.'))
+// Patrones compartidos (texto normalizado, sin acentos) de valor y total.
+export const VALOR_PUNTAJE = String.raw`cada\s+(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)s?(?:\s+correct[oa]s?)?\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?`
+export const TOTAL_PUNTAJE = String.raw`(?:total(?:\s+de\s+puntos)?|puntaje\s+(?:total|maximo)(?:\s+posible)?|puntos\s+posibles|maximo)\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:puntos?)?|(\d+(?:[.,]\d+)?)\s*puntos\s+posibles|sobre\s+(\d+(?:[.,]\d+)?)\s*puntos`
+export const textoNormal = (t: string) => normal(t)
+export function lecturaPuntaje(seccion: string): LecturaPuntaje {
+  // Mismas posiciones que el original (la normalización solo quita acentos).
+  let t = normal(seccion)
+  const borrar = (re: RegExp, f: (m: RegExpExecArray) => void) => { for (const m of [...t.matchAll(re)]) f(m as RegExpExecArray); t = t.replace(re, (x) => ' '.repeat(x.length)) }
+  let valor: number | null = null
+  let total: number | null = null
+  const rangos: LecturaPuntaje['rangos'] = []
+  const denominadores: number[] = []
+  const ponderaciones: LecturaPuntaje['ponderaciones'] = []
+  borrar(/^[ \t]*(?:seccion|parte|bloque|apartado)\b([^\n:]*):\s*(\d+(?:[.,]\d+)?)\s*puntos?[ \t.]*$/gm, (m) => { const r = m[1].match(/(?:preguntas?|reactivos?|ejercicios?)\s+(\d+)\s*(?:a|al|-|–)\s*(\d+)/); ponderaciones.push({ puntos: numeroDe(m[2]), desde: r ? Number(r[1]) : null, hasta: r ? Number(r[2]) : null }) })
+  borrar(new RegExp(VALOR_PUNTAJE, 'g'), (m) => { valor = numeroDe(m[1]) })
+  borrar(new RegExp(TOTAL_PUNTAJE, 'g'), (m) => { total ??= numeroDe(m[1] ?? m[2] ?? m[3]) })
+  borrar(/^([ \t]*)(\d+)\s*(?:-|–|—|a)\s*(\d+)\s*(puntos?|aciertos?|reactivos?|respuestas?(?:\s+correctas)?)?\s*[:=—–-]/gm, (m) => {
+    const a = Number(m[2]); const b = Number(m[3])
+    // Posición del límite inferior (para una normalización de un solo número).
+    const inicio = a <= b ? m.index! + m[1].length : m.index! + m[0].indexOf(m[3], m[1].length + m[2].length)
+    rangos.push({ bajo: Math.min(a, b), alto: Math.max(a, b), aciertos: !!m[4] && !/^punto/.test(m[4]), inicio })
+  })
+  // Intervalos abiertos («Menos de 5 puntos:», «4 o menos:», «Más de 12:»).
+  borrar(/^[ \t]*(?:menos\s+de|menor(?:es)?\s+(?:a|que)|por\s+debajo\s+de)\s+(\d+)\s*(puntos?|aciertos?)?\s*[:=—–-]/gm, (m) => { rangos.push({ bajo: 0, alto: Number(m[1]) - 1, aciertos: !!m[2] && !/^punto/.test(m[2]), inicio: -1, abierto: 'inferior' }) })
+  borrar(/^[ \t]*(?:hasta\s+(\d+)\s*(puntos?|aciertos?)?|(\d+)\s*(puntos?|aciertos?)?\s+o\s+menos)\s*[:=—–-]/gm, (m) => { const u = m[2] ?? m[4]; rangos.push({ bajo: 0, alto: Number(m[1] ?? m[3]), aciertos: !!u && !/^punto/.test(u), inicio: -1, abierto: 'inferior' }) })
+  borrar(/^[ \t]*(?:mas\s+de\s+(\d+)\s*(puntos?|aciertos?)?|(\d+)\s*(puntos?|aciertos?)?\s+o\s+mas)\s*[:=—–-]/gm, (m) => { const u = m[2] ?? m[4]; rangos.push({ bajo: m[1] ? Number(m[1]) + 1 : Number(m[3]), alto: Number.MAX_SAFE_INTEGER, aciertos: !!u && !/^punto/.test(u), inicio: -1, abierto: 'superior' }) })
+  borrar(/^[ \t]*(\d+)\s*(puntos?|aciertos?)\s*[:=—–-]/gm, (m) => { const a = Number(m[1]); rangos.push({ bajo: a, alto: a, aciertos: !/^punto/.test(m[2]), inicio: m.index! + m[0].indexOf(m[1]) }) })
+  borrar(/(?:÷|\/|entre)\s*(\d+(?:[.,]\d+)?)\s*\)?\s*(?:[×x*]|por)\s*10\b/g, (m) => { denominadores.push(numeroDe(m[1])) })
+  borrar(/(\d+(?:[.,]\d+)?)\s*puntos?\s*=\s*10\b/g, (m) => { denominadores.push(numeroDe(m[1])) })
+  const penalizacion = /\b(?:resta|restan|penaliz|negativ|descuent)/.test(normal(seccion))
+  const resto = [...t.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => numeroDe(m[0]))
+  return { valor, total, rangos, denominadores, ponderaciones, penalizacion, resto }
+}
+// Evaluación de la sección con N reactivos. anterior: la sección y la
+// cantidad previas (ampliación): dan el valor implícito y detectan cifras
+// anteriores sobrantes. El mínimo alcanzable de un examen es 0 solo si es
+// comprobable: valor por reactivo conocido y sin penalizaciones.
+export type EvaluacionPuntaje = { lectura: LecturaPuntaje; verificable: boolean; total: number | null; minimo: number | null; problemas: Incoherencia[] }
+export function evaluarPuntaje(seccion: string, n: number, anterior: { seccion: string; n: number } | null = null): EvaluacionPuntaje {
+  const l = lecturaPuntaje(seccion)
+  const a = anterior ? lecturaPuntaje(anterior.seccion) : null
+  const problemas = new Set<Incoherencia>()
+  const hayAlgo = l.total !== null || l.rangos.length > 0 || l.denominadores.length > 0 || l.ponderaciones.length > 0
+  const valor = l.valor ?? a?.valor ?? (a && a.total !== null && anterior ? a.total / anterior.n : null) ?? (l.total !== null && !anterior && n ? l.total / n : null)
+  if (!hayAlgo) return { lectura: l, verificable: true, total: l.valor !== null ? l.valor * n : null, minimo: null, problemas: [] }
+  if (valor === null || !n) return { lectura: l, verificable: false, total: l.total, minimo: null, problemas: [] }
+  const total = valor * n
+  const minimo = l.penalizacion ? null : 0
+  let verificable = true
+  if (l.total !== null && Math.abs(l.total - total) > 1e-9) problemas.add('puntaje_incoherente')
+  if (l.rangos.length) {
+    if (!Number.isInteger(total) || new Set(l.rangos.map((r) => r.aciertos)).size > 1) verificable = false
+    else {
+      const tope = l.rangos[0].aciertos ? n : total
+      // Un intervalo abierto llega exactamente al mínimo alcanzable o al tope.
+      if (l.rangos.some((r) => r.abierto === 'inferior') && minimo === null) verificable = false
+      const orden = l.rangos.map((r) => (r.abierto === 'inferior' ? { ...r, bajo: minimo ?? r.bajo } : r.abierto === 'superior' ? { ...r, alto: tope } : r)).sort((x, y) => x.bajo - y.bajo)
+      if (orden.some((r, i) => i > 0 && r.bajo <= orden[i - 1].alto)) problemas.add('escala_traslapada')
+      if (orden.some((r, i) => i > 0 && r.bajo > orden[i - 1].alto + 1)) problemas.add('escala_con_huecos')
+      if (orden[orden.length - 1].alto > tope || (minimo !== null && orden[0].bajo < minimo)) problemas.add('escala_fuera_de_rango')
+      if (orden[orden.length - 1].alto < tope) problemas.add('escala_incompleta')
+      if (minimo === null) verificable = false
+      else if (orden[0].bajo > minimo) problemas.add('escala_incompleta')
+    }
+  }
+  if (l.denominadores.some((d) => Math.abs(d - total) > 1e-9)) problemas.add('puntaje_incoherente')
+  if (l.ponderaciones.length) {
+    if (Math.abs(l.ponderaciones.reduce((s, p) => s + p.puntos, 0) - total) > 1e-9) problemas.add('puntaje_incoherente')
+    if (l.ponderaciones.every((p) => p.desde !== null)) {
+      const orden = [...l.ponderaciones].sort((x, y) => x.desde! - y.desde!)
+      if (orden[0].desde !== 1 || orden[orden.length - 1].hasta !== n || orden.some((p, i) => (i > 0 && p.desde !== orden[i - 1].hasta! + 1) || Math.abs(p.puntos - (p.hasta! - p.desde! + 1) * valor) > 1e-9)) problemas.add('puntaje_incoherente')
+    } else if (l.ponderaciones.some((p) => p.desde !== null)) verificable = false
+  }
+  // Cifras de la cantidad o del total ANTERIORES que quedaron sin actualizar.
+  if (anterior && a) {
+    const totalAnterior = a.total ?? (a.valor !== null ? a.valor * anterior.n : null)
+    if (l.resto.some((x) => (totalAnterior !== null && totalAnterior !== total && x === totalAnterior) || (anterior.n !== n && x === anterior.n))) problemas.add('puntaje_incoherente')
+  }
+  return { lectura: l, verificable, total, minimo, problemas: [...problemas] }
+}
+// Sección de puntaje (y escala) del documento según la estructura compartida.
+export function seccionDePuntaje(texto: string): { inicio: number; fin: number; texto: string } | null {
+  const e = estructuraDe(texto)
+  const ultimo = e.reactivos[e.reactivos.length - 1]
+  const s = e.secciones.filter((x) => x.tipo === 'puntaje' && (!ultimo || x.inicio > ultimo.inicio))
+  if (s.length !== 1) return null
+  const fin = texto.slice(s[0].inicio, s[0].fin).trimEnd().length + s[0].inicio
+  return { inicio: s[0].inicio, fin, texto: texto.slice(s[0].inicio, fin) }
+}
+
 export function coherenciaDelMaterial(texto: string, reactivos: number): { incoherencias: Incoherencia[]; rubrica: { criterios: number; minimo: number; maximo: number; rangos: number } | null } {
   const incoherencias: Incoherencia[] = []
   const n = normal(texto)
-  const valor = n.match(/cada\s+(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)(?:\s+correcta)?\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?/)
-  const total = n.match(/total\s*:?\s*(\d+(?:[.,]\d+)?)\s*puntos?/)
-  if (valor && total && reactivos > 0 && Math.abs(reactivos * Number(valor[1].replace(',', '.')) - Number(total[1].replace(',', '.'))) > 1e-9) incoherencias.push('puntaje_incoherente')
+  const valor = n.match(new RegExp(VALOR_PUNTAJE))
+  const totalM = n.match(new RegExp(TOTAL_PUNTAJE))
+  const total = totalM ? [totalM[0], totalM[1] ?? totalM[2] ?? totalM[3]] : null
+  // Examen con sección de puntaje: lectura canónica (total, escala desde el
+  // mínimo alcanzable, conversiones, ponderaciones). Sin sección, la
+  // comprobación de siempre (valor × reactivos = total).
+  const seccion = reactivos > 0 ? seccionDePuntaje(texto) : null
+  if (seccion) incoherencias.push(...evaluarPuntaje(seccion.texto, reactivos).problemas)
+  else if (valor && total && reactivos > 0 && Math.abs(reactivos * Number(valor[1].replace(',', '.')) - Number(total[1].replace(',', '.'))) > 1e-9) incoherencias.push('puntaje_incoherente')
   // Rúbrica: criterios numerados con niveles puntuados «(4)» y una escala de rangos.
   const bloques = texto.split(/^(?=\s*(?:criterio|aspecto|indicador|dimensi[oó]n)\s*\d{1,2}\b)/im).filter((b) => /^\s*(?:criterio|aspecto|indicador|dimensi[oó]n)\s*\d{1,2}\b/i.test(b))
   const niveles = bloques.map((b) => [...b.matchAll(/\((\d+(?:[.,]\d+)?)\s*(?:pts?\.?|puntos?)?\)/gi)].map((m) => Number(m[1].replace(',', '.'))))

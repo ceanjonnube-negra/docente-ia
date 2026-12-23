@@ -9,9 +9,9 @@
 
 import { readFileSync } from 'node:fs'
 import { construirPromptAnexo } from '../lib/asistente/documentos'
-import { ensamblarAnexo, planDeAnexo, puntajeIncoherente, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo } from '../lib/chat/referenteDocumento'
-import { auditarReactivos, coherenciaDelMaterial, estructuraDe, reactivosDe, zonasDeReactivos } from '../lib/verificacion/reactivos'
-import { corregirMaterial } from '../lib/verificacion/correccion'
+import { contenidoConservado, ensamblarAnexo, planDeAnexo, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo } from '../lib/chat/referenteDocumento'
+import { auditarReactivos, coherenciaDelMaterial, estructuraDe, evaluarPuntaje, lecturaPuntaje, reactivosDe, seccionDePuntaje, zonasDeReactivos } from '../lib/verificacion/reactivos'
+import { corregirEscalaExamen, corregirMaterial } from '../lib/verificacion/correccion'
 import { repararIntegridad, repararMaterial, residualesDe } from '../lib/verificacion/reparacion'
 
 let fallos = 0
@@ -101,24 +101,58 @@ verificar(pr.includes('@@REACTIVOS_NUEVOS@@') && pr.includes('numerados del 11 a
   && prA.includes('@@CLAVES_NUEVAS@@') && prA.includes('«✅ RESPUESTAS CORRECTAS Y EXPLICACIONES»') && !prA.includes('@@PUNTAJE@@'),
   '7a. Prompt: solo lo nuevo, numeración continua, separadores según el documento (claves agrupadas, puntaje), documento canónico como contexto')
 
-// 8. Coherencia determinista de la sección de puntaje
+// 8. Puntaje y escala: defectos SECUNDARIOS (nunca rechazan el anexo; se
+// resuelven con evidencia o quedan como residual), lectura canónica.
+const pp = (base: string, ens: string, plan: PlanAnexo) => (puntajeDelAnexo(base, ens, plan)?.problemas ?? []).sort().join(',')
 const escalaVieja = '📊 PUNTAJE\nCada reactivo correcto vale 1 punto.\nTotal: 15 puntos\n9-10 puntos: Excelente\n7-8 puntos: Bueno\n5-6 puntos: Suficiente\n0-4 puntos: Necesita reforzamiento'
-const conEscalaVieja = f9.replace(/@@PUNTAJE@@\n[\s\S]*$/, `@@PUNTAJE@@\n${escalaVieja}\n`)
-verificar(motivo(conEscalaVieja) === 'puntaje_escala' && motivo(f9.replace(/@@PUNTAJE@@\n[\s\S]*$/, '')) === 'puntaje_total',
-  '8a. Total correcto (15) con la escala anterior (0–10) → rechazo; sin sección de puntaje nueva (total 10 de antes) → rechazo')
+const conEscalaVieja = ensamblar(A9, f9.replace(/@@PUNTAJE@@\n[\s\S]*$/, `@@PUNTAJE@@\n${escalaVieja}\n`))
+const sinPuntaje = ensamblar(A9, f9.replace(/@@PUNTAJE@@\n[\s\S]*$/, ''))
+verificar(validarAnexo(A9, conEscalaVieja.texto!, e9.plan, 5) === null && pp(A9, conEscalaVieja.texto!, e9.plan) === 'escala_incompleta'
+  && validarAnexo(A9, sinPuntaje.texto!, e9.plan, 5) === null && pp(A9, sinPuntaje.texto!, e9.plan).includes('puntaje_incoherente'),
+  '8a. Total 15 con la escala anterior (0–10) o sin sección de puntaje nueva: no se rechaza el anexo; quedan como residuales secundarios')
 const e10b = ensamblar(R10, fr10.replace('(puntos obtenidos ÷ 16) × 10', '(puntos obtenidos ÷ 12) × 10'))
-verificar(validarAnexo(R10, e10b.texto!, p10, 2) === 'puntaje_conversion' && validarAnexo(R10, ensamblar(R10, fr10.replace('Total: 16 puntos = 10', 'Total: 16 puntos = 12')).texto!, p10, 2) !== null,
-  '8b. Fórmula de conversión con el denominador anterior (÷ 12) o equivalencia desactualizada → rechazo')
-verificar(validarAnexo(R10, t10, p10, 2) === null && validarAnexo(A9, e9.texto!, e9.plan, 5) === null && puntajeIncoherente('Total: 10 puntos\n9-10 puntos: A\n0-8 puntos: B', 'Total: 12 puntos\n11-12 puntos: A\n0-10 puntos: B', 10, 12) === null,
-  '8c. Escala y fórmula correctamente actualizadas (rondas 9 y 10; valor implícito por la sección anterior) → válido')
+verificar(pp(R10, e10b.texto!, p10) === 'puntaje_incoherente' && pp(R10, ensamblar(R10, fr10.replace('Total: 16 puntos = 10', 'Total: 16 puntos = 12')).texto!, p10) === 'puntaje_incoherente',
+  '8b. Fórmula de conversión con el denominador anterior (÷ 12) o equivalencia desactualizada → puntaje_incoherente')
+verificar(!pp(R10, t10, p10) && !pp(A9, e9.texto!, e9.plan) && !evaluarPuntaje('Total: 12 puntos\n11-12 puntos: A\n0-10 puntos: B', 12, { seccion: 'Total: 10 puntos\n9-10 puntos: A\n0-8 puntos: B', n: 10 }).problemas.length,
+  '8c. Escala y fórmula correctamente actualizadas (rondas 9 y 10; valor implícito por la sección anterior) → sin residuales')
 const A8 = F('r8-t3-examen-fracciones-equivalentes-4.txt')
 const B8 = F('r8-t4-examen-fracciones-ampliado.txt')
-const p8 = (pon: string) => validarAnexo(A8, ensamblar(A8, fragmento(A8, B8, { conTitulo: true }).replace('Sección C — Comprensión conceptual ampliada (preguntas 11 a 15): 5 puntos', pon)).texto!, planDeAnexo(A8)!, 5)
-verificar(p8('Sección C — Comprensión conceptual ampliada (preguntas 11 a 15): 5 puntos') === null && p8('Sección C — Comprensión conceptual ampliada (preguntas 11 a 15): 4 puntos') === 'puntaje_ponderacion' && p8('Sección C — Comprensión conceptual ampliada (preguntas 11 a 14): 5 puntos') === 'puntaje_ponderacion',
-  '8d. Ponderaciones por sección (ronda 8): suma y rangos de preguntas coherentes → válido; suma o rango incorrectos → rechazo')
-verificar(puntajeIncoherente('Total: 10 puntos\nSección A: 4 puntos\nSección B: 6 puntos', 'Total: 15 puntos\nSección A: 4 puntos\nSección B: 6 puntos', 10, 15) === 'puntaje_ponderacion' && puntajeIncoherente('9-10 puntos: Excelente\n0-8 puntos: Otro', '14-15 puntos: Excelente\n0-13 puntos: Otro', 10, 15) === 'puntaje_no_verificable'
-  && puntajeIncoherente('Total: 10 puntos\nCalificación sobre 10', 'Total: 15 puntos\nSon 10 puntos de cálculo', 10, 15) === 'puntaje_desactualizado',
-  '8e. Sin forma de comprobar (escala sin total ni valor), ponderaciones que no suman o cifras anteriores sobrantes → rechazo seguro')
+const p8 = (pon: string) => { const e = ensamblar(A8, fragmento(A8, B8, { conTitulo: true }).replace('Sección C — Comprensión conceptual ampliada (preguntas 11 a 15): 5 puntos', pon)); return pp(A8, e.texto!, e.plan) }
+verificar(!p8('Sección C — Comprensión conceptual ampliada (preguntas 11 a 15): 5 puntos') && p8('Sección C — Comprensión conceptual ampliada (preguntas 11 a 15): 4 puntos') === 'puntaje_incoherente' && p8('Sección C — Comprensión conceptual ampliada (preguntas 11 a 14): 5 puntos') === 'puntaje_incoherente',
+  '8d. Ponderaciones por sección (ronda 8): coherentes → sin residual; suma o rango incorrectos → puntaje_incoherente')
+const sinValor = evaluarPuntaje('14-15 puntos: Excelente\n0-13 puntos: Otro', 15, { seccion: '9-10 puntos: Excelente\n0-8 puntos: Otro', n: 10 })
+verificar(!sinValor.verificable && !sinValor.problemas.length && evaluarPuntaje('Total: 15 puntos\nSon 10 puntos de cálculo', 15, { seccion: 'Total: 10 puntos', n: 10 }).problemas.join() === 'puntaje_incoherente',
+  '8e. Sin forma de comprobar: «no comprobado» (nunca validado ni inventado); cifras anteriores sobrantes → puntaje_incoherente')
+
+// 10. Ronda 12: escala que empieza en 1 (el mínimo alcanzable es 0)
+const R12 = F('r12-t1-examen-escala-desde-uno-4.txt')
+const s12 = seccionDePuntaje(R12)!
+verificar(evaluarPuntaje(s12.texto, 10).problemas.join() === 'escala_incompleta' && JSON.stringify(residualesDe(R12)) === JSON.stringify([{ reactivo: null, defecto: 'escala_incompleta' }]) && lecturaPuntaje(s12.texto).total === 10,
+  '10a. Generación: la escala original que omite el 0 se detecta (escala_incompleta); «Puntaje máximo: 10 puntos» se lee como total')
+const c12 = corregirMaterial(R12, { destino: { nivel: 'primaria', grado: 4, fase: 4 } })
+verificar(c12.texto === R12.replace('1-4 puntos: Necesita apoyo', '0-4 puntos: Necesita apoyo') && !residualesDe(c12.texto).length && c12.correcciones.some((x) => x.tipo === 'escala_examen' && x.resultado === 'aplicada'),
+  '10b. V3-A: solo el límite inferior pasa de 1 a 0; niveles, descripciones y demás límites intactos')
+const p12 = planDeAnexo(R12)!
+const nuevos12 = Array.from({ length: 5 }, (_, i) => `${11 + i}. Pregunta conceptual ${i + 1} sobre fracciones equivalentes?\na) 1/2\nb) 1/3\nc) 2/5\nd) 3/7`).join('\n\n')
+const claves12 = Array.from({ length: 5 }, (_, i) => `${11 + i}. Respuesta correcta: a\nExplicación breve de la respuesta número ${i + 1} con suficientes palabras.`).join('\n\n')
+const pun12 = (bajo: string, max = 'Puntaje máximo: 15 puntos.', medio = '8-10') => `📊 PUNTAJE Y ESCALA DE DESEMPEÑO\nCada reactivo correcto vale 1 punto. ${max}\n\n14-15 puntos: Excelente — El alumno comprende y aplica con solidez el concepto de fracciones equivalentes.\n11-13 puntos: Bueno — El alumno domina el tema con algunos errores menores.\n${medio} puntos: En desarrollo — El alumno muestra comprensión parcial; se recomienda reforzar con material concreto y gráfico.\n${bajo}-7 puntos: Necesita apoyo — El alumno requiere intervención docente directa para afianzar el concepto de equivalencia.`
+const frag12 = (pun: string) => `@@REACTIVOS_NUEVOS@@\n${nuevos12}\n@@CLAVES_NUEVAS@@\n${claves12}\n@@PUNTAJE@@\n${pun}\n`
+const amp12 = (pun: string) => { let t = ensamblarAnexo(R12, p12, separarAnexo(frag12(pun), p12)!); const e = corregirEscalaExamen(t, reactivosDe(t).length); if (e.nuevo) t = e.nuevo; return t }
+const t12 = amp12(pun12('1'))
+verificar(validarAnexo(R12, t12, p12, 5) === null && !pp(R12, t12, p12) && t12.includes('0-7 puntos: Necesita apoyo') && reactivosDe(t12).length === 15 && contenidoConservado(R12, t12) && estructuraDe(t12).confiable,
+  '10c. Ampliación 10 → 15 (caso de la ronda 12, escala conservando el 1): ensamblada, límite inferior normalizado a 0, sin residuales, lo anterior intacto')
+const hueco = amp12(pun12('0', 'Puntaje máximo: 15 puntos.', '9-10'))
+const traslape = amp12(pun12('0', 'Puntaje máximo: 15 puntos.', '7-10'))
+verificar(validarAnexo(R12, hueco, p12, 5) === null && pp(R12, hueco, p12) === 'escala_con_huecos' && pp(R12, traslape, p12) === 'escala_traslapada' && hueco.includes('9-10 puntos: En desarrollo'),
+  '10d. Escala con hueco interno o traslape: no se inventa un arreglo; se entrega con su residual')
+const sinComprobar = amp12(pun12('1').replace('Cada reactivo correcto vale 1 punto. ', ''))
+verificar(validarAnexo(R12, sinComprobar, p12, 5) === null && puntajeDelAnexo(R12, sinComprobar, p12)!.verificable && !pp(R12, sinComprobar, p12) && sinComprobar.includes('0-7 puntos'),
+  '10e. Sin valor por reactivo escrito, el valor implícito de la sección anterior (10 ÷ 10) permite comprobar y normalizar')
+const rubrica = F('rubrica-exposicion-oral.txt')
+verificar(!corregirEscalaExamen(rubrica, 0).nuevo && JSON.stringify(corregirMaterial(rubrica, { destino: null }).correcciones.map((x) => x.tipo)) === JSON.stringify(['escala_rubrica']),
+  '10f. Rúbricas (mínimo = suma de los niveles mínimos): nunca se normalizan a 0; su corrección de escala es la de siempre')
+verificar(validarAnexo(R12, t12.replace('1. ¿', '1. ¡'), p12, 5) === 'conservacion' && validarAnexo(R12, t12, p12, 4) !== null && validarAnexo(R12, t12.replace('\n13. Respuesta correcta: a', '\n13. Respuesta: -'), p12, 5) !== null,
+  '10g. Defectos críticos (contenido anterior alterado, cantidad, clave perdida) mantienen el rechazo seguro')
 
 // 9. Ronda 11: claves agrupadas con subtítulos internos y escala separada
 ;(async () => {
@@ -143,8 +177,9 @@ verificar(p11.modo === 'agrupada' && p11.puntaje!.titulo === '📊 PUNTAJE» y �
   && n11.reactivos.map((r) => r.claves.map((c) => c.letra).join('')).join('') === 'bcbadcbccbac' && t11.indexOf('12. Marta') < t11.indexOf('📊 PUNTAJE') && t11.trimEnd().endsWith('misma cantidad de pizza.')
   && t11.startsWith(R11.slice(0, p11.insercionReactivos)) && !auditarReactivos(t11).problemas.length,
   '9d. Anexo con claves agrupadas, subtítulos internos y escala separada: reactivos antes del puntaje, claves al final, puntaje y escala sustituidos juntos; lo anterior intacto')
-verificar(validarAnexo(R11, ensamblarAnexo(R11, p11, separarAnexo(fr11.replace('11-12 puntos: Excelente', '9-10 puntos: Excelente'), p11)!), p11, 2) === 'puntaje_escala',
-  '9e. Escala que no se actualizó con el total nuevo → rechazo')
+const e11b = ensamblarAnexo(R11, p11, separarAnexo(fr11.replace('11-12 puntos: Excelente', '9-10 puntos: Excelente'), p11)!)
+verificar(validarAnexo(R11, e11b, p11, 2) === null && pp(R11, e11b, p11).includes('escala_'),
+  '9e. Escala que no se actualizó con el total nuevo → se entrega con residual de escala (defecto secundario)')
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }
 console.info('Todas las pruebas pasaron.')

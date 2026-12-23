@@ -30,10 +30,10 @@ import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
 import { reactivosDe } from '@/lib/verificacion/reactivos'
-import { ajustarCitas, correccionActiva, corregirMaterial, corregirPuntaje, lineaCorreccion } from '@/lib/verificacion/correccion'
+import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial, corregirPuntaje, lineaCorreccion } from '@/lib/verificacion/correccion'
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
 import { cambiosPorRenglon, LIMITES_REPARACION, lineaIntegridad, lineaReparacion, nivelesDeValidacion, opcionesSolicitadas, repararIntegridad, repararMaterial, reparacionActiva, residualesDe } from '@/lib/verificacion/reparacion'
-import type { Residual } from '@/lib/verificacion/advertencia'
+import { leerResiduales, type Residual } from '@/lib/verificacion/advertencia'
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -64,7 +64,7 @@ import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeRef
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
-import { archivosDerivadosCanonicos, compactarHistorialConReferente, contenidoConservado, describirDocumento, ensamblarAnexo, leerReferente, planDeAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
+import { archivosDerivadosCanonicos, compactarHistorialConReferente, contenidoConservado, describirDocumento, ensamblarAnexo, leerReferente, planDeAnexo, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
@@ -1239,17 +1239,32 @@ ${partes.claves}` : partes.reactivos
     if (titulo && corte < 0) return { motivo: 'consolidacion' }
     const nuevas = titulo ? { ...partes, reactivos: consolidado.texto.slice(0, corte).trim(), claves: consolidado.texto.slice(corte + titulo.length + 2).trim() } : { ...partes, reactivos: consolidado.texto.trim() }
     let texto = ensamblarAnexo(documento, plan, nuevas)
-    // Total del puntaje coherente con la cantidad final (solo esa cifra).
-    const puntaje = corregirPuntaje(texto, reactivosDe(texto))
-    if (puntaje.nuevo) texto = puntaje.nuevo
+    // Defectos CRÍTICOS (conservación, cantidad, numeración, claves,
+    // explicaciones, estructura): rechazo seguro, documento vigente intacto.
     const motivo = validarAnexo(documento, texto, plan, cantidad)
     if (motivo) return { motivo }
+    // Defectos SECUNDARIOS del puntaje y la escala (únicas secciones que el
+    // docente autorizó modificar): resolución determinista con evidencia
+    // suficiente (total = reactivos × valor; escala de examen desde 0 si el
+    // mínimo alcanzable es comprobable); si no, se entrega con su residual.
+    const normalizaciones: string[] = []
+    const total = corregirPuntaje(texto, reactivosDe(texto))
+    if (total.nuevo) { texto = total.nuevo; normalizaciones.push('total') }
+    const escala = corregirEscalaExamen(texto, reactivosDe(texto).length)
+    if (escala.nuevo) { texto = escala.nuevo; normalizaciones.push('escala_desde_cero') }
+    if (validarAnexo(documento, texto, plan, cantidad)) return { motivo: 'normalizacion' }
+    const evaluacion = puntajeDelAnexo(documento, texto, plan)
+    // Residuales del documento COMPLETO (siempre en el anexo) más los
+    // secundarios que solo se ven contra la sección anterior.
     let residuales: Residual[] = []
-    if (correccionActiva() || reparacionActiva()) {
-      try { residuales = residualesDe(texto, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true }) } catch { residuales = [] }
-      diferirResidualesAlTurno(residuales)
-    }
-    console.log(`[ANEXO] ensamblado modo=${plan.modo} existentes=${plan.existentes} nuevos=${cantidad} puntaje=${partes.puntaje ? 'sustituido' : puntaje.nuevo ? 'total_corregido' : 'sin_cambio'} residuales=${residuales.length} ms=${Date.now() - t0}`)
+    try { residuales = residualesDe(texto, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true }) } catch { residuales = [] }
+    residuales = leerResiduales([...residuales, ...(evaluacion?.problemas ?? []).map((defecto) => ({ reactivo: null, defecto }))])
+    diferirResidualesAlTurno(residuales)
+    // Telemetría solo numérica: límites interpretados, normalización, residuales y decisión.
+    const l = evaluacion?.lectura
+    const lectura = l ? `total=${l.total ?? '-'} valor=${l.valor ?? '-'} esperado=${evaluacion!.total ?? '-'} minimo=${evaluacion!.minimo ?? '-'} escala=${[...l.rangos].sort((x, y) => x.bajo - y.bajo).map((r) => `${r.bajo}-${r.alto}`).join(',') || '-'} conversion=${l.denominadores.join(',') || '-'} ponderaciones=${l.ponderaciones.map((x) => x.puntos).join(',') || '-'} comprobado=${evaluacion!.verificable ? 'si' : 'no'}` : 'sin_seccion'
+    const secundarios = (evaluacion?.problemas ?? []).length || (evaluacion && !evaluacion.verificable)
+    console.log(`[ANEXO] ensamblado modo=${plan.modo} existentes=${plan.existentes} nuevos=${cantidad} puntaje=${partes.puntaje ? 'sustituido' : 'sin_cambio'} ${lectura} normalizacion=${normalizaciones.join('+') || '-'} residuales=${residuales.map((x) => `${x.reactivo ?? 'm'}.${x.defecto}`).join(',') || '-'} decision=${secundarios ? 'ensamblado_con_advertencia' : 'ensamblado'} ms=${Date.now() - t0}`)
     return { texto, cambios: consolidado.cambios, residuales }
   }
   // Renglones que cambió la corrección: las citas que los respaldaban se

@@ -618,6 +618,21 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     r = await ampliar(T2, fragmento9.replace(/\n15\. [\s\S]*?(?=\n📊|\n@@)/, '\n'), MSG9)
     verificar(fallo1.startsWith('No pude agregar los reactivos') && unaGeneracion && !mensajeDeRespuesta(r.texto)?.texto.includes('11.') && !r.versionDe && registro.some((l) => l.startsWith('[ANEXO] rechazado motivo=cantidad:4')),
       '15e. Generación que reescribe todo o trae 4 de 5 reactivos: se rechaza sin reintento, el documento vigente se conserva y no hay versión ni fragmento guardado')
+    // Ronda 12: escala que empieza en 1 → se normaliza; incoherencia no
+    // resoluble → entrega con advertencia (nunca rechazo por puntaje).
+    const R12 = F('r12-t1-examen-escala-desde-uno-4.txt')
+    const MSG12 = 'Agrega cinco preguntas más de comprensión conceptual sobre fracciones equivalentes, conserva intactas las diez preguntas anteriores, incluye cuatro opciones por cada pregunta nueva, sus respuestas correctas y explicaciones. Actualiza el puntaje total y la escala de desempeño.'
+    const n12 = Array.from({ length: 5 }, (_, i) => `${11 + i}. ¿Cuál de estas fracciones es equivalente a ${i + 1}/${2 * (i + 1) + 1}?\na) ${2 * (i + 1)}/${4 * (i + 1) + 2}\nb) 1/9\nc) 2/9\nd) 8/9`).join('\n\n')
+    const k12 = Array.from({ length: 5 }, (_, i) => `${11 + i}. Respuesta correcta: a\nSe multiplican numerador y denominador por 2 y se obtiene una fracción equivalente.`).join('\n\n')
+    const pun12 = (medio: string) => `📊 PUNTAJE Y ESCALA DE DESEMPEÑO\nCada reactivo correcto vale 1 punto. Puntaje máximo: 15 puntos.\n\n14-15 puntos: Excelente — El alumno comprende y aplica con solidez el concepto de fracciones equivalentes.\n11-13 puntos: Bueno — El alumno domina el tema con algunos errores menores.\n${medio} puntos: En desarrollo — El alumno muestra comprensión parcial; se recomienda reforzar con material concreto y gráfico.\n1-7 puntos: Necesita apoyo — El alumno requiere intervención docente directa para afianzar el concepto de equivalencia.`
+    r = await ampliar(R12, `@@REACTIVOS_NUEVOS@@\n${n12}\n@@CLAVES_NUEVAS@@\n${k12}\n@@PUNTAJE@@\n${pun12('8-10')}\n`, MSG12)
+    const m12 = mensajeDeRespuesta(r.texto)
+    verificar(r.versionDe === 'msg-base' && m12!.texto.includes('0-7 puntos: Necesita apoyo') && !m12!.residuales && m12!.texto.startsWith(R12.slice(0, R12.indexOf('📊'))) && registro.some((l) => /^\[ANEXO\] ensamblado .*escala=0-7,8-10,11-13,14-15 .*normalizacion=escala_desde_cero .*decision=ensamblado /.test(l)),
+      '15g. Ronda 12: la ampliación se ensambla; el límite inferior de la escala pasa de 1 a 0; sin advertencias; telemetría numérica de la lectura y la normalización')
+    r = await ampliar(R12, `@@REACTIVOS_NUEVOS@@\n${n12}\n@@CLAVES_NUEVAS@@\n${k12}\n@@PUNTAJE@@\n${pun12('9-10')}\n`, MSG12)
+    const m12b = mensajeDeRespuesta(r.texto)
+    verificar(r.versionDe === 'msg-base' && (m12b?.residuales ?? []).map((x) => `${x.reactivo}.${x.defecto}`).sort().join() === 'null.escala_con_huecos,null.escala_incompleta' && m12b!.texto.includes('1-7 puntos: Necesita apoyo') && m12b!.texto.includes('9-10 puntos: En desarrollo') && registro.some((l) => l.includes('decision=ensamblado_con_advertencia')),
+      '15h. Escala con un hueco interno (no resoluble sin inventar): no se normaliza nada; se entrega el documento completo con sus residuales (hueco e inicio en 1) y su advertencia; nunca se descarta el trabajo válido')
     // Pedido no inequívoco: flujo completo de siempre.
     r = await ampliar(T2, T3, 'Agrega 2 preguntas y cambia la redacción de la 3')
     verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && !registro.some((l) => l.startsWith('[ANEXO]')), '15f. Pedido con otros cambios: edición completa de siempre (sin anexo)')

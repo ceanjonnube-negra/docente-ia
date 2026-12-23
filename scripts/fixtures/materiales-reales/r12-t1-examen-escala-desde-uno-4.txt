@@ -1,0 +1,117 @@
+📝 EXAMEN
+Fase: Fase 4
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Fracciones equivalentes
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que los alumnos identifiquen y calculen fracciones equivalentes en situaciones conceptuales y numéricas, reconociendo la relación de proporcionalidad entre numerador y denominador.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención y encierra en un círculo la letra de la respuesta correcta. Cada pregunta vale 1 punto.
+
+✏️ REACTIVOS
+
+PARTE 1: COMPRENSIÓN CONCEPTUAL
+
+1. ¿Qué son las fracciones equivalentes?
+a) Fracciones que tienen el mismo numerador
+b) Fracciones que representan la misma cantidad aunque se escriban de forma diferente
+c) Fracciones que tienen el mismo denominador
+d) Fracciones que suman un entero
+
+2. ¿Cuál de las siguientes afirmaciones describe correctamente cómo obtener una fracción equivalente?
+a) Sumando el mismo número al numerador y al denominador
+b) Restando el mismo número al numerador y al denominador
+c) Multiplicando el numerador y el denominador por el mismo número entero
+d) Dividiendo solo el numerador entre un número entero
+
+3. En la recta numérica, dos fracciones equivalentes ocupan…
+a) Posiciones diferentes porque tienen distinto denominador
+b) La misma posición porque representan la misma cantidad
+c) Posiciones cercanas pero no iguales
+d) La misma posición solo si tienen el mismo numerador
+
+4. Si divides una figura en 4 partes iguales y sombreans 2, ¿qué fracción equivalente puedes representar con esa misma figura dividiéndola en 8 partes?
+a) 2/8
+b) 3/8
+c) 4/8
+d) 6/8
+
+5. ¿Por qué 1/2, 2/4 y 4/8 son fracciones equivalentes?
+a) Porque todos sus denominadores son pares
+b) Porque sus numeradores son distintos
+c) Porque entre el numerador y el denominador de cada una existe la misma relación de proporcionalidad
+d) Porque al sumarlas dan un número entero
+
+PARTE 2: CÁLCULO
+
+6. ¿Cuál es una fracción equivalente a 1/2 multiplicando numerador y denominador por 4?
+a) 2/6
+b) 4/8
+c) 3/6
+d) 5/10
+
+7. ¿Qué fracción equivalente a 3/4 se obtiene multiplicando numerador y denominador por 2?
+a) 5/8
+b) 6/8
+c) 4/6
+d) 3/8
+
+8. ¿Cuál de las siguientes fracciones NO es equivalente a 1/4?
+a) 2/8
+b) 4/16
+c) 3/8
+d) 8/32
+
+9. Para sumar 1/2 + 3/8, primero se convierte 1/2 en una fracción con denominador 8. ¿Cuál es esa fracción equivalente?
+a) 2/8
+b) 3/8
+c) 4/8
+d) 6/8
+
+10. ¿Qué número falta en la siguiente igualdad? 3/4 = __/16
+a) 9
+b) 10
+c) 12
+d) 8
+
+📊 PUNTAJE Y ESCALA DE DESEMPEÑO
+Cada reactivo correcto vale 1 punto. Puntaje máximo: 10 puntos.
+
+9-10 puntos: Excelente — El alumno comprende y aplica con solidez el concepto de fracciones equivalentes.
+7-8 puntos: Bueno — El alumno domina el tema con algunos errores menores.
+5-6 puntos: En desarrollo — El alumno muestra comprensión parcial; se recomienda reforzar con material concreto y gráfico.
+1-4 puntos: Necesita apoyo — El alumno requiere intervención docente directa para afianzar el concepto de equivalencia.
+
+✅ CLAVE DE RESPUESTAS Y EXPLICACIONES
+
+1. Respuesta correcta: b
+Las fracciones equivalentes representan la misma cantidad aunque su numerador y denominador sean distintos. Por ejemplo, 1/2 y 2/4 ocupan el mismo punto en la recta numérica.
+
+2. Respuesta correcta: c
+Se obtiene una fracción equivalente multiplicando (o dividiendo) el numerador y el denominador por el mismo número entero. Sumar o restar el mismo número no produce una fracción equivalente.
+
+3. Respuesta correcta: b
+Si dos fracciones son equivalentes, representan exactamente la misma cantidad, por lo tanto ocupan la misma posición en la recta numérica, sin importar que tengan distinto denominador.
+
+4. Respuesta correcta: c
+Si 2 de cada 4 partes están sombreadas, equivale a 2/4. Al dividir la misma figura en 8 partes, se duplican las partes sombreadas: 4 de 8, es decir, 4/8. Tanto 2/4 como 4/8 representan la misma porción.
+
+5. Respuesta correcta: c
+Entre 1 y 2 (en 1/2), entre 2 y 4 (en 2/4) y entre 4 y 8 (en 4/8) existe la misma relación proporcional: el denominador siempre es el doble del numerador. Esa proporcionalidad es lo que define a las fracciones equivalentes.
+
+6. Respuesta correcta: b
+1 × 4 = 4 y 2 × 4 = 8, por lo tanto 1/2 = 4/8.
+
+7. Respuesta correcta: b
+3 × 2 = 6 y 4 × 2 = 8, por lo tanto 3/4 = 6/8.
+
+8. Respuesta correcta: c
+Para que una fracción sea equivalente a 1/4, debe cumplir que el denominador sea cuatro veces el numerador. En 3/8, el denominador no es cuatro veces el numerador (8 ÷ 3 no es entero), por lo que no es equivalente a 1/4. Las opciones a, b y d sí cumplen la condición.
+
+9. Respuesta correcta: c
+Para expresar 1/2 con denominador 8, se multiplica numerador y denominador por 4: 1 × 4 = 4 y 2 × 4 = 8, obteniendo 4/8. Así, 1/2 + 3/8 = 4/8 + 3/8 = 7/8.
+
+10. Respuesta correcta: c
+Para pasar de denominador 4 a denominador 16 se multiplica por 4. El mismo factor se aplica al numerador: 3 × 4 = 12. Por lo tanto, 3/4 = 12/16.
