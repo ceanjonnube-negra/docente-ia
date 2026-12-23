@@ -64,7 +64,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const cuerpo = JSON.parse(String(init?.body)) as Llamada['cuerpo'] & { stream?: boolean; max_tokens?: number }
     const tipo: Llamada['tipo'] = cuerpo.stream ? 'stream' : cuerpo.max_tokens === 1500 ? 'nivel0' : 'caso3'
     llamadas.push({ tipo, cuerpo })
-    if (tipo === 'nivel0') return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify({ nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, ...clasificacion }) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
+    if (tipo === 'nivel0') return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify({ nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, ...clasificacion, ...(clasificacion.intencion_principal === 'editar_documento_activo' && !('alcance_edicion' in clasificacion) ? { alcance_edicion: { cambios: [{ operacion: 'reformular', objetivo: ['documento'] }] } } : {}) }) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
     if (tipo === 'caso3') return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: textoCaso3 }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
     const eventos = [
       { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } },
@@ -195,6 +195,35 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const igual = await enviar({ mensaje: 'Agrégale el cierre y guárdalo en PDF', ...ref() })
     verificar(igual.archivo?.tipo === 'pdf' && igual.derivadoDe === 'msg-7' && !igual.versionDe && !igual.contenido && registro.some((l) => l.includes('resultado de la edición: sin_cambios · formato=pdf')),
       '5b. Edición sin cambios más formato: sin versión redundante; el archivo es un derivado de la versión vigente')
+  }
+
+  // 5c–5g. Edición PARCIAL más archivo: solo la zona pedida; el archivo sale
+  // del documento ensamblado (versión nueva); si falla, ni archivo ni versión.
+  {
+    const R2 = '2. Escribe una fracción equivalente a 3/5.'
+    const esperado = DOC.replace('2. Escribe una fracción equivalente a 2/3.', R2)
+    clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'pdf', alcance_edicion: { cambios: [{ operacion: 'sustituir', objetivo: ['R2'] }] } }
+    textoCaso3 = `@@ZONA:R2@@\n${R2}`
+    const r = await enviar({ mensaje: 'Cambia la pregunta 2 y pásalo a PDF', ...ref() })
+    const prompt = JSON.stringify(llamadas.find((l) => l.tipo === 'caso3')?.cuerpo.messages.at(-1)?.content ?? '')
+    verificar(r.caso3 === 1 && r.stream === 0 && prompt.includes('@@ZONA:R2@@') && !prompt.includes('Devuelve el documento COMPLETO') && !prompt.includes('Ordena de menor a mayor: 3/4, 1/8, 1/2.')
+      && r.archivo?.tipo === 'pdf' && r.contenido === esperado && r.versionDe === 'msg-7' && subidas === 1 && !r.texto.includes('@@ZONA'),
+      '5c. «Cambia la pregunta 2 y pásalo a PDF»: UNA generación solo de esa zona; el PDF sale del documento ensamblado (versión nueva de msg-7); el fragmento nunca aparece')
+    textoCaso3 = 'Claro, aquí está la pregunta nueva: 2. Escribe una fracción equivalente a 3/5.'
+    const f = await enviar({ mensaje: 'Cambia la pregunta 2 y pásalo a PDF', ...ref() })
+    verificar(!f.archivo && subidas === 0 && !f.versionDe && !f.contenido && f.texto.includes('No pude aplicar ese cambio sin arriesgar el resto del documento') && f.caso3 === 1 && registro.some((l) => l.includes('[EDICION] rechazado') && l.includes('motivo=zona_faltante')),
+      '5d. Edición parcial fallida con formato: NI archivo NI versión (nunca un PDF del documento anterior como si estuviera actualizado); sin reintento')
+    clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'pdf', alcance_edicion: { cambios: [{ operacion: 'eliminar', objetivo: ['R1'] }] } }
+    const d = await enviar({ mensaje: 'Quita la pregunta 1 y pásalo a PDF', ...ref() })
+    verificar(d.caso3 === 0 && d.stream === 0 && d.archivo?.tipo === 'pdf' && d.contenido === DOC.replace('1. Ordena de menor a mayor: 3/4, 1/8, 1/2.\n2. Escribe', '1. Escribe') && d.versionDe === 'msg-7' && subidas === 1,
+      '5e. Edición determinista con formato: sin llamada de generación; PDF del documento renumerado; versión nueva')
+    clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'pdf', alcance_edicion: { cambios: [{ operacion: 'sustituir', objetivo: ['R9'] }] } }
+    const a = await enviar({ mensaje: 'Cambia la pregunta 9 y pásalo a PDF', ...ref() })
+    clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'pdf', alcance_edicion: null }
+    const o = await enviar({ mensaje: 'Cámbialo y pásalo a PDF', ...ref() })
+    verificar(a.caso3 === 0 && !a.archivo && subidas === 0 && !a.versionDe && a.texto.startsWith('No encontré la pregunta 9') && o.caso3 === 0 && !o.archivo && !o.versionDe && o.texto.startsWith('¿Quieres que cambie todo el documento o solo una parte?'),
+      '5f. Objetivo inexistente o alcance omitido con formato: aclaración sin modelo; ningún archivo ni versión')
+    textoCaso3 = DOC
   }
 
   // 6. Integridad del referente: uno que no coincide con su copia canónica nunca se entrega.

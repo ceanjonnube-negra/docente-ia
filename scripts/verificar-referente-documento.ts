@@ -58,7 +58,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       const e = erroresStream.shift()!
       return new Response(JSON.stringify(e.cuerpo), { status: e.status, headers: { 'content-type': 'application/json', 'request-id': 'req_stream', ...e.cabeceras } })
     }
-    if (!cuerpo.stream) return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify({ intencion_principal: intencion, nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true }) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
+    if (!cuerpo.stream) return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify({ intencion_principal: intencion, nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, ...(intencion === 'editar_documento_activo' ? { alcance_edicion: { cambios: [{ operacion: 'reformular', objetivo: ['documento'] }] } } : {}) }) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
     const eventos = [
       { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } },
       { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
@@ -136,8 +136,8 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const bloques = (parametros!.system as { text: string; cache_control?: unknown }[])
     verificar(!!bloques[0].cache_control && bloques[0].text.includes('24. DOCUMENTO ACTIVO') && bloques[0].text.includes('"editar_documento_activo"') && !bloques[1].cache_control,
       '3a. La regla 24 y la intención viven en el bloque fijo cacheado (prompt caching intacto)')
-    verificar(bloques[1].text.includes('DOCUMENTO ACTIVO (referente') && bloques[1].text.includes('¿Quieres que agregue la clave') && !bloques[1].text.includes('Ordena de menor a mayor') && JSON.stringify(parametros!.messages) === JSON.stringify([{ role: 'user', content: 'Sí' }]),
-      '3b. Nivel0 recibe el mensaje tal cual y solo el descriptor (título y cierre), nunca el documento completo')
+    verificar(bloques[1].text.includes('DOCUMENTO ACTIVO (referente') && bloques[1].text.includes('¿Quieres que agregue la clave') && !bloques[1].text.includes('3/4, 1/8, 1/2') && bloques[1].text.includes('MAPA DEL DOCUMENTO') && bloques[1].text.includes('R1 «Ordena de menor a mayor: 3/4,»') && JSON.stringify(parametros!.messages) === JSON.stringify([{ role: 'user', content: 'Sí' }]),
+      '3b. Nivel0 recibe el mensaje tal cual y solo el descriptor (título, cierre y mapa con rótulos breves de 6 palabras), nunca el documento completo')
     await clasificarNivel0('Sí', sesion, [], cliente)
     verificar(!(parametros!.system as { text: string }[])[1].text.includes('DOCUMENTO ACTIVO'), '3c. Sin referente, el contexto de Nivel0 no cambia')
   }
@@ -160,8 +160,8 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     filaCanonica = { rol: 'asistente', texto: DOC, contenido: {} }
     const r = await enviar({ ...voz, mensaje: 'Sí', documentoReferente: { id: 'msg-1', texto: DOC } })
     const sistemaNivel0 = JSON.stringify(r.nivel0?.system ?? '')
-    verificar(r.nivel0Mensaje === 'Sí' && !sistemaNivel0.includes('Ordena de menor a mayor') && sistemaNivel0.includes('DOCUMENTO ACTIVO (referente'),
-      '4a. Nivel0 clasifica «Sí» con el descriptor, sin el documento completo (ni en el mensaje ni en los turnos)')
+    verificar(r.nivel0Mensaje === 'Sí' && !sistemaNivel0.includes('3/4, 1/8, 1/2') && sistemaNivel0.includes('DOCUMENTO ACTIVO (referente') && sistemaNivel0.includes('MAPA DEL DOCUMENTO'),
+      '4a. Nivel0 clasifica «Sí» con el descriptor y el mapa compacto, sin el documento completo (ni en el mensaje ni en los turnos)')
     verificar(r.generacionMensaje.includes('Devuelve el documento COMPLETO') && r.generacionMensaje.includes('Ordena de menor a mayor') && r.generacionMensaje.trimEnd().endsWith('Sí') && lecturasCanonicas === 1 && registro.some((l) => l.includes('[REFERENTE] edición decidida por Nivel0 · referente=valido')),
       '4b. Nivel0 decidió editar: el prompt de edición se arma en el servidor con el referente validado contra mensajes_chat')
     const { texto, versionDe } = extraerVersionDe(r.texto)

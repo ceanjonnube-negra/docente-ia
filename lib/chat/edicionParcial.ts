@@ -120,7 +120,9 @@ export type CambioSolicitado = { operacion: Operacion; objetivo: string[]; aspec
 export type AlcanceEdicion = { cambios: CambioSolicitado[] }
 
 export type ParcheEdicion = Parche & { origen: 'solicitado' | 'dependencia'; unidad: string }
-export type ZonaPorGenerar = Rango & { unidad: string; operacion: Operacion; aspecto: Aspecto | null; motivo: 'solicitada' | 'dependencia' }
+// contexto: rango de SOLO LECTURA que la generación necesita (enunciado y
+// opciones al corregir una clave o una explicación).
+export type ZonaPorGenerar = Rango & { unidad: string; operacion: Operacion; aspecto: Aspecto | null; motivo: 'solicitada' | 'dependencia'; numero?: number; contexto?: Rango }
 export type PlanEdicion = {
   huella: string
   cambios: CambioSolicitado[]
@@ -131,6 +133,8 @@ export type PlanEdicion = {
   reactivos: { antes: number; despues: number; mapeo: [number, number][] } | null
   // Valor por reactivo (total final = valor × reactivos), si se conoce.
   valor: number | null
+  // Reactivos cuya clave se corrigió de forma determinista (alcance propio).
+  corregidos: number[]
 }
 export type DecisionEdicion =
   | { via: 'completa' }
@@ -203,7 +207,9 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   // Global: SOLO un cambio sobre el documento completo.
   if (cambios.some((c) => c.objetivo.includes('documento'))) {
     if (cambios.length !== 1 || cambios[0].objetivo.length !== 1) return aclarar('alcance_mixto', ['documento'])
-    if (cambios[0].operacion === 'agregar') return cambios[0].cantidad && cambios[0].cantidad > 0 ? { via: 'anexo', cantidad: cambios[0].cantidad } : aclarar('cantidad_no_indicada', ['documento'])
+    // Agregar preguntas (con cantidad) → anexo; agregar otra cosa al
+    // documento (una conclusión, una sección) → edición completa.
+    if (cambios[0].operacion === 'agregar' && cambios[0].cantidad && cambios[0].cantidad > 0) return { via: 'anexo', cantidad: cambios[0].cantidad }
     return { via: 'completa' }
   }
   const porId = new Map(mapa.unidades.map((u) => [u.id, u]))
@@ -236,10 +242,50 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   const generar: ZonaPorGenerar[] = []
   const dependencias = new Set<string>()
   const eliminar = new Set<number>()
+  const corregidos: number[] = []
   const quitarRangos: { rango: Rango; unidad: string }[] = []
   let permutacion: { desde: number; hasta: number; orden: number[]; padre: string } | null = null
   let permutacionParrafos: { slots: Unidad[]; orden: Unidad[] } | null = null
-  const porGenerar = (u: Unidad, c: CambioSolicitado, motivo: ZonaPorGenerar['motivo'] = 'solicitada') => generar.push({ inicio: u.inicio, fin: u.fin, unidad: u.id, operacion: c.operacion, aspecto: c.aspecto ?? null, motivo })
+  // Zonas por generar de una unidad (rangos exactos del snapshot). null si
+  // la unidad no admite una generación parcial segura.
+  const porGenerar = (u: Unidad, c: CambioSolicitado, aspectoForzado: Aspecto | null = null): string | null => {
+    const aspecto = aspectoForzado ?? c.aspecto ?? null
+    const zona = (r: Rango, unidad: string, extra: Partial<ZonaPorGenerar> = {}) => generar.push({ inicio: r.inicio, fin: r.fin, unidad, operacion: c.operacion, aspecto, motivo: 'solicitada', ...extra })
+    if (u.tipo === 'clave') return porGenerar(porId.get(`R${u.numero}`)!, c, 'clave')
+    if (u.tipo === 'reactivo') {
+      const zs = u.zonas!
+      const r = e.reactivos.find((x) => x.numero === u.numero)!
+      if (aspecto === 'clave' || aspecto === 'explicacion') {
+        // Clave y explicación se generan juntas, con el enunciado y las
+        // opciones como contexto de solo lectura.
+        if (mapa.modoClaves === 'agrupada' && zs.length === 2) { zona(zs[1], `R${u.numero}.clave`, { numero: u.numero, contexto: zs[0] }); return null }
+        const clave = r.claves.find((x) => x.seccion === 'respuesta')
+        if (!clave || zs.length !== 1) return 'sin_clave'
+        const inicio = texto.lastIndexOf('\n', clave.inicio - 1) + 1
+        zona({ inicio, fin: zs[0].fin }, `R${u.numero}.clave`, { numero: u.numero, contexto: { inicio: zs[0].inicio, fin: finDeContenido(texto, { inicio: zs[0].inicio, fin: inicio }) } })
+        return null
+      }
+      zona(zs[0], `R${u.numero}`, { numero: u.numero })
+      if (zs.length === 2) zona(zs[1], `R${u.numero}.clave`, { numero: u.numero, aspecto })
+      return null
+    }
+    if (u.tipo === 'parrafo') { zona(u, u.id); return null }
+    // Sección: una parte de reactivos son sus reactivos; claves no admite
+    // una generación parcial; las demás, su contenido (el título se conserva).
+    if (u.rol === 'reactivos') {
+      if (c.operacion === 'agregar') return 'agregar_en_medio'
+      for (const x of mapa.unidades.filter((y) => y.tipo === 'reactivo' && y.padre === u.id)) { const m = porGenerar(x, c); if (m) return m }
+      return null
+    }
+    if (u.rol === 'claves') return 'alcance_no_soportado'
+    const conTitulo = esTituloDeSeccion(texto.slice(u.inicio, texto.indexOf('\n', u.inicio) < 0 ? u.fin : texto.indexOf('\n', u.inicio)))
+    const cuerpo = conTitulo ? texto.indexOf('\n', u.inicio) + 1 : u.inicio
+    if (!conTitulo) { zona(u, u.id); return null }
+    const inicio = cuerpo + (texto.slice(cuerpo, u.fin).length - texto.slice(cuerpo, u.fin).trimStart().length)
+    if (cuerpo <= 0 || inicio >= u.fin) return 'seccion_sin_contenido'
+    zona({ inicio, fin: u.fin }, u.id)
+    return null
+  }
 
   for (const c of cambios) {
     for (const id of c.objetivo) {
@@ -288,10 +334,10 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
         // requiere juicio: zona por generar (fase 2).
         const r = e.reactivos.find((x) => x.numero === u.numero)!
         const propios = clavesCorregidas(texto, r)
-        if (propios) { propios.forEach((p) => parches.push({ ...p, origen: 'solicitado', unidad: id })) }
-        else porGenerar(porId.get(`R${u.numero}.clave`) ?? porId.get(`R${u.numero}`)!, c)
+        if (propios) { propios.forEach((p) => parches.push({ ...p, origen: 'solicitado', unidad: id })); corregidos.push(u.numero!) }
+        else { const m = porGenerar(porId.get(`R${u.numero}`)!, c, 'clave'); if (m) return vigente(m) }
       }
-      else porGenerar(u, c)
+      else { const m = porGenerar(u, c); if (m) return vigente(m) }
     }
   }
   if (permutacion && eliminar.size) return aclarar('operaciones_combinadas', cambios.flatMap((c) => c.objetivo))
@@ -382,6 +428,14 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
       }
     }
   }
+  // Un reactivo por generar que además se renumera (otra eliminación en el
+  // mismo pedido): la zona generada ya lleva su número final.
+  if (reactivos) for (const g of generar) {
+    const nuevo = g.numero !== undefined ? reactivos.mapeo.find(([a]) => a === g.numero)?.[1] : undefined
+    if (g.numero === undefined || nuevo === undefined) { if (g.numero !== undefined) return aclarar('operaciones_combinadas', cambios.flatMap((c) => c.objetivo)); continue }
+    for (let i = parches.length - 1; i >= 0; i--) if (parches[i].origen === 'dependencia' && parches[i].inicio >= g.inicio && parches[i].fin <= g.fin && parches[i].unidad === `R${g.numero}`) parches.splice(i, 1)
+    g.numero = nuevo
+  }
   // Un parche dentro de un rango ya eliminado (reactivo de una parte
   // eliminada completa) es redundante: el rango mayor lo cubre.
   const finales = parches.filter((p, i) => !parches.some((q, j) => j !== i && q.texto === '' && q.inicio <= p.inicio && p.fin <= q.fin && (q.fin - q.inicio) > (p.fin - p.inicio)))
@@ -389,7 +443,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   if (generar.some((g) => finales.some((p) => traslapan(g, p) || (p.inicio === p.fin && p.inicio > g.inicio && p.inicio < g.fin)))) return aclarar('operaciones_combinadas', cambios.flatMap((c) => c.objetivo))
   const motivo = validarParches(texto, finales)
   if (motivo) return vigente(`parches_${motivo}`)
-  return { via: 'parches', plan: { huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor } }
+  return { via: 'parches', plan: { huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, corregidos } }
 }
 
 // Zona de reactivo con su número de cabecera cambiado (null si no se puede
@@ -501,42 +555,227 @@ function escalaTransformada(seccion: string, lectura: ReturnType<typeof lecturaP
   return { parches }
 }
 
-// ---------- Aplicación y validación ----------
+// ---------- Fragmentos, ensamblado y validación ----------
 
-export type ResultadoEdicion = { texto: string; residuales: Residual[] } | { motivo: string }
-
-export function aplicarEdicion(texto: string, plan: PlanEdicion): ResultadoEdicion {
-  if (huellaDe(texto) !== plan.huella) return { motivo: 'snapshot' }
-  if (plan.generar.length) return { motivo: 'requiere_generacion' }
-  const motivo = validarParches(texto, plan.parches)
-  if (motivo) return { motivo: `parches_${motivo}` }
-  const final = aplicarParches(texto, plan.parches)
-  // Invariante: fuera del alcance y de sus dependencias, idéntico.
-  if (!conservaFuera(texto, final, plan.parches)) return { motivo: 'conservacion' }
-  if (plan.reactivos) {
-    const e = estructuraDe(final)
-    if (!e.confiable || e.reactivos.length !== plan.reactivos.despues || e.reactivos.some((r, i) => r.numero !== i + 1)) return { motivo: 'estructura' }
-    // Cada reactivo conservado: idéntico salvo su número de cabecera.
-    const za = zonasDeReactivos(texto)
-    const zf = zonasDeReactivos(final)
-    const sinNumero = (t: string, zs: typeof za, k: number) => zs.filter((z) => z.numero === k).map((z) => { const c = cabezaDe(t, z, k); return c ? t.slice(z.inicio, c.inicio) + '#' + t.slice(c.fin, z.fin).trimEnd() : '!' }).join('\n')
-    if (plan.reactivos.mapeo.some(([a, b]) => sinNumero(texto, za, a) !== sinNumero(final, zf, b))) return { motivo: 'conservacion_reactivos' }
-    const refs = referenciasEstructurales(final)
-    const m = plan.reactivos.despues
-    if (!refs || refs.cantidades.some((c) => c.valor !== m) || (plan.valor !== null && refs.totales.some((x) => Math.abs(x.valor - plan.valor! * m) > 1e-9))) return { motivo: 'referencias' }
-    const antes = seccionDePuntaje(texto)
-    const despues = seccionDePuntaje(final)
-    if (!!antes !== !!despues) return { motivo: 'puntaje' }
-    if (antes && despues) {
-      const previos = new Set(evaluarPuntaje(antes.texto, plan.reactivos.antes).problemas)
-      if (evaluarPuntaje(despues.texto, m).problemas.some((p) => !previos.has(p))) return { motivo: 'puntaje' }
-    }
+// Fragmentos generados: «@@ZONA:<id>@@» seguido del contenido nuevo de esa
+// zona. Exactamente las zonas del plan, una vez cada una; lo que haya antes
+// del primer marcador se descarta (nunca forma parte del documento).
+export const MARCADOR_ZONA = (id: string) => `@@ZONA:${id}@@`
+export function separarZonas(generado: string, plan: PlanEdicion): { fragmentos: Record<string, string> } | { motivo: string } {
+  const marcas = [...generado.matchAll(/@@ZONA:([^@\s]+)@@/g)].map((m) => ({ id: m[1], inicio: m.index!, fin: m.index! + m[0].length }))
+  const esperadas = new Set(plan.generar.map((g) => g.unidad))
+  const vistas = new Set<string>()
+  const fragmentos: Record<string, string> = {}
+  for (const [i, m] of marcas.entries()) {
+    if (!esperadas.has(m.id)) return { motivo: 'zona_ajena' }
+    if (vistas.has(m.id)) return { motivo: 'zona_duplicada' }
+    vistas.add(m.id)
+    const contenido = generado.slice(m.fin, marcas[i + 1]?.inicio ?? generado.length).trim()
+    if (!contenido) return { motivo: 'zona_vacia' }
+    if (contenido.includes('@@')) return { motivo: 'marcador' }
+    fragmentos[m.id] = contenido
   }
-  // Residuales del documento COMPLETO: los defectos preexistentes de
-  // reactivos ajenos al alcance se registran, nunca se corrigen.
+  if (vistas.size !== esperadas.size) return { motivo: 'zona_faltante' }
+  return { fragmentos }
+}
+
+export type ResultadoEdicion = { texto: string; parches: Parche[]; residuales: Residual[] } | { motivo: string }
+
+// Operaciones solo deterministas (sin generación).
+export function aplicarEdicion(texto: string, plan: PlanEdicion): ResultadoEdicion {
+  if (plan.generar.length) return { motivo: 'requiere_generacion' }
+  return ensamblarEdicion(texto, plan, {})
+}
+
+// Documento definitivo = ensamblado de los parches autorizados (deterministas
+// y fragmentos de las zonas del plan) sobre el MISMO snapshot, validado.
+export function ensamblarEdicion(texto: string, plan: PlanEdicion, fragmentos: Record<string, string>): ResultadoEdicion {
+  if (huellaDe(texto) !== plan.huella) return { motivo: 'snapshot' }
+  if (plan.generar.some((g) => typeof fragmentos[g.unidad] !== 'string') || Object.keys(fragmentos).some((id) => !plan.generar.some((g) => g.unidad === id))) return { motivo: 'zona_faltante' }
+  const parches: Parche[] = [...plan.parches, ...plan.generar.map((g) => ({ inicio: g.inicio, fin: g.fin, texto: fragmentos[g.unidad].trim() }))]
+  const motivo = validarParches(texto, parches)
+  if (motivo) return { motivo: `parches_${motivo}` }
+  const final = aplicarParches(texto, parches)
+  if (!conservaFuera(texto, final, parches)) return { motivo: 'conservacion' }
+  const v = validarEdicion(texto, final, plan, fragmentos)
+  if (v) return { motivo: v }
   let residuales: Residual[] = []
   try { residuales = residualesDe(final) } catch { residuales = [] }
-  return { texto: final, residuales }
+  return { texto: final, parches, residuales }
+}
+
+// Explicación: algún renglón propio del reactivo (ni enunciado, ni opción, ni
+// clave) con al menos 5 palabras.
+function conExplicacion(texto: string, r: Reactivo): boolean {
+  const fijos = new Set([r.inicio, ...[...r.opciones.values()].map((o) => o.inicio), ...r.claves.map((c) => c.inicio)])
+  return zonasDeReactivos(texto).filter((z) => z.numero === r.numero).some((z) => renglonesDe(texto.slice(z.inicio, z.fin)).some((l) => !fijos.has(z.inicio + l.inicio) && l.texto.trim().split(/\s+/).length >= 5 && !fijos.has(z.inicio + l.inicio + (l.texto.length - l.texto.trimStart().length))))
+}
+// Renglones de una escala: descripción (sin las cifras del rango) y el resto
+// de renglones sin cifras (títulos, valor, total).
+function lecturaDeEscala(seccion: string): { descripciones: string[]; resto: string[] } {
+  const descripciones: string[] = []
+  const resto: string[] = []
+  for (const l of seccion.split('\n').map((x) => x.trim()).filter(Boolean)) {
+    const m = l.match(/^(?:\d+(?:[.,]\d+)?\s*(?:-|–|—|a)\s*\d+(?:[.,]\d+)?|(?:menos\s+de|m[aá]s\s+de|hasta)\s+\d+|\d+\s+o\s+(?:menos|m[aá]s))\s*(?:puntos?|aciertos?)?\s*[:=—–-]?\s*(.*)$/i)
+    if (m) descripciones.push(m[1].trim())
+    else resto.push(l.replace(/\d+(?:[.,]\d+)?/g, '#'))
+  }
+  return { descripciones, resto }
+}
+
+function validarEdicion(original: string, final: string, plan: PlanEdicion, fragmentos: Record<string, string>): string | null {
+  const ea = estructuraDe(original)
+  const ef = estructuraDe(final)
+  const n = ea.reactivos.length
+  const m = plan.reactivos?.despues ?? n
+  const zonasReactivo = plan.generar.filter((g) => g.numero !== undefined)
+  // Zonas genéricas: nunca introducen reactivos ni marcadores.
+  for (const g of plan.generar.filter((x) => x.numero === undefined)) {
+    const f = fragmentos[g.unidad] ?? ''
+    if (estructuraDe(f).reactivos.length > estructuraDe(original.slice(g.inicio, g.fin)).reactivos.length) return 'zona_con_reactivos'
+  }
+  if (n || ef.reactivos.length) {
+    if (!ef.confiable || ef.reactivos.length !== m || ef.reactivos.some((r, i) => r.numero !== i + 1)) return 'estructura'
+    // Reactivos ajenos al alcance: idénticos salvo su número de cabecera.
+    const objetivo = new Set([...zonasReactivo.map((g) => g.numero!), ...plan.corregidos])
+    const mapeo = plan.reactivos?.mapeo ?? ea.reactivos.map((r) => [r.numero, r.numero] as [number, number])
+    const za = zonasDeReactivos(original)
+    const zf = zonasDeReactivos(final)
+    const sinNumero = (t: string, zs: typeof za, k: number) => zs.filter((z) => z.numero === k).map((z) => { const c = cabezaDe(t, z, k); return c ? t.slice(z.inicio, c.inicio) + '#' + t.slice(c.fin, z.fin).trimEnd() : '!' }).join('\n')
+    if (mapeo.some(([a, b]) => !objetivo.has(b) && sinNumero(original, za, a) !== sinNumero(final, zf, b))) return 'conservacion_reactivos'
+    // Reactivos generados: estructura equivalente a la anterior.
+    for (const b of objetivo) {
+      const a = mapeo.find(([, y]) => y === b)?.[0] ?? b
+      const ro = ea.reactivos.find((r) => r.numero === a)!
+      const rn = ef.reactivos.find((r) => r.numero === b)
+      if (!rn) return 'estructura'
+      const aspectos = new Set<Aspecto | null>(plan.corregidos.includes(b) ? ['clave'] : zonasReactivo.filter((g) => g.numero === b).map((g) => g.aspecto))
+      const soloClave = [...aspectos].every((x) => x === 'clave' || x === 'explicacion')
+      if (ro.opciones.size && (rn.opciones.size < 2 || (!aspectos.has('opciones') && rn.opciones.size !== ro.opciones.size))) return 'opciones'
+      if (rn.apariciones && rn.apariciones.length !== rn.opciones.size) return 'opciones'
+      if (soloClave && (rn.enunciado.trim() !== ro.enunciado.trim() || [...ro.opciones].some(([l, o]) => rn.opciones.get(l)?.texto.trim() !== o.texto.trim()))) return 'contexto_modificado'
+      const secciones = (r: Reactivo) => [...new Set(r.claves.map((c) => c.seccion))].sort().join()
+      if (secciones(ro) !== secciones(rn) || rn.claves.length !== ro.claves.length) return 'claves'
+      if (ro.claves.every((c) => c.letra) && rn.claves.some((c) => !c.letra || !rn.opciones.has(c.letra))) return 'claves'
+      if (aspectos.has('explicacion') && [...aspectos].every((x) => x === 'explicacion') && rn.claves.map((c) => c.letra).join() !== ro.claves.map((c) => c.letra).join()) return 'claves'
+      if (conExplicacion(original, ro) && !conExplicacion(final, rn)) return 'explicaciones'
+    }
+  }
+  // Referencias estructurales: la cantidad y el total declarados siguen al documento.
+  const ra = referenciasEstructurales(original)
+  const rf = referenciasEstructurales(final)
+  if (ra && (!rf || rf.dudosas.length > ra.dudosas.length || (rf.condicionado && !ra.condicionado) || rf.otras > ra.otras)) return 'referencias'
+  if (rf && (n || ef.reactivos.length) && rf.cantidades.some((c) => c.valor !== m)) return 'referencias'
+  const valorTotal = plan.valor ?? (ra?.totales.length && n ? ra.totales[0].valor / n : null)
+  if (rf && valorTotal !== null && rf.totales.some((x) => Math.abs(x.valor - valorTotal * m) > 1e-9)) return 'referencias'
+  // Puntaje y escala.
+  const antes = seccionDePuntaje(original)
+  const despues = seccionDePuntaje(final)
+  if (!!antes !== !!despues) return 'puntaje'
+  if (antes && despues) {
+    const previa = evaluarPuntaje(antes.texto, n)
+    const nueva = evaluarPuntaje(despues.texto, m)
+    const generada = plan.generar.find((g) => traslapan(g, antes))
+    if (generada) {
+      if (nueva.problemas.length || (previa.verificable && !nueva.verificable)) return 'puntaje'
+      // Una escala ajustada como DEPENDENCIA conserva sus criterios: mismos
+      // niveles con las mismas descripciones y los mismos renglones.
+      if (generada.motivo === 'dependencia') {
+        const la = lecturaDeEscala(antes.texto), lf = lecturaDeEscala(despues.texto)
+        if (la.descripciones.join('\n') !== lf.descripciones.join('\n') || la.resto.join('\n') !== lf.resto.join('\n')) return 'criterios_de_escala'
+      }
+    } else {
+      const previos = new Set(previa.problemas)
+      if (nueva.problemas.some((p) => !previos.has(p))) return 'puntaje'
+    }
+  }
+  return null
+}
+
+// ---------- Mensajes al docente (sin modelo) ----------
+
+const nombreDe = (id: string, mapa: MapaDocumento): string => {
+  const r = id.match(/^R(\d+)(\.clave)?$/)
+  if (r) return r[2] ? `la respuesta de la pregunta ${r[1]}` : `la pregunta ${r[1]}`
+  const u = mapa.unidades.find((x) => x.id === id)
+  const p = id.match(/^S(\d+)\.P(\d+)$/)
+  if (p) { const s = mapa.unidades.find((x) => x.id === `S${p[1]}`); return `el párrafo ${p[2]}${s ? ` de «${s.rotulo.replace(/^\(sin título\)\s*/, '')}»` : ''}` }
+  return u ? `«${u.rotulo.replace(/^\(sin título\)\s*/, '')}»` : 'esa parte'
+}
+export function mensajeDeDecision(d: DecisionEdicion, mapa: MapaDocumento): string | null {
+  const resumen = mapa.reactivos ? ` El documento tiene ${mapa.reactivos} ${mapa.reactivos === 1 ? 'pregunta' : 'preguntas'}.` : ''
+  if (d.via === 'aclaracion') {
+    switch (d.motivo) {
+      case 'alcance_omitido': return `¿Quieres que cambie todo el documento o solo una parte? Si es una parte, dime cuál (por ejemplo, «la pregunta 3» o «las instrucciones»).${resumen}`
+      case 'objetivo_inexistente': return `No encontré ${d.objetivos.map((x) => nombreDe(x, mapa)).join(' ni ')} en el documento.${resumen} ¿Cuál quieres cambiar?`
+      case 'destino_no_indicado': return '¿A qué posición quieres moverla? Por ejemplo, «antes de la pregunta 3».'
+      case 'destino_no_aplicable': return 'Solo puedo mover una pregunta antes o después de otra pregunta, o un párrafo junto a otro párrafo. ¿Dónde la coloco?'
+      case 'cantidad_no_indicada': return '¿Cuántas preguntas quieres agregar?'
+      case 'operaciones_combinadas': return 'Ese cambio combina operaciones que se afectan entre sí (por ejemplo, mover y eliminar preguntas a la vez). ¿Lo hacemos en dos pasos? Dime cuál va primero.'
+      default: return `¿Qué parte del documento quieres cambiar? Indícame, por ejemplo, el número de la pregunta o el nombre de la sección.${resumen}`
+    }
+  }
+  if (d.via === 'documento_vigente') {
+    const base = 'así que dejé el documento como estaba.'
+    switch (d.motivo) {
+      case 'referencias_cruzadas': return `No hice el cambio porque el documento menciona la numeración de las preguntas en otras partes y quedaría inconsistente; ${base} Si quieres, dime cómo ajustar esas referencias.`
+      case 'mover_entre_secciones': return `No moví la pregunta porque quedaría en otra parte del examen y cambiaría su clasificación; ${base}`
+      case 'seccion_vacia': return `Si quito esas preguntas, su parte quedaría vacía; ${base} ¿Quieres eliminar la parte completa?`
+      case 'sin_reactivos': return `No puedo dejar el documento sin preguntas; ${base}`
+      case 'sin_cambios': return 'La pregunta ya está en esa posición; el documento sigue igual.'
+      case 'rubrica_sin_dependencias': return `Por ahora no puedo quitar ni mover partes de una rúbrica sin rehacer su escala; ${base}`
+      case 'cantidad_en_subtitulo': return `Un subtítulo indica cuántas preguntas tiene esa parte y quedaría desactualizado; ${base}`
+      default: return `No pude hacer ese cambio sin afectar otras partes del documento, ${base}`
+    }
+  }
+  return null
+}
+
+// Mapa COMPACTO para el clasificador: identificadores y rótulos breves,
+// nunca el contenido completo.
+export function mapaCompacto(mapa: MapaDocumento): string {
+  const lineas: string[] = []
+  const reactivos = mapa.unidades.filter((u) => u.tipo === 'reactivo')
+  const conRotulos = reactivos.length <= 40
+  for (const s of mapa.unidades.filter((u) => u.tipo === 'seccion')) {
+    const parrafos = mapa.unidades.filter((u) => u.tipo === 'parrafo' && u.padre === s.id)
+    const propios = reactivos.filter((r) => r.padre === s.id)
+    let l = `${s.id} «${s.rotulo}»`
+    if (s.rol === 'puntaje') l += ' (puntaje/escala)'
+    if (s.rol === 'claves') l += ' (respuestas)'
+    if (propios.length) l += ` R${propios[0].numero}–R${propios[propios.length - 1].numero}`
+    if (parrafos.length === 1) l += ' (1 párrafo)'
+    lineas.push(l)
+    if (parrafos.length > 1) parrafos.forEach((p) => lineas.push(`  ${p.id} «${p.rotulo}»`))
+    if (conRotulos) propios.forEach((r) => lineas.push(`  R${r.numero} «${r.rotulo}»`))
+  }
+  if (reactivos.some((r) => mapa.unidades.some((u) => u.id === `R${r.numero}.clave`))) lineas.push('Rn.clave = respuesta y explicación de Rn')
+  return lineas.join('\n').slice(0, 2400)
+}
+
+// Zonas para la generación selectiva: contenido actual, contexto de solo
+// lectura y la indicación de cada zona. Encabezado: contexto mínimo (tema,
+// grado, fase) del documento.
+export type ZonaParaPrompt = { id: string; actual: string; contexto: string | null; indicacion: string }
+export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado: string; zonas: ZonaParaPrompt[] } {
+  const mapa = mapaDelDocumento(texto)
+  const primera = mapa.unidades.find((u) => u.tipo === 'seccion')
+  const encabezado = primera && primera.rol !== 'reactivos' ? texto.slice(primera.inicio, Math.min(primera.fin, primera.inicio + 500)).trim() : ''
+  const accion = (g: ZonaPorGenerar) => `${g.operacion}${g.aspecto ? ` (solo ${g.aspecto === 'clave' ? 'la respuesta correcta' : g.aspecto === 'explicacion' ? 'la explicación' : g.aspecto === 'opciones' ? 'las opciones' : 'el enunciado'})` : ''}`
+  const m = plan.reactivos?.despues ?? mapa.reactivos
+  const zonas = plan.generar.map((g): ZonaParaPrompt => {
+    const actual = texto.slice(g.inicio, g.fin)
+    const contexto = g.contexto ? texto.slice(g.contexto.inicio, g.contexto.fin) : null
+    const agrupada = mapa.modoClaves === 'agrupada'
+    let indicacion: string
+    if (g.motivo === 'dependencia') indicacion = `Ajusta esta sección de puntaje y escala a ${m} reactivos${plan.valor !== null ? ` (total: ${plan.valor * m} puntos)` : ''}: cambia SOLO las cifras para que la escala vaya de 0 al total sin huecos ni traslapes; conserva exactamente sus títulos, sus niveles y las descripciones de cada nivel. No agregues ni quites niveles.`
+    else if (/^R\d+\.clave$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe la respuesta correcta y su explicación de la pregunta ${g.numero}, con el mismo formato${agrupada ? ` y empezando con su número (${g.numero}.)` : ''}. La letra debe ser una de las opciones de la pregunta, que se muestra como contexto y NO cambia.`
+    else if (/^R\d+$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe la pregunta ${g.numero} completa con el número ${g.numero}, el mismo formato y la misma cantidad de opciones${agrupada ? '. SIN su respuesta: la respuesta va en la zona ' + `R${g.numero}.clave` : ', con su respuesta correcta y su explicación como la actual'}.`
+    else if (/\.P\d+$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe el párrafo nuevo.`
+    else indicacion = `Acción: ${accion(g)}. Escribe el contenido nuevo de la sección «${mapa.unidades.find((u) => u.id === g.unidad)?.rotulo ?? g.unidad}», SIN su título (el título se conserva).`
+    return { id: g.unidad, actual, contexto, indicacion }
+  })
+  return { encabezado, zonas }
 }
 
 // Telemetría sin contenido.

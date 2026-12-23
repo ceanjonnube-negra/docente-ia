@@ -16,6 +16,7 @@ import type { ConsultaPlaneacion, RangoFechas, VersionSolicitada } from './plane
 import type { SesionContexto } from './sesionContexto';
 import { CancelacionChat } from './chat/cancelacionChat';
 import type { DescriptorDocumento } from './chat/referenteDocumento';
+import type { AlcanceEdicion } from './chat/edicionParcial';
 import type { ConsultaCanonica } from './chat/consultaCanonica';
 import { debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError } from './ia/erroresProveedor';
 
@@ -198,6 +199,10 @@ export type ClasificacionNivel0 = {
   // editar/entregar_documento_activo (ver conciliarDocumentoActivo); null sin
   // documento activo.
   relacion_documento_activo?: RelacionDocumentoActivo | null;
+  // Regla 24 (ALCANCE): con relación "modifica", QUÉ unidades del documento
+  // cambian, con los identificadores del mapa (nunca posiciones ni texto).
+  // null = no informado; { cambios: [] } = no se pudo señalar con certeza.
+  alcance_edicion?: AlcanceEdicion | null;
   // Regla 27: características educativas del contenido que se va a generar
   // o modificar y su riesgo de error (para elegir después el verificador y
   // sus controles, sin otra llamada). null si el turno no genera contenido.
@@ -283,6 +288,7 @@ const FALLBACK: ClasificacionNivel0 = {
   referencia_normativa: null,
   formato_documento_activo: null,
   relacion_documento_activo: null,
+  alcance_edicion: null,
   perfil_contenido: null,
   periodo_documento_academico: null,
   con_informacion_disponible: false,
@@ -421,6 +427,7 @@ Formato exacto de salida:
   "referencia_normativa": {"tipo": "ordinal", "n": number} | {"tipo": "anafora"} | {"tipo": "nombre", "texto": string} | null,
   "formato_documento_activo": "word" | "pdf" | "powerpoint" | "excel" | null,
   "relacion_documento_activo": "nuevo" | "modifica" | "entrega" | "sin_relacion" | null,
+  "alcance_edicion": { "cambios": { "operacion": "sustituir" | "reformular" | "ampliar" | "resumir" | "corregir" | "eliminar" | "mover" | "agregar", "objetivo": string[], "aspecto": "enunciado" | "opciones" | "clave" | "explicacion" | null, "destino": { "antesDe": string } | { "despuesDe": string } | null, "cantidad": number | null }[] } | null,
   "perfil_contenido": { "tipos": ("factual" | "conceptual" | "tecnico_cientifico" | "evaluacion_con_claves" | "operaciones_verificables" | "creativo_bajo_riesgo")[], "riesgo": "bajo" | "medio" | "alto" } | null,
   "periodo_documento_academico": string | null,
   "con_informacion_disponible": boolean,
@@ -432,7 +439,7 @@ Formato exacto de salida:
   "cantidad_ajuste": number | null
 }
 
-SALIDA COMPACTA (obligatorio): incluye SIEMPRE "intencion_principal", "nivel_ejecucion", "requiere_ia" y "requiere_contexto_memoria". Todos los demás campos inclúyelos SOLO si tienen un valor que aplique a este mensaje: OMITE (no escribas) cualquier campo cuyo valor sería null, false, [] o, en "entidades_resueltas" y "preferencias_redaccion", un objeto sin ningún valor aplicable. Omitir un campo significa exactamente lo mismo que darle null/false/[]; el código lo completa. "proposito_respuesta" se omite cuando es "dato". Si el contexto incluye «DOCUMENTO ACTIVO», "relacion_documento_activo" es obligatorio (nunca lo omitas); sin documento activo, omítelo. Ej.: "¿Qué grupo tengo?" → {"intencion_principal": "conversacion_general", "nivel_ejecucion": 3, "requiere_ia": true, "requiere_contexto_memoria": true}.
+SALIDA COMPACTA (obligatorio): incluye SIEMPRE "intencion_principal", "nivel_ejecucion", "requiere_ia" y "requiere_contexto_memoria". Todos los demás campos inclúyelos SOLO si tienen un valor que aplique a este mensaje: OMITE (no escribas) cualquier campo cuyo valor sería null, false, [] o, en "entidades_resueltas" y "preferencias_redaccion", un objeto sin ningún valor aplicable. Omitir un campo significa exactamente lo mismo que darle null/false/[]; el código lo completa. "proposito_respuesta" se omite cuando es "dato". Si el contexto incluye «DOCUMENTO ACTIVO», "relacion_documento_activo" es obligatorio (nunca lo omitas); sin documento activo, omítelo. Con relación "modifica", "alcance_edicion" también es obligatorio. Ej.: "¿Qué grupo tengo?" → {"intencion_principal": "conversacion_general", "nivel_ejecucion": 3, "requiere_ia": true, "requiere_contexto_memoria": true}.
 
 REGLAS:
 1. Si el mensaje pregunta por faltas/asistencia/retardos de un alumno específico, en cualquier periodo (el sistema lee el periodo del mensaje) → intencion_principal="consultar_asistencia", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false.
@@ -492,6 +499,7 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
 24. DOCUMENTO ACTIVO (solo si el contexto incluye «DOCUMENTO ACTIVO»; si no lo incluye, nunca uses "editar_documento_activo" ni "entregar_documento_activo" y omite "relacion_documento_activo"): el documento es el REFERENTE de la conversación, no un modo — su existencia no hace que un mensaje sea una edición. PRIMERO decide "relacion_documento_activo" (qué pide el mensaje respecto de ESE documento) y la intención se sigue de ella. Decide por lo que el docente pide y autoriza, no por las palabras que menciona (nombrar "documento", "archivo", "examen", "Word" o "PDF" no decide nada por sí solo):
    - "nuevo": pide CREAR un material propio (otro examen, una actividad, un cuestionario, un documento) con su propio objeto —tipo, tema o grado—, aunque se parezca al documento activo o sea del mismo tipo. El documento activo se conserva intacto. La intención es la que corresponda a esa solicitud (de ordinario "conversacion_general", o la regla específica que aplique); NUNCA "editar_documento_activo" ni "entregar_documento_activo". Si pide el material nuevo en un formato de archivo, ese formato lo detecta la aplicación: no uses "formato_documento_activo".
    - "modifica": pide transformar ESTE documento: cambiar, agregar o quitar partes, ajustar su extensión, grado, nivel o destinatarios, o reformularlo por completo. La instrucción solo tiene sentido aplicada a este documento ("agrégale tres ejercicios", "hazlo para tercer grado", "reformúlalo completo", "quita la pregunta 2"). → intencion_principal="editar_documento_activo", nivel_ejecucion=4, requiere_ia=true, requiere_contexto_memoria=true. Si además pide recibir el resultado en un formato de archivo ("agrégale una conclusión y guárdalo en PDF"), "formato_documento_activo" = ese formato.
+   - ALCANCE (solo con "modifica"): "alcance_edicion" dice QUÉ partes cambian, usando EXCLUSIVAMENTE los identificadores del «MAPA DEL DOCUMENTO» (Sn = sección, Sn.Pm = párrafo, Rn = pregunta o reactivo completo, Rn.clave = su respuesta y explicación). Nunca escribas posiciones ni texto del documento. Un elemento de "cambios" por operación; varias partes con la misma operación van juntas en "objetivo" ("haz más difíciles la 3 y la 5" → {"operacion":"reformular","objetivo":["R3","R5"]}). operacion: "sustituir" (cambiarla por otra distinta), "reformular" (otra redacción, más fácil, difícil, formal o sencilla), "ampliar", "resumir", "corregir" (un error: "corrige la respuesta de la 8" → objetivo ["R8"], aspecto "clave"), "eliminar", "mover" (con "destino": {"antesDe": id} o {"despuesDe": id}) o "agregar". "aspecto" solo para preguntas ("enunciado", "opciones", "clave", "explicacion"); null si es la pregunta completa. Una sección se nombra por su identificador ("mejora únicamente las instrucciones" → la sección cuyo título dice INSTRUCCIONES). Si el cambio es de TODO el documento (cambiar grado o nivel, reformularlo o traducirlo completo) → objetivo ["documento"]; agregar preguntas nuevas al documento → {"operacion":"agregar","objetivo":["documento"],"cantidad":N}; agregar otra cosa (una conclusión, una sección, una clave de respuestas) → {"operacion":"agregar","objetivo":["documento"]} sin cantidad. Si nombra una pregunta o parte que no aparece en el mapa ("la pregunta 17" en un examen de 10), escribe su identificador tal cual ("R17"): la aplicación avisará. Si no puedes señalar la parte con certeza ("cambia la que está mal", "arregla eso"), NO adivines: "cambios": [].
    - "entrega": pide recibir, descargar, enviar o convertir ESTE documento tal como está, sin cambiar su contenido ("pásalo a Word", "mándame el archivo", "lo quiero en PDF", "descárgalo"). → intencion_principal="entregar_documento_activo", nivel_ejecucion=1, requiere_ia=false, requiere_contexto_memoria=false; "formato_documento_activo" = el formato que nombró ("word", "pdf", "powerpoint" o "excel"), o null si no nombró ninguno.
    - "sin_relacion": conversar, consultar, saludar, agradecer, rechazar ("no", "gracias", "así está bien"), preguntar por datos escolares (usa su regla) o pedir ideas, sugerencias, opiniones o propuestas SOBRE el documento ("¿qué le agregarías?", "¿cómo lo reforzarías?", "¿le falta algo?"): eso no autoriza ningún cambio y el documento queda igual. Preguntar por las capacidades de la aplicación ("¿puedes generar PDF?") tampoco autoriza una conversión. Si el docente dice explícitamente que NO cambie o NO convierta todavía ("no lo agregues todavía", "solo dime"), se respeta.
    - CREAR o MODIFICAR lo decide el OBJETO de la petición, no su parecido con el documento: si el mensaje nombra un material a crear con su propio tipo, tema o grado, es "nuevo"; es "modifica" solo si la instrucción se refiere a este documento. Si dudas entre "nuevo" y "modifica", elige "nuevo": crear conserva el documento intacto; modificarlo sin que lo pida lo altera. Convertir sin cambios es "entrega"; reformular por completo el MISMO documento es "modifica".
@@ -505,7 +513,7 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
 function contextoNivel0(sesion: SesionContexto, historialReciente: TurnoReciente[], documentoActivo?: DescriptorDocumento): string {
   // Descriptor (nunca el documento completo) del documento activo (regla 24).
   const bloqueDocumento = documentoActivo
-    ? `\n\nDOCUMENTO ACTIVO (referente de la conversación; úsalo SOLO para la regla 24):\ntítulo: ${documentoActivo.titulo}\ncierre del documento: ${documentoActivo.cierre || '(sin texto de cierre)'}`
+    ? `\n\nDOCUMENTO ACTIVO (referente de la conversación; úsalo SOLO para la regla 24):\ntítulo: ${documentoActivo.titulo}\ncierre del documento: ${documentoActivo.cierre || '(sin texto de cierre)'}${documentoActivo.mapa ? `\nMAPA DEL DOCUMENTO (identificadores para "alcance_edicion"; no es el contenido):\n${documentoActivo.mapa}` : ''}`
     : '';
   return `CONTEXTO DE SESIÓN (dato, no lo inventes, úsalo tal cual):
 grupo_activo_id: ${sesion.grupo_activo_id ?? 'ninguno'}
@@ -679,6 +687,32 @@ function referenciaNormativaValida(v: unknown): ClasificacionNivel0['referencia_
 }
 
 // Forma estricta del perfil del contenido; tipos desconocidos se descartan.
+// Alcance de una edición: forma acotada. Ausente → null (no informado); un
+// alcance presente pero mal formado → sin cambios identificables (la ruta pide
+// aclaración: una edición parcial ambigua nunca se vuelve completa).
+const OPERACIONES_EDICION = ['sustituir', 'reformular', 'ampliar', 'resumir', 'corregir', 'eliminar', 'mover', 'agregar'] as const;
+const ASPECTOS_EDICION = ['enunciado', 'opciones', 'clave', 'explicacion'] as const;
+const ID_UNIDAD = /^(?:documento|S\d{1,3}(?:\.P\d{1,3})?|R\d{1,3}(?:\.clave)?)$/;
+export function alcanceValido(v: unknown): AlcanceEdicion | null {
+  if (v === null || v === undefined) return null;
+  const vacio: AlcanceEdicion = { cambios: [] };
+  if (typeof v !== 'object' || !Array.isArray((v as { cambios?: unknown }).cambios)) return vacio;
+  const cambios: AlcanceEdicion['cambios'] = [];
+  for (const c of (v as { cambios: unknown[] }).cambios.slice(0, 12)) {
+    if (!c || typeof c !== 'object') return vacio;
+    const x = c as Record<string, unknown>;
+    if (!(OPERACIONES_EDICION as readonly unknown[]).includes(x.operacion)) return vacio;
+    if (!Array.isArray(x.objetivo) || !x.objetivo.length || x.objetivo.length > 30 || x.objetivo.some((id) => typeof id !== 'string' || !ID_UNIDAD.test(id))) return vacio;
+    const aspecto = x.aspecto === null || x.aspecto === undefined ? null : (ASPECTOS_EDICION as readonly unknown[]).includes(x.aspecto) ? x.aspecto as AlcanceEdicion['cambios'][number]['aspecto'] : undefined;
+    if (aspecto === undefined) return vacio;
+    const d = x.destino as Record<string, unknown> | null | undefined;
+    const destino = d && typeof d === 'object' ? { ...(typeof d.antesDe === 'string' && ID_UNIDAD.test(d.antesDe) ? { antesDe: d.antesDe } : {}), ...(typeof d.despuesDe === 'string' && ID_UNIDAD.test(d.despuesDe) ? { despuesDe: d.despuesDe } : {}) } : null;
+    const cantidad = Number.isInteger(x.cantidad) && (x.cantidad as number) > 0 && (x.cantidad as number) <= 20 ? x.cantidad as number : null;
+    cambios.push({ operacion: x.operacion as AlcanceEdicion['cambios'][number]['operacion'], objetivo: x.objetivo as string[], aspecto, destino: destino && Object.keys(destino).length ? destino : null, cantidad });
+  }
+  return { cambios };
+}
+
 function perfilValido(v: unknown): PerfilContenido | null {
   if (!v || typeof v !== 'object') return null;
   const x = v as { tipos?: unknown; riesgo?: unknown };
@@ -701,6 +735,7 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
   if (!(FORMATOS_DOCUMENTO_ACTIVO as readonly unknown[]).includes(r.formato_documento_activo)) r.formato_documento_activo = null;
   if (!(RELACIONES_DOCUMENTO_ACTIVO as readonly unknown[]).includes(r.relacion_documento_activo)) r.relacion_documento_activo = null;
   r.perfil_contenido = perfilValido(r.perfil_contenido);
+  r.alcance_edicion = alcanceValido(p.alcance_edicion);
   return r as unknown as ClasificacionNivel0;
 }
 
@@ -715,7 +750,12 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
 // Las demás intenciones no se tocan: una relación nunca escala hacia una
 // edición. ajuste: motivo de la corrección (para el registro) o null.
 const esIntencionDocumentoActivo = (i: string) => i === 'editar_documento_activo' || i === 'entregar_documento_activo';
+// El alcance solo acompaña a una edición del documento activo.
 export function conciliarDocumentoActivo(c: ClasificacionNivel0, hayDocumentoActivo: boolean): { clasificacion: ClasificacionNivel0; ajuste: string | null } {
+  const r = conciliarRelacion(c, hayDocumentoActivo);
+  return r.clasificacion.intencion_principal === 'editar_documento_activo' || !r.clasificacion.alcance_edicion ? r : { ...r, clasificacion: { ...r.clasificacion, alcance_edicion: null } };
+}
+function conciliarRelacion(c: ClasificacionNivel0, hayDocumentoActivo: boolean): { clasificacion: ClasificacionNivel0; ajuste: string | null } {
   if (c.fallo_tecnico) return { clasificacion: c, ajuste: null };
   const conversar = (relacion: RelacionDocumentoActivo | null): ClasificacionNivel0 => ({ ...c, intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, formato_documento_activo: null, relacion_documento_activo: relacion });
   if (!hayDocumentoActivo) {

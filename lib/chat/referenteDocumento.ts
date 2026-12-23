@@ -33,6 +33,7 @@ import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidenci
 import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
 import { esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 import { aplicarParches } from './parches'
+import { mapaCompacto, mapaDelDocumento } from './edicionParcial'
 
 export const FORMATOS_ENTREGA = ['word', 'pdf', 'powerpoint', 'excel'] as const
 export type FormatoEntregaReferente = (typeof FORMATOS_ENTREGA)[number]
@@ -44,7 +45,8 @@ export type EstadoReferente = 'valido' | 'no_persistido' | 'invalido' | 'sin_con
 export function referentePermiteEditar(estado: EstadoReferente | null): boolean {
   return estado === 'valido' || estado === 'no_persistido'
 }
-export type DescriptorDocumento = { titulo: string; cierre: string }
+// mapa: identificadores y rótulos breves de sus unidades (edición parcial).
+export type DescriptorDocumento = { titulo: string; cierre: string; mapa?: string }
 
 const ID_MENSAJE = /^[A-Za-z0-9:_-]{1,200}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -140,7 +142,8 @@ export function describirDocumento(texto: string): DescriptorDocumento {
   const parrafos = normal(texto).split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
   const ultimo = parrafos.length > 1 ? parrafos[parrafos.length - 1] : ''
   const cierre = ultimo.length > LIMITE_CIERRE ? `…${ultimo.slice(-LIMITE_CIERRE)}` : ultimo
-  return { titulo, cierre }
+  const mapa = mapaCompacto(mapaDelDocumento(texto))
+  return mapa ? { titulo, cierre, mapa } : { titulo, cierre }
 }
 
 // Documento con flujo especializado propio (planeaciones, fichas y reportes):

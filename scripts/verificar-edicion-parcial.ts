@@ -8,7 +8,9 @@
 //   npx tsx scripts/verificar-edicion-parcial.ts
 
 import { readdirSync, readFileSync } from 'node:fs'
-import { aplicarEdicion, lineaEdicion, mapaDelDocumento, planificarEdicion, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
+import { aplicarEdicion, ensamblarEdicion, lineaEdicion, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
+import { describirDocumento } from '../lib/chat/referenteDocumento'
+import { alcanceValido, conciliarDocumentoActivo, normalizarClasificacion, type ClasificacionNivel0 } from '../lib/clasificadorNivel0'
 import { aplicarParches, conservaFuera, huellaDe, validarParches } from '../lib/chat/parches'
 import { auditarReactivos, estructuraDe, evaluarPuntaje, reactivosDe, referenciasEstructurales, seccionDePuntaje, zonasDeReactivos } from '../lib/verificacion/reactivos'
 
@@ -47,8 +49,10 @@ verificar(validarParches(base, [{ inicio: 2, fin: 5, texto: 'X' }, { inicio: 4, 
   && validarParches(base, [{ inicio: 8, fin: 12, texto: '' }]) === 'rango_invalido' && validarParches(base, [{ inicio: 1.5, fin: 2, texto: '' }]) === 'rango_invalido' && validarParches(base, [{ inicio: 2, fin: 4, texto: 'X' }, { inicio: 4, fin: 4, texto: 'Y' }]) === null,
   '2a. Rangos validados: traslapes, inserciones ambiguas, fuera del documento y no enteros se rechazan; adyacentes se aceptan')
 verificar(aplicarParches(base, [{ inicio: 0, fin: 1, texto: 'A' }, { inicio: 9, fin: 10, texto: 'J' }, { inicio: 5, fin: 5, texto: '-' }]) === 'AbcdeJ'.slice(0, 5) + '-fghiJ'
-  && conservaFuera(base, 'abcXYZghij', [{ inicio: 3, fin: 6 }]) && !conservaFuera(base, 'abcXYZghiK', [{ inicio: 3, fin: 6 }]) && !conservaFuera(base, 'abXYZfghij', [{ inicio: 3, fin: 6 }]) && huellaDe(base) !== huellaDe('abcdefghiJ'),
-  '2b. Aplicación de mayor a menor; el invariante detecta cualquier cambio fuera de los rangos autorizados; la huella distingue snapshots')
+  && conservaFuera(base, 'abcXYZghij', [{ inicio: 3, fin: 6, texto: 'XYZ' }]) && !conservaFuera(base, 'abcXYZghiK', [{ inicio: 3, fin: 6, texto: 'XYZ' }]) && !conservaFuera(base, 'abXYZfghij', [{ inicio: 3, fin: 6, texto: 'XYZ' }]) && huellaDe(base) !== huellaDe('abcdefghiJ')
+  // Segmentos repetidos: autorizado cambiar el PRIMER «abc»; cambiar el segundo no pasa aunque los segmentos coincidan.
+  && conservaFuera('abc-abc', 'X-abc', [{ inicio: 0, fin: 3, texto: 'X' }]) && !conservaFuera('abc-abc', 'abc-X', [{ inicio: 0, fin: 3, texto: 'X' }]) && !conservaFuera('abc-abc', 'Xabc-abc', [{ inicio: 0, fin: 3, texto: 'X' }]),
+  '2b. Aplicación de mayor a menor; invariante ESTRICTO (el resultado es exactamente el ensamblado de los parches autorizados): ni cambios fuera del alcance ni alteraciones que coinciden con segmentos repetidos; la huella distingue snapshots')
 
 // 3. Decisión: global, parcial, ambigua, inexistente
 verificar(planificarEdicion(R14, { cambios: [{ operacion: 'reformular', objetivo: ['documento'] }] }).via === 'completa'
@@ -61,8 +65,8 @@ verificar(amb({ cambios: [] }) === 'sin_objetivo:' && amb({ cambios: [{ operacio
   && amb({ cambios: [{ operacion: 'eliminar', objetivo: ['S5'] }, { operacion: 'sustituir', objetivo: ['R3'] }] }).startsWith('objetivos_superpuestos')
   && amb({ cambios: [{ operacion: 'reformular', objetivo: ['S3'], aspecto: 'clave' }] }) === 'aspecto_no_aplicable:S3'
   && amb({ cambios: [{ operacion: 'mover', objetivo: ['R7'] }] }) === 'destino_no_indicado:R7' && amb({ cambios: [{ operacion: 'mover', objetivo: ['R7'], destino: { antesDe: 'S3' } }] }).startsWith('destino_no_aplicable')
-  && amb({ cambios: [{ operacion: 'agregar', objetivo: ['documento'] }] }) === 'cantidad_no_indicada:documento',
-  '3b. Parcial ambigua o inexistente → ACLARACIÓN (nunca edición completa): sin objetivo, «pregunta 17», alcance mixto, objetivos superpuestos, aspecto o destino no aplicables, cantidad no indicada')
+  && planificarEdicion(R14, { cambios: [{ operacion: 'agregar', objetivo: ['documento'] }] }).via === 'completa',
+  '3b. Parcial ambigua o inexistente → ACLARACIÓN (nunca edición completa): sin objetivo, «pregunta 17», alcance mixto, objetivos superpuestos, aspecto o destino no aplicables; agregar al documento SIN cantidad (una conclusión) es global')
 const gen = editar(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }, { operacion: 'reformular', objetivo: ['S3'] }] })
 verificar(!!gen.p && gen.p.generar.map((g) => `${g.unidad}:${g.operacion}`).join() === 'R7:sustituir,S3:reformular' && !gen.p.parches.length && !!gen.r && 'motivo' in gen.r && gen.r.motivo === 'requiere_generacion',
   '3c. Cambios que requieren redacción → zonas por generar (fase 2) con su rango exacto; nunca se aplican ni caen a edición completa')
@@ -148,7 +152,7 @@ verificar(textoDe(e9.r) === SUMA && 'residuales' in e9.r! && e9.r.residuales.som
 const g1 = plan(planificarEdicion(R15, { cambios: [{ operacion: 'corregir', objetivo: ['R1'] }] }))
 const g7 = plan(planificarEdicion(R15, { cambios: [{ operacion: 'corregir', objetivo: ['R7.clave'] }] }))
 const gx = plan(planificarEdicion(R15, { cambios: [{ operacion: 'corregir', objetivo: ['R7'], aspecto: 'explicacion' }] }))
-verificar(g1?.generar[0]?.unidad === 'R1.clave' && !g1.parches.length && g7?.generar[0]?.unidad === 'R7.clave' && gx?.generar[0]?.unidad === 'R7' && gx.generar[0].aspecto === 'explicacion',
+verificar(g1?.generar[0]?.unidad === 'R1.clave' && !g1.parches.length && g7?.generar[0]?.unidad === 'R7.clave' && gx?.generar[0]?.unidad === 'R7.clave' && gx.generar[0].aspecto === 'explicacion',
   '6c. Sin evidencia determinista (reactivo conceptual, clave ya correcta, corregir una explicación) → zona por generar; nunca juicio semántico en código')
 
 // 7. Documentos genéricos: secciones y párrafos
@@ -176,6 +180,99 @@ verificar(!conservaFuera(ESC, alterado, p5.parches) && referenciasEstructurales(
   '8b. Un cambio fuera del alcance (aunque sea una palabra) rompe el invariante; las referencias finales declaran la cantidad real')
 verificar(lineaEdicion(e4.d).startsWith('[EDICION] via=parches cambios=eliminar:R4 parches=') && lineaEdicion(e4.d).includes('generar=S7+S8') && lineaEdicion(planificarEdicion(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R17'] }] })) === '[EDICION] via=aclaracion motivo=objetivo_inexistente objetivos=R17',
   '8c. Telemetría sin contenido: vía, operaciones, parches, zonas por generar, dependencias y motivos')
+
+// ---------- FASE 2: generación selectiva (fragmentos simulados) ----------
+const conFragmentos = (t: string, a: AlcanceEdicion, generado: string) => {
+  const p = plan(planificarEdicion(t, a))
+  if (!p) return { motivo: 'sin_plan' }
+  const z = separarZonas(generado, p)
+  if ('motivo' in z) return z
+  return ensamblarEdicion(t, p, z.fragmentos)
+}
+const ok = (r: ReturnType<typeof conFragmentos>) => ('texto' in r ? r.texto : null)
+const mot = (r: ReturnType<typeof conFragmentos>) => ('motivo' in r ? r.motivo : 'ok')
+// 9. Zonas: separación estricta
+const pR7 = plan(planificarEdicion(R15, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }))!
+verificar(pR7.generar.map((g) => g.unidad).join() === 'R7,R7.clave' && JSON.stringify(separarZonas('Claro:\n@@ZONA:R7@@\nA\n@@ZONA:R7.clave@@\nB', pR7)) === JSON.stringify({ fragmentos: { R7: 'A', 'R7.clave': 'B' } })
+  && mot(separarZonas('@@ZONA:R7@@\nA', pR7) as never) === 'zona_faltante' && mot(separarZonas('@@ZONA:R7@@\nA\n@@ZONA:R7@@\nA2\n@@ZONA:R7.clave@@\nB', pR7) as never) === 'zona_duplicada'
+  && mot(separarZonas('@@ZONA:R7@@\nA\n@@ZONA:R8@@\nC\n@@ZONA:R7.clave@@\nB', pR7) as never) === 'zona_ajena' && mot(separarZonas('@@ZONA:R7@@\n\n@@ZONA:R7.clave@@\nB', pR7) as never) === 'zona_vacia',
+  '9a. Zonas: exactamente las del plan (agrupada: el reactivo y su clave), una vez cada una; faltantes, duplicadas, ajenas o vacías se rechazan; lo previo al primer marcador se descarta')
+// 10. Sustitución de reactivos
+const R7N = '7. ¿Cuál es una fracción equivalente a 2/3 con denominador 12?\n\na) 4/12\nb) 6/12\nc) 8/12\nd) 9/12\n\nRespuesta correcta: c\nExplicación: Se multiplica numerador y denominador de 2/3 por 4: 2×4 = 8 y 3×4 = 12, obteniendo 8/12.'
+const z7 = mapaDelDocumento(R14).unidades.find((u) => u.id === 'R7')!
+const s1 = conFragmentos(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }, `@@ZONA:R7@@\n${R7N}`)
+verificar(ok(s1) === R14.slice(0, z7.inicio) + R7N + R14.slice(z7.fin) && 'residuales' in s1 && !s1.residuales.length,
+  '10a. Intercalado: sustituir R7 → el documento final es EXACTAMENTE el original con la zona de R7 sustituida')
+verificar(mot(conFragmentos(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }, `@@ZONA:R7@@\n${R7N.replace('7. ', '8. ')}`)) === 'estructura'
+  && mot(conFragmentos(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }, `@@ZONA:R7@@\n${R7N.replace('\nd) 9/12', '')}`)) === 'opciones'
+  && mot(conFragmentos(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }, `@@ZONA:R7@@\n${R7N.replace('Respuesta correcta: c', 'Respuesta correcta: e')}`)) === 'claves'
+  && mot(conFragmentos(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }, `@@ZONA:R7@@\n${R7N.replace(/\nExplicación:.*$/, '')}`)) === 'explicaciones'
+  && mot(conFragmentos(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }, `@@ZONA:R7@@\n${R7N}\n\n8. ¿Otra?\n\na) 1\nb) 2\nc) 3\nd) 4\n\nRespuesta correcta: a\nExplicación: Una pregunta que no se pidió agregar aquí.`)) === 'estructura',
+  '10b. Fragmento con otro número, opciones de menos, clave fuera de las opciones, sin explicación o con un reactivo de más → rechazo')
+const s2 = conFragmentos(R15, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }, '@@ZONA:R7@@\n7. ¿Qué fracción equivalente a 2/3 tiene denominador 12?\n\na) 4/12\nb) 6/12\nc) 8/12\nd) 9/12\n@@ZONA:R7.clave@@\n7. Respuesta correcta: c — 8/12\nSe multiplica numerador y denominador de 2/3 por 4: 2×4=8 y 3×4=12.')
+const e2t = ok(s2)
+verificar(!!e2t && estructuraDe(e2t).reactivos[6].claves[0].letra === 'c' && estructuraDe(e2t).reactivos[6].enunciado.includes('2/3') && [1, 2, 3, 4, 5, 6, 8, 9, 10].every((k) => zonaSinNumero(e2t, k) === zonaSinNumero(R15, k)) && !auditarReactivos(e2t).problemas.length,
+  '10c. Claves agrupadas: sustituir R7 cambia su reactivo y su clave al final; los otros nueve (con sus claves) idénticos')
+const R3N = '3. ¿Por qué número se puede dividir numerador y denominador de 6/9 para obtener una fracción equivalente más simple?\n\na) 2\nb) 3\nc) 4\nd) 5\n\nRespuesta correcta: b\nExplicación: 6 y 9 son múltiplos de 3: 6÷3 = 2 y 9÷3 = 3, obteniendo 2/3.'
+const R5N = R14.slice(mapaDelDocumento(R14).unidades.find((u) => u.id === 'R5')!.inicio, mapaDelDocumento(R14).unidades.find((u) => u.id === 'R5')!.fin).replace('En una barra dividida en 8 partes iguales se sombrean 4.', 'Una cinta se divide en 12 partes iguales y se colorean 6.').replace('4/8 es equivalente a 1/2, 2/4 y 8/16', '6/12 es equivalente a 1/2, 2/4 y 8/16').replace('NO es equivalente a 4/8?', 'NO es equivalente a 6/12?')
+const s3 = conFragmentos(R14, { cambios: [{ operacion: 'reformular', objetivo: ['R3', 'R5'] }] }, `@@ZONA:R3@@\n${R3N}\n@@ZONA:R5@@\n${R5N}`)
+verificar(!!ok(s3) && ok(s3)!.includes(R3N) && ok(s3)!.includes('Una cinta se divide en 12') && [1, 2, 4, 6, 7, 8, 9, 10].every((k) => zonaSinNumero(ok(s3)!, k) === zonaSinNumero(R14, k)),
+  '10d. Varios reactivos (R3 y R5) en UNA generación: ambos sustituidos, los otros ocho idénticos')
+// 11. Clave por generar con su contexto
+const pR1 = plan(planificarEdicion(R15, { cambios: [{ operacion: 'corregir', objetivo: ['R1'], aspecto: 'clave' }] }))!
+const zp = zonasParaPrompt(R15, pR1)
+verificar(zp.zonas.length === 1 && zp.zonas[0].id === 'R1.clave' && !!zp.zonas[0].contexto?.includes('a) Que tienen el mismo numerador') && zp.zonas[0].actual.startsWith('1. Respuesta correcta: c') && zp.encabezado.includes('Tema: Fracciones equivalentes'),
+  '11a. Corregir la respuesta de R1 (no calculable): zona R1.clave con el enunciado y las opciones como contexto de solo lectura; encabezado con tema y grado')
+const k1 = R15.slice(pR1.generar[0].inicio, pR1.generar[0].fin)
+verificar(!!ok(conFragmentos(R15, { cambios: [{ operacion: 'corregir', objetivo: ['R1'], aspecto: 'clave' }] }, `@@ZONA:R1.clave@@\n${k1.replace('Respuesta correcta: c', 'Respuesta correcta: c')}`))
+  && mot(conFragmentos(R15, { cambios: [{ operacion: 'corregir', objetivo: ['R1'], aspecto: 'clave' }] }, `@@ZONA:R1.clave@@\n${k1.replace('Respuesta correcta: c', 'Respuesta correcta: e')}`)) === 'claves',
+  '11b. Una clave generada con una letra que no está entre las opciones existentes se rechaza')
+const pR6 = plan(planificarEdicion(R14, { cambios: [{ operacion: 'corregir', objetivo: ['R6'], aspecto: 'explicacion' }] }))!
+const g6 = pR6.generar[0]
+verificar(g6.unidad === 'R6.clave' && R14.slice(g6.inicio, g6.fin).startsWith('Respuesta correcta: c') && !!ok(conFragmentos(R14, { cambios: [{ operacion: 'corregir', objetivo: ['R6'], aspecto: 'explicacion' }] }, '@@ZONA:R6.clave@@\nRespuesta correcta: c\nExplicación: Para pasar de medios a octavos se multiplica numerador y denominador por 4: 1×4 = 4 y 2×4 = 8, obteniendo 4/8.'))
+  && mot(conFragmentos(R14, { cambios: [{ operacion: 'corregir', objetivo: ['R6'], aspecto: 'explicacion' }] }, '@@ZONA:R6.clave@@\nRespuesta correcta: b\nExplicación: Para pasar de medios a octavos se multiplica numerador y denominador por 4.')) === 'claves',
+  '11c. Intercalado: corregir la explicación de R6 genera solo «respuesta + explicación» (el enunciado y las opciones quedan); cambiar la letra al corregir una explicación se rechaza')
+// 12. Escala como dependencia (generada conservando criterios)
+const p4 = plan(planificarEdicion(R14, ELIM4))!
+const secc = R14.slice(p4.generar[0].inicio, p4.generar[0].fin)
+const escala9 = secc.replace('Puntaje total: 10 puntos', 'Puntaje total: 9 puntos').replace('9 - 10 puntos', '8 - 9 puntos').replace('7 - 8 puntos', '6 - 7 puntos').replace('5 - 6 puntos', '4 - 5 puntos').replace('0 - 4 puntos', '0 - 3 puntos')
+const s5 = conFragmentos(R14, ELIM4, `@@ZONA:S7+S8@@\n${escala9}`)
+verificar(!!ok(s5) && reactivosDe(ok(s5)!).length === 9 && ok(s5)!.includes('consta de 9 preguntas') && ok(s5)!.includes(escala9) && !evaluarPuntaje(seccionDePuntaje(ok(s5)!)!.texto, 9).problemas.length && zp.zonas.length === 1
+  && zonasParaPrompt(R14, p4).zonas[0].indicacion.includes('9 reactivos (total: 9 puntos)'),
+  '12a. Eliminar R4: UNA generación solo de la escala (ajustada a 9, mismos niveles y descripciones); cantidad y total deterministas; 9 reactivos renumerados')
+verificar(mot(conFragmentos(R14, ELIM4, `@@ZONA:S7+S8@@\n${escala9.replace('Excelente — Domina', 'Sobresaliente — Domina')}`)) === 'criterios_de_escala'
+  && mot(conFragmentos(R14, ELIM4, `@@ZONA:S7+S8@@\n${escala9.replace('0 - 3 puntos', '0 - 2 puntos')}`)) === 'puntaje'
+  && mot(conFragmentos(R14, ELIM4, `@@ZONA:S7+S8@@\n${escala9}\n10 puntos: Perfecto — Nivel nuevo.`)) !== 'ok',
+  '12b. Escala dependiente que cambia una descripción, deja un hueco o inventa un nivel → rechazo (no se inventan criterios)')
+const s4 = conFragmentos(R14, { cambios: [{ operacion: 'eliminar', objetivo: ['R2'] }, { operacion: 'sustituir', objetivo: ['R7'] }] }, `@@ZONA:R7@@\n${R7N.replace(/^7\./, '6.')}\n@@ZONA:S7+S8@@\n${escala9}`)
+verificar(!!ok(s4) && reactivosDe(ok(s4)!).length === 9 && ok(s4)!.includes(R7N.replace(/^7\./, '6.')) && mot(conFragmentos(R14, { cambios: [{ operacion: 'eliminar', objetivo: ['R2'] }, { operacion: 'sustituir', objetivo: ['R7'] }] }, `@@ZONA:R7@@\n${R7N}\n@@ZONA:S7+S8@@\n${escala9}`)) === 'estructura',
+  '12c. Eliminar R2 y sustituir R7 en un pedido: UNA generación (R7 y la escala); el R7 generado llega ya como 6 (su número final); con el número viejo se rechaza')
+// 13. Instrucciones y párrafos
+const S3 = mapaDelDocumento(R14).unidades.find((u) => u.id === 'S3')!
+const instr = 'Lee con calma cada pregunta y marca la letra de la opción correcta. El examen consta de 10 preguntas de opción múltiple. Cada pregunta vale 1 punto. Puntaje total: 10 puntos.'
+const s6 = conFragmentos(R14, { cambios: [{ operacion: 'reformular', objetivo: ['S3'] }] }, `@@ZONA:S3@@\n${instr}`)
+verificar(ok(s6) === R14.replace(R14.slice(R14.indexOf('\n', S3.inicio) + 1, S3.fin), instr) && mot(conFragmentos(R14, { cambios: [{ operacion: 'reformular', objetivo: ['S3'] }] }, `@@ZONA:S3@@\n${instr.replace('10 preguntas', '12 preguntas')}`)) === 'referencias'
+  && mot(conFragmentos(R14, { cambios: [{ operacion: 'reformular', objetivo: ['S3'] }] }, `@@ZONA:S3@@\n${instr}\n\n11. ¿Pregunta intrusa?\n\na) 1\nb) 2\nc) 3\nd) 4`)) === 'zona_con_reactivos',
+  '13a. Mejorar SOLO las instrucciones: el título se conserva y solo cambia su contenido; cambiar la cantidad declarada o introducir reactivos se rechaza')
+verificar(ok(conFragmentos(CIRC, { cambios: [{ operacion: 'reformular', objetivo: ['S1.P2'] }] }, '@@ZONA:S1.P2@@\nNos permitimos informarles que el próximo viernes se llevará a cabo la reunión de padres de familia a las 8:00 horas.')) === CIRC.replace('Les informamos que el viernes habrá reunión de padres a las 8:00.', 'Nos permitimos informarles que el próximo viernes se llevará a cabo la reunión de padres de familia a las 8:00 horas.'),
+  '13b. «Haz más formal el segundo párrafo» de una circular: solo ese párrafo cambia')
+// 14. Contrato de Nivel0, mapa compacto y mensajes
+const mc14 = mapaCompacto(mapaDelDocumento(R14))
+verificar(mc14.includes('S3 «📋 INSTRUCCIONES» (1 párrafo)') && mc14.includes('S5 «PARTE A — COMPRENSIÓN CONCEPTUAL» R1–R5') && mc14.includes('  R7 «¿Cuál es una fracción equivalente') && mc14.includes('S8 «📈 ESCALA DE DESEMPEÑO» (puntaje/escala)') && mc14.length < 1500 && !mc14.includes('Respuesta correcta')
+  && describirDocumento(R14).mapa === mc14 && mapaCompacto(mapaDelDocumento(CIRC)).includes('S1.P2 «Les informamos que el viernes'),
+  '14a. Mapa compacto para Nivel0: identificadores y rótulos breves (sin contenido ni respuestas), menos de 1 500 caracteres; párrafos en documentos genéricos')
+verificar(JSON.stringify(alcanceValido({ cambios: [{ operacion: 'reformular', objetivo: ['R3', 'R5'] }] })) === JSON.stringify({ cambios: [{ operacion: 'reformular', objetivo: ['R3', 'R5'], aspecto: null, destino: null, cantidad: null }] })
+  && alcanceValido(undefined) === null && JSON.stringify(alcanceValido({ cambios: [{ operacion: 'reescribir', objetivo: ['R3'] }] })) === '{"cambios":[]}'
+  && JSON.stringify(alcanceValido({ cambios: [{ operacion: 'sustituir', objetivo: ['párrafo 2'] }] })) === '{"cambios":[]}' && JSON.stringify(alcanceValido({ cambios: [{ operacion: 'sustituir', objetivo: ['R3'], inicio: 40, fin: 90 }] })) === JSON.stringify({ cambios: [{ operacion: 'sustituir', objetivo: ['R3'], aspecto: null, destino: null, cantidad: null }] }),
+  '14b. Alcance de Nivel0: forma acotada (operaciones e identificadores válidos); mal formado → sin cambios (aclaración); posiciones que escriba el modelo se ignoran')
+const cl = (x: Partial<ClasificacionNivel0>) => normalizarClasificacion({ intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, ...x } as ClasificacionNivel0)
+verificar(conciliarDocumentoActivo(cl({ intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', alcance_edicion: { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] } }), true).clasificacion.alcance_edicion?.cambios[0].objetivo[0] === 'R7'
+  && conciliarDocumentoActivo(cl({ intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'nuevo', alcance_edicion: { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] } }), true).clasificacion.alcance_edicion === null,
+  '14c. El alcance solo acompaña a una edición del documento activo (otra relación lo descarta)')
+const m14x = mapaDelDocumento(R14)
+verificar(mensajeDeDecision(planificarEdicion(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R17'] }] }), m14x) === 'No encontré la pregunta 17 en el documento. El documento tiene 10 preguntas. ¿Cuál quieres cambiar?'
+  && mensajeDeDecision(planificarEdicion(R14, { cambios: [] }), m14x)!.startsWith('¿Qué parte del documento quieres cambiar?') && mensajeDeDecision(planificarEdicion(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }), m14x) === null,
+  '14d. Aclaración indispensable, sin modelo: qué no se encontró y cuántas preguntas tiene; una edición válida no genera aviso')
 
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }

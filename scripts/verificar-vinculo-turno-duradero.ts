@@ -125,7 +125,7 @@ const espera = (ms: number) => new Promise((r) => setTimeout(r, ms))
     if (url.includes('/rpc/adquirir_turno_chat')) return json({ message: 'turno ya adquirido por el entorno de prueba' }, 400)
     if (url.includes('api.anthropic.com')) {
       const c = JSON.parse(String(init?.body)) as { stream?: boolean; max_tokens?: number }
-      if (!c.stream && c.max_tokens === 1500) return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify({ nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, ...clasificacion }) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
+      if (!c.stream && c.max_tokens === 1500) return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify({ nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, ...clasificacion, ...(clasificacion.intencion_principal === 'editar_documento_activo' && !('alcance_edicion' in clasificacion) ? { alcance_edicion: { cambios: [{ operacion: 'reformular', objetivo: ['documento'] }] } } : {}) }) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
       if (!c.stream) return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: textoCaso3 }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
       const eventos = [
         { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } },

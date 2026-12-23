@@ -46,31 +46,11 @@ export function aplicarParches(texto: string, parches: readonly Parche[]): strin
   return [...parches].sort((a, b) => b.inicio - a.inicio || b.fin - a.fin).reduce((t, p) => t.slice(0, p.inicio) + p.texto + t.slice(p.fin), texto)
 }
 
-// Invariante de conservación: fuera de los rangos AUTORIZADOS (alcance y
-// dependencias) el documento final contiene exactamente los mismos segmentos
-// del original, en el mismo orden, anclados al inicio y al final.
-export function conservaFuera(original: string, final: string, autorizados: readonly Rango[]): boolean {
-  const unidos: Rango[] = []
-  for (const r of [...autorizados].sort((a, b) => a.inicio - b.inicio)) {
-    const u = unidos[unidos.length - 1]
-    if (u && r.inicio <= u.fin) u.fin = Math.max(u.fin, r.fin)
-    else unidos.push({ ...r })
-  }
-  const protegidos: string[] = []
-  let pos = 0
-  for (const r of unidos) { protegidos.push(original.slice(pos, r.inicio)); pos = r.fin }
-  protegidos.push(original.slice(pos))
-  if (!unidos.length) return original === final
-  const primero = protegidos[0]
-  const ultimo = protegidos[protegidos.length - 1]
-  if (!final.startsWith(primero) || !final.endsWith(ultimo) || primero.length + ultimo.length > final.length) return false
-  let cursor = primero.length
-  const limite = final.length - ultimo.length
-  for (const p of protegidos.slice(1, -1)) {
-    if (!p) continue
-    const i = final.indexOf(p, cursor)
-    if (i < 0 || i + p.length > limite) return false
-    cursor = i + p.length
-  }
-  return true
+// Invariante de conservación ESTRICTO: el resultado definitivo es
+// exactamente el ensamblado de los parches autorizados (alcance y
+// dependencias) sobre el snapshot original. No busca segmentos en el texto
+// final, así que una alteración no puede pasar por coincidir con un
+// fragmento repetido del documento.
+export function conservaFuera(original: string, final: string, autorizados: readonly Parche[]): boolean {
+  return validarParches(original, autorizados) === null && aplicarParches(original, autorizados) === final
 }

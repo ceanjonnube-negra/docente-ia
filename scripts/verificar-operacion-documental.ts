@@ -191,7 +191,7 @@ const decodificador = new TextDecoder()
     const c = JSON.parse(String(init?.body)) as { stream?: boolean; max_tokens?: number }
     if (!c.stream && c.max_tokens === 1500) {
       ia.nivel0++
-      return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify({ nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, ...clasificacion }) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
+      return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify({ nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, ...clasificacion, ...(clasificacion.intencion_principal === 'editar_documento_activo' && !('alcance_edicion' in clasificacion) ? { alcance_edicion: { cambios: [{ operacion: 'reformular', objetivo: ['documento'] }] } } : {}) }) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
     }
     if (!c.stream) {
       ia.sonnet++

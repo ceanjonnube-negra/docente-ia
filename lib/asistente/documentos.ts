@@ -666,6 +666,24 @@ ${MARCADOR_INSTRUCCION_EDICION}
 ${instruccion}`
 }
 
+// Edición PARCIAL: el modelo escribe SOLO el contenido nuevo de las zonas
+// autorizadas (lib/chat/edicionParcial.ts → zonasParaPrompt), cada una tras
+// su marcador. El servidor las inserta en el documento canónico; nunca
+// recibe ni devuelve el documento completo.
+export function construirPromptParcial(instruccion: string, o: { encabezado: string; zonas: { id: string; actual: string; contexto: string | null; indicacion: string }[] }): string {
+  const zonas = o.zonas.map((z) => `### Zona ${z.id}\n${z.indicacion}\n${z.contexto ? `Contexto (solo lectura, NO lo reescribas):\n${z.contexto}\n` : ''}Contenido actual:\n${z.actual}`).join('\n\n')
+  return `El maestro pidió modificar SOLO algunas partes de un documento. NO reescribas el documento: el sistema conserva todo lo demás tal cual e inserta lo que escribas en el lugar exacto de cada zona. Escribe ÚNICAMENTE el contenido nuevo de cada zona, cada una precedida de su marcador en su propio renglón, en este orden, sin ningún texto antes, entre ni después:
+
+${o.zonas.map((z) => `@@ZONA:${z.id}@@`).join('\n')}
+
+Conserva el formato, el estilo, la numeración y el nivel del documento. No modifiques nada que no pida la acción de cada zona y no escribas partes de otras zonas.
+${o.encabezado ? `\nEncabezado del documento (contexto: tema, grado y fase):\n${o.encabezado}\n` : ''}
+${zonas}
+
+${MARCADOR_INSTRUCCION_EDICION}
+${instruccion}`
+}
+
 // A qué documento se refiere un pedido de editar y entregar:
 // - 'otro': nombra un documento distinto al último ("el oficio de la
 //   semana pasada", "el primer examen", "el otro documento") — nunca se

@@ -29,7 +29,7 @@ import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, typ
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
-import { reactivosDe } from '@/lib/verificacion/reactivos'
+import { reactivosDe, zonasDeReactivos } from '@/lib/verificacion/reactivos'
 import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial, corregirPuntaje, lineaCorreccion } from '@/lib/verificacion/correccion'
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
 import { cambiosPorRenglon, LIMITES_REPARACION, lineaIntegridad, lineaReparacion, nivelesDeValidacion, opcionesSolicitadas, repararIntegridad, repararMaterial, reparacionActiva, residualesDe } from '@/lib/verificacion/reparacion'
@@ -66,6 +66,7 @@ import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, mar
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { archivosDerivadosCanonicos, compactarHistorialConReferente, contenidoConservado, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
+import { ensamblarEdicion, lineaEdicion, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
@@ -80,7 +81,7 @@ import { esBorradorPlaneacion, extraerResumenBorrador, extraerTextoCompletoBorra
 import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'
 import { construirHerramientaConsultaOficial } from '@/lib/fuentesOficiales'
 import { construirHerramientaRegistroEscolar } from '@/lib/registroEscolarTool'
-import { archivoSinSesion, construirPromptAnexo, construirPromptEdicion, contenidoParaArchivo, esDocumentoFormal, esDocumentoNuevoConFormatoExplicito, esDocumentoNuevoEntregable, esEdicionConFormato, finalizarArchivoExcedeLimite, instruccionDeEdicion, LIMITE_CARACTERES_DOCUMENTO, MENSAJE_ARCHIVO_SIN_SESION, MENSAJE_DOCUMENTO_DEMASIADO_LARGO, pideProducirDocumento, tipoArchivoSolicitado } from '@/lib/asistente/documentos'
+import { archivoSinSesion, construirPromptAnexo, construirPromptEdicion, construirPromptParcial, contenidoParaArchivo, esDocumentoFormal, esDocumentoNuevoConFormatoExplicito, esDocumentoNuevoEntregable, esEdicionConFormato, finalizarArchivoExcedeLimite, instruccionDeEdicion, LIMITE_CARACTERES_DOCUMENTO, MENSAJE_ARCHIVO_SIN_SESION, MENSAJE_DOCUMENTO_DEMASIADO_LARGO, pideProducirDocumento, tipoArchivoSolicitado } from '@/lib/asistente/documentos'
 import type { AccionNavegacion } from '@/lib/asistente/tipos'
 import { ejecutarHerramientaDocumento, ErrorHerramientaDocumento, HerramientaNoDisponibleError, ETIQUETA_MODULO } from '@/lib/documentGen/herramientas'
 import { perfilConGrupoAcademico } from '@/lib/documentGen/encabezadoDocumento'
@@ -202,6 +203,8 @@ const MENSAJE_EDICION_SIN_CAMBIOS = 'El documento ya incluía eso, así que lo d
 const MENSAJE_ANEXO_NO_SEGURO = 'No pude agregar los reactivos sin arriesgar el contenido anterior, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.'
 // Edición completa que no conservó lo que el docente pidió conservar y no se
 // pudo restaurar con seguridad: mismo trato (documento vigente intacto).
+// Edición parcial que no superó la validación: documento vigente intacto.
+const MENSAJE_PARCIAL_NO_SEGURA = 'No pude aplicar ese cambio sin arriesgar el resto del documento, así que lo dejé como estaba. Puedes pedírmelo de nuevo.'
 const MENSAJE_CONSERVACION_NO_SEGURA = 'No pude aplicar el cambio sin modificar el contenido que pediste conservar, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.'
 const MENSAJE_REFERENTE_NO_VERIFICADO = 'No pude verificar ese documento en este momento, así que no lo modifiqué. Intenta de nuevo en unos segundos.'
 const MENSAJE_EDICION_SIN_DOCUMENTO = 'No encuentro el contenido de ese documento en esta conversación, así que no lo modifiqué ni generé un archivo con una versión anterior. Pégame el texto o pídeme generarlo de nuevo y aplico el cambio.'
@@ -682,6 +685,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Ampliación por anexo (planDeAnexo + solicitudDeAnexo): el generador
   // escribe solo lo nuevo y el servidor ensambla el documento completo.
   let anexoDelTurno: { plan: PlanAnexo; cantidad: number } | null = null
+  // Edición PARCIAL por parches (lib/chat/edicionParcial.ts): plan del turno.
+  let parcialDelTurno: PlanEdicion | null = null
   // Vínculo del resultado con el referente, para guardarlo con el mensaje en
   // un turno duradero: solo con un referente válido (con copia canónica que
   // completar_turno_chat pueda comprobar); el cliente sigue reconciliando.
@@ -1156,7 +1161,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // conserva el texto del paso anterior.
   // residuales: false → no calcula ni difiere los residuales (los del documento
   // completo los calcula quien ensambla; p. ej. el anexo).
-  const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion' | 'anexo', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void; residuales?: boolean }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; residuales: Residual[] }> => {
+  const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion' | 'anexo' | 'parcial', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void; residuales?: boolean }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; residuales: Residual[] }> => {
     const original = texto
     if (!contextoEducativoDelTurno) return { texto, cambio: false, cambios: [], residuales: [] }
     let actual = conIdentidadMaterial(texto, o.tipo)
@@ -1275,6 +1280,67 @@ ${partes.claves}` : partes.reactivos
     console.log(`[ANEXO] ensamblado modo=${plan.modo} existentes=${plan.existentes} nuevos=${cantidad} puntaje=${partes.puntaje ? 'sustituido' : 'sin_cambio'} ${lectura} referencias_total=${plan.referencias.filter((r) => r.tipo === 'total').length} referencias_cantidad=${plan.referencias.filter((r) => r.tipo === 'cantidad').length} actualizadas=${referencias.actualizadas} normalizacion=${normalizaciones.join('+') || '-'} residuales=${residuales.map((x) => `${x.reactivo ?? 'm'}.${x.defecto}`).join(',') || '-'} decision=${secundarios ? 'ensamblado_con_advertencia' : 'ensamblado'} ms=${Date.now() - t0}`)
     return { texto, cambios: consolidado.cambios, residuales }
   }
+  // Edición parcial: fragmentos de las zonas autorizadas (si las hay); V3-A y
+  // V3-B SOLO sobre los reactivos generados; ensamblado en el documento
+  // canónico y validación (conservación exacta, estructura, claves,
+  // referencias, puntaje y escala). Cualquier falla: motivo, sin entrega.
+  const editarPorParches = async (generado: string, o: { reparar: boolean; latir?: () => void }): Promise<{ texto: string; residuales: Residual[] } | { motivo: string }> => {
+    const plan = parcialDelTurno!
+    const documento = referente!.texto
+    const t0 = Date.now()
+    let fragmentos: Record<string, string> = {}
+    if (plan.generar.length) {
+      const separados = separarZonas(generado, plan)
+      if ('motivo' in separados) { console.log(`[EDICION] rechazado zonas=${plan.generar.map((g) => g.unidad).join(',')} motivo=${separados.motivo} salida=${usoDelTurno.salida} ms=${Date.now() - t0}`); return separados }
+      const consolidados = await consolidarReactivosGenerados(documento, plan, separados.fragmentos, o)
+      if ('motivo' in consolidados) return consolidados
+      fragmentos = consolidados.fragmentos
+    }
+    const r = ensamblarEdicion(documento, plan, fragmentos)
+    console.log(`[EDICION] ${'texto' in r ? 'ensamblado' : 'rechazado'} zonas=${plan.generar.map((g) => g.unidad).join(',') || '-'} parches=${'texto' in r ? r.parches.length : '-'} residuales=${'texto' in r ? r.residuales.map((x) => `${x.reactivo ?? 'm'}.${x.defecto}`).join(',') || '-' : '-'}${'motivo' in r ? ` motivo=${r.motivo}` : ''} salida=${usoDelTurno.salida} ms=${Date.now() - t0}`)
+    return 'texto' in r ? { texto: r.texto, residuales: r.residuales } : r
+  }
+  // V3-A/V3-B sobre los reactivos GENERADOS únicamente: cada reactivo se
+  // arma con sus zonas nuevas (y, en modo agrupado, su clave bajo el título
+  // de claves), se consolida como un material aparte y se vuelve a separar
+  // por zonas. Los reactivos ajenos nunca pasan por la corrección.
+  const consolidarReactivosGenerados = async (documento: string, plan: PlanEdicion, fragmentos: Record<string, string>, o: { reparar: boolean; latir?: () => void }): Promise<{ fragmentos: Record<string, string> } | { motivo: string }> => {
+    const zonas = plan.generar.filter((g) => g.numero !== undefined)
+    if (!zonas.length) return { fragmentos }
+    const mapa = mapaDelDocumento(documento)
+    const numeros = [...new Set(zonas.map((g) => g.numero!))].sort((a, b) => a - b)
+    const original = (num: number) => { const a = plan.reactivos?.mapeo.find(([, b]) => b === num)?.[0] ?? num; return mapa.unidades.find((u) => u.id === `R${a}`)! }
+    // Zonas completas de cada reactivo con sus fragmentos aplicados.
+    const completas = numeros.map((num) => original(num).zonas!.map((z) => {
+      const propias = zonas.filter((g) => g.numero === num && g.inicio >= z.inicio && g.fin <= z.fin).sort((a, b) => b.inicio - a.inicio)
+      return propias.reduce((t, g) => t.slice(0, g.inicio - z.inicio) + fragmentos[g.unidad] + t.slice(g.fin - z.inicio), documento.slice(z.inicio, z.fin))
+    }))
+    const agrupada = completas.some((zs) => zs.length === 2)
+    const titulo = agrupada ? documento.slice(mapa.unidades.find((u) => u.tipo === 'seccion' && u.rol === 'claves')?.inicio ?? 0).split('\n')[0].trim() : ''
+    if (agrupada && !titulo) return { motivo: 'consolidacion' }
+    const material = `${completas.map((zs) => zs[0].trim()).join('\n\n')}${agrupada ? `\n\n${titulo}\n\n${completas.map((zs) => (zs[1] ?? '').trim()).join('\n\n')}` : ''}`
+    const consolidado = await consolidarMaterial(material, 'parcial', { tipo: null, reparar: o.reparar, latir: o.latir, residuales: false })
+    if (!consolidado.cambio) return { fragmentos }
+    // Re-separación por número: cada zona generada toma su texto consolidado.
+    const zc = zonasDeReactivos(consolidado.texto)
+    const nuevos: Record<string, string> = { ...fragmentos }
+    for (const g of zonas) {
+      const zs = zc.filter((z) => z.numero === g.numero)
+      const u = original(g.numero!)
+      const indice = u.zonas!.findIndex((z) => g.inicio >= z.inicio && g.fin <= z.fin)
+      const z = zs[indice]
+      if (!z) return { motivo: 'consolidacion' }
+      const nuevo = consolidado.texto.slice(z.inicio, z.fin).trim()
+      // Zona parcial (clave y explicación en línea): el contexto previo sigue igual.
+      const zonaOriginal = u.zonas![indice]
+      const previo = documento.slice(zonaOriginal.inicio, g.inicio)
+      if (previo.trim()) {
+        if (!nuevo.startsWith(previo.trim())) return { motivo: 'consolidacion' }
+        nuevos[g.unidad] = nuevo.slice(previo.trim().length).trim()
+      } else nuevos[g.unidad] = nuevo
+    }
+    return { fragmentos: nuevos }
+  }
   // Renglones que cambió la corrección: las citas que los respaldaban se
   // vuelven a validar sobre el texto definitivo (validación determinista).
   let cambiosDefinitivos: { antes: string; despues: string }[] = []
@@ -1283,10 +1349,12 @@ ${partes.claves}` : partes.reactivos
   // anterior: las fuentes del acervo de la versión anterior (fila canónica,
   // RLS) siguen respaldándolo aunque no se vuelvan a citar; se marcan como
   // heredadas. Sin correspondencia demostrable, la política segura de siempre.
-  const heredarFuentesDeEdicion = async (anterior: string, nuevo: string, ruta: string) => {
+  // reordenado: el contenido es idéntico salvo el orden (edición parcial
+  // «mover», comprobada por el motor de parches).
+  const heredarFuentesDeEdicion = async (anterior: string, nuevo: string, ruta: string, reordenado = false) => {
     if (!edicionDelReferente || !referente) return
     try {
-      if (!contenidoConservado(anterior, nuevo, contextoEducativoDelTurno)) { console.log(`[FUENTES] ruta=${ruta} herencia=no motivo=contenido_no_conservado`); return }
+      if (!reordenado && !contenidoConservado(anterior, nuevo, contextoEducativoDelTurno)) { console.log(`[FUENTES] ruta=${ruta} herencia=no motivo=contenido_no_conservado`); return }
       if ((await estadoReferentePromise) !== 'valido') { console.log(`[FUENTES] ruta=${ruta} herencia=no motivo=referente_no_valido`); return }
       const previas = fuentesDelReferente
       const presentes = new Set(fuentesDelTurno.flatMap((f) => (f.tipo === 'acervo' ? [`${f.identidad}@${f.pagina ?? ''}`] : [])))
@@ -1634,6 +1702,31 @@ ${partes.claves}` : partes.reactivos
           anexoDelTurno = { plan: planAnexo, cantidad: pedidoAnexo.cantidad }
           mensajeConDocumento = construirPromptAnexo(referente.texto, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: pedidoAnexo.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })
           console.log(`[ANEXO] plan modo=${planAnexo.modo} existentes=${planAnexo.existentes} solicitados=${pedidoAnexo.cantidad} puntaje=${planAnexo.puntaje ? 'si' : 'no'} referencias_total=${planAnexo.referencias.filter((r) => r.tipo === 'total').length} referencias_cantidad=${planAnexo.referencias.filter((r) => r.tipo === 'cantidad').length}`)
+        }
+        // Edición PARCIAL (alcance de Nivel0 con identificadores del mapa):
+        // global → edición completa de siempre; parcial válida → parches
+        // (deterministas sin generación o zonas generadas en UNA llamada);
+        // ambigua o inexistente → aclaración; dependencia no comprobable →
+        // documento vigente. Nunca cae a una edición completa. Nivel0 está
+        // obligado a dar el alcance con relación «modifica» (regla 24): si lo
+        // omite, se pide la aclaración indispensable (todo o una parte); una
+        // edición global siempre llega como objetivo «documento». Con un
+        // formato de entrega, la edición parcial se ensambla igual y el archivo
+        // sale del documento ensamblado (CASO 3).
+        if (!anexoDelTurno && !tipoHerramientaEfectivo) {
+          const decision: ReturnType<typeof planificarEdicion> = clasificacion.alcance_edicion ? planificarEdicion(referente.texto, clasificacion.alcance_edicion) : { via: 'aclaracion', motivo: 'alcance_omitido', objetivos: [] }
+          console.log(lineaEdicion(decision))
+          const aviso = mensajeDeDecision(decision, mapaDelDocumento(referente.texto))
+          if (aviso) return respuestaTexto(aviso)
+          if (decision.via === 'anexo' && planAnexo) {
+            anexoDelTurno = { plan: planAnexo, cantidad: decision.cantidad }
+            mensajeConDocumento = construirPromptAnexo(referente.texto, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: decision.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })
+            console.log(`[ANEXO] plan modo=${planAnexo.modo} existentes=${planAnexo.existentes} solicitados=${decision.cantidad} puntaje=${planAnexo.puntaje ? 'si' : 'no'} referencias_total=${planAnexo.referencias.filter((r) => r.tipo === 'total').length} referencias_cantidad=${planAnexo.referencias.filter((r) => r.tipo === 'cantidad').length} origen=alcance`)
+          }
+          if (decision.via === 'parches') {
+            parcialDelTurno = decision.plan
+            if (decision.plan.generar.length) mensajeConDocumento = construirPromptParcial(String(mensaje ?? ''), zonasParaPrompt(referente.texto, decision.plan))
+          }
         }
         // Edición y entrega en un formato: la edición se genera una sola vez
         // y el archivo sale del resultado (CASO 3, más abajo).
@@ -2650,27 +2743,43 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // se conserva la estructura del documento (como una conversión).
         const instruccionDocente = esEdicionDocumento ? instruccionDeEdicion(mensaje || '') : (mensaje || '')
         const esEdicion = esEdicionDocumento || esEdicionConFormato(mensaje || '')
-        const plantillaPresentacion = tipoCaso3 === 'powerpoint' && instruccionDocente !== null && (!esEdicion || tieneCantidadExplicita(instruccionDocente))
+        // (Una edición parcial nunca recibe la plantilla de presentación: su
+        // generación es solo de zonas.)
+        const plantillaPresentacion = !parcialDelTurno && tipoCaso3 === 'powerpoint' && instruccionDocente !== null && (!esEdicion || tieneCantidadExplicita(instruccionDocente))
         const systemCaso3 = plantillaPresentacion
           ? [...parametrosClaude.system, { type: 'text' as const, text: instruccionesPresentacion(instruccionDocente ?? '') }]
           : parametrosClaude.system
         cancelacion.etapa('claude_documento')
-        const respuestaCompleta = await conReintento(() => {
+        // Edición parcial solo determinista: sin llamada de generación.
+        const sinGeneracion = !!parcialDelTurno && !parcialDelTurno.generar.length
+        const respuestaCompleta: Pick<Anthropic.Message, 'content' | 'stop_reason'> = sinGeneracion ? { content: [], stop_reason: 'end_turn' } : await conReintento(() => {
           // Cada intento es una etapa con su propio límite (un reintento es progreso real).
           progreso('redaccion', TIMEOUT_ANTHROPIC_DOCUMENTO_MS)
           return medirCliente(client, telemetriaUso, 'respuesta').messages.create({ ...parametrosClaude, system: systemCaso3, stream: false }, { timeout: TIMEOUT_ANTHROPIC_DOCUMENTO_MS, signal: cancelacion.señal, maxRetries: 0 })
         }, 'claude-documento-combinado', cancelacion.señal)
         const textoModelo = respuestaCompleta.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+        // Edición PARCIAL con archivo: el documento se ensambla con los
+        // parches autorizados (V3 solo sobre lo generado) y el archivo sale de
+        // ESE documento. Si falla, ni versión ni archivo: documento vigente.
+        let parcialCaso3: { texto: string; residuales: Residual[] } | null = null
+        if (parcialDelTurno && edicionDelReferente && referente) {
+          const editado = await editarPorParches(quitarCitasAcervo(textoModelo).texto, { reparar: true })
+          if ('motivo' in editado) { diferirResidualesAlTurno([]); return MENSAJE_PARCIAL_NO_SEGURA }
+          diferirResidualesAlTurno(editado.residuales)
+          parcialCaso3 = editado
+        }
         // Acervo: claves retiradas del documento; fuentes citadas validadas.
         const citasDocumento = evidenciaAcervo?.piezas.length ? quitarCitasAcervo(textoModelo) : null
         // V3-A: el archivo, su contenido guardado y la confirmación salen del
         // texto ya corregido (una sola fuente de verdad).
-        const baseDocumento = citasDocumento ? citasDocumento.texto : textoModelo
-        const textoGenerado = protegerConservacion(baseDocumento, 'documento', 'generado')
+        const baseDocumento = parcialCaso3 ? parcialCaso3.texto : citasDocumento ? citasDocumento.texto : textoModelo
+        const textoGenerado = parcialCaso3 ? baseDocumento : protegerConservacion(baseDocumento, 'documento', 'generado')
         if (textoGenerado === null) return MENSAJE_CONSERVACION_NO_SEGURA
-        const consolidadoDocumento = await consolidarMaterial(textoGenerado, 'documento', { tipo: edicionDelReferente && referente ? tipoMaterialExplicito(String(mensaje ?? ''), { modificacion: true }) ?? tipoMaterialDelTexto(referente.texto) : tipoMaterialExplicito(String(mensaje ?? '')), reparar: true, antesDeReparar: () => progreso('redaccion', LIMITES_REPARACION.tiempoMs) })
+        // (La edición parcial ya pasó por su consolidación de zonas: el
+        // documento completo nunca se corrige ni se repara aquí.)
+        const consolidadoDocumento = parcialCaso3 ? { texto: parcialCaso3.texto, cambio: false, cambios: [], residuales: parcialCaso3.residuales } : await consolidarMaterial(textoGenerado, 'documento', { tipo: edicionDelReferente && referente ? tipoMaterialExplicito(String(mensaje ?? ''), { modificacion: true }) ?? tipoMaterialDelTexto(referente.texto) : tipoMaterialExplicito(String(mensaje ?? '')), reparar: true, antesDeReparar: () => progreso('redaccion', LIMITES_REPARACION.tiempoMs) })
         cambiosDefinitivos = consolidadoDocumento.cambios
-        const texto = protegerConservacion(consolidadoDocumento.texto, 'documento', 'consolidado')
+        const texto = parcialCaso3 ? parcialCaso3.texto : protegerConservacion(consolidadoDocumento.texto, 'documento', 'consolidado')
         if (texto === null) { diferirResidualesAlTurno([]); return MENSAJE_CONSERVACION_NO_SEGURA }
         if (texto !== consolidadoDocumento.texto || textoGenerado !== baseDocumento) cambiosDefinitivos = cambiosPorRenglon(baseDocumento, texto)
         if (texto !== consolidadoDocumento.texto && (correccionActiva() || reparacionActiva())) {
@@ -2678,7 +2787,12 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           diferirResidualesAlTurno(consolidadoDocumento.residuales)
         }
         observarPrecision(texto, citasDefinitivas(citasDocumento?.citas ?? []), citasDocumento ? presentarCitasAcervo(citasDefinitivas(citasDocumento.citas)) : new Set(), 'documento', edicionDelReferente && referente ? referente.texto : null)
-        if (edicionDelReferente && referente) await heredarFuentesDeEdicion(referente.texto, texto, 'documento')
+        if (edicionDelReferente && referente && parcialDelTurno) {
+          // Misma política conservadora que la edición parcial en el chat.
+          if (parcialDelTurno.cambios.every((c) => c.operacion === 'mover')) await heredarFuentesDeEdicion(referente.texto, texto, 'parcial', true)
+          else console.log('[FUENTES] ruta=parcial herencia=no motivo=contenido_modificado')
+        }
+        else if (edicionDelReferente && referente) await heredarFuentesDeEdicion(referente.texto, texto, 'documento')
         const marcaFuentesAcervo = fuentesDelTurno.some((f) => f.tipo === 'acervo') ? marcarFuentesDelTurno(fuentesDelTurno.filter((f) => f.tipo === 'acervo')) : ''
         // Documento nuevo con formato explícito, confirmado de forma
         // determinista: la entrega no depende del emoji ni del estilo del
@@ -2687,7 +2801,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // (stop_reason 'end_turn', no cortada por max_tokens ni rechazada) y
         // tiene estructura de documento. En los demás casos, la regla de siempre.
         const documentoNuevoConfirmado = !esEdicionDocumento && esDocumentoNuevoConFormatoExplicito(mensaje || '')
-        const esDocumento = documentoNuevoConfirmado
+        const esDocumento = parcialCaso3 ? true : documentoNuevoConfirmado
           ? esDocumentoNuevoEntregable(texto, respuestaCompleta.stop_reason)
           : esDocumentoFormal(texto)
 
@@ -2783,7 +2897,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   marcarTelemetria('claude:request_started')
   let stream
   try {
-    stream = await conReintento(() => medirCliente(client, telemetriaUso, 'respuesta').messages.create({ ...parametrosClaude, stream: true }, { timeout: TIMEOUT_ANTHROPIC_MS, signal: cancelacion.señal, maxRetries: 0 }), 'conversacion', cancelacion.señal)
+    // Edición parcial solo determinista: ninguna llamada de generación; el
+    // turno recorre el mismo cierre (versión, residuales, persistencia).
+    if (parcialDelTurno && !parcialDelTurno.generar.length) stream = (async function* () { yield { type: 'message_stop' as const } })() as unknown as Awaited<ReturnType<typeof client.messages.create>> & AsyncIterable<never>
+    else stream = await conReintento(() => medirCliente(client, telemetriaUso, 'respuesta').messages.create({ ...parametrosClaude, stream: true }, { timeout: TIMEOUT_ANTHROPIC_MS, signal: cancelacion.señal, maxRetries: 0 }), 'conversacion', cancelacion.señal)
     console.log('[STREAM][chat] modeloRespondio=true')
   } catch (err) {
     if (esCancelacionChat(err)) throw err
@@ -2845,7 +2962,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   // respuestas conversacionales se transmiten como siempre.
   // El anexo siempre se retiene: el docente nunca ve el fragmento, solo el
   // documento completo ensamblado.
-  const retenerMaterial = !!anexoDelTurno || (correccionActiva() || reparacionActiva()) && !!contextoEducativoDelTurno && !normativaDelTurno && !esTurnoDeBorradorPlaneacion
+  const retenerMaterial = !!anexoDelTurno || !!parcialDelTurno?.generar.length || (correccionActiva() || reparacionActiva()) && !!contextoEducativoDelTurno && !normativaDelTurno && !esTurnoDeBorradorPlaneacion
     && !!perfilContenidoDelTurno?.tipos.some((t) => t === 'evaluacion_con_claves' || t === 'operaciones_verificables')
   const readable = new ReadableStream({
     async start(controladorStream) {
@@ -3255,7 +3372,31 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // (texto final corregido; nunca una versión adicional).
         let textoEdicionDefinitivo: string | null = null
         let edicionDescartada = false
-        if (edicionDelReferente && referente && anexoDelTurno) {
+        if (edicionDelReferente && referente && parcialDelTurno) {
+          // Edición PARCIAL: nunca se entrega ni se guarda el fragmento; solo
+          // el documento completo ensamblado (o el vigente si falla).
+          const plan = parcialDelTurno
+          const editado = await editarPorParches(quitarCitasAcervo(textoEdicionReferente).texto, { reparar: true, latir: latirRetenido })
+          if ('texto' in editado) {
+            textoEdicionDefinitivo = textoEntregado = editado.texto
+            diferirResidualesAlTurno(editado.residuales)
+          } else {
+            edicionDescartada = true
+            textoEntregado = MENSAJE_PARCIAL_NO_SEGURA
+            diferirResidualesAlTurno([])
+          }
+          // Sin generación no se transmitió nada: el documento se entrega tal cual.
+          if (retenido || !plan.generar.length) { definitivoEmitido = true; controller.enqueue(encoder.encode(textoEntregado)) }
+          else controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(textoEntregado, 'utf-8').toString('base64')}]]`))
+          if ('texto' in editado && editado.residuales.length) controller.enqueue(encoder.encode(marcadorResiduales(editado.residuales)))
+          // Política conservadora de fuentes: solo un reordenamiento (contenido
+          // idéntico) conserva las fuentes anteriores; cualquier contenido
+          // modificado, eliminado o generado no las hereda sin respaldo.
+          if ('texto' in editado) {
+            if (plan.cambios.every((c) => c.operacion === 'mover')) await heredarFuentesDeEdicion(referente.texto, textoEntregado, 'parcial', true)
+            else console.log('[FUENTES] ruta=parcial herencia=no motivo=contenido_modificado')
+          }
+        } else if (edicionDelReferente && referente && anexoDelTurno) {
           // Ampliación por anexo: el fragmento NUNCA se entrega ni se guarda
           // como documento; solo el documento completo ensamblado.
           const fragmento = quitarCitasAcervo(textoEdicionReferente).texto

@@ -71,7 +71,9 @@ let retrasoReparacion = 0
 // V4: respuesta simulada de la revisión semántica (JSON o estado HTTP).
 let semanticaRuta: unknown = null
 let llamadasSemantica: string[] = []
-const clasif = (o: Record<string, unknown>) => JSON.stringify({ nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, ...o })
+// Nivel0 declara el alcance con relación «modifica» (regla 24); los casos que
+// simulan una edición del documento completo lo declaran global.
+const clasif = (o: Record<string, unknown>) => JSON.stringify({ nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, ...o, ...(o.intencion_principal === 'editar_documento_activo' && !('alcance_edicion' in o) ? { alcance_edicion: { cambios: [{ operacion: 'reformular', objetivo: ['documento'] }] } } : {}) })
 
 globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof entrada === 'string' ? entrada : entrada instanceof URL ? entrada.href : entrada.url
@@ -123,6 +125,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const { extraerResiduales, extraerTextoFinal, mensajeDeRespuesta } = await import('../lib/asistente/textoFinalChat')
   const { sinMarcadoresDeOperacion } = await import('../lib/asistente/progresoOperacion')
   const { reactivosDe } = await import('../lib/verificacion/reactivos')
+  const edicion = await import('../lib/chat/edicionParcial')
   const { recomendarPorPerfil } = await import('../lib/verificacion/seleccion')
   const chat = await import('../app/api/chat/route')
 
@@ -691,6 +694,97 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     verificar((mensajeDeRespuesta(r.texto)?.texto ?? '').startsWith('No pude aplicar el cambio sin modificar el contenido que pediste conservar') && !r.versionDe
       && registro.some((l) => l === '[CONSERVACION] ruta=edicion etapa=generado conservado=no restaurados=- decision=documento_vigente'),
       '15m. Edición completa que renumeró los originales (real, ronda 13) sin correspondencia demostrable: documento vigente intacto, sin versión ni reintento')
+    // ---------- Edición PARCIAL (alcance de Nivel0 + fragmentos simulados) ----------
+    const parcial = async (base: string, fragmentos: string, msg: string, alcance: unknown) => {
+      canonico = base; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+      nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: alcance })]
+      generado = fragmentos
+      const res = await enviar(msg, { historial: [{ role: 'user', content: 'Hazme un examen' }, { role: 'assistant', content: base }], documentoReferente: { id: 'msg-base', texto: base } })
+      return { ...res, generaciones: llamadas.filter((c) => c.stream).length, mensaje: mensajeDeRespuesta(res.texto), fuentes: extraerFuentesConfirmadas(res.texto).fuentesConfirmadas ?? [] }
+    }
+    const esperado = (base: string, alcance: { cambios: never[] } | Record<string, unknown>, fr: string | null) => {
+      const d = edicion.planificarEdicion(base, alcance as never)
+      if (d.via !== 'parches') return null
+      const z = fr === null ? { fragmentos: {} } : edicion.separarZonas(fr, d.plan)
+      if ('motivo' in z) return null
+      const x = edicion.ensamblarEdicion(base, d.plan, z.fragmentos)
+      return 'texto' in x ? x.texto : null
+    }
+    const heredada = (f: unknown[]) => f.length === 1 && (f[0] as { heredada?: boolean }).heredada === true
+    // Determinista: mover (sin generación; contenido idéntico → fuentes heredadas).
+    const MOVER = { cambios: [{ operacion: 'mover', objetivo: ['R9'], destino: { antesDe: 'R6' } }] }
+    let x = await parcial(R14, 'NO DEBE USARSE', 'Pasa la pregunta 9 antes de la 6', MOVER)
+    verificar(x.generaciones === 0 && x.mensaje?.texto === esperado(R14, MOVER, null) && x.versionDe === 'msg-base' && heredada(x.fuentes) && registro.some((l) => l.startsWith('[EDICION] via=parches cambios=mover:R9 parches=')) && registro.some((l) => l.startsWith('[EDICION] ensamblado zonas=-')),
+      '16a. Operación determinista (mover R9 antes de R6): CERO llamadas de generación; documento completo renumerado; versión; fuentes heredadas (contenido idéntico)')
+    const CI = F('r4-t2-cuestionario-multiplicacion-6.txt')
+    const QUITAR = { cambios: [{ operacion: 'eliminar', objetivo: ['R2'] }] }
+    x = await parcial(CI, 'NO DEBE USARSE', 'Quita la pregunta 2', QUITAR)
+    verificar(x.generaciones === 0 && x.mensaje?.texto.trimEnd() === esperado(CI, QUITAR, null)?.trimEnd() && reactivosDe(x.mensaje!.texto).length === 5 && x.versionDe === 'msg-base' && !x.fuentes.length && registro.includes('[FUENTES] ruta=parcial herencia=no motivo=contenido_modificado')
+      && (x.mensaje?.residuales ?? []).some((y) => y.reactivo === 5 && y.defecto === 'multiples_correctas'),
+      '16b. Eliminar R2 (determinista): sin generación; versión; NO hereda fuentes (contenido eliminado); el defecto preexistente (ahora R5) queda como residual, sin corregirse')
+    // Sustitución de un reactivo intercalado: solo su zona se genera.
+    const R7N = '7. ¿Cuál es una fracción equivalente a 2/3 con denominador 12?\n\na) 4/12\nb) 6/12\nc) 8/12\nd) 9/12\n\nRespuesta correcta: c\nExplicación: Se multiplica numerador y denominador de 2/3 por 4: 2×4 = 8 y 3×4 = 12, obteniendo 8/12.'
+    const SUST7 = { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }
+    x = await parcial(R14, `@@ZONA:R7@@\n${R7N}`, 'Cambia la pregunta 7', SUST7)
+    verificar(x.generaciones === 1 && x.mensajeGenerado.includes('@@ZONA:R7@@') && !x.mensajeGenerado.includes('¿Qué son las fracciones equivalentes?') && !esEdicion(x.mensajeGenerado) && x.mensajeGenerado.includes('Tema: Fracciones equivalentes')
+      && x.mensaje?.texto === esperado(R14, SUST7, `@@ZONA:R7@@\n${R7N}`) && !x.texto.includes('@@ZONA') && x.versionDe === 'msg-base' && !x.fuentes.length,
+      '16c. Sustituir R7 (intercalado): UNA generación con solo su zona y el encabezado (nunca el documento completo); el fragmento nunca se muestra; documento completo y versión; sin herencia de fuentes')
+    const R15b = F('r15-t1-examen-claves-agrupadas-total-en-frase-4.txt')
+    const FR15 = '@@ZONA:R7@@\n7. ¿Qué fracción equivalente a 2/3 tiene denominador 12?\n\na) 4/12\nb) 6/12\nc) 8/12\nd) 9/12\n@@ZONA:R7.clave@@\n7. Respuesta correcta: c — 8/12\nSe multiplica numerador y denominador de 2/3 por 4: 2×4=8 y 3×4=12.'
+    x = await parcial(R15b, FR15, 'Cambia la pregunta 7', SUST7)
+    verificar(x.generaciones === 1 && x.mensajeGenerado.includes('@@ZONA:R7.clave@@') && x.mensaje?.texto === esperado(R15b, SUST7, FR15) && x.versionDe === 'msg-base',
+      '16d. Sustituir R7 con clave agrupada: su reactivo y su clave al final, en la misma generación')
+    const VARIOS = { cambios: [{ operacion: 'reformular', objetivo: ['R3', 'R5'] }] }
+    const R3N = '3. ¿Por qué número se puede dividir numerador y denominador de 6/9 para obtener una fracción equivalente más simple?\n\na) 2\nb) 3\nc) 4\nd) 5\n\nRespuesta correcta: b\nExplicación: 6 y 9 son múltiplos de 3: 6÷3 = 2 y 9÷3 = 3, obteniendo 2/3.'
+    const u5 = edicion.mapaDelDocumento(R14).unidades.find((u) => u.id === 'R5')!
+    const R5N = R14.slice(u5.inicio, u5.fin).replace('En una barra dividida en 8 partes iguales se sombrean 4.', 'Una cinta se divide en 12 partes iguales y se colorean 6.')
+    x = await parcial(R14, `@@ZONA:R3@@\n${R3N}\n@@ZONA:R5@@\n${R5N}`, 'Haz más difíciles las preguntas 3 y 5', VARIOS)
+    verificar(x.generaciones === 1 && x.mensaje?.texto === esperado(R14, VARIOS, `@@ZONA:R3@@\n${R3N}\n@@ZONA:R5@@\n${R5N}`) && x.versionDe === 'msg-base',
+      '16e. Varios reactivos (R3 y R5) en UNA sola generación')
+    const p4 = (edicion.planificarEdicion(R14, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] }) as { plan: { generar: { inicio: number; fin: number }[] } }).plan
+    const escala9 = R14.slice(p4.generar[0].inicio, p4.generar[0].fin).replace('Puntaje total: 10 puntos', 'Puntaje total: 9 puntos').replace('9 - 10 puntos', '8 - 9 puntos').replace('7 - 8 puntos', '6 - 7 puntos').replace('5 - 6 puntos', '4 - 5 puntos').replace('0 - 4 puntos', '0 - 3 puntos')
+    const ELIM = { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] }
+    x = await parcial(R14, `@@ZONA:S7+S8@@\n${escala9}`, 'Elimina la pregunta 4', ELIM)
+    verificar(x.generaciones === 1 && x.mensajeGenerado.includes('@@ZONA:S7+S8@@') && x.mensajeGenerado.includes('9 reactivos') && x.mensaje?.texto === esperado(R14, ELIM, `@@ZONA:S7+S8@@\n${escala9}`) && reactivosDe(x.mensaje!.texto).length === 9 && x.mensaje!.texto.includes('consta de 9 preguntas') && x.versionDe === 'msg-base',
+      '16f. Eliminar R4 con escala no transformable: UNA generación SOLO de la escala; renumeración, cantidad y total deterministas; versión')
+    const u3 = edicion.mapaDelDocumento(R14).unidades.find((u) => u.id === 'S3')!
+    const INSTR = { cambios: [{ operacion: 'reformular', objetivo: ['S3'] }] }
+    const instr = 'Lee con calma cada pregunta y marca la letra de la opción correcta. El examen consta de 10 preguntas de opción múltiple. Cada pregunta vale 1 punto. Puntaje total: 10 puntos.'
+    x = await parcial(R14, `@@ZONA:S3@@\n${instr}`, 'Mejora únicamente las instrucciones', INSTR)
+    verificar(x.generaciones === 1 && x.mensaje?.texto === R14.replace(R14.slice(R14.indexOf('\n', u3.inicio) + 1, u3.fin), instr) && x.versionDe === 'msg-base',
+      '16g. Mejorar únicamente las instrucciones: solo su contenido cambia (título y todo lo demás idénticos)')
+    // Ambigüedad, inexistencia y fragmentos defectuosos: nunca edición completa.
+    x = await parcial(R14, 'NO DEBE USARSE', 'Cambia la pregunta 17', { cambios: [{ operacion: 'sustituir', objetivo: ['R17'] }] })
+    const ambigua = await parcial(R14, 'NO DEBE USARSE', 'Arregla la que está mal', { cambios: [] })
+    verificar(x.generaciones === 0 && x.texto.startsWith('No encontré la pregunta 17 en el documento. El documento tiene 10 preguntas.') && !x.versionDe
+      && ambigua.generaciones === 0 && ambigua.texto.startsWith('¿Qué parte del documento quieres cambiar?') && !ambigua.versionDe && !esEdicion(ambigua.mensajeGenerado),
+      '16h. Objetivo inexistente o ambiguo: aclaración indispensable SIN modelo; documento vigente, sin versión; nunca edición completa')
+    const fallos16: [string, string][] = [['incompleto', `@@ZONA:R3@@\n${R3N}`], ['duplicado', `@@ZONA:R3@@\n${R3N}\n@@ZONA:R3@@\n${R3N}\n@@ZONA:R5@@\n${R5N}`], ['fuera', `@@ZONA:R3@@\n${R3N}\n@@ZONA:R5@@\n${R5N}\n@@ZONA:R6@@\nX`], ['reactivo_de_mas', `@@ZONA:R3@@\n${R3N}\n\n4. ¿Otra?\n\na) 1\nb) 2\nc) 3\nd) 4\n\nRespuesta correcta: a\nExplicación: Una pregunta que nadie pidió en este lugar.\n@@ZONA:R5@@\n${R5N}`]]
+    let todosRechazados = true
+    for (const [, fr] of fallos16) {
+      const y = await parcial(R14, fr, 'Haz más difíciles las preguntas 3 y 5', VARIOS)
+      todosRechazados &&= y.generaciones === 1 && (y.mensaje?.texto ?? '').startsWith('No pude aplicar ese cambio sin arriesgar el resto del documento') && !y.versionDe && !y.texto.includes('@@ZONA')
+    }
+    verificar(todosRechazados && registro.some((l) => l.startsWith('[EDICION] rechazado')), '16i. Fragmentos incompletos, duplicados, fuera del alcance o con contenido de más: documento vigente, sin versión, sin reintento ni edición completa')
+    x = await parcial(R14, T3, 'Hazlo para tercer grado', { cambios: [{ operacion: 'reformular', objetivo: ['documento'] }] })
+    verificar(esEdicion(x.mensajeGenerado) && registro.includes('[EDICION] via=completa'), '16j. Solicitud explícitamente global: edición completa existente')
+    x = await parcial(R14, '@@REACTIVOS_NUEVOS@@\nX', MSG14, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5 }] })
+    verificar(x.mensajeGenerado.includes('@@REACTIVOS_NUEVOS@@') && !registro.some((l) => l.startsWith('[EDICION]')), '16k. Compatibilidad: un pedido de ampliación sigue por el anexo existente (tiene prioridad sobre el alcance)')
+    // Alcance omitido o mal formado: aclaración, nunca edición completa.
+    const omitido = await parcial(R14, T3, 'Cambia eso', null)
+    const registroOmitido = [...registro]
+    const malFormado = await parcial(R14, T3, 'Cambia eso', { cambios: [{ operacion: 'reescribir', objetivo: ['la siete'] }] })
+    verificar(omitido.generaciones === 0 && omitido.texto.startsWith('¿Quieres que cambie todo el documento o solo una parte?') && !omitido.versionDe && registroOmitido.some((l) => l.startsWith('[EDICION] via=aclaracion motivo=alcance_omitido'))
+      && malFormado.generaciones === 0 && malFormado.texto.startsWith('¿Qué parte del documento quieres cambiar?') && !malFormado.versionDe,
+      '16l. Nivel0 omite el alcance (o lo da mal formado): aclaración indispensable sin modelo; nunca una edición completa silenciosa')
+    // Corrección y reparación limitadas a la zona: el defecto de R8 (clave
+    // incorrecta calculable) NO se corrige al sustituir R7; queda como residual.
+    const MAL15 = R15b.replace('8. Respuesta correcta: b — 1/2', '8. Respuesta correcta: a — 1/4')
+    const FR7MAL = FR15.replace('7. Respuesta correcta: c — 8/12', '7. Respuesta correcta: b — 6/12')
+    x = await parcial(MAL15, FR7MAL, 'Cambia la pregunta 7', SUST7)
+    const fin = x.mensaje?.texto ?? ''
+    verificar(x.generaciones === 1 && fin.includes('8. Respuesta correcta: a — 1/4') && fin.includes('7. Respuesta correcta: c — 8/12') && (x.mensaje?.residuales ?? []).some((y) => y.reactivo === 8 && y.defecto === 'clave_incorrecta') && !(x.mensaje?.residuales ?? []).some((y) => y.reactivo === 7) && x.versionDe === 'msg-base',
+      '16m. V3-A solo sobre la zona: la clave incorrecta GENERADA en R7 se corrige (conservando su formato); el defecto preexistente de R8 no se toca y queda como residual')
     // Pedido no inequívoco: flujo completo de siempre.
     r = await ampliar(T2, T3, 'Agrega 2 preguntas y cambia la redacción de la 3')
     verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && !registro.some((l) => l.startsWith('[ANEXO]')) && !registro.some((l) => l.startsWith('[CONSERVACION]')), '15f. Pedido con otros cambios: edición completa de siempre (sin anexo ni restauración)')
