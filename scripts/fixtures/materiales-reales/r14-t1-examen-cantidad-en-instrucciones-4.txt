@@ -1,0 +1,127 @@
+📝 EXAMEN
+Fase: 4 (3° y 4° de primaria)
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Fracciones equivalentes
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que el alumno identifique, compare y obtenga fracciones equivalentes mediante representaciones gráficas y procedimientos numéricos, reconociendo la relación de proporcionalidad entre numerador y denominador.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención y elige la opción correcta marcando la letra correspondiente. El examen consta de 10 preguntas de opción múltiple. Cada pregunta vale 1 punto. Puntaje total: 10 puntos.
+
+✏️ REACTIVOS
+
+PARTE A — COMPRENSIÓN CONCEPTUAL
+
+1. ¿Qué son las fracciones equivalentes?
+
+a) Fracciones que tienen el mismo numerador
+b) Fracciones que tienen el mismo denominador
+c) Fracciones que representan la misma cantidad, aunque estén escritas de forma diferente
+d) Fracciones que suman un entero
+
+Respuesta correcta: c
+Explicación: Dos fracciones son equivalentes cuando representan la misma parte de un entero, aunque su numerador y denominador sean distintos. Por ejemplo, 1/2 y 4/8 ocupan la misma porción de un todo.
+
+2. Si divides un círculo en 4 partes iguales y sombreo 2, ¿cuál de las siguientes fracciones representa la misma cantidad sombreada?
+
+a) 1/4
+b) 4/6
+c) 1/2
+d) 3/4
+
+Respuesta correcta: c
+Explicación: 2/4 y 1/2 son equivalentes porque representan exactamente la mitad del entero. Al dividir numerador y denominador de 2/4 entre 2, se obtiene 1/2.
+
+3. ¿Cuál es la manera correcta de obtener una fracción equivalente a 3/5?
+
+a) Sumar el mismo número al numerador y al denominador
+b) Multiplicar el numerador y el denominador por un mismo número entero
+c) Restar el mismo número al numerador y al denominador
+d) Dividir solo el numerador entre cualquier número
+
+Respuesta correcta: b
+Explicación: Para obtener fracciones equivalentes se multiplica o divide el numerador y el denominador por un mismo número entero. Esta operación no cambia el valor de la fracción, solo su expresión.
+
+4. ¿Cuál de las siguientes afirmaciones sobre las fracciones equivalentes es verdadera?
+
+a) Siempre tienen el mismo numerador
+b) Siempre tienen el mismo denominador
+c) Representan la misma parte de un entero
+d) La fracción con denominador mayor siempre es la más grande
+
+Respuesta correcta: c
+Explicación: Las fracciones equivalentes representan la misma porción del entero de referencia, sin importar que numerador y denominador sean distintos entre sí.
+
+5. En una barra dividida en 8 partes iguales se sombrean 4. ¿Cuál de las siguientes fracciones NO es equivalente a 4/8?
+
+a) 1/2
+b) 2/4
+c) 3/4
+d) 8/16
+
+Respuesta correcta: c
+Explicación: 4/8 es equivalente a 1/2, 2/4 y 8/16, porque todas representan la mitad del entero. 3/4 representa tres cuartas partes, una cantidad mayor que la mitad, por lo que no es equivalente.
+
+PARTE B — CÁLCULO
+
+6. ¿Cuál es una fracción equivalente a 1/2 con denominador 8?
+
+a) 2/8
+b) 3/8
+c) 4/8
+d) 6/8
+
+Respuesta correcta: c
+Explicación: Se multiplica numerador y denominador de 1/2 por 4: 1×4 = 4 y 2×4 = 8, obteniendo 4/8.
+
+7. ¿Cuál es una fracción equivalente a 3/4 con denominador 16?
+
+a) 6/16
+b) 9/16
+c) 12/16
+d) 15/16
+
+Respuesta correcta: c
+Explicación: Se multiplica numerador y denominador de 3/4 por 4: 3×4 = 12 y 4×4 = 16, obteniendo 12/16.
+
+8. ¿Cuál es una fracción equivalente a 6/8 con denominador 4?
+
+a) 1/4
+b) 2/4
+c) 3/4
+d) 4/4
+
+Respuesta correcta: c
+Explicación: Se divide numerador y denominador de 6/8 entre 2: 6÷2 = 3 y 8÷2 = 4, obteniendo 3/4.
+
+9. ¿Cuál de las siguientes pares de fracciones son equivalentes?
+
+a) 1/3 y 2/8
+b) 2/3 y 4/9
+c) 3/4 y 6/8
+d) 1/5 y 3/10
+
+Respuesta correcta: c
+Explicación: 3/4 y 6/8 son equivalentes porque al multiplicar numerador y denominador de 3/4 por 2 se obtiene 6/8. Los otros pares no cumplen la relación de proporcionalidad: 1/3 ≠ 2/8, 2/3 ≠ 4/9, 1/5 ≠ 3/10.
+
+10. Para obtener la fracción equivalente a 2/4 con denominador 16, ¿por qué número se multiplica el numerador y el denominador?
+
+a) 2
+b) 4
+c) 6
+d) 8
+
+Respuesta correcta: b
+Explicación: Como 4×4 = 16, se multiplica por 4. Entonces 2×4 = 8, y la fracción equivalente es 8/16.
+
+📊 PUNTAJE
+Cada reactivo correcto vale 1 punto.
+Puntaje total: 10 puntos.
+
+📈 ESCALA DE DESEMPEÑO
+9 - 10 puntos: Excelente — Domina el concepto de fracciones equivalentes y aplica los procedimientos con precisión.
+7 - 8 puntos: Bueno — Comprende las fracciones equivalentes con pequeñas áreas de oportunidad.
+5 - 6 puntos: En proceso — Identifica algunos casos pero necesita reforzar procedimientos.
+0 - 4 puntos: Requiere apoyo — Se recomienda retomar el concepto con materiales concretos y representaciones gráficas.

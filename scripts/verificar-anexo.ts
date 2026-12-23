@@ -9,8 +9,8 @@
 
 import { readFileSync } from 'node:fs'
 import { construirPromptAnexo } from '../lib/asistente/documentos'
-import { actualizarTotalesDelAnexo, contenidoConservado, diagnosticoDeAnexo, ensamblarAnexo, planDeAnexo, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo } from '../lib/chat/referenteDocumento'
-import { auditarReactivos, coherenciaDelMaterial, estructuraDe, evaluarPuntaje, lecturaPuntaje, reactivosDe, seccionDePuntaje, zonasDeReactivos } from '../lib/verificacion/reactivos'
+import { actualizarReferenciasDelAnexo, conservacionSolicitada, contenidoConservado, diagnosticoDeAnexo, reactivosConservados, restaurarConservados, ensamblarAnexo, planDeAnexo, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo } from '../lib/chat/referenteDocumento'
+import { auditarReactivos, coherenciaDelMaterial, estructuraDe, evaluarPuntaje, lecturaPuntaje, reactivosDe, referenciasEstructurales, seccionDePuntaje, zonasDeReactivos } from '../lib/verificacion/reactivos'
 import { corregirEscalaExamen, corregirMaterial } from '../lib/verificacion/correccion'
 import { repararIntegridad, repararMaterial, residualesDe } from '../lib/verificacion/reparacion'
 
@@ -70,10 +70,10 @@ verificar(['Agrega 5 preguntas y cambia la 3', 'Cambia la pregunta 4', 'Hazme un
 
 // 4. Documentos que no admiten un ensamblado seguro
 const numeracionRota = F('r9-t2-examen-fracciones-equivalentes-4.txt').replace('\n4. ', '\n5. ')
-const encabezadoConCantidad = F('r9-t2-examen-fracciones-equivalentes-4.txt').replace('Lee cada pregunta con atención.', 'Este examen tiene 10 preguntas. Lee cada pregunta con atención.')
+const encabezadoConCantidad = F('r9-t2-examen-fracciones-equivalentes-4.txt').replace('Lee cada pregunta con atención.', 'Este examen tiene 12 preguntas. Lee cada pregunta con atención.')
 const mixto = F('r10-t1-examen-fracciones-polaridad-4.txt').replace('\n\nMÍNIMA EXPRESIÓN', '\nRespuesta correcta: c\n\nMÍNIMA EXPRESIÓN')
 verificar(!planDeAnexo(numeracionRota) && !planDeAnexo(encabezadoConCantidad) && !planDeAnexo(mixto) && !planDeAnexo(F('rubrica-exposicion-oral.txt')) && !planDeAnexo('Hola, ¿cómo estás?'),
-  '4a. Numeración con huecos, encabezado que declara la cantidad, claves mezcladas (en línea y agrupadas), rúbrica o texto sin reactivos → sin plan')
+  '4a. Numeración con huecos, encabezado que declara OTRA cantidad (la real se actualiza: sección 12), claves mezcladas (en línea y agrupadas), rúbrica o texto sin reactivos → sin plan')
 
 // 5. Partes generadas
 const p9 = planDeAnexo(F('r9-t2-examen-fracciones-equivalentes-4.txt'))!
@@ -184,14 +184,15 @@ verificar(validarAnexo(R11, e11b, p11, 2) === null && pp(R11, e11b, p11).include
 const R13 = F('r13-t1-examen-total-en-instrucciones-4.txt')
 const d13 = diagnosticoDeAnexo(R13)
 const p13 = d13.plan!
-verificar(!!p13 && p13.modo === 'intercalada' && p13.referenciasTotal.length === 1 && p13.referenciasTotal[0].valor === 10 && p13.valor === 1 && R13.slice(p13.referenciasTotal[0].inicio, p13.referenciasTotal[0].fin) === '10'
+verificar(!!p13 && p13.modo === 'intercalada' && p13.referencias.length === 1 && p13.referencias[0].tipo === 'total' && p13.referencias[0].valor === 10 && p13.valor === 1 && R13.slice(p13.referencias[0].inicio, p13.referencias[0].fin) === '10'
   && lecturaPuntaje('Valor por pregunta: 1 punto').valor === 1 && lecturaPuntaje('Valor: 1 punto por pregunta. Total: 10 puntos.').valor === 1 && lecturaPuntaje('2 puntos por reactivo').valor === 2,
   '11a. Plan válido: «Valor: 1 punto por pregunta» y «Valor por pregunta: 1 punto» se leen como valor; «Total: 10 puntos» de las instrucciones queda registrado con su posición exacta')
 const nuevos13 = Array.from({ length: 5 }, (_, i) => `${11 + i}. ¿Qué significa que dos fracciones sean equivalentes en el caso ${i + 1}?\n\na) Que tienen el mismo numerador\nb) Que representan la misma parte del entero\nc) Que tienen el mismo denominador\nd) Que suman un entero\n\nRespuesta correcta: b\nExplicación: Dos fracciones equivalentes representan la misma parte del entero aunque se escriban distinto.`).join('\n\n')
 const seccion13 = '📊 PUNTAJE Y ESCALA DE DESEMPEÑO\n\nValor por pregunta: 1 punto\nTotal: 15 puntos\n\n14 — 15 puntos: Excelente. El alumno comprende y calcula fracciones equivalentes con seguridad en situaciones conceptuales y de cálculo.\n\n11 — 13 puntos: Bueno. El alumno domina los procedimientos principales; puede reforzar la comprensión gráfica o la conversión en situaciones de medición.\n\n8 — 10 puntos: En desarrollo. El alumno identifica algunas equivalencias, pero requiere acompañamiento para consolidar el procedimiento de multiplicar numerador y denominador.\n\n0 — 7 puntos: Necesita apoyo. Se recomienda retomar la idea de fracción como parte de un entero y trabajar con material concreto y representaciones gráficas antes de avanzar.'
 const f13 = `@@REACTIVOS_NUEVOS@@\nPARTE 3 — COMPRENSIÓN CONCEPTUAL (AMPLIACIÓN)\n\n${nuevos13}\n@@PUNTAJE@@\n${seccion13}\n`
 const a13 = ensamblarAnexo(R13, p13, separarAnexo(f13, p13)!)
-const u13 = actualizarTotalesDelAnexo(a13, p13, reactivosDe(a13).length)
+const u13 = actualizarReferenciasDelAnexo(a13, p13, reactivosDe(a13).length)
+if ('motivo' in u13) throw new Error(u13.motivo)
 const t13 = u13.texto
 const r13 = reactivosDe(t13)
 verificar(validarAnexo(R13, t13, p13, 5) === null && u13.actualizadas === 1 && r13.length === 15 && r13.map((r) => r.numero).join() === Array.from({ length: 15 }, (_, i) => i + 1).join() && contenidoConservado(R13, t13)
@@ -207,8 +208,102 @@ const motivo13 = (t: string) => diagnosticoDeAnexo(t).motivo
 verificar(motivo13(R13.replace('Total: 10 puntos.', 'Total: 12 puntos.')) === 'total_contradictorio' && motivo13(R13.replace('Total: 10 puntos.', 'Total: 10 puntos. Bono: 2 puntos extra.')) === 'puntos_no_reconocidos'
   && motivo13(R13.replace('Valor: 1 punto por pregunta.', 'Valor: 2 puntos por pregunta.')) === 'valor_contradictorio' && motivo13(R13) === null,
   '11e. Referencias ambiguas o contradictorias (total distinto del canónico, cifra de puntos no reconocida, valor contradictorio) → sin plan, con motivo explícito')
-verificar(actualizarTotalesDelAnexo(a13.replace('Total: 10 puntos.', 'Total: 11 puntos.'), p13, 15).actualizadas === 0,
-  '11f. Si la referencia ya no dice exactamente lo registrado, no se toca')
+verificar('motivo' in actualizarReferenciasDelAnexo(a13.replace('Total: 10 puntos.', 'Total: 11 puntos.'), p13, 15),
+  '11f. Si la referencia ya no dice exactamente lo registrado, no se toca nada y el anexo se rechaza (defecto crítico)')
+// 12. Ronda 14: cantidad de reactivos declarada fuera de los reactivos
+// (mismo lector y misma sustitución que los totales)
+const R14 = F('r14-t1-examen-cantidad-en-instrucciones-4.txt')
+const p14 = diagnosticoDeAnexo(R14).plan!
+verificar(!!p14 && p14.modo === 'intercalada' && p14.referencias.map((r) => `${r.tipo}:${R14.slice(r.inicio, r.fin)}`).join() === 'cantidad:10,total:10' && p14.valor === 1 && p14.puntaje?.titulo === '📊 PUNTAJE» y «📈 ESCALA DE DESEMPEÑO',
+  '12a. Real R14: «El examen consta de 10 preguntas» y «Puntaje total: 10 puntos» quedan registrados (cantidad y total) con su posición; ya no se descarta el anexo')
+const M14 = 'Agrega cinco preguntas más de comprensión conceptual sobre fracciones equivalentes. Conserva intactas las diez preguntas anteriores, incluyendo su numeración, opciones, respuestas y explicaciones. Agrega las nuevas al final, con cuatro opciones por pregunta, sus respuestas correctas y explicaciones. Actualiza la cantidad de preguntas, el puntaje total y la escala de desempeño.'
+verificar(solicitudDeAnexo(M14, 10)?.cantidad === 5 && solicitudDeAnexo('Agrega 3 preguntas y actualiza el número de preguntas', 10)?.cantidad === 3,
+  '12b. «Actualiza la cantidad de preguntas, el puntaje total y la escala» es parte del anexo (pedido inequívoco de 5)')
+const seccion14 = '📊 PUNTAJE\nCada reactivo correcto vale 1 punto.\nPuntaje total: 15 puntos.\n\n📈 ESCALA DE DESEMPEÑO\n14 - 15 puntos: Excelente — Domina el concepto.\n11 - 13 puntos: Bueno — Comprende con pequeñas áreas de oportunidad.\n8 - 10 puntos: En proceso — Identifica algunos casos.\n0 - 7 puntos: Requiere apoyo — Retomar con material concreto.'
+const f14 = `@@REACTIVOS_NUEVOS@@\nPARTE C — COMPRENSIÓN CONCEPTUAL\n\n${nuevos13}\n@@PUNTAJE@@\n${seccion14}\n`
+const anexo14 = (base: string) => {
+  const plan = diagnosticoDeAnexo(base).plan
+  if (!plan) return { motivo: diagnosticoDeAnexo(base).motivo, texto: null as string | null, plan, actualizadas: 0 }
+  const a = ensamblarAnexo(base, plan, separarAnexo(f14, plan)!)
+  const u = actualizarReferenciasDelAnexo(a, plan, reactivosDe(a).length)
+  return 'motivo' in u ? { motivo: u.motivo, texto: null, plan, actualizadas: 0 } : { motivo: validarAnexo(base, u.texto, plan, 5), texto: u.texto, plan, actualizadas: u.actualizadas }
+}
+const x14 = anexo14(R14)
+const t14 = x14.texto!
+const encabezado = (t: string) => t.slice(0, t.indexOf('PARTE A'))
+verificar(x14.motivo === null && x14.actualizadas === 2 && t14.includes('El examen consta de 15 preguntas de opción múltiple. Cada pregunta vale 1 punto. Puntaje total: 15 puntos.')
+  && encabezado(t14) === encabezado(R14).replace('consta de 10 preguntas', 'consta de 15 preguntas').replace('Puntaje total: 10 puntos', 'Puntaje total: 15 puntos'),
+  '12c. Anexo 10 → 15: cantidad y total de las instrucciones actualizados por el servidor; el resto del encabezado, byte a byte')
+const r14 = reactivosDe(t14)
+verificar(reactivosConservados(R14, t14) && contenidoConservado(R14, t14) && r14.length === 15 && r14.map((r) => r.numero).join() === Array.from({ length: 15 }, (_, i) => i + 1).join()
+  && t14.slice(R14.indexOf('PARTE A'), R14.indexOf('📊')).trim() === R14.slice(R14.indexOf('PARTE A'), R14.indexOf('📊')).trim() && t14.includes('9. ¿Cuál de las siguientes pares'),
+  '12d. Los diez originales idénticos (numeración, orden, enunciados, opciones, claves y explicaciones; R9 tal cual), los nuevos en 11–15')
+verificar(!(puntajeDelAnexo(R14, t14, x14.plan!)?.problemas.length) && !residualesDe(t14).length && coherenciaDelMaterial(t14, 15).incoherencias.length === 0,
+  '12e. Puntaje, escala e instrucciones coherentes con 15; sin residuales')
+// Variantes de redacción (sintéticas sobre R14)
+const INSTR = 'El examen consta de 10 preguntas de opción múltiple.'
+const variante = (nueva: string) => R14.replace(INSTR, nueva)
+const conForma = (nueva: string, esperada: string) => { const x = anexo14(variante(nueva)); return x.motivo === null && !!x.texto?.includes(esperada) }
+verificar(conForma('El examen consta de diez preguntas de opción múltiple.', 'El examen consta de quince preguntas de opción múltiple.')
+  && conForma('Diez preguntas de opción múltiple.', 'Quince preguntas de opción múltiple.')
+  && conForma('EXAMEN DE DIEZ REACTIVOS.', 'EXAMEN DE QUINCE REACTIVOS.')
+  && conForma('Responde los 10 ejercicios.', 'Responde los 15 ejercicios.')
+  && conForma('Contesta los diez ítems.', 'Contesta los quince ítems.'),
+  '12f. Cifra o palabra (y sus mayúsculas) se conservan: 10 → 15, diez → quince, Diez → Quince, DIEZ → QUINCE; preguntas, reactivos, ejercicios e ítems')
+verificar(conForma('Número de preguntas: 10.', 'Número de preguntas: 15.') && conForma('Total de reactivos: 10.', 'Total de reactivos: 15.') && conForma('Total: 10 preguntas.', 'Total: 15 preguntas.')
+  && conForma('Datos del examen\nReactivos: 10', 'Reactivos: 15') && lecturaPuntaje('Total: 10 preguntas').total === null,
+  '12g. Etiquetas («Número de preguntas: 10», «Total de reactivos: 10», «Reactivos: 10») y «Total: 10 preguntas» son cantidades (no un total de puntos)')
+const repetidas = anexo14(R14.replace('📝 EXAMEN', '📝 EXAMEN DE 10 PREGUNTAS').replace('Puntaje total: 10 puntos.', 'Puntaje total: 10 puntos (sobre 10 puntos).'))
+verificar(repetidas.motivo === null && repetidas.actualizadas === 4 && !!repetidas.texto?.startsWith('📝 EXAMEN DE 15 PREGUNTAS') && !!repetidas.texto?.includes('Puntaje total: 15 puntos (sobre 15 puntos).'),
+  '12h. Referencias repetidas (título e instrucciones; dos totales): todas se actualizan, cada una en su lugar')
+const motivo14 = (nueva: string) => diagnosticoDeAnexo(variante(nueva)).motivo
+verificar(motivo14('Consta de 10 preguntas: cinco de comprensión conceptual y cinco de cálculo.') === 'cantidad_parcial'
+  && motivo14('Responde 8 de las 10 preguntas.') === 'cantidad_parcial'
+  && motivo14('Incluye 5 preguntas de comprensión y 5 de cálculo.') === 'cantidad_parcial'
+  && motivo14('El examen consta de 12 preguntas.') === 'cantidad_contradictoria'
+  && motivo14('Las preguntas 1 a 10 son de opción múltiple.') === 'cantidad_rango'
+  && motivo14('Por ejemplo, 10 ejercicios de práctica.') === 'cantidad_ejemplo',
+  '12i. Parciales, selección, contradictorias, rangos y ejemplos NO se reescriben: sin plan, con motivo explícito (la edición completa queda protegida, sección 13)')
+const sinCantidad = (nueva: string) => { const r = referenciasEstructurales(variante(nueva)); return !!r && !r.cantidades.length && !r.dudosas.length && diagnosticoDeAnexo(variante(nueva)).motivo === null }
+verificar(sinCantidad('Cada pregunta tiene cuatro opciones.') && sinCantidad('Cada pregunta tiene 4 incisos.') && sinCantidad('Tiempo: 60 minutos.') && sinCantidad('Fecha: 10 de diciembre.')
+  && sinCantidad('Material para 3° y 4° grado.') && sinCantidad('Elige la opción correcta.'),
+  '12j. Opciones por pregunta, incisos, tiempo, fechas y grado no son cantidades de reactivos (no se tocan ni bloquean)')
+const intactas = anexo14(variante('Cada pregunta tiene cuatro opciones. Tiempo: 60 minutos.'))
+verificar(intactas.motivo === null && !!intactas.texto?.includes('Cada pregunta tiene cuatro opciones. Tiempo: 60 minutos.'), '12k. Esas cifras ajenas quedan intactas en el documento ampliado')
+const P = F('problemas-perimetro.txt')
+const pp5 = diagnosticoDeAnexo(P).plan!
+verificar(!!pp5 && pp5.referencias.length === 1 && P.slice(pp5.referencias[0].inicio, pp5.referencias[0].fin) === 'cinco'
+  && (() => { const u = actualizarReferenciasDelAnexo(P, { ...pp5 }, 10); return !('motivo' in u) && u.texto.startsWith('Aquí van diez problemas de perímetro') })(),
+  '12l. Real: «Aquí van cinco problemas…» se registra y pasa a «diez» con 5 nuevos')
+verificar((() => { const b = variante('Consta de diez preguntas.'); const u = actualizarReferenciasDelAnexo(b, diagnosticoDeAnexo(b).plan!, 23); return !('motivo' in u) && u.texto.includes('Consta de 23 preguntas.') })(),
+  '12m. Sin forma escrita conocida (más de 20) la palabra pasa a cifra: «diez» → «23»')
+// 13. Protección de conservación en la edición completa (alternativa al anexo)
+verificar(conservacionSolicitada(M14) && conservacionSolicitada('Agrega 3 ejercicios sin cambiar las preguntas anteriores') && conservacionSolicitada('Mantén las preguntas originales tal cual y añade dos más')
+  && !conservacionSolicitada('Agrega cinco preguntas más') && !conservacionSolicitada('Cambia la pregunta 3 y conserva intacto lo demás') && !conservacionSolicitada('Mejora las explicaciones y conserva las preguntas intactas'),
+  '13a. Conservación explícita sin pedir modificar lo existente: aplica; si el pedido también modifica algo (cambia, mejora), no se restaura nada')
+const T14b = F('r14-t2-edicion-completa-r9-alterado.txt')
+const rest = restaurarConservados(R14, T14b)
+verificar(!!rest && rest.restaurados.join() === '9' && rest.texto === T14b.replace('¿Cuál de los siguientes pares', '¿Cuál de las siguientes pares') && reactivosConservados(R14, rest.texto)
+  && contenidoConservado(R14, rest.texto, { nivel: 'primaria', grado: 4, fase: 4 } as never),
+  '13b. Real R14: la edición completa cambió R9 en silencio → se restaura solo R9 desde el documento canónico; nuevos 11–15, cantidad, total y escala de la edición se conservan; las fuentes vuelven a ser heredables')
+verificar(restaurarConservados(R14, rest!.texto)?.restaurados.length === 0 && restaurarConservados(R14, rest!.texto)?.texto === rest!.texto, '13c. Ya conservado: nada que restaurar, texto idéntico')
+verificar(restaurarConservados(F('r13-t1-examen-total-en-instrucciones-4.txt'), F('r13-t2-edicion-completa-renumerada.txt')) === null,
+  '13d. Real R13: la edición completa insertó reactivos y renumeró los originales → sin correspondencia demostrable: null (se conserva el documento vigente)')
+const zonas9 = zonasDeReactivos(T14b).filter((z) => z.numero === 9)[0]
+const reescrito = T14b.slice(0, zonas9.inicio) + '9. ¿Qué número multiplicado por 7 da 63?\n\na) 6\nb) 8\nc) 9\nd) 7\n\nRespuesta correcta: c\nExplicación: 7 × 9 = 63.\n\n' + T14b.slice(zonas9.fin).trimStart()
+verificar(restaurarConservados(R14, reescrito) === null, '13e. Un reactivo anterior sustituido por otro distinto (sin parecido demostrable) → null, nunca se "restaura" sobre contenido ajeno')
+const sinR10 = T14b.replace(/10\. Para obtener[\s\S]*?es 8\/16\.\n\n/, '')
+verificar(restaurarConservados(R14, sinR10) === null, '13f. Falta un reactivo anterior (numeración desplazada) → null')
+// Claves agrupadas (R11): cambio silencioso en un enunciado y en una explicación de la sección de claves.
+const R11b = F('r11-t1-examen-fracciones-claves-subtitulos-4.txt')
+const z11 = zonasDeReactivos(R11b)
+const k3 = z11.filter((z) => z.numero === 3)
+const tocar = (t: string, z: { inicio: number; fin: number }, de: RegExp, a: string) => t.slice(0, z.inicio) + t.slice(z.inicio, z.fin).replace(de, a) + t.slice(z.fin)
+const alterado11 = tocar(tocar(R11b, k3[k3.length - 1], /\b(\w{5,})\b/, '$1s'), k3[0], /\?/, ' ?')
+const rest11 = restaurarConservados(R11b, alterado11)
+verificar(k3.length === 2 && alterado11 !== R11b && !!rest11 && rest11.restaurados.join() === '3' && rest11.texto === R11b,
+  '13g. Claves agrupadas: el enunciado y la explicación (en la sección de claves) del reactivo 3 se restauran juntos; resultado idéntico al original')
+
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }
 console.info('Todas las pruebas pasaron.')

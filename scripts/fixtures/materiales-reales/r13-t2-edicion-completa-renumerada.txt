@@ -1,0 +1,180 @@
+📝 EXAMEN
+Fase: Fase 4
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Fracciones equivalentes
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que el alumno identifique, compare y obtenga fracciones equivalentes, tanto a través de la comprensión de su significado como mediante procedimientos de cálculo, en situaciones vinculadas a mediciones y repartos de su contexto.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención y elige la opción que consideres correcta. Solo hay una respuesta correcta por pregunta. Valor: 1 punto por pregunta. Total: 15 puntos.
+
+✏️ REACTIVOS
+
+PARTE 1 — COMPRENSIÓN CONCEPTUAL
+
+1. Dos fracciones son equivalentes cuando...
+
+a) Tienen el mismo numerador
+b) Tienen el mismo denominador
+c) Representan la misma parte de un entero, aunque sus números sean distintos
+d) El numerador es mayor que el denominador
+
+Respuesta correcta: c
+Explicación: Dos fracciones son equivalentes si señalan la misma porción de la unidad. Por ejemplo, 1/2 y 2/4 se ven distintas, pero ambas representan exactamente la mitad de un entero.
+
+2. ¿Cuál de las siguientes fracciones es equivalente a 1/2?
+
+a) 1/4
+b) 2/6
+c) 3/4
+d) 4/8
+
+Respuesta correcta: d
+Explicación: Para obtener una fracción equivalente a 1/2 se multiplica numerador y denominador por el mismo número: 1×4 = 4 y 2×4 = 8, por lo tanto 1/2 = 4/8. Las demás opciones no representan la misma parte del entero.
+
+3. Observa esta tira dividida en cuartos. Se sombrea 2/4. ¿Qué fracción equivalente se puede expresar con la misma área sombreada usando medios?
+
+a) 1/4
+b) 3/4
+c) 1/2
+d) 2/8
+
+Respuesta correcta: c
+Explicación: Dos cuartos de una tira representan exactamente la mitad del entero. Al expresarlo en medios, esa misma parte corresponde a 1/2. Las fracciones 2/4 y 1/2 son equivalentes.
+
+4. ¿Cuál enunciado describe CORRECTAMENTE cómo se obtiene una fracción equivalente?
+
+a) Se suma el mismo número al numerador y al denominador
+b) Se multiplica numerador y denominador por un mismo número entero
+c) Se invierte el numerador y el denominador
+d) Se resta el mismo número al numerador y al denominador
+
+Respuesta correcta: b
+Explicación: La propiedad de las fracciones equivalentes establece que al multiplicar (o dividir) numerador y denominador por el mismo número entero distinto de cero, el valor de la fracción no cambia. Sumar o restar el mismo número no produce una fracción equivalente.
+
+5. Sofía dice que 3/6 y 1/2 son equivalentes porque las dos representan la mitad de su barra de chocolate. ¿Tiene razón?
+
+a) No, porque los denominadores son distintos
+b) No, porque 3 es mayor que 1
+c) Sí, porque aunque los números cambian, ambas representan la misma parte del entero
+d) Sí, pero solo si la barra tiene seis piezas exactas
+
+Respuesta correcta: c
+Explicación: El valor de una fracción no depende de los números que tenga, sino de la parte del entero que representa. 3/6 y 1/2 son equivalentes porque ambas señalan exactamente la mitad de cualquier unidad de referencia igual.
+
+6. Una pizza se divide en 8 rebanadas iguales. Luis come 4 rebanadas y Ana come 1/2 de una pizza idéntica. ¿Comieron la misma cantidad?
+
+a) No, porque Luis comió más rebanadas
+b) No, porque los denominadores son distintos
+c) Sí, porque 4/8 y 1/2 son fracciones equivalentes
+d) Sí, pero solo si las pizzas son del mismo tamaño y sabor
+
+Respuesta correcta: c
+Explicación: 4/8 y 1/2 representan la misma parte del entero: la mitad. Se puede comprobar dividiendo numerador y denominador de 4/8 entre 4: 4÷4 = 1 y 8÷4 = 2, obteniendo 1/2. Ambas fracciones son equivalentes, así que Luis y Ana comieron la misma cantidad.
+
+7. ¿Cuál de las siguientes afirmaciones sobre las fracciones equivalentes es FALSA?
+
+a) Se pueden obtener multiplicando el numerador y el denominador por el mismo número
+b) Se pueden obtener dividiendo el numerador y el denominador entre el mismo número
+c) Siempre tienen los mismos numeradores y denominadores
+d) Representan la misma parte de un entero
+
+Respuesta correcta: c
+Explicación: Las fracciones equivalentes representan la misma cantidad, pero sus numeradores y denominadores son casi siempre distintos. Precisamente esa es su característica: números diferentes que describen la misma porción de la unidad.
+
+8. Imagina una recta numérica entre 0 y 1. ¿En qué punto de la recta coinciden las fracciones 2/4, 1/2 y 4/8?
+
+a) En el punto 1/4, porque todas tienen números pequeños
+b) En el punto 1/2, porque las tres son equivalentes y representan la mitad del entero
+c) En el punto 3/4, porque están cerca del final
+d) No coinciden, porque sus denominadores son distintos
+
+Respuesta correcta: b
+Explicación: En una recta numérica, dos fracciones equivalentes ocupan exactamente el mismo punto. Las fracciones 2/4, 1/2 y 4/8 son todas equivalentes entre sí y se ubican en la mitad exacta entre 0 y 1.
+
+9. Carlos tiene una hoja de papel. La dobla en cuatro partes iguales y colorea 2 de ellas. Su maestra le dice que coloreó lo mismo que si hubiera doblado la hoja en ocho partes y coloreado 4. ¿Por qué tiene razón la maestra?
+
+a) Porque 2 y 4 son números pares
+b) Porque 2/4 y 4/8 son fracciones equivalentes que representan la misma parte de la hoja
+c) Porque siempre que se dobla más veces se obtiene lo mismo
+d) Porque los denominadores son múltiplos de 2
+
+Respuesta correcta: b
+Explicación: 2/4 y 4/8 son fracciones equivalentes. Al multiplicar numerador y denominador de 2/4 por 2 se obtiene 4/8: la parte coloreada de la hoja es exactamente la misma en los dos casos, aunque esté dividida en más partes.
+
+10. ¿Cuál es la fracción equivalente más simple (en su mínima expresión) de 6/8?
+
+a) 2/4
+b) 3/4
+c) 4/6
+d) 1/2
+
+Respuesta correcta: b
+Explicación: Para simplificar 6/8 se divide numerador y denominador entre el máximo común divisor, que es 2: 6÷2 = 3 y 8÷2 = 4. La fracción en su mínima expresión es 3/4, porque 3 y 4 ya no tienen más divisores comunes además del 1.
+
+PARTE 2 — CÁLCULO
+
+11. ¿Cuál es la fracción equivalente a 1/4 que se obtiene multiplicando por 2?
+
+a) 2/4
+b) 1/8
+c) 2/8
+d) 3/8
+
+Respuesta correcta: c
+Explicación: Se multiplica numerador y denominador por 2: 1×2 = 2 y 4×2 = 8, por lo tanto 1/4 = 2/8.
+
+12. Completa la equivalencia: 3/4 = ___/8
+
+a) 4
+b) 5
+c) 6
+d) 7
+
+Respuesta correcta: c
+Explicación: El denominador pasó de 4 a 8 (se multiplicó por 2), así que el numerador también se multiplica por 2: 3×2 = 6. La fracción equivalente es 6/8.
+
+13. Calcula: ¿cuánto es 1/2 + 3/8 expresado en octavos?
+
+a) 4/8
+b) 5/8
+c) 7/8
+d) 6/8
+
+Respuesta correcta: c
+Explicación: Primero se convierte 1/2 a su fracción equivalente en octavos: 1×4 = 4 y 2×4 = 8, entonces 1/2 = 4/8. Luego se suman los numeradores: 4/8 + 3/8 = 7/8.
+
+14. ¿Cuál de estas fracciones NO es equivalente a 2/4?
+
+a) 1/2
+b) 4/8
+c) 3/6
+d) 3/8
+
+Respuesta correcta: d
+Explicación: 1/2, 4/8 y 3/6 representan todas la misma cantidad (la mitad del entero). En cambio, 3/8 representa tres partes de ocho, que es una cantidad distinta, por lo que no es equivalente a 2/4.
+
+15. Un listón mide 3/4 de metro. ¿Cuál de las siguientes fracciones expresa la misma longitud en dieciseisavos?
+
+a) 6/16
+b) 9/16
+c) 12/16
+d) 10/16
+
+Respuesta correcta: c
+Explicación: El denominador pasa de 4 a 16 (se multiplica por 4), así que el numerador también se multiplica por 4: 3×4 = 12. La fracción equivalente es 12/16. Este tipo de representación en dieciseisavos se usa habitualmente en situaciones de medición.
+
+📊 PUNTAJE Y ESCALA DE DESEMPEÑO
+
+Valor por pregunta: 1 punto
+Total: 15 puntos
+
+14 — 15 puntos: Excelente. El alumno comprende y aplica con solidez el concepto de fracción equivalente en situaciones gráficas, contextuales y de cálculo.
+
+11 — 13 puntos: Bueno. El alumno domina los procedimientos principales y comprende el concepto; puede reforzar la simplificación y la interpretación en contextos cotidianos.
+
+8 — 10 puntos: En desarrollo. El alumno identifica algunas equivalencias, pero requiere acompañamiento para consolidar el procedimiento de multiplicar o dividir numerador y denominador por el mismo número.
+
+0 — 7 puntos: Necesita apoyo. Se recomienda retomar la idea de fracción como parte de un entero y trabajar con material concreto, representaciones gráficas y tiras de fracciones antes de avanzar.

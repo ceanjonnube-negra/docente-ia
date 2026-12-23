@@ -64,7 +64,7 @@ import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeRef
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
-import { archivosDerivadosCanonicos, compactarHistorialConReferente, contenidoConservado, describirDocumento, actualizarTotalesDelAnexo, diagnosticoDeAnexo, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
+import { archivosDerivadosCanonicos, compactarHistorialConReferente, contenidoConservado, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
@@ -200,6 +200,9 @@ const MENSAJE_EDICION_SIN_CAMBIOS = 'El documento ya incluía eso, así que lo d
 // Ampliación por anexo que no se pudo ensamblar con seguridad: el documento
 // vigente se conserva (sin versión nueva y sin reintento automático).
 const MENSAJE_ANEXO_NO_SEGURO = 'No pude agregar los reactivos sin arriesgar el contenido anterior, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.'
+// Edición completa que no conservó lo que el docente pidió conservar y no se
+// pudo restaurar con seguridad: mismo trato (documento vigente intacto).
+const MENSAJE_CONSERVACION_NO_SEGURA = 'No pude aplicar el cambio sin modificar el contenido que pediste conservar, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.'
 const MENSAJE_REFERENTE_NO_VERIFICADO = 'No pude verificar ese documento en este momento, así que no lo modifiqué. Intenta de nuevo en unos segundos.'
 const MENSAJE_EDICION_SIN_DOCUMENTO = 'No encuentro el contenido de ese documento en esta conversación, así que no lo modifiqué ni generé un archivo con una versión anterior. Pégame el texto o pídeme generarlo de nuevo y aplico el cambio.'
 
@@ -1248,8 +1251,10 @@ ${partes.claves}` : partes.reactivos
     // suficiente (total = reactivos × valor; escala de examen desde 0 si el
     // mínimo alcanzable es comprobable); si no, se entrega con su residual.
     const normalizaciones: string[] = []
-    // Referencias al total en las instrucciones (registradas en el plan).
-    const referencias = actualizarTotalesDelAnexo(texto, plan, reactivosDe(texto).length)
+    // Referencias estructurales registradas en el plan (cantidad de
+    // reactivos y totales fuera de la sección): actualizadas y releídas.
+    const referencias = actualizarReferenciasDelAnexo(texto, plan, reactivosDe(texto).length)
+    if ('motivo' in referencias) return { motivo: referencias.motivo }
     texto = referencias.texto
     const total = corregirPuntaje(texto, reactivosDe(texto))
     if (total.nuevo) { texto = total.nuevo; normalizaciones.push('total') }
@@ -1267,7 +1272,7 @@ ${partes.claves}` : partes.reactivos
     const l = evaluacion?.lectura
     const lectura = l ? `total=${l.total ?? '-'} valor=${l.valor ?? '-'} esperado=${evaluacion!.total ?? '-'} minimo=${evaluacion!.minimo ?? '-'} escala=${[...l.rangos].sort((x, y) => x.bajo - y.bajo).map((r) => `${r.bajo}-${r.alto}`).join(',') || '-'} conversion=${l.denominadores.join(',') || '-'} ponderaciones=${l.ponderaciones.map((x) => x.puntos).join(',') || '-'} comprobado=${evaluacion!.verificable ? 'si' : 'no'}` : 'sin_seccion'
     const secundarios = (evaluacion?.problemas ?? []).length || (evaluacion && !evaluacion.verificable)
-    console.log(`[ANEXO] ensamblado modo=${plan.modo} existentes=${plan.existentes} nuevos=${cantidad} puntaje=${partes.puntaje ? 'sustituido' : 'sin_cambio'} ${lectura} referencias_total=${plan.referenciasTotal.length} actualizadas=${referencias.actualizadas} normalizacion=${normalizaciones.join('+') || '-'} residuales=${residuales.map((x) => `${x.reactivo ?? 'm'}.${x.defecto}`).join(',') || '-'} decision=${secundarios ? 'ensamblado_con_advertencia' : 'ensamblado'} ms=${Date.now() - t0}`)
+    console.log(`[ANEXO] ensamblado modo=${plan.modo} existentes=${plan.existentes} nuevos=${cantidad} puntaje=${partes.puntaje ? 'sustituido' : 'sin_cambio'} ${lectura} referencias_total=${plan.referencias.filter((r) => r.tipo === 'total').length} referencias_cantidad=${plan.referencias.filter((r) => r.tipo === 'cantidad').length} actualizadas=${referencias.actualizadas} normalizacion=${normalizaciones.join('+') || '-'} residuales=${residuales.map((x) => `${x.reactivo ?? 'm'}.${x.defecto}`).join(',') || '-'} decision=${secundarios ? 'ensamblado_con_advertencia' : 'ensamblado'} ms=${Date.now() - t0}`)
     return { texto, cambios: consolidado.cambios, residuales }
   }
   // Renglones que cambió la corrección: las citas que los respaldaban se
@@ -1291,6 +1296,24 @@ ${partes.claves}` : partes.reactivos
     } catch {
       console.log(`[FUENTES] ruta=${ruta} herencia=no motivo=error`)
     }
+  }
+  // Conservación EXPLÍCITA en una edición completa (alternativa al anexo): si
+  // el docente pidió conservar intactos los reactivos existentes sin pedir
+  // modificarlos, la edición no los cambia en silencio. Cada reactivo
+  // anterior alterado se restaura desde el documento canónico cuando la
+  // correspondencia es demostrable; si no, null: se conserva el documento
+  // vigente (sin versión, sin reintento automático).
+  // (Se evalúa al usarse: la edición del referente se decide más adelante.)
+  const conservacionDelTurno = () => !!edicionDelReferente && !!referente && conservacionSolicitada(String(mensaje ?? '')) && reactivosDe(referente.texto).length > 0
+  const protegerConservacion = (texto: string, ruta: string, etapa: 'generado' | 'consolidado'): string | null => {
+    if (!referente || !conservacionDelTurno()) return texto
+    if (reactivosConservados(referente.texto, texto)) {
+      if (etapa === 'generado') console.log(`[CONSERVACION] ruta=${ruta} etapa=${etapa} conservado=si`)
+      return texto
+    }
+    const r = restaurarConservados(referente.texto, texto)
+    console.log(`[CONSERVACION] ruta=${ruta} etapa=${etapa} conservado=no restaurados=${r ? r.restaurados.join(',') || '-' : '-'} decision=${r ? 'restaurado' : 'documento_vigente'}`)
+    return r ? r.texto : null
   }
   // anterior: snapshot del documento editado (revisión semántica incremental).
   const observarPrecision = (texto: string, citas: Cita[], aceptadas: Set<string>, ruta: 'documento' | 'chat', anterior: string | null = null) => {
@@ -1610,7 +1633,7 @@ ${partes.claves}` : partes.reactivos
         if (planAnexo && pedidoAnexo) {
           anexoDelTurno = { plan: planAnexo, cantidad: pedidoAnexo.cantidad }
           mensajeConDocumento = construirPromptAnexo(referente.texto, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: pedidoAnexo.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })
-          console.log(`[ANEXO] plan modo=${planAnexo.modo} existentes=${planAnexo.existentes} solicitados=${pedidoAnexo.cantidad} puntaje=${planAnexo.puntaje ? 'si' : 'no'} referencias_total=${planAnexo.referenciasTotal.length}`)
+          console.log(`[ANEXO] plan modo=${planAnexo.modo} existentes=${planAnexo.existentes} solicitados=${pedidoAnexo.cantidad} puntaje=${planAnexo.puntaje ? 'si' : 'no'} referencias_total=${planAnexo.referencias.filter((r) => r.tipo === 'total').length} referencias_cantidad=${planAnexo.referencias.filter((r) => r.tipo === 'cantidad').length}`)
         }
         // Edición y entrega en un formato: la edición se genera una sola vez
         // y el archivo sale del resultado (CASO 3, más abajo).
@@ -2642,10 +2665,18 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         const citasDocumento = evidenciaAcervo?.piezas.length ? quitarCitasAcervo(textoModelo) : null
         // V3-A: el archivo, su contenido guardado y la confirmación salen del
         // texto ya corregido (una sola fuente de verdad).
-        const textoGenerado = citasDocumento ? citasDocumento.texto : textoModelo
+        const baseDocumento = citasDocumento ? citasDocumento.texto : textoModelo
+        const textoGenerado = protegerConservacion(baseDocumento, 'documento', 'generado')
+        if (textoGenerado === null) return MENSAJE_CONSERVACION_NO_SEGURA
         const consolidadoDocumento = await consolidarMaterial(textoGenerado, 'documento', { tipo: edicionDelReferente && referente ? tipoMaterialExplicito(String(mensaje ?? ''), { modificacion: true }) ?? tipoMaterialDelTexto(referente.texto) : tipoMaterialExplicito(String(mensaje ?? '')), reparar: true, antesDeReparar: () => progreso('redaccion', LIMITES_REPARACION.tiempoMs) })
         cambiosDefinitivos = consolidadoDocumento.cambios
-        const texto = consolidadoDocumento.texto
+        const texto = protegerConservacion(consolidadoDocumento.texto, 'documento', 'consolidado')
+        if (texto === null) { diferirResidualesAlTurno([]); return MENSAJE_CONSERVACION_NO_SEGURA }
+        if (texto !== consolidadoDocumento.texto || textoGenerado !== baseDocumento) cambiosDefinitivos = cambiosPorRenglon(baseDocumento, texto)
+        if (texto !== consolidadoDocumento.texto && (correccionActiva() || reparacionActiva())) {
+          try { consolidadoDocumento.residuales = residualesDe(texto, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true }) } catch { consolidadoDocumento.residuales = [] }
+          diferirResidualesAlTurno(consolidadoDocumento.residuales)
+        }
         observarPrecision(texto, citasDefinitivas(citasDocumento?.citas ?? []), citasDocumento ? presentarCitasAcervo(citasDefinitivas(citasDocumento.citas)) : new Set(), 'documento', edicionDelReferente && referente ? referente.texto : null)
         if (edicionDelReferente && referente) await heredarFuentesDeEdicion(referente.texto, texto, 'documento')
         const marcaFuentesAcervo = fuentesDelTurno.some((f) => f.tipo === 'acervo') ? marcarFuentesDelTurno(fuentesDelTurno.filter((f) => f.tipo === 'acervo')) : ''
@@ -3223,7 +3254,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // V3-A en una edición: la corrección queda DENTRO de la misma versión
         // (texto final corregido; nunca una versión adicional).
         let textoEdicionDefinitivo: string | null = null
-        let anexoFallido = false
+        let edicionDescartada = false
         if (edicionDelReferente && referente && anexoDelTurno) {
           // Ampliación por anexo: el fragmento NUNCA se entrega ni se guarda
           // como documento; solo el documento completo ensamblado.
@@ -3234,31 +3265,52 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
             textoEdicionDefinitivo = textoEntregado = ampliado.texto
             if (ampliado.residuales.length) diferirResidualesAlTurno(ampliado.residuales)
           } else {
-            anexoFallido = true
+            edicionDescartada = true
             textoEntregado = MENSAJE_ANEXO_NO_SEGURO
             diferirResidualesAlTurno([])
             console.log(`[ANEXO] rechazado motivo=${ampliado.motivo} existentes=${anexoDelTurno.plan.existentes} solicitados=${anexoDelTurno.cantidad} salida=${usoDelTurno.salida}`)
           }
           if (retenido) { definitivoEmitido = true; controller.enqueue(encoder.encode(textoEntregado)) }
           else controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(textoEntregado, 'utf-8').toString('base64')}]]`))
-          if (!anexoFallido && 'texto' in ampliado && ampliado.residuales.length) controller.enqueue(encoder.encode(marcadorResiduales(ampliado.residuales)))
-          if (!anexoFallido) await heredarFuentesDeEdicion(referente.texto, textoEntregado, 'edicion')
+          if (!edicionDescartada && 'texto' in ampliado && ampliado.residuales.length) controller.enqueue(encoder.encode(marcadorResiduales(ampliado.residuales)))
+          if (!edicionDescartada) await heredarFuentesDeEdicion(referente.texto, textoEntregado, 'edicion')
         } else if (edicionDelReferente && referente) {
-          const editado = quitarCitasAcervo(textoEdicionReferente).texto
+          const generado = quitarCitasAcervo(textoEdicionReferente).texto
+          const editado = protegerConservacion(generado, 'edicion', 'generado')
           // La modificación conserva la identidad del documento salvo una
           // conversión explícita («conviértelo en examen»).
-          const consolidadoEdicion = await consolidarMaterial(editado, 'edicion', { tipo: tipoMaterialExplicito(String(mensaje ?? ''), { modificacion: true }) ?? tipoMaterialDelTexto(referente.texto), reparar: retenido, latir: latirRetenido })
-          cambiosDefinitivos = consolidadoEdicion.cambios
-          if (retenido) {
-            textoEdicionDefinitivo = textoEntregado = consolidadoEdicion.texto
-            definitivoEmitido = true
-            controller.enqueue(encoder.encode(textoEntregado))
-          } else if (consolidadoEdicion.cambio) {
-            textoEdicionDefinitivo = textoEntregado = consolidadoEdicion.texto
-            controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(consolidadoEdicion.texto, 'utf-8').toString('base64')}]]`))
+          const consolidadoEdicion = editado === null ? null : await consolidarMaterial(editado, 'edicion', { tipo: tipoMaterialExplicito(String(mensaje ?? ''), { modificacion: true }) ?? tipoMaterialDelTexto(referente.texto), reparar: retenido, latir: latirRetenido })
+          const definitivo = consolidadoEdicion === null ? null : protegerConservacion(consolidadoEdicion.texto, 'edicion', 'consolidado')
+          if (consolidadoEdicion === null || definitivo === null) {
+            // Sin conservación garantizable: documento vigente intacto.
+            edicionDescartada = true
+            textoEntregado = MENSAJE_CONSERVACION_NO_SEGURA
+            diferirResidualesAlTurno([])
+            if (retenido) { definitivoEmitido = true; controller.enqueue(encoder.encode(textoEntregado)) }
+            else controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(textoEntregado, 'utf-8').toString('base64')}]]`))
+          } else {
+            if (definitivo !== consolidadoEdicion.texto || editado !== generado) {
+              // Restaurado: cambios contra lo generado y residuales del texto definitivo.
+              if (definitivo !== consolidadoEdicion.texto && (correccionActiva() || reparacionActiva())) {
+                try { consolidadoEdicion.residuales = residualesDe(definitivo, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true }) } catch { consolidadoEdicion.residuales = [] }
+                diferirResidualesAlTurno(consolidadoEdicion.residuales)
+              }
+              consolidadoEdicion.texto = definitivo
+              consolidadoEdicion.cambio = true
+              consolidadoEdicion.cambios = cambiosPorRenglon(generado, definitivo)
+            }
+            cambiosDefinitivos = consolidadoEdicion.cambios
+            if (retenido) {
+              textoEdicionDefinitivo = textoEntregado = consolidadoEdicion.texto
+              definitivoEmitido = true
+              controller.enqueue(encoder.encode(textoEntregado))
+            } else if (consolidadoEdicion.cambio) {
+              textoEdicionDefinitivo = textoEntregado = consolidadoEdicion.texto
+              controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(consolidadoEdicion.texto, 'utf-8').toString('base64')}]]`))
+            }
+            if (consolidadoEdicion.residuales.length) controller.enqueue(encoder.encode(marcadorResiduales(consolidadoEdicion.residuales)))
+            await heredarFuentesDeEdicion(referente.texto, consolidadoEdicion.texto, 'edicion')
           }
-          if (consolidadoEdicion.residuales.length) controller.enqueue(encoder.encode(marcadorResiduales(consolidadoEdicion.residuales)))
-          await heredarFuentesDeEdicion(referente.texto, consolidadoEdicion.texto, 'edicion')
         }
         // Retenido sin paso por la consolidación anterior: se entrega lo generado
         // (nunca un mensaje vacío).
@@ -3283,7 +3335,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // documento distinto es versión nueva. Idéntico: la versión vigente se
         // conserva y el turno queda como aviso breve (texto final). Una
         // respuesta que no es documento no versiona nada.
-        if (edicionDelReferente && referente && !anexoFallido) {
+        if (edicionDelReferente && referente && !edicionDescartada) {
           const resultado = resultadoEdicionReferente(textoEdicionDefinitivo ?? quitarCitasAcervo(textoEdicionReferente).texto, referente)
           console.log(`[REFERENTE] resultado de la edición: ${resultado}`)
           // 'documento_distinto': se queda como documento nuevo, sin versión.

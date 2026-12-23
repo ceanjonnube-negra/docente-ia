@@ -31,7 +31,7 @@ import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
-import { esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, lecturaPuntaje, reactivosDe, referenciasDePuntaje, seccionDePuntaje, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
+import { esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 
 export const FORMATOS_ENTREGA = ['word', 'pdf', 'powerpoint', 'excel'] as const
 export type FormatoEntregaReferente = (typeof FORMATOS_ENTREGA)[number]
@@ -238,13 +238,17 @@ export function resultadoEdicionReferente(generado: string, referente: Referente
 // canonico: contexto educativo canónico del turno; si existe, el documento
 // anterior debe declarar un contexto compatible (si no se puede demostrar, no
 // se hereda): la coincidencia textual sola no basta.
-export function contenidoConservado(anterior: string, nuevo: string, canonico: ContextoEducativo | null = null): boolean {
+// Cada reactivo anterior (con su clave y su explicación) idéntico en el nuevo.
+export function reactivosConservados(anterior: string, nuevo: string): boolean {
   const za = zonasDeReactivos(anterior)
   if (!za.length) return false
   const zn = zonasDeReactivos(nuevo)
   const zona = (t: string, zs: typeof za, n: number) => zs.filter((z) => z.numero === n).map((z) => t.slice(z.inicio, z.fin).trim()).join('\n')
   const numeros = [...new Set(za.map((z) => z.numero))]
-  if (numeros.some((n) => zona(anterior, za, n) !== zona(nuevo, zn, n))) return false
+  return !numeros.some((n) => zona(anterior, za, n) !== zona(nuevo, zn, n))
+}
+export function contenidoConservado(anterior: string, nuevo: string, canonico: ContextoEducativo | null = null): boolean {
+  if (!reactivosConservados(anterior, nuevo)) return false
   const ca = contextoDelDocumento(anterior)
   const cn = contextoDelDocumento(nuevo)
   if ((ca?.fase ?? null) !== (cn?.fase ?? null) || (ca?.grado ?? null) !== (cn?.grado ?? null) || (ca?.nivel ?? null) !== (cn?.nivel ?? null)) return false
@@ -281,9 +285,11 @@ export type PlanAnexo = {
   claves: { titulo: string; insercion: number; separador: string } | null
   // Sección de puntaje o escala (se sustituye completa si el generador la da).
   puntaje: { titulo: string; inicio: number; fin: number } | null
-  // Referencias inequívocas al total FUERA de la sección (instrucciones), con
-  // su posición exacta: el servidor las actualiza (valor × reactivos finales).
-  referenciasTotal: { inicio: number; fin: number; valor: number }[]
+  // Referencias estructurales inequívocas FUERA de los reactivos y de la
+  // sección de puntaje (instrucciones, notas): totales de puntos y cantidad
+  // de reactivos. El servidor las actualiza (total = valor × reactivos
+  // finales; cantidad = reactivos finales) con la misma forma escrita.
+  referencias: { tipo: 'total' | 'cantidad'; inicio: number; fin: number; valor: number }[]
   // Valor canónico por reactivo (null si el documento no lo declara).
   valor: number | null
 }
@@ -294,9 +300,7 @@ const renglonesDe = (texto: string): Renglon[] => { let pos = 0; return texto.sp
 // Fin del último renglón con contenido antes de «hasta».
 const finConContenido = (renglones: Renglon[], desde: number, hasta: number) => { let fin = desde; for (const r of renglones) if (r.inicio >= desde && r.fin <= hasta && r.texto.trim()) fin = r.fin; return fin }
 const SUSTANTIVO_REACTIVO = String.raw`(?:reactivos?|preguntas?|ejercicios?|problemas?|items?|incisos?)`
-const NUMEROS: Record<string, number> = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20 }
 const NUMERO = String.raw`(\d{1,2}|${Object.keys(NUMEROS).join('|')})`
-const valorNumero = (t: string) => (/^\d+$/.test(t) ? Number(t) : NUMEROS[t] ?? 0)
 
 export function planDeAnexo(texto: string): PlanAnexo | null {
   return diagnosticoDeAnexo(texto).plan
@@ -316,14 +320,16 @@ export function diagnosticoDeAnexo(texto: string): { plan: PlanAnexo | null; mot
   const ultimo = rs[rs.length - 1]
   const posteriores = estructura.secciones.filter((s) => s.inicio > ultimo.inicio)
   const finReactivos = posteriores[0]?.inicio ?? texto.length
-  // Un encabezado que declara cuántos reactivos hay quedaría desactualizado.
-  const preambulo = texto.slice(0, rs[0].inicio).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-  if (new RegExp(String.raw`\b(?:${rs.length}|${Object.keys(NUMEROS).filter((k) => NUMEROS[k] === rs.length).join('|') || '-'})\s+${SUSTANTIVO_REACTIVO}\b`).test(preambulo)) return sin('encabezado_con_cantidad')
-  // Puntaje en el encabezado (lectura canónica): el valor por reactivo sigue
-  // vigente; un total que coincide con el canónico se actualiza después;
-  // cualquier otra cifra de puntos, o un total contradictorio, descarta.
-  const refs = referenciasDePuntaje(texto)
+  // Referencias estructurales (lector único, referenciasEstructurales):
+  //   - cantidad de reactivos: solo si TODAS declaran la cantidad real y
+  //     ninguna es parcial, rango o ejemplo (se actualizan después);
+  //   - puntaje: el valor por reactivo sigue vigente; un total que coincide
+  //     con el canónico se actualiza después; cualquier otra cifra de
+  //     puntos, o un total contradictorio, descarta.
+  const refs = referenciasEstructurales(texto)
   if (!refs) return sin('encabezado_no_legible')
+  if (refs.dudosas.length) return sin(`cantidad_${refs.dudosas[0]}`)
+  if (refs.cantidades.some((c) => c.valor !== rs.length)) return sin('cantidad_contradictoria')
   if (refs.otras) return sin('puntos_no_reconocidos')
   const seccion = seccionDePuntaje(texto)
   const lecturaSeccion = seccion ? lecturaPuntaje(seccion.texto) : null
@@ -357,24 +363,30 @@ export function diagnosticoDeAnexo(texto: string): { plan: PlanAnexo | null; mot
     claves: seccionClaves ? { titulo: seccionClaves.titulos[0], insercion: finConContenido(renglones, seccionClaves.inicio, seccionClaves.fin), separador: rs.length > 1 ? separador(clavesFinales[0]?.fin, clavesFinales[1]?.inicio) : '\n' } : null,
     // Puntaje y escala contiguos: una unidad (todos sus títulos, en orden).
     puntaje: puntaje ? { titulo: puntaje.titulos.join('» y «'), inicio: puntaje.inicio, fin: finConContenido(renglones, puntaje.inicio, puntaje.fin) } : null,
-    referenciasTotal: refs.totales,
+    referencias: [...refs.totales.map((x) => ({ tipo: 'total' as const, ...x })), ...refs.cantidades.map((x) => ({ tipo: 'cantidad' as const, ...x }))].sort((a, b) => a.inicio - b.inicio),
     valor,
   } }
 }
 
-// Actualiza SOLO las referencias al total registradas en el plan (fuera de la
-// sección), si siguen diciendo exactamente lo mismo: nada más se toca.
-export function actualizarTotalesDelAnexo(texto: string, plan: PlanAnexo, reactivos: number): { texto: string; actualizadas: number } {
-  if (!plan.referenciasTotal.length || plan.valor === null) return { texto, actualizadas: 0 }
-  const total = plan.valor * reactivos
-  const cifra = Number.isInteger(total) ? String(total) : String(total).replace('.', ',')
-  let actualizadas = 0
-  for (const r of [...plan.referenciasTotal].sort((a, b) => b.inicio - a.inicio)) {
-    if (Number(texto.slice(r.inicio, r.fin).replace(',', '.')) !== r.valor) continue
-    texto = texto.slice(0, r.inicio) + cifra + texto.slice(r.fin)
-    actualizadas++
-  }
-  return { texto, actualizadas }
+// Actualiza las referencias estructurales del documento ENSAMBLADO (fuera de
+// los reactivos y de la sección de puntaje) con el mismo lector del plan:
+// deben ser exactamente las registradas (mismas clases y cantidad, mismas
+// cifras anteriores); cada una se reescribe con su forma (cifra o palabra).
+// Después se relee: toda cantidad declara los reactivos finales y todo total
+// el canónico. Cualquier diferencia: motivo (defecto crítico, sin entrega).
+export function actualizarReferenciasDelAnexo(texto: string, plan: PlanAnexo, reactivos: number): { texto: string; actualizadas: number } | { motivo: string } {
+  if (!plan.referencias.length) return { texto, actualizadas: 0 }
+  const leidas = referenciasEstructurales(texto)
+  if (!leidas || leidas.dudosas.length || leidas.otras) return { motivo: 'referencias' }
+  const enTexto = [...leidas.totales.map((x) => ({ tipo: 'total' as const, ...x })), ...leidas.cantidades.map((x) => ({ tipo: 'cantidad' as const, ...x }))].sort((a, b) => a.inicio - b.inicio)
+  if (enTexto.length !== plan.referencias.length || enTexto.some((x, i) => x.tipo !== plan.referencias[i].tipo || x.valor !== plan.referencias[i].valor)) return { motivo: 'referencias' }
+  const total = plan.valor !== null ? plan.valor * reactivos : null
+  if (enTexto.some((x) => x.tipo === 'total') && total === null) return { motivo: 'referencias' }
+  let nuevo = texto
+  for (const r of [...enTexto].reverse()) nuevo = nuevo.slice(0, r.inicio) + escribirCifra(texto.slice(r.inicio, r.fin), r.tipo === 'total' ? total! : reactivos) + nuevo.slice(r.fin)
+  const finales = referenciasEstructurales(nuevo)
+  if (!finales || finales.dudosas.length || finales.otras || finales.cantidades.length + finales.totales.length !== enTexto.length || finales.cantidades.some((c) => c.valor !== reactivos) || finales.totales.some((x) => Math.abs(x.valor - total!) > 1e-9)) return { motivo: 'referencias' }
+  return { texto: nuevo, actualizadas: enTexto.length }
 }
 
 // Pedido INEQUÍVOCO de agregar reactivos (sin otro cambio al contenido
@@ -383,12 +395,18 @@ export function actualizarTotalesDelAnexo(texto: string, plan: PlanAnexo, reacti
 const VERBO_AGREGAR = String.raw`(?:agrega|anade|anexa|aumenta|incluye|suma|pon|mete)(?:le|me|les|selo|sela)?`
 const VERBO_CREAR = String.raw`(?:haz|hazme|crea|creame|escribe|escribeme|genera|generame|dame|redacta)`
 const MODIFICA = /\b(?:cambia|modifica|corrige|quita|elimina|borra|reemplaza|sustituye|reordena|ordena|mezcla|revuelve|traduce|adapta|simplifica|reescribe|mejora|arregla|convierte|edita|reduce|acorta)\w*/g
-export function solicitudDeAnexo(mensaje: string, existentes: number): { cantidad: number } | null {
+// Pedido normalizado sin lo que forma parte de una ampliación (ajustes del
+// puntaje, de la cantidad y conservación explícita); null si además pide
+// modificar lo existente.
+function pedidoSinModificacion(mensaje: string): string | null {
   const n = mensaje.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-    // Ajustes del puntaje y conservación explícita: parte del anexo.
-    .replace(/\b(?:actualiza|ajusta|recalcula|corrige|cambia|modifica)\w*\s+(?:tambien\s+)?(?:el|la|los|las)?\s*(?:puntaje|puntuacion|calificacion|escala|total|valor|conversion)(?:\s+total)?\b/g, ' ')
+    .replace(/\b(?:actualiza|ajusta|recalcula|corrige|cambia|modifica)\w*\s+(?:tambien\s+)?(?:el|la|los|las)?\s*(?:puntaje|puntuacion|calificacion|escala|total|valor|conversion|cantidad|numero)(?:\s+(?:total|de\s+(?:preguntas|reactivos|ejercicios|problemas|items)))?\b/g, ' ')
     .replace(/\b(?:sin|no)\s+(?:\w+\s+){0,2}(?:cambia|modifica|toca|altera|corrige|quita|elimina|borra|reemplaza|sustituye|reordena|reescribe)\w*/g, ' ')
-  if ((n.match(MODIFICA) ?? []).length) return null
+  return (n.match(MODIFICA) ?? []).length ? null : n
+}
+export function solicitudDeAnexo(mensaje: string, existentes: number): { cantidad: number } | null {
+  const n = pedidoSinModificacion(mensaje)
+  if (n === null) return null
   // Varias cantidades («3 preguntas y 2 problemas»): no es inequívoco.
   if (new RegExp(String.raw`(?:\by|,)\s+${NUMERO}\s+${SUSTANTIVO_REACTIVO}\b`).test(n)) return null
   const pedidos = [
@@ -398,6 +416,68 @@ export function solicitudDeAnexo(mensaje: string, existentes: number): { cantida
   ]
   if (pedidos.length !== 1 || !(pedidos[0] >= 1 && pedidos[0] <= 20)) return null
   return { cantidad: pedidos[0] }
+}
+
+// ---------------------------------------------------------------------
+// Conservación EXPLÍCITA en una edición completa. Si el docente pidió
+// conservar intacto lo existente (sin pedir modificarlo), la edición
+// alternativa al anexo no puede cambiar en silencio los reactivos anteriores:
+// cada uno se restaura desde el documento canónico cuando su correspondencia
+// es demostrable (misma numeración y orden, mismas zonas, y cada reactivo
+// editado se parece más a su original que a cualquier otro); si no, null y
+// el documento vigente se conserva.
+const CONSERVA = /\b(?:conserv|manten|mantien|deja|dejando|respet)\w*\s+(?:\w+\s+){0,8}?(?:intact|igual|sin\s+(?:cambio|modificac)|tal\s+(?:cual|como))|\bsin\s+(?:cambiar|modificar|tocar|alterar)\s+(?:\w+\s+){0,3}?(?:anteriores|existentes|originales|actuales|preguntas|reactivos|ejercicios|problemas)|\b(?:anteriores|existentes|originales|actuales)\s+(?:\w+\s+){0,2}?(?:intact|sin\s+cambios)/
+export function conservacionSolicitada(mensaje: string): boolean {
+  const n = pedidoSinModificacion(mensaje)
+  return n !== null && CONSERVA.test(mensaje.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase())
+}
+const palabrasDe = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().match(/[\p{L}\p{N}]+(?:\/\d+)?/gu) ?? []
+function parecido(a: string[], b: string[]): number {
+  if (!a.length || !b.length) return 0
+  const cuenta = new Map<string, number>()
+  for (const x of a) cuenta.set(x, (cuenta.get(x) ?? 0) + 1)
+  let comunes = 0
+  for (const x of b) { const c = cuenta.get(x) ?? 0; if (c > 0) { comunes++; cuenta.set(x, c - 1) } }
+  return comunes / Math.max(a.length, b.length)
+}
+export function restaurarConservados(anterior: string, editado: string): { texto: string; restaurados: number[] } | null {
+  const ea = estructuraDe(anterior)
+  const ee = estructuraDe(editado)
+  const n = ea.reactivos.length
+  if (!n || !ea.confiable || !ee.confiable || ee.reactivos.length < n) return null
+  if (ea.reactivos.some((r, i) => r.numero !== i + 1) || ee.reactivos.some((r, i) => r.numero !== i + 1)) return null
+  const za = zonasDeReactivos(anterior)
+  const ze = zonasDeReactivos(editado)
+  const zonas = (zs: typeof za, k: number) => zs.filter((z) => z.numero === k)
+  const textoDe = (t: string, zs: typeof za) => zs.map((z) => t.slice(z.inicio, z.fin)).join('\n')
+  const originales = ea.reactivos.map((r) => palabrasDe(textoDe(anterior, zonas(za, r.numero))))
+  const restaurados: number[] = []
+  const cambios: { inicio: number; fin: number; texto: string }[] = []
+  for (let k = 1; k <= n; k++) {
+    const a = zonas(za, k), e = zonas(ze, k)
+    if (a.length !== e.length) return null
+    if (a.every((z, i) => anterior.slice(z.inicio, z.fin).trim() === editado.slice(e[i].inicio, e[i].fin).trim())) continue
+    // Correspondencia demostrable: el editado k se parece a su original
+    // (≥ 0,6) y más que a cualquier otro reactivo anterior.
+    const pe = palabrasDe(textoDe(editado, e))
+    const propio = parecido(originales[k - 1], pe)
+    if (propio < 0.6 || originales.some((o, j) => j !== k - 1 && parecido(o, pe) >= propio)) return null
+    restaurados.push(k)
+    a.forEach((z, i) => {
+      const fuente = anterior.slice(z.inicio, z.fin).trim()
+      const destino = editado.slice(e[i].inicio, e[i].fin)
+      const inicio = e[i].inicio + (destino.length - destino.trimStart().length)
+      cambios.push({ inicio, fin: inicio + destino.trim().length, texto: fuente })
+    })
+  }
+  // Un reactivo nuevo casi idéntico a uno anterior delata un desplazamiento.
+  for (const r of ee.reactivos.slice(n)) {
+    const pr = palabrasDe(textoDe(editado, zonas(ze, r.numero)))
+    if (originales.some((o) => parecido(o, pr) >= 0.9)) return null
+  }
+  const texto = cambios.sort((x, y) => y.inicio - x.inicio).reduce((t, c) => t.slice(0, c.inicio) + c.texto + t.slice(c.fin), editado)
+  if (!reactivosConservados(anterior, texto) || reactivosDe(texto).length !== ee.reactivos.length) return null
+  return { texto, restaurados }
 }
 
 export type PartesAnexo = { reactivos: string; claves: string | null; puntaje: string | null }
@@ -464,7 +544,7 @@ export function puntajeDelAnexo(documento: string, ensamblado: string, plan: Pla
   if (!final) return { lectura: lecturaPuntaje(''), verificable: false, total: null, minimo: null, problemas: [] }
   const ev = evaluarPuntaje(final.texto, cantidad, { seccion: documento.slice(plan.puntaje.inicio, plan.puntaje.fin), n: plan.existentes })
   // Totales de las instrucciones contra el total final.
-  const refs = referenciasDePuntaje(ensamblado)
+  const refs = referenciasEstructurales(ensamblado)
   if (ev.total !== null && refs?.totales.some((x) => Math.abs(x.valor - ev.total!) > 1e-9) && !ev.problemas.includes('puntaje_incoherente')) ev.problemas.push('puntaje_incoherente')
   return ev
 }

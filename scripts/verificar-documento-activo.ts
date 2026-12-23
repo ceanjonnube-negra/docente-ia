@@ -642,14 +642,42 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const m13 = mensajeDeRespuesta(r.texto)
     const her13 = extraerFuentesConfirmadas(r.texto).fuentesConfirmadas ?? []
     verificar(r.mensajeGenerado.includes('@@REACTIVOS_NUEVOS@@') && r.versionDe === 'msg-base' && m13!.texto.includes('Valor: 1 punto por pregunta. Total: 15 puntos.') && m13!.texto.startsWith(R13.slice(0, R13.indexOf('Total: 10'))) && !m13!.residuales
-      && her13.length === 1 && (her13[0] as { heredada?: boolean }).heredada === true && registro.some((l) => /^\[ANEXO\] plan .*referencias_total=1/.test(l)) && registro.some((l) => /^\[ANEXO\] ensamblado .*referencias_total=1 actualizadas=1 .*decision=ensamblado /.test(l)),
+      && her13.length === 1 && (her13[0] as { heredada?: boolean }).heredada === true && registro.some((l) => /^\[ANEXO\] plan .*referencias_total=1/.test(l)) && registro.some((l) => /^\[ANEXO\] ensamblado .*referencias_total=1 referencias_cantidad=0 actualizadas=1 .*decision=ensamblado /.test(l)),
       '15i. Ronda 13: con el total en las instrucciones va por anexo; el servidor lo actualiza a 15 (solo esa cifra); versión, fuentes heredadas y sin residuales')
     r = await ampliar(R13.replace('Total: 10 puntos.', 'Total: 12 puntos.'), T3, MSG12)
     verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && registro.some((l) => l.startsWith('[ANEXO] sin_plan motivo=total_contradictorio solicitados=5')),
       '15j. Total contradictorio en las instrucciones: edición completa de siempre, con el motivo registrado')
+    // Ronda 14: cantidad declarada en las instrucciones → anexo; el servidor
+    // actualiza cantidad y total (mismo mecanismo de referencias).
+    const R14 = F('r14-t1-examen-cantidad-en-instrucciones-4.txt')
+    const MSG14 = 'Agrega cinco preguntas más de comprensión conceptual sobre fracciones equivalentes. Conserva intactas las diez preguntas anteriores, incluyendo su numeración, opciones, respuestas y explicaciones. Agrega las nuevas al final, con cuatro opciones por pregunta, sus respuestas correctas y explicaciones. Actualiza la cantidad de preguntas, el puntaje total y la escala de desempeño.'
+    const sec14 = R14.slice(R14.indexOf('📊')).replace('Puntaje total: 10 puntos', 'Puntaje total: 15 puntos').replace('9 - 10 puntos', '14 - 15 puntos').replace('7 - 8 puntos', '11 - 13 puntos').replace('5 - 6 puntos', '8 - 10 puntos').replace('0 - 4 puntos', '0 - 7 puntos')
+    r = await ampliar(R14, `@@REACTIVOS_NUEVOS@@\nPARTE C — COMPRENSIÓN CONCEPTUAL AVANZADA\n\n${n13}\n@@PUNTAJE@@\n${sec14}\n`, MSG14)
+    const m14 = mensajeDeRespuesta(r.texto)
+    const her14 = extraerFuentesConfirmadas(r.texto).fuentesConfirmadas ?? []
+    verificar(r.mensajeGenerado.includes('@@REACTIVOS_NUEVOS@@') && r.versionDe === 'msg-base' && m14!.texto.includes('El examen consta de 15 preguntas de opción múltiple. Cada pregunta vale 1 punto. Puntaje total: 15 puntos.')
+      && m14!.texto.includes(R14.slice(R14.indexOf('PARTE A'), R14.indexOf('📊')).trim()) && !m14!.residuales && her14.length === 1 && (her14[0] as { heredada?: boolean }).heredada === true
+      && registro.some((l) => /^\[ANEXO\] plan .*referencias_total=1 referencias_cantidad=1$/.test(l)) && registro.some((l) => /^\[ANEXO\] ensamblado .*referencias_total=1 referencias_cantidad=1 actualizadas=2 .*decision=ensamblado /.test(l)),
+      '15k. Ronda 14: con la cantidad en las instrucciones va por anexo; el servidor actualiza «10 preguntas» y el total a 15; los diez originales intactos; versión, fuentes heredadas y sin residuales')
+    // Protección de conservación en la edición completa (el anexo no aplica).
+    const T14b = F('r14-t2-edicion-completa-r9-alterado.txt')
+    const PARCIAL = 'El examen consta de 10 preguntas de opción múltiple: cinco de comprensión conceptual y cinco de cálculo.'
+    const R14p = R14.replace('El examen consta de 10 preguntas de opción múltiple.', PARCIAL)
+    r = await ampliar(R14p, T14b.replace('El examen consta de 15 preguntas de opción múltiple.', PARCIAL.replace('10', '15')), MSG14)
+    const m14b = mensajeDeRespuesta(r.texto)
+    const her14b = extraerFuentesConfirmadas(r.texto).fuentesConfirmadas ?? []
+    verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && registro.some((l) => l.startsWith('[ANEXO] sin_plan motivo=cantidad_parcial solicitados=5')) && r.versionDe === 'msg-base'
+      && m14b!.texto.includes('9. ¿Cuál de las siguientes pares') && !m14b!.texto.includes('9. ¿Cuál de los siguientes pares') && m14b!.texto.includes('15. Una receta') && her14b.length === 1 && (her14b[0] as { heredada?: boolean }).heredada === true
+      && registro.some((l) => l === '[CONSERVACION] ruta=edicion etapa=generado conservado=no restaurados=9 decision=restaurado'),
+      '15l. Edición completa con «conserva intactas»: el R9 alterado en silencio (real, ronda 14) se restaura desde el documento canónico; lo nuevo se conserva; versión y fuentes heredadas')
+    const R13b = R13.replace('Total: 10 puntos.', 'Total: 12 puntos.')
+    r = await ampliar(R13b, F('r13-t2-edicion-completa-renumerada.txt'), MSG12)
+    verificar((mensajeDeRespuesta(r.texto)?.texto ?? '').startsWith('No pude aplicar el cambio sin modificar el contenido que pediste conservar') && !r.versionDe
+      && registro.some((l) => l === '[CONSERVACION] ruta=edicion etapa=generado conservado=no restaurados=- decision=documento_vigente'),
+      '15m. Edición completa que renumeró los originales (real, ronda 13) sin correspondencia demostrable: documento vigente intacto, sin versión ni reintento')
     // Pedido no inequívoco: flujo completo de siempre.
     r = await ampliar(T2, T3, 'Agrega 2 preguntas y cambia la redacción de la 3')
-    verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && !registro.some((l) => l.startsWith('[ANEXO]')), '15f. Pedido con otros cambios: edición completa de siempre (sin anexo)')
+    verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && !registro.some((l) => l.startsWith('[ANEXO]')) && !registro.some((l) => l.startsWith('[CONSERVACION]')), '15f. Pedido con otros cambios: edición completa de siempre (sin anexo ni restauración)')
     canonico = ''; contenidoCanonico = {}
     delete process.env.CORRECCION_DETERMINISTA; delete process.env.CORRECCION_REPARACION
   }

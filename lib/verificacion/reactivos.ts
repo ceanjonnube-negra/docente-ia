@@ -684,7 +684,9 @@ const UNIDAD_PUNTAJE = String.raw`(?:pregunta|reactivo|ejercicio|problema|aciert
 // Valor por reactivo: «cada pregunta vale 1 punto», «valor por pregunta: 1
 // punto», «valor: 1 punto por pregunta», «1 punto por reactivo».
 export const VALOR_PUNTAJE = String.raw`cada\s+${UNIDAD_PUNTAJE}\s+vale\s+(\d+(?:[.,]\d+)?)\s*puntos?|valor\s+(?:por|de\s+cada)\s+${UNIDAD_PUNTAJE}\s*:?\s*(\d+(?:[.,]\d+)?)\s*puntos?|valor\s*:?\s*(\d+(?:[.,]\d+)?)\s*puntos?\s+(?:por|cada)\s+${UNIDAD_PUNTAJE}|(\d+(?:[.,]\d+)?)\s*puntos?\s+(?:por|cada)\s+${UNIDAD_PUNTAJE}`
-export const TOTAL_PUNTAJE = String.raw`(?:total(?:\s+de\s+puntos)?|puntaje\s+(?:total|maximo)(?:\s+posible)?|puntos\s+posibles|maximo)\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:puntos?)?|(\d+(?:[.,]\d+)?)\s*puntos\s+posibles|sobre\s+(\d+(?:[.,]\d+)?)\s*puntos`
+// (Un total seguido de un sustantivo de reactivos es una CANTIDAD: «Total:
+// 10 preguntas».)
+export const TOTAL_PUNTAJE = String.raw`(?:total(?:\s+de\s+puntos)?|puntaje\s+(?:total|maximo)(?:\s+posible)?|puntos\s+posibles|maximo)\s*:?\s*(\d+(?:[.,]\d+)?)(?![\d.,])(?!\s*(?:preguntas?|reactivos?|ejercicios?|problemas?|items?|cuestiones|planteamientos)\b)\s*(?:puntos?)?|(\d+(?:[.,]\d+)?)\s*puntos\s+posibles|sobre\s+(\d+(?:[.,]\d+)?)\s*puntos`
 // Cifra capturada (la primera alternativa que coincidió) y su posición.
 export const cifraDe = (m: RegExpMatchArray): { valor: number; texto: string; inicio: number } => {
   const g = m.slice(1).find((x) => x !== undefined)!
@@ -768,22 +770,93 @@ export function evaluarPuntaje(seccion: string, n: number, anterior: { seccion: 
   }
   return { lectura: l, verificable, total, minimo, problemas: [...problemas] }
 }
-// Referencias al puntaje FUERA de su sección (encabezado e instrucciones,
-// antes del primer reactivo), con la posición exacta de cada cifra: valores
-// por reactivo, totales y cualquier otra cifra de puntos no reconocida.
-export type ReferenciasPuntaje = { valores: { valor: number; inicio: number; fin: number }[]; totales: { valor: number; inicio: number; fin: number }[]; otras: number }
-export function referenciasDePuntaje(texto: string): ReferenciasPuntaje | null {
+// Cantidades escritas con palabra (lectura) y su forma escrita (sustitución:
+// solo 2–20, sin variación de género; fuera de eso, con cifra).
+export const NUMEROS: Record<string, number> = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20, veintiun: 21, veintiuno: 21, veintiuna: 21, veintidos: 22, veintitres: 23, veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29, treinta: 30 }
+const PALABRAS_ESCRITAS: Record<number, string> = { 2: 'dos', 3: 'tres', 4: 'cuatro', 5: 'cinco', 6: 'seis', 7: 'siete', 8: 'ocho', 9: 'nueve', 10: 'diez', 11: 'once', 12: 'doce', 13: 'trece', 14: 'catorce', 15: 'quince', 16: 'dieciséis', 17: 'diecisiete', 18: 'dieciocho', 19: 'diecinueve', 20: 'veinte' }
+export const valorNumero = (t: string) => (/^\d+$/.test(t) ? Number(t) : NUMEROS[t] ?? 0)
+// Cifra nueva con la MISMA forma que la anterior (cifra o palabra, y sus
+// mayúsculas); una palabra sin forma escrita conocida pasa a cifra.
+export function escribirCifra(anterior: string, valor: number): string {
+  const cifra = Number.isInteger(valor) ? String(valor) : String(valor).replace('.', ',')
+  if (/^\d/.test(anterior)) return cifra
+  const palabra = PALABRAS_ESCRITAS[valor]
+  if (!palabra) return cifra
+  if (anterior === anterior.toUpperCase()) return palabra.toUpperCase()
+  return /^[A-ZÁÉÍÓÚÑ]/.test(anterior) ? palabra[0].toUpperCase() + palabra.slice(1) : palabra
+}
+// Sustantivos que cuentan REACTIVOS (plural). «Opciones» e «incisos» cuentan
+// opciones por reactivo: nunca son una cantidad de reactivos.
+const SUSTANTIVO_CANTIDAD = String.raw`(?:preguntas|reactivos|ejercicios|problemas|items|cuestiones|planteamientos)`
+const PALABRA_NUMERO = Object.keys(NUMEROS).filter((k) => NUMEROS[k] >= 2).sort((a, b) => b.length - a.length).join('|')
+const CANTIDAD = String.raw`(\d{1,3}|${PALABRA_NUMERO})`
+// Números que no cuentan reactivos aunque compartan la oración (tiempo,
+// opciones por reactivo, puntos, grado escolar).
+const NO_CUENTA = String.raw`\s*(?:minutos?|min\b|horas?|hrs?\b|opciones|incisos|respuestas|puntos?|pts?\b|°|º|grado|ano|fase|de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre))`
+
+// Referencias ESTRUCTURALES fuera de los reactivos y de la sección de
+// puntaje (encabezado, instrucciones y notas), con la posición exacta de
+// cada cifra. Un solo lector para:
+//   - puntaje: valor por reactivo, totales y cualquier otra cifra de puntos;
+//   - cantidad de reactivos: «consta de 10 preguntas», «diez reactivos»,
+//     «Número de preguntas: 10», «Reactivos: 10».
+// dudosas: cantidades que no se pueden actualizar con seguridad —
+//   parcial (otra cifra en la misma oración: «cinco de comprensión y cinco
+//   de cálculo», «responde 8 de las 10»), rango («preguntas 1 a 10») y
+//   ejemplo («por ejemplo, 3 ejercicios»).
+export type ReferenciaCifra = { valor: number; inicio: number; fin: number }
+export type ReferenciasEstructurales = { valores: ReferenciaCifra[]; totales: ReferenciaCifra[]; cantidades: ReferenciaCifra[]; dudosas: ('parcial' | 'rango' | 'ejemplo')[]; otras: number }
+export function referenciasEstructurales(texto: string): ReferenciasEstructurales | null {
   const e = estructuraDe(texto)
-  const fin = e.reactivos[0]?.inicio ?? 0
-  const original = texto.slice(0, fin)
-  let t = normal(original)
-  if (t.length !== original.length) return null
-  const valores: ReferenciasPuntaje['valores'] = []
-  const totales: ReferenciasPuntaje['totales'] = []
-  const tomar = (re: RegExp, destino: ReferenciasPuntaje['valores']) => { for (const m of t.matchAll(re)) { const c = cifraDe(m); destino.push({ valor: c.valor, inicio: c.inicio, fin: c.inicio + c.texto.length }) } t = t.replace(re, (x) => ' '.repeat(x.length)) }
+  let t = normal(texto)
+  if (t.length !== texto.length) return null
+  // Fuera de alcance: los reactivos (con sus claves y explicaciones) y la
+  // sección de puntaje (la regenera la edición y la evalúa evaluarPuntaje).
+  const excluir: [number, number][] = zonasDeReactivos(texto).map((z) => [z.inicio, z.fin])
+  if (e.reactivos.length) excluir.push([e.reactivos[0].inicio, e.reactivos[e.reactivos.length - 1].fin])
+  const ultimo = e.reactivos[e.reactivos.length - 1]
+  for (const s of e.secciones) if (s.tipo === 'puntaje' && (!ultimo || s.inicio > ultimo.inicio)) excluir.push([s.inicio, s.fin])
+  for (const [a, b] of excluir) t = t.slice(0, a) + ' '.repeat(Math.max(0, b - a)) + t.slice(b)
+  const valores: ReferenciaCifra[] = []
+  const totales: ReferenciaCifra[] = []
+  const tomar = (re: RegExp, destino: ReferenciaCifra[]) => { for (const m of t.matchAll(re)) { const c = cifraDe(m); destino.push({ valor: c.valor, inicio: c.inicio, fin: c.inicio + c.texto.length }) } t = t.replace(re, (x) => ' '.repeat(x.length)) }
   tomar(new RegExp(VALOR_PUNTAJE, 'g'), valores)
   tomar(new RegExp(TOTAL_PUNTAJE, 'g'), totales)
-  return { valores, totales, otras: (t.match(/\d+(?:[.,]\d+)?\s*puntos?\b/g) ?? []).length }
+  const otras = (t.match(/\d+(?:[.,]\d+)?\s*puntos?\b/g) ?? []).length
+  // Cantidades de reactivos: directa («10 preguntas») o con etiqueta
+  // («número de preguntas: 10», «Reactivos: 10»).
+  const cantidades: ReferenciaCifra[] = []
+  const dudosas = new Set<ReferenciasEstructurales['dudosas'][number]>()
+  const directa = new RegExp(String.raw`(?<![\w/.,])${CANTIDAD}\s+${SUSTANTIVO_CANTIDAD}\b`, 'g')
+  const etiqueta = new RegExp(String.raw`(?:(?:numero|total|cantidad)\s+de\s+${SUSTANTIVO_CANTIDAD}|^[ \t]*${SUSTANTIVO_CANTIDAD})\s*:?\s*(\d{1,3}|${PALABRA_NUMERO})\b(?![.,]\d)`, 'gm')
+  const halladas: (ReferenciaCifra & { de: number; a: number })[] = []
+  for (const re of [etiqueta, directa]) {
+    for (const m of t.matchAll(re)) {
+      const g = m[1]
+      const inicio = m.index! + m[0].lastIndexOf(g)
+      halladas.push({ valor: valorNumero(g), inicio, fin: inicio + g.length, de: m.index!, a: m.index! + m[0].length })
+    }
+    t = t.replace(re, (x) => ' '.repeat(x.length))
+  }
+  // Rangos de reactivos («preguntas 1 a 10», «de la 1 a la 10»): no son una
+  // cantidad que se pueda reescribir.
+  if (/\b(?:preguntas?|reactivos?|ejercicios?|problemas?|items?)\s+(?:del?\s+)?(?:(?:la|el)\s+)?\d+\s*(?:a|al|-|–|y)\s*(?:(?:la|el)\s+)?\d+/.test(t)) dudosas.add('rango')
+  // Oración de cada cantidad: otra cifra en ella (salvo tiempo, opciones o
+  // puntos) la vuelve parcial; un ejemplo, dudosa.
+  const original = normal(texto)
+  for (const h of halladas.sort((x, y) => x.inicio - y.inicio)) {
+    let a = h.de; while (a > 0 && !/[.;!?\n]/.test(original[a - 1])) a--
+    let b = h.a; while (b < original.length && !/[;!?\n]/.test(original[b]) && !(original[b] === '.' && !/\d/.test(original[b + 1] ?? ''))) b++
+    const oracion = original.slice(a, b)
+    if (/\bejemplo\b/.test(oracion)) dudosas.add('ejemplo')
+    // La oración sin las cantidades halladas ni las cifras de puntaje.
+    let resto = oracion
+    for (const x of [...halladas, ...valores, ...totales]) if (x.inicio >= a && x.fin <= b) resto = resto.slice(0, x.inicio - a) + ' '.repeat(x.fin - x.inicio) + resto.slice(x.fin - a)
+    const otra = new RegExp(String.raw`(?<![\w/.,])(?:\d+|${PALABRA_NUMERO})\b(?!${NO_CUENTA})(?![.,]?\d)`)
+    if (otra.test(resto.replace(/\d+\s*\/\s*\d+/g, ' '))) dudosas.add('parcial')
+    cantidades.push({ valor: h.valor, inicio: h.inicio, fin: h.fin })
+  }
+  return { valores, totales, cantidades, dudosas: [...dudosas], otras }
 }
 // Sección de puntaje (y escala) del documento según la estructura compartida.
 export function seccionDePuntaje(texto: string): { inicio: number; fin: number; texto: string } | null {
@@ -810,7 +883,7 @@ export function coherenciaDelMaterial(texto: string, reactivos: number): { incoh
     const ev = evaluarPuntaje(seccion.texto, reactivos)
     incoherencias.push(...ev.problemas)
     // Un total en las instrucciones debe coincidir con el de la sección.
-    const refs = referenciasDePuntaje(texto)
+    const refs = referenciasEstructurales(texto)
     if (ev.total !== null && refs?.totales.some((x) => Math.abs(x.valor - ev.total!) > 1e-9) && !incoherencias.includes('puntaje_incoherente')) incoherencias.push('puntaje_incoherente')
   }
   else if (valor && total && reactivos > 0 && Math.abs(reactivos * Number(valor[1].replace(',', '.')) - Number(total[1].replace(',', '.'))) > 1e-9) incoherencias.push('puntaje_incoherente')
