@@ -11,6 +11,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
 import type { Presentacion } from '@/lib/presentacion/contrato'
+import type { Residual } from '@/lib/verificacion/advertencia'
 
 export type AjusteDelTurno = { planeacionId: string; versionBase: number; grupoId: string; huella: string; formatoSolicitado?: 'word' | 'pdf' | null }
 // Vínculo documental del mensaje del asistente con el documento activo ya
@@ -25,7 +26,9 @@ export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: 
 // fuentes: procedencia que la ruta ya validó y presentó en ESTE turno; se
 // guarda con el mensaje en completar_turno_chat (nunca la del cliente ni la
 // que aparezca escrita en el texto generado).
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; identidad?: IdentidadTurno }
+// residuales: defectos objetivos del material DEFINITIVO (después de todas las
+// reparaciones), calculados por la ruta; se guardan con el mensaje.
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; identidad?: IdentidadTurno }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -67,6 +70,15 @@ export function diferirFuentesAlTurno(fuentes: FuenteConfirmada[]): boolean {
   const contexto = almacen.getStore()
   if (!contexto) return false
   contexto.fuentes = fuentes
+  return true
+}
+
+// true: los residuales del material definitivo quedan para
+// completar_turno_chat (el último cálculo gana); false: no hay turno.
+export function diferirResidualesAlTurno(residuales: Residual[]): boolean {
+  const contexto = almacen.getStore()
+  if (!contexto) return false
+  contexto.residuales = residuales
   return true
 }
 

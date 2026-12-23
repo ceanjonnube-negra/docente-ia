@@ -42,8 +42,9 @@
 import type { ContextoEducativo } from '@/lib/acervo/evidencia'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { explicacionNombraOtraLetra, PREFIJO_CLAVE, reemplazar, type SolicitudReparacion } from './correccion'
-import { auditarReactivos, comparacionDe, cumpleComparacion, evaluarReactivo, iguales, objetivoDe, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
+import { AUTOCORRECCION, auditarReactivos, bloquesDe, comparacionDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
 import { motivoErrorApi } from './verificador'
+import { advertenciaDeResiduales, DEFECTOS_RESIDUALES, MAXIMO_RESIDUALES, type Residual } from './advertencia'
 
 export const reparacionActiva = (env = process.env) => env.CORRECCION_REPARACION === '1'
 export const MODELO_REPARACION = 'claude-haiku-5-5'
@@ -89,6 +90,8 @@ export type ResultadoReparacion = {
 function esperadoDe(r: Reactivo): Q | null {
   const directo = operacionDe(r.enunciado)
   if (directo) return directo
+  const igualdad = objetivoDeIgualdad(r.enunciado)
+  if (igualdad) return igualdad
   const opcionesConOperacion = [...r.opciones.values()].some((o) => /[\d)]\s*(?:[-+*:−–×·÷]|\sx\s)\s*[\d(]/.test(o.texto))
   return opcionesConOperacion ? objetivoDe(r.enunciado) : null
 }
@@ -206,43 +209,65 @@ function planDe(r: Reactivo, defectos: DefectoReparable[]): Plan | null {
 // Texto sustituto de UNA opción: mismo formato (número o operación) y unidad,
 // valor distinto de las demás opciones (ya actualizadas) y del resultado, y
 // que no cumpla la condición exacta del enunciado. null si no hay candidato.
-function sustituto(r: Reactivo, letra: string, textos: Map<string, string>): string | null {
-  const original = r.opciones.get(letra)!.texto
+// Alcance pedagógico por fase: denominador máximo esperable (si el reactivo
+// no trabaja ya con uno mayor).
+const DENOMINADOR_MAXIMO_FASE: Record<number, number> = { 2: 4, 3: 10, 4: 12, 5: 20 }
+const denominadoresDe = (textos: string[]) => new Set(textos.flatMap((t) => [...t.matchAll(/\d+\s*\/\s*(\d+)/g)].map((m) => Number(m[1]))).filter((d) => d > 0))
+// Orden de preferencia (estable): denominadores que el reactivo ya trabaja,
+// dentro del alcance de la fase y de magnitud cercana a las demás opciones.
+function ordenarPorAlcance<T>(candidatos: T[], denominador: (c: T) => number[], magnitud: (c: T) => number, trabajados: Set<number>, maximo: number, fase: number | null): T[] {
+  const tope = Math.max(fase ? DENOMINADOR_MAXIMO_FASE[fase] ?? Infinity : Infinity, ...trabajados)
+  // Si todas las opciones y el resultado son fracciones propias (≤ 1), un
+  // distractor mayor que la unidad sale del sentido del problema.
+  const propias = maximo > 0 && maximo <= 1
+  const peso = (c: T) => { const ds = denominador(c).filter((d) => d !== 1); return (ds.every((d) => trabajados.has(d)) ? 0 : 2) + (propias && magnitud(c) > 1 ? 3 : 0) + (ds.some((d) => d > tope) ? 10 : 0) + (maximo && magnitud(c) > maximo * 2 ? 1 : 0) }
+  return candidatos.map((c, i) => ({ c, i, p: peso(c) })).filter((x) => x.p < 10).sort((x, y) => x.p - y.p || x.i - y.i).map((x) => x.c)
+}
+
+// Texto sustituto de UNA opción: mismo formato (número o operación) y unidad,
+// valor distinto de las demás opciones (ya actualizadas) y del resultado, que
+// no cumpla la condición exacta del enunciado y dentro del alcance
+// pedagógico (denominadores trabajados, fase, magnitud). La opción original
+// puede ser inválida (denominador cero, vacía): el formato se toma de las
+// demás. null si no hay candidato.
+function sustituto(r: Reactivo, letra: string, textos: Map<string, string>, fase: number | null = null): string | null {
+  const original = r.opciones.get(letra)?.texto ?? ''
   const otros = [...textos].filter(([l]) => l !== letra).map(([, t]) => t)
-  const unidad = unidadComun([...textos.values()])
+  const unidad = unidadComun(otros)
   const valorTexto = (t: string): Q | null => { const op = operacionBinaria(t); return op ? valorOperacion(op) : valorDe(t, unidad) }
   const valoresOtros = otros.map(valorTexto)
   const esperado = esperadoDe(r)
   const comparacion = comparacionDe(r.enunciado)
   const distinto = (v: Q | null) => !!v && v[0] > 0 && !valoresOtros.some((w) => iguales(w, v)) && !(esperado && iguales(esperado, v))
-  const opOriginal = operacionBinaria(original)
-  if (opOriginal) {
+  const trabajados = denominadoresDe([r.enunciado, ...otros])
+  const maximo = Math.max(...valoresOtros.filter((v): v is Q => !!v).map((v) => v[0] / v[1]), esperado ? esperado[0] / esperado[1] : 0)
+  const opOriginal = operacionBinaria(original) ?? (otros.map((t) => operacionBinaria(t)).find((o) => o) ?? null)
+  if (opOriginal && (operacionBinaria(original) || otros.every((t) => operacionBinaria(t)))) {
     // Opción que es una operación: se cambia un solo operando.
-    const candidatos = [...variaciones(opOriginal.b).map((b) => ({ ...opOriginal, b })), ...variaciones(opOriginal.a).map((a) => ({ ...opOriginal, a }))]
-    for (const c of candidatos) {
+    const crudos = [...variaciones(opOriginal.b).map((b) => ({ ...opOriginal, b })), ...variaciones(opOriginal.a).map((a) => ({ ...opOriginal, a }))]
       // Operandos absurdos: no positivos, enormes o fracciones que valen 1 («2/2»).
-      if ([c.a, c.b].some((o) => o.n <= 0 || o.d <= 0 || o.n > 99 || o.d > 99 || (o.d !== 1 && o.n === o.d))) continue
+      .filter((c) => ![c.a, c.b].some((o) => o.n <= 0 || o.d <= 0 || o.n > 99 || o.d > 99 || (o.d !== 1 && o.n === o.d)))
+    for (const c of ordenarPorAlcance(crudos, (x) => [x.a.d, x.b.d], (x) => { const v = valorOperacion(x); return v ? v[0] / v[1] : 0 }, trabajados, maximo, fase)) {
       if (comparacion && cumpleComparacion(c, comparacion)) continue
       const texto = `${escribir(c.a)} ${opOriginal.simbolo} ${escribir(c.b)}`
       if (distinto(valorOperacion(c)) && !otros.includes(texto)) return texto
     }
     return null
   }
-  const escrito = numeroEscrito(original)
-  if (!escrito) return null
+  const modelo = numeroEscrito(original) ?? otros.map((t) => numeroEscrito(t)).find((x) => x) ?? null
+  if (!modelo) return null
   const fracciones = otros.map((t) => numeroEscrito(t)?.valor).filter((v): v is Operando => !!v)
   const todasEnteras = fracciones.length > 0 && fracciones.every((v) => v.d === 1)
   const todasFraccion = fracciones.length > 0 && fracciones.every((v) => v.d !== 1)
-  const maximo = Math.max(...valoresOtros.filter((v): v is Q => !!v).map((v) => v[0] / v[1]), esperado ? esperado[0] / esperado[1] : 0)
   const opEnunciado = esperado ? operacionDelEnunciado(r.enunciado, esperado) : null
-  const candidatos = [...(opEnunciado ? erroresTipicos(opEnunciado) : []), ...(esperado ? variaciones({ n: esperado[0], d: esperado[1] }) : []), ...variaciones(escrito.valor)]
-  for (const c of candidatos) {
-    if (c.n <= 0 || c.d <= 0 || c.n > 200 || c.d > 200 || (c.d !== 1 && c.n === c.d)) continue
-    if ((todasFraccion && c.d === 1) || (todasEnteras && c.d !== 1)) continue
-    const v = valorDeOperando(c)
-    if (maximo && v[0] / v[1] > maximo * 4 + 1) continue
-    const texto = `${escribir(c)}${escrito.sufijo}`
-    if (distinto(v) && !otros.includes(texto)) return texto
+  const propio = numeroEscrito(original)?.valor
+  const crudos = [...(opEnunciado ? erroresTipicos(opEnunciado) : []), ...(esperado ? variaciones({ n: esperado[0], d: esperado[1] }) : []), ...(propio ? variaciones(propio) : []), ...fracciones.flatMap(variaciones)]
+    .filter((c) => !(c.n <= 0 || c.d <= 0 || c.n > 200 || c.d > 200 || (c.d !== 1 && c.n === c.d)))
+    .filter((c) => !((todasFraccion && c.d === 1) || (todasEnteras && c.d !== 1)))
+    .filter((c) => { const v = valorDeOperando(c); return !maximo || v[0] / v[1] <= maximo * 4 + 1 })
+  for (const c of ordenarPorAlcance(crudos, (x) => [x.d], (x) => x.n / x.d, trabajados, maximo, fase)) {
+    const texto = `${escribir(c)}${modelo.sufijo}`
+    if (distinto(valorDeOperando(c)) && !otros.includes(texto)) return texto
   }
   return null
 }
@@ -257,7 +282,7 @@ const COMENTA_DEFECTO = /tambi[eé]n (?:es|son|ser[ií]a) correct|tambi[eé]n da
 const sobraTrasReparar = (oracion: string, letras: string[]) => nombraLetra(oracion, letras) || COMENTA_DEFECTO.test(oracion)
 
 // Reparación programática de UN reactivo: texto nuevo o motivo para IA.
-export function repararReactivoProgramatico(texto: string, numero: number, defectos: DefectoReparable[]): { texto: string; semantica: 'verificada' | 'pendiente'; recortada: boolean } | { motivo: string } {
+export function repararReactivoProgramatico(texto: string, numero: number, defectos: DefectoReparable[], fase: number | null = null): { texto: string; semantica: 'verificada' | 'pendiente'; recortada: boolean } | { motivo: string } {
   const r = reactivosDe(texto).find((x) => x.numero === numero)
   if (!r) return { motivo: 'estructura' }
   const plan = planDe(r, defectos)
@@ -265,7 +290,7 @@ export function repararReactivoProgramatico(texto: string, numero: number, defec
   const textos = new Map([...r.opciones].map(([l, o]) => [l, o.texto]))
   const cambios: { inicio: number; fin: number; nuevo: string }[] = []
   for (const letra of plan.reemplazar) {
-    const nuevo = sustituto(r, letra, textos)
+    const nuevo = sustituto(r, letra, textos, fase)
     const o = r.opciones.get(letra)!
     const prefijo = texto.slice(o.inicio, o.fin).match(OPCION_PREFIJO)?.[1]
     if (!nuevo || !prefijo) return { motivo: 'sin_distractor' }
@@ -289,6 +314,191 @@ export function repararReactivoProgramatico(texto: string, numero: number, defec
     cambios.push({ inicio, fin: inicio + linea.length, nuevo: `${prefijo}${quedan.join(' ')}` })
   }
   return { texto: cambios.sort((a, b) => b.inicio - a.inicio).reduce((t, c) => reemplazar(t, c.inicio, c.fin, c.nuevo), texto), semantica: plan.semantica, recortada }
+}
+
+// ---------- Integridad estructural (antes del cálculo) ----------
+
+// Cambios por renglón entre dos versiones (alineación por subsecuencia común):
+// renglón modificado → {antes, despues}; renglón eliminado → {antes, despues: ''}.
+// Sirve para revalidar citas aunque una reparación quite renglones.
+export function cambiosPorRenglon(antes: string, despues: string): { antes: string; despues: string }[] {
+  const a = antes.split('\n')
+  const b = despues.split('\n')
+  if (a.length === b.length) return a.flatMap((l, i) => (l !== b[i] ? [{ antes: l, despues: b[i] }] : []))
+  const n = a.length
+  const m = b.length
+  const t: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0))
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1])
+  const cambios: { antes: string; despues: string }[] = []
+  let i = 0
+  let j = 0
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { i++; j++ } else if (t[i + 1][j + 1] === t[i][j]) { cambios.push({ antes: a[i], despues: b[j] }); i++; j++ } else if (t[i + 1][j] >= t[i][j + 1]) { cambios.push({ antes: a[i], despues: '' }); i++ } else j++
+  }
+  for (; i < n; i++) cambios.push({ antes: a[i], despues: '' })
+  return cambios.filter((c) => c.antes.trim())
+}
+
+export type ResultadoIntegridad = { numero: number; defecto: DefectoIntegridad; resultado: 'reparada' | 'residual'; motivo: string }
+
+// Reactivo «virtual» con un bloque de opciones dado (para evaluarlo sin
+// tocar el texto).
+const conOpciones = (r: Reactivo, opciones: { letra: string; texto: string; inicio: number; fin: number }[]): Reactivo => ({ ...r, opciones: new Map(opciones.map((o) => [o.letra, { texto: o.texto, inicio: o.inicio, fin: o.fin }])), apariciones: opciones })
+const valorFinalAutocorregido = (texto: string): string | null => {
+  const m = texto.match(AUTOCORRECCION)
+  if (!m) return null
+  const final = m[2].trim().replace(/[.;,]$/, '')
+  return !AUTOCORRECCION.test(final) && (numeroEscrito(final) || operacionBinaria(final)) ? final : null
+}
+const quitarRenglones = (texto: string, renglones: { inicio: number; fin: number }[]) => {
+  let t = texto
+  for (const x of [...renglones].sort((p, q) => q.inicio - p.inicio)) t = t.slice(0, x.inicio) + t.slice(Math.min(t.length, x.fin + 1))
+  return t
+}
+// Una reparación estructural se acepta si resuelve su defecto, no crea
+// anomalías nuevas en ningún reactivo, no cambia enunciados ni claves, y el
+// resto del material conserva sus problemas.
+function aceptarEstructural(antes: string, despues: string, numero: number, defecto: DefectoIntegridad): string | null {
+  const ra = reactivosDe(antes)
+  const rd = reactivosDe(despues)
+  const a = ra.find((x) => x.numero === numero)
+  const d = rd.find((x) => x.numero === numero)
+  if (!a || !d || ra.length !== rd.length) return 'estructura'
+  if (a.enunciado !== d.enunciado || a.claves.map((c) => `${c.letra}`).join() !== d.claves.map((c) => `${c.letra}`).join()) return 'enunciado_o_clave'
+  if (integridadDe(d).includes(defecto)) return 'persiste'
+  const firma = (rs: Reactivo[], t: string) => new Set([...rs.flatMap((r) => integridadDe(r).map((x) => `r${r.numero}.${x}`)), ...auditarReactivos(t).problemas.filter((p) => p.numero !== numero).map((p) => `r${p.numero}.${p.problema}`)])
+  const previos = firma(ra, antes)
+  const nuevos = [...firma(rd, despues)].filter((x) => !previos.has(x) && !x.startsWith(`r${numero}.`))
+  if (nuevos.length) return 'problema_nuevo'
+  if (integridadDe(d).some((x) => !integridadDe(a).includes(x))) return 'problema_nuevo'
+  return null
+}
+
+// Reparación estructural inequívoca de UN defecto de UN reactivo (código).
+function repararDefecto(texto: string, r: Reactivo, defecto: DefectoIntegridad, fase: number | null): { texto: string } | { motivo: string } {
+  if (defecto === 'bloque_duplicado') {
+    // Solo con evidencia matemática: el ÚNICO bloque completo y válido cuyo
+    // cálculo da exactamente una opción correcta (y coincide con la clave,
+    // si la hay). La clave sola no prueba nada.
+    const bloques = bloquesDe(r)
+    const validos = bloques.filter((b) => new Set(b.map((x) => x.letra)).size === b.length && b.length >= 2).filter((b) => {
+      const opciones = b.map((x) => ({ ...x, texto: valorFinalAutocorregido(x.texto) ?? x.texto }))
+      if (opciones.some((x) => DENOMINADOR_CERO.test(x.texto) || !x.texto.trim() || AUTOCORRECCION.test(x.texto))) return false
+      const e = evaluarReactivo(conOpciones(r, opciones))
+      return e.verificable && e.correctas.length === 1 && (!e.letraClave || e.letraClave === e.correctas[0])
+    })
+    if (validos.length !== 1) return { motivo: validos.length ? 'varios_bloques_validos' : 'sin_bloque_comprobable' }
+    return { texto: quitarRenglones(texto, bloques.filter((b) => b !== validos[0]).flat()) }
+  }
+  if (defecto === 'opcion_autocorregida') {
+    const cambios: { inicio: number; fin: number; nuevo: string }[] = []
+    for (const a of r.apariciones ?? []) {
+      if (!AUTOCORRECCION.test(a.texto)) continue
+      const final = valorFinalAutocorregido(a.texto)
+      const prefijo = texto.slice(a.inicio, a.fin).match(OPCION_PREFIJO)?.[1]
+      if (!final || !prefijo) return { motivo: 'valor_final_ambiguo' }
+      cambios.push({ inicio: a.inicio, fin: a.fin, nuevo: `${prefijo}${final}` })
+    }
+    return { texto: cambios.sort((p, q) => q.inicio - p.inicio).reduce((t, c) => reemplazar(t, c.inicio, c.fin, c.nuevo), texto) }
+  }
+  if (defecto === 'letras_repetidas') {
+    // Letras en orden (a, b, c…) solo si ninguna clave ni explicación se
+    // refiere a una letra que cambia de opción.
+    const apariciones = r.apariciones ?? []
+    const nuevas = apariciones.map((a, i) => ({ ...a, nueva: 'abcde'[i] }))
+    if (nuevas.some((x) => !x.nueva)) return { motivo: 'demasiadas_opciones' }
+    const cambian = nuevas.filter((x) => x.letra !== x.nueva || apariciones.filter((y) => y.letra === x.letra).length > 1).map((x) => x.letra)
+    if (r.claves.some((c) => c.letra && cambian.includes(c.letra))) return { motivo: 'clave_comprometida' }
+    const fijos = new Set([r.inicio, ...apariciones.map((a) => a.inicio), ...r.claves.map((c) => c.inicio)])
+    let pos = r.inicio
+    for (const linea of texto.slice(r.inicio, r.fin).split('\n')) { if (!fijos.has(pos) && nombraLetra(linea, cambian)) return { motivo: 'explicacion_comprometida' }; pos += linea.length + 1 }
+    const cambios = nuevas.filter((x) => x.letra !== x.nueva).map((x) => { const linea = texto.slice(x.inicio, x.fin); return { inicio: x.inicio, fin: x.fin, nuevo: linea.replace(/^(\s*\(?)([a-eA-E])(\)|\.)/, (_, p1, l, p3) => `${p1}${l === l.toUpperCase() ? x.nueva.toUpperCase() : x.nueva}${p3}`) } })
+    return { texto: cambios.sort((p, q) => q.inicio - p.inicio).reduce((t, c) => reemplazar(t, c.inicio, c.fin, c.nuevo), texto) }
+  }
+  if (defecto === 'denominador_cero' || defecto === 'opcion_vacia') {
+    // Una opción sin valor nunca es la correcta: se sustituye por un
+    // distractor válido SOLO si el resultado es calculable (prueba de que no
+    // se quita ni se agrega otra respuesta correcta) y la clave no la señala.
+    const invalidas = [...r.opciones].filter(([, o]) => (defecto === 'denominador_cero' ? DENOMINADOR_CERO.test(o.texto) : !o.texto.trim() || /^[\s_.\-–—]*$/.test(o.texto)))
+    if (r.claves.some((c) => c.letra && invalidas.some(([l]) => l === c.letra))) return { motivo: 'clave_en_opcion_invalida' }
+    const sinInvalidas = conOpciones(r, [...r.opciones].filter(([l]) => !invalidas.some(([x]) => x === l)).map(([letra, o]) => ({ letra, ...o })))
+    if (!esperadoDe(sinInvalidas) && !comparacionDe(r.enunciado)) return { motivo: 'resultado_no_calculable' }
+    const textos = new Map([...r.opciones].map(([l, o]) => [l, o.texto]))
+    const cambios: { inicio: number; fin: number; nuevo: string }[] = []
+    for (const [letra, o] of invalidas) {
+      textos.delete(letra)
+      const nuevo = sustituto(r, letra, textos, fase)
+      const prefijo = texto.slice(o.inicio, o.fin).match(OPCION_PREFIJO)?.[1]
+      if (!nuevo || !prefijo) return { motivo: 'sin_distractor' }
+      textos.set(letra, nuevo)
+      cambios.push({ inicio: o.inicio, fin: o.fin, nuevo: `${prefijo}${nuevo}` })
+    }
+    return { texto: cambios.sort((p, q) => q.inicio - p.inicio).reduce((t, c) => reemplazar(t, c.inicio, c.fin, c.nuevo), texto) }
+  }
+  // Clave sin opción, numeración duplicada o cantidad de opciones distinta de
+  // la pedida: no hay una reparación inequívoca por código.
+  return { motivo: 'sin_reparacion_inequivoca' }
+}
+
+// Orden: bloques duplicados (quitar el bloque inválido elimina también sus
+// autocorrecciones), autocorrecciones, letras repetidas, opciones sin valor.
+const ORDEN_INTEGRIDAD: DefectoIntegridad[] = ['bloque_duplicado', 'opcion_autocorregida', 'letras_repetidas', 'denominador_cero', 'opcion_vacia', 'clave_sin_opcion', 'numeracion_duplicada', 'cantidad_opciones']
+
+// Integridad estructural del material: cada defecto se repara por código si
+// es inequívoco (y se valida) o queda como residual explícito. Una pasada.
+export function repararIntegridad(texto: string, o: { opcionesEsperadas?: number | null; fase?: number | null } = {}): { texto: string; resultados: ResultadoIntegridad[] } {
+  let actual = texto
+  const resultados: ResultadoIntegridad[] = []
+  const repetidos = (t: string) => { const vistos = new Set<number>(); return new Set(reactivosDe(t).map((r) => r.numero).filter((n) => vistos.has(n) || !vistos.add(n))) }
+  const numeros = [...new Set(reactivosDe(actual).map((r) => r.numero))]
+  for (const numero of numeros) {
+    for (const defecto of ORDEN_INTEGRIDAD) {
+      const r = reactivosDe(actual).find((x) => x.numero === numero)
+      if (!r || !integridadDe(r, { opcionesEsperadas: o.opcionesEsperadas, numerosRepetidos: repetidos(actual) }).includes(defecto)) continue
+      const intento = defecto === 'numeracion_duplicada' || defecto === 'cantidad_opciones' ? { motivo: 'sin_reparacion_inequivoca' } : repararDefecto(actual, r, defecto, o.fase ?? null)
+      const motivo = 'texto' in intento ? aceptarEstructural(actual, intento.texto, numero, defecto) : intento.motivo
+      if ('texto' in intento && !motivo) { actual = intento.texto; resultados.push({ numero, defecto, resultado: 'reparada', motivo: 'validada' }) } else resultados.push({ numero, defecto, resultado: 'residual', motivo: motivo! })
+    }
+  }
+  // Renglones vacíos consecutivos que dejó una eliminación: uno solo.
+  if (resultados.some((x) => x.defecto === 'bloque_duplicado' && x.resultado === 'reparada') && !/\n{3,}/.test(texto)) actual = actual.replace(/\n{3,}/g, '\n\n')
+  return { texto: actual, resultados }
+}
+
+// Niveles de validación del texto definitivo (nunca se declara una
+// validación semántica que no ocurrió).
+export function nivelesDeValidacion(texto: string, semanticaPendiente: number): string {
+  const reactivos = reactivosDe(texto)
+  const estados = reactivos.map(evaluarReactivo)
+  const estructura = reactivos.filter((r) => !integridadDe(r).length).length
+  const calculo = estados.filter((e) => e.verificable && !e.problemas.length).length
+  return `estructura_ok=${estructura}/${reactivos.length} calculo_ok=${calculo} semantica_pendiente=${semanticaPendiente} semantica_validada=0`
+}
+
+export function lineaIntegridad(resultados: ResultadoIntegridad[], ruta: string, niveles: string, ms: number): string {
+  const detalle = resultados.map((x) => `r${x.numero}.${x.defecto}.${x.resultado}.${x.motivo}`).join(';') || '-'
+  return `[INTEGRIDAD] ruta=${ruta} reparadas=${resultados.filter((x) => x.resultado === 'reparada').length} residuales=${resultados.filter((x) => x.resultado === 'residual').length} detalle=${detalle} ${niveles} ms=${ms}`
+}
+
+// Defectos objetivos que el material DEFINITIVO conserva (después de todas
+// las reparaciones): la única fuente de verdad de la advertencia del docente.
+// Incluye requisitos del pedido que el cliente no conoce (cantidad de opciones).
+export function residualesDe(texto: string, o: { opcionesEsperadas?: number | null } = {}): Residual[] {
+  const a = auditarReactivos(texto, o)
+  const validos = new Set<string>(DEFECTOS_RESIDUALES)
+  const lista: Residual[] = [
+    ...a.problemas.filter((p) => validos.has(p.problema) && p.numero >= 1 && p.numero <= 99).map((p) => ({ reactivo: p.numero, defecto: p.problema as Residual['defecto'] })),
+    ...a.material.filter((m) => validos.has(m)).map((m) => ({ reactivo: null, defecto: m as Residual['defecto'] })),
+  ]
+  return lista.filter((r, i) => lista.findIndex((x) => x.reactivo === r.reactivo && x.defecto === r.defecto) === i).slice(0, MAXIMO_RESIDUALES)
+}
+// Advertencia del texto (servidor y pruebas): misma fuente que la del cliente.
+export const advertenciaMaterial = (texto: string, o: { opcionesEsperadas?: number | null } = {}) => advertenciaDeResiduales(residualesDe(texto, o))
+
+// Requisito explícito de opciones en el pedido del docente («con cuatro opciones»).
+export function opcionesSolicitadas(mensaje: string): number | null {
+  const m = mensaje.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().match(/\b(dos|tres|cuatro|cinco|[2-5])\s+opciones\b/)
+  return m ? ({ dos: 2, tres: 3, cuatro: 4, cinco: 5 } as Record<string, number>)[m[1]] ?? Number(m[1]) : null
 }
 
 // ---------- Respaldo con IA ----------
@@ -428,7 +638,7 @@ export async function repararMaterial(cliente: ClienteMensajes, texto: string, r
   // 1. Programática: cada reactivo se acepta o se revierte solo.
   const paraIA: number[] = []
   for (const s of solicitados) {
-    const p = repararReactivoProgramatico(actual, s.numero, s.defectos)
+    const p = repararReactivoProgramatico(actual, s.numero, s.defectos, opciones.destino?.fase ?? null)
     const motivo = 'texto' in p ? aceptarReparacion(actual, p.texto, s.numero, { procedimientoRecortado: p.recortada }) : p.motivo
     if ('texto' in p && !motivo) {
       actual = p.texto
@@ -442,9 +652,7 @@ export async function repararMaterial(cliente: ClienteMensajes, texto: string, r
     .filter((s) => { const r = reactivosDe(actual).find((x) => x.numero === s.numero)!; return r.claves.length || esperadoDe(r) || comparacionDe(r.enunciado) })
   for (const n of paraIA) if (!pendientes.some((s) => s.numero === n)) reactivos.push({ numero: n, resultado: 'no_reparable', motivo: 'sin_ancla_verificable' })
   const cierre = (extra: Partial<ResultadoReparacion> = {}): ResultadoReparacion => {
-    const a = texto.split('\n')
-    const b = actual.split('\n')
-    const cambios = a.length === b.length ? a.flatMap((l, i) => (l !== b[i] ? [{ antes: l, despues: b[i] }] : [])) : []
+    const cambios = cambiosPorRenglon(texto, actual)
     const aplicadas = reactivos.filter((x) => x.resultado === 'aplicada').length
     const orden = reactivos.sort((x, y) => x.numero - y.numero)
     return { ...base, texto: actual, cambio: actual !== texto, cambios, reactivos: orden, programaticas, enviadosIA: pendientes.length, residuales: objetivos(actual), estado: aplicadas === solicitados.length ? 'reparado' : aplicadas ? 'parcial' : 'sin_cambios', ms: Date.now() - t0, ...extra }

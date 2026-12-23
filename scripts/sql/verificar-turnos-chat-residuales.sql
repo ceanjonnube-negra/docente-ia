@@ -1,0 +1,92 @@
+-- Pruebas de la migración 20261226000000 (residuales del material guardados
+-- por el servidor al completar un turno) en PostgreSQL LOCAL, actuando como cada
+-- rol real (authenticated con su JWT, service_role).
+\set ON_ERROR_STOP on
+\set A 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+\set B 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+\set GA 'a1000000-0000-4000-8000-000000000001'
+\set GB 'b1000000-0000-4000-8000-000000000001'
+\set CA 'ca000000-0000-4000-8000-000000000001'
+\set CB 'cb000000-0000-4000-8000-000000000001'
+
+create table public.resultados (n serial primary key, nombre text not null, ok boolean not null);
+grant all on public.resultados to public;
+grant usage on sequence public.resultados_n_seq to public;
+create function public.intentar(p_sql text) returns text language plpgsql as $$ begin execute p_sql; return 'ok'; exception when others then return coalesce(nullif(sqlerrm, ''), sqlstate); end $$;
+grant execute on function public.intentar(text) to public;
+
+insert into public.perfiles_docentes values (:'A'), (:'B');
+insert into public.grupos values (:'GA', :'A'), (:'GB', :'B');
+insert into public.conversaciones_chat (id, docente_id, grupo_id) values (:'CA', :'A', :'GA'), (:'CB', :'B', :'GB');
+insert into public.mensajes_chat (id, conversacion_id, docente_id, rol, texto) values
+  (:'CA' || ':m1', :'CA', :'A', 'usuario', '¿Qué es la fotosíntesis?'),
+  (:'CA' || ':m2', :'CA', :'A', 'usuario', 'Otra pregunta'),
+  (:'CA' || ':m3', :'CA', :'A', 'usuario', 'Sin fuentes');
+
+-- Turnos del docente A (protocolo 1: el servidor materializa el mensaje).
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false) \gset
+select public.adquirir_turno_chat('req-r-0001', :'CA', :'CA' || ':m1', repeat('1', 64), 1::smallint, null, 210) as r1 \gset
+select :'r1'::jsonb->>'ejecucion_id' as e1, :'r1'::jsonb->'turno'->>'id' as t1 \gset
+reset role;
+
+\set FUENTE '{"tipo":"acervo","identidad":"edu:sep:prueba","autoridad":"factual","titulo":"Libro — SEP","url":"https://ejemplo.invalid","pagina":12,"ciclo":"2025-2026","edicionAnterior":false,"nota":"p. 12","consultadoEn":"2026-12-22T00:00:00Z"}'
+\set RES '[{"reactivo":4,"defecto":"sin_opcion_correcta"},{"reactivo":null,"defecto":"escala_incompleta"},{"reactivo":7,"defecto":"cantidad_opciones"}]'
+
+set role service_role;
+insert into resultados (nombre, ok) values ('1a. Defecto fuera de la lista cerrada, clave extra o reactivo inválido: contenido_invalido y el turno sigue intacto (atómico)',
+  public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t1', :'e1', 'crudo', 'Texto', '{"residuales":[{"reactivo":1,"defecto":"inventado"}]}')) like '%contenido_invalido%'
+  and public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t1', :'e1', 'crudo', 'Texto', '{"residuales":[{"reactivo":1,"defecto":"denominador_cero","opcion":"3/0"}]}')) like '%contenido_invalido%'
+  and public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t1', :'e1', 'crudo', 'Texto', '{"residuales":[{"reactivo":100,"defecto":"denominador_cero"}]}')) like '%contenido_invalido%'
+  and public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t1', :'e1', 'crudo', 'Texto', '{"residuales":[{"reactivo":"4","defecto":"denominador_cero"}]}')) like '%contenido_invalido%'
+  and (select estado from public.turnos_chat where id = :'t1') = 'generating' and not exists (select 1 from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1'));
+insert into resultados (nombre, ok) values ('1b. Más de 60, vacío o sin arreglo: contenido_invalido',
+  public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t1', :'e1', 'crudo', 'Texto', jsonb_build_object('residuales', (select jsonb_agg(jsonb_build_object('reactivo', (n % 99) + 1, 'defecto', 'opcion_vacia')) from generate_series(1, 61) n)))) like '%contenido_invalido%'
+  and public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t1', :'e1', 'crudo', 'Texto', '{"residuales":[]}')) like '%contenido_invalido%'
+  and public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t1', :'e1', 'crudo', 'Texto', '{"residuales":{"reactivo":1,"defecto":"opcion_vacia"}}')) like '%contenido_invalido%');
+select public.completar_turno_chat(:'t1', :'e1', 'crudo', 'Examen…', true, null, jsonb_build_object('fuentesConfirmadas', jsonb_build_array(:'FUENTE'::jsonb), 'residuales', :'RES'::jsonb)) as c1 \gset
+insert into resultados (nombre, ok) values ('1c. Residuales válidos JUNTO con fuentesConfirmadas: ambos en la MISMA inserción del mensaje, con sus metadatos de turno',
+  (:'c1'::jsonb->>'resultado') = 'completado'
+  and (select jsonb_array_length(contenido->'residuales') from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1') = 3
+  and (select contenido->'residuales'->1->'reactivo' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1') = 'null'::jsonb
+  and (select contenido->'fuentesConfirmadas'->0->>'identidad' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1') = 'edu:sep:prueba'
+  and (select contenido->>'turnoId' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1') = :'t1');
+select public.completar_turno_chat(:'t1', :'e1', 'otra vez', 'Otro texto', true, null, jsonb_build_object('residuales', '[{"reactivo":1,"defecto":"opcion_vacia"}]'::jsonb)) as c1b \gset
+insert into resultados (nombre, ok) values ('1d. Idempotencia: completar otra vez se rechaza; ni el mensaje ni sus residuales cambian (sin duplicados)',
+  (:'c1b'::jsonb->>'resultado') = 'rechazado'
+  and (select count(*) from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1') = 1
+  and (select jsonb_array_length(contenido->'residuales') from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1') = 3);
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false) \gset
+select public.adquirir_turno_chat('req-r-0003', :'CA', :'CA' || ':m3', repeat('3', 64), 1::smallint, null, 210) as r3 \gset
+select :'r3'::jsonb->>'ejecucion_id' as e3, :'r3'::jsonb->'turno'->>'id' as t3 \gset
+insert into resultados (nombre, ok) values ('2a. El docente NO puede completar un turno con residuales (solo service_role)',
+  public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t3', :'e3', 'crudo', 'Texto', jsonb_build_object('residuales', :'RES'::jsonb))) <> 'ok');
+insert into resultados (nombre, ok) values ('2b. RLS: el docente lee los residuales de su mensaje',
+  (select contenido->'residuales'->0->>'defecto' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1') = 'sin_opcion_correcta');
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'B', false) \gset
+insert into resultados (nombre, ok) values ('2c. RLS: otro docente no ve el mensaje ni sus residuales',
+  not exists (select 1 from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1'));
+reset role;
+
+set role service_role;
+select public.completar_turno_chat(:'t3', :'e3', 'crudo', 'Material sin residuales', true, null, jsonb_build_object('fuentesConfirmadas', jsonb_build_array(:'FUENTE'::jsonb))) as c3 \gset
+insert into resultados (nombre, ok) values ('3a. Compatibilidad: sin la clave se guarda como antes (fuentesConfirmadas intactas, sin residuales)',
+  (:'c3'::jsonb->>'resultado') = 'completado' and not ((select contenido from public.mensajes_chat where id = :'CA' || ':turno-' || :'t3') ? 'residuales')
+  and (select contenido->'fuentesConfirmadas'->0->>'tipo' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t3') = 'acervo');
+insert into resultados (nombre, ok) values ('3b. Los mensajes históricos no cambian (la migración no toca datos)',
+  (select texto from public.mensajes_chat where id = :'CA' || ':m2') = 'Otra pregunta' and not ((select contenido from public.mensajes_chat where id = :'CA' || ':m2') ? 'residuales'));
+reset role;
+
+\echo == Resultados
+select n, case when ok then '✓' else '✗' end as r, nombre from public.resultados order by n;
+select count(*) filter (where not ok) as fallidas from public.resultados \gset
+\if :fallidas
+  \echo FALLARON :fallidas
+  select 1/0;
+\endif

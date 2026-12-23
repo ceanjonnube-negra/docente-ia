@@ -161,6 +161,19 @@ export function cumpleComparacion(o: OperacionBinaria, c: Comparacion): boolean 
   return c === 'mayor_que_ambos' ? menor(x, v) && menor(y, v) : menor(v, x) && menor(v, y)
 }
 const PROPIEDAD = /\b(?:denominador|numerador|multiplo|m\.?\s?c\.?\s?m\b|minimo comun|divisor|factor comun|procedimiento|pasos?\b|primero\b|despues\b|estrategia|que operacion|cual operacion|que se hace|como se\b|por que\b|error|equivoca|mayor\b|menor\b|compar|orden|aproxima|estima|redonde|equivalen|simplific|minima expresion|irreducible|representa|se lee\b)/
+// Preguntas sobre una FORMA concreta (simplificar, irreducible, número mixto,
+// un denominador dado…): ahí dos opciones del mismo valor son distintas a
+// propósito (9/12 y 3/4). En cualquier otra pregunta, dos opciones del mismo
+// valor sí son un defecto, aunque no se pueda calcular la respuesta.
+const FORMA = /\b(?:simplific|minima expresion|irreducible|fraccion impropia|numero mixto|con denominador \d+|en (?:medios|tercios|cuartos|quintos|sextos|septimos|octavos|novenos|decimos|centesimos)\b|en forma de|decimal|porcentaje|se escribe|se lee|representacion grafica)/
+export const preguntaPorForma = (enunciado: string) => FORMA.test(normal(sinAclaraciones(enunciado)))
+// «¿Cuál es equivalente a 1/4?», «igual a 3/5»: objetivo = ese valor (si no
+// se pide además una forma concreta).
+export function objetivoDeIgualdad(enunciado: string): Q | null {
+  if (preguntaPorForma(enunciado)) return null
+  const m = normal(sinAclaraciones(enunciado)).match(/\b(?:equivalentes?|igual(?:es)?)\s+a\s+(\d+(?:\s*\/\s*\d+)?)(?!\s*[\d/])/)
+  return m ? racional(m[1]) : null
+}
 export function objetivoDelEnunciado(enunciado: string): Objetivo {
   return PROPIEDAD.test(normal(sinAclaraciones(enunciado))) ? 'propiedad' : 'resultado'
 }
@@ -172,6 +185,10 @@ export type Reactivo = {
   fin: number
   enunciado: string
   opciones: Map<string, { texto: string; inicio: number; fin: number }>
+  // TODAS las opciones leídas, en su orden original (con letras repetidas o
+  // bloques duplicados); «opciones» es la vista por letra (la última gana) y
+  // solo es confiable si la integridad del reactivo es correcta.
+  apariciones?: { letra: string; texto: string; inicio: number; fin: number }[]
   claves: Clave[]
   // Operaciones explícitas de su solución o explicación (texto).
   operaciones: string[]
@@ -183,7 +200,7 @@ export type Seccion = 'encabezado' | 'enunciado' | 'opcion' | 'respuesta' | 'cla
 // («Pregunta 1:»).
 const PREFIJO = String.raw`(?:(?:_{2,}|\.{3,}|\(\s*\)|\[\s*\]|[☐□▢◻⬜])\s*)?(?:(?:pregunta|reactivo|ejercicio|problema)\s+)?`
 const NUMERADO = new RegExp(String.raw`^\s*${PREFIJO}(\d{1,2})\s*[.):]\s+(.+)$`, 'i')
-const OPCION = /^\s*(?:\(([a-eA-E])\)|([a-e])[).]|([A-E])\))\s*(.+?)\s*$/
+const OPCION = /^\s*(?:\(([a-eA-E])\)|([a-e])[).]|([A-E])\))\s*(.*?)\s*$/
 const RESPUESTA = /^\s*(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*:\s*(.+?)\s*$/i
 // Operación o explicación escrita de una solución: «Operación: …»,
 // «Procedimiento: …» o un renglón entre paréntesis tras la respuesta.
@@ -193,7 +210,11 @@ const RENGLON_CLAVE = new RegExp(String.raw`^\s*${PREFIJO}(\d{1,2})\s*(?:[—–
 const esTitulo = (l: string) => /^\s*(?:#{1,6}\s|[\p{Extended_Pictographic}])/u.test(l) || (/[A-ZÁÉÍÓÚÑ]{4}/.test(l) && l.trim() === l.trim().toUpperCase() && !/[?¿]/.test(l) && l.trim().length < 70)
 const esTituloDeClaves = (l: string) => esTitulo(l) && /respuestas?|claves?|soluci[oó]n|solucionario/i.test(l)
 
-function claveDe(valor: string, inicio: number, fin: number, seccion: Clave['seccion']): Clave {
+// Prefijo interno de una clave («Reactivo 6 — Respuesta: c) 1/4», «6. Clave
+// correcta: b»): se quita antes de leer la letra, en línea o en la sección.
+const PREFIJO_INTERNO_CLAVE = /^(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)(?:\s+(?:correcta|esperada))?\s*[:=—–-]\s*/i
+function claveDe(crudo: string, inicio: number, fin: number, seccion: Clave['seccion']): Clave {
+  const valor = crudo.replace(PREFIJO_INTERNO_CLAVE, '')
   const m = valor.match(/^\(?([a-eA-E])\)\s*(.*)$/) ?? valor.match(/^([a-eA-E])\s*$/) ?? valor.match(/^([a-eA-E])[.:]\s+(.*)$/)
   return { letra: m ? m[1].toLowerCase() : null, valor: m ? (m[2] ?? '').trim() : valor.trim(), inicio, fin, seccion }
 }
@@ -226,7 +247,7 @@ export function reactivosDe(texto: string): Reactivo[] {
     if (n) {
       trasVacio = false
       if (actual) actual.fin = inicio
-      actual = { numero: Number(n[1]), inicio, fin, enunciado: n[2].trim(), opciones: new Map(), claves: [], operaciones: [] }
+      actual = { numero: Number(n[1]), inicio, fin, enunciado: n[2].trim(), opciones: new Map(), apariciones: [], claves: [], operaciones: [] }
       reactivos.push(actual)
       continue
     }
@@ -240,7 +261,7 @@ export function reactivosDe(texto: string): Reactivo[] {
     const w = linea.match(OPERACION_ESCRITA)
     if (w) { const v = w[1] ?? w[2]; if (!VACIO.test(v)) actual.operaciones.push(v); continue }
     const o = linea.match(OPCION)
-    if (o) { actual.opciones.set((o[1] ?? o[2] ?? o[3]).toLowerCase(), { texto: o[4], inicio, fin }); continue }
+    if (o) { const letra = (o[1] ?? o[2] ?? o[3]).toLowerCase(); actual.apariciones!.push({ letra, texto: o[4], inicio, fin }); actual.opciones.set(letra, { texto: o[4], inicio, fin }); continue }
   }
   return reactivos
 }
@@ -264,12 +285,44 @@ export const tramosDe = (r: Reactivo): [number, number][] => [[r.inicio, r.fin],
 
 // opciones_equivalentes: dos o más opciones con el mismo valor (sin afirmar que
 // sean correctas: se registra aunque el enunciado no dé un resultado calculable).
-export type Problema = 'clave_incorrecta' | 'multiples_correctas' | 'sin_opcion_correcta' | 'opciones_equivalentes' | 'respuesta_incorrecta' | 'procedimiento_incorrecto' | 'operacion_incorrecta' | 'respuesta_inconsistente_con_operacion'
+// Integridad estructural (antes de cualquier cálculo): un reactivo con alguna
+// de estas anomalías no se evalúa por valores hasta repararla; nunca queda
+// como «no verificable» en silencio.
+export type DefectoIntegridad = 'bloque_duplicado' | 'letras_repetidas' | 'opcion_vacia' | 'denominador_cero' | 'opcion_autocorregida' | 'clave_sin_opcion' | 'numeracion_duplicada' | 'cantidad_opciones'
+export const DEFECTOS_INTEGRIDAD: readonly DefectoIntegridad[] = ['bloque_duplicado', 'letras_repetidas', 'opcion_vacia', 'denominador_cero', 'opcion_autocorregida', 'clave_sin_opcion', 'numeracion_duplicada', 'cantidad_opciones']
+export const DENOMINADOR_CERO = /\b\d+\s*\/\s*0+\b(?![.,]\d)/
+// Autocorrección del generador dentro de una opción («4/16 no, mejor: 3/16»).
+export const AUTOCORRECCION = /^(.*?)[\s,;—–-]*\b(?:no,?\s+mejor|mejor\s+dicho|quise\s+decir|perd[oó]n|corrijo|digo|en\s+realidad)\b[\s,:;—–-]*(.+)$/i
+// Bloques de opciones: cada vez que la secuencia vuelve a la letra «a».
+export function bloquesDe(r: Reactivo): NonNullable<Reactivo['apariciones']>[] {
+  const bloques: NonNullable<Reactivo['apariciones']>[] = []
+  for (const a of r.apariciones ?? []) { if (a.letra === 'a' || !bloques.length) bloques.push([]); bloques[bloques.length - 1].push(a) }
+  return bloques
+}
+export function integridadDe(r: Reactivo, o: { opcionesEsperadas?: number | null; numerosRepetidos?: ReadonlySet<number> } = {}): DefectoIntegridad[] {
+  const defectos = new Set<DefectoIntegridad>()
+  const apariciones = r.apariciones ?? []
+  const bloques = bloquesDe(r)
+  const letras = apariciones.map((a) => a.letra)
+  if (bloques.length > 1 && bloques.filter((b) => b.length >= 2).length > 1) defectos.add('bloque_duplicado')
+  else if (new Set(letras).size !== letras.length) defectos.add('letras_repetidas')
+  for (const a of apariciones) {
+    if (VACIO.test(a.texto)) defectos.add('opcion_vacia')
+    if (DENOMINADOR_CERO.test(a.texto)) defectos.add('denominador_cero')
+    if (AUTOCORRECCION.test(a.texto)) defectos.add('opcion_autocorregida')
+  }
+  if (r.opciones.size && r.claves.some((c) => c.letra && !r.opciones.has(c.letra))) defectos.add('clave_sin_opcion')
+  if (o.numerosRepetidos?.has(r.numero)) defectos.add('numeracion_duplicada')
+  if (o.opcionesEsperadas && r.opciones.size >= 2 && !defectos.has('bloque_duplicado') && new Set(letras).size !== o.opcionesEsperadas) defectos.add('cantidad_opciones')
+  return [...defectos]
+}
+
+export type Problema = DefectoIntegridad | 'clave_incorrecta' | 'multiples_correctas' | 'sin_opcion_correcta' | 'opciones_equivalentes' | 'respuesta_incorrecta' | 'procedimiento_incorrecto' | 'operacion_incorrecta' | 'respuesta_inconsistente_con_operacion'
 export type EstadoReactivo = {
   numero: number
   // La respuesta se comprueba contra el enunciado (directo o inverso).
   verificable: boolean
-  tipo: 'directo' | 'inverso' | 'comparacion' | null
+  tipo: 'directo' | 'inverso' | 'comparacion' | 'igualdad' | null
   correctas: string[]
   letraClave: string | null
   // Aritmética explícita de la solución (no prueba el planteamiento).
@@ -334,6 +387,10 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
     resultadoEscrito = p.final
   }
   const base: EstadoReactivo = { numero: r.numero, verificable: false, tipo: null, correctas: [], letraClave, operaciones, problemas }
+  // Integridad primero: con anomalías estructurales no hay conclusión por
+  // valores (la vista por letra no es confiable), pero el defecto queda.
+  const integridad = integridadDe(r).filter((d) => d !== 'cantidad_opciones' && d !== 'numeracion_duplicada')
+  if (integridad.length) return { ...base, problemas: [...new Set([...problemas, ...integridad])] }
   // Condición exacta sobre cada opción («mayor que ambos factores»): se
   // comprueba aunque la pregunta no pida un valor.
   const comparacion = comparacionDe(r.enunciado)
@@ -345,9 +402,33 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
     for (const c of r.claves) if (c.letra && !correctas.includes(c.letra)) problemas.push('clave_incorrecta')
     return { ...base, verificable: true, tipo: 'comparacion', correctas, problemas: [...new Set(problemas)] }
   }
-  // Pregunta por una propiedad (no por el valor): no verificable, y la
-  // igualdad de valores entre opciones tampoco es un defecto demostrable.
-  if (objetivoDelEnunciado(r.enunciado) === 'propiedad') return { ...base, problemas: [...new Set(problemas)] }
+  // Igual a un valor dado: correctas = opciones con ese valor.
+  const igualdad = objetivoDeIgualdad(r.enunciado)
+  if (igualdad && r.opciones.size >= 2) {
+    const unidadI = unidadComun([...r.opciones.values()].map((o) => o.texto))
+    const valoresI = [...r.opciones].map(([l, o]) => [l, valorDe(o.texto, unidadI)] as const)
+    if (valoresI.every(([, v]) => v)) {
+      const correctas = valoresI.filter(([, v]) => iguales(v, igualdad)).map(([l]) => l)
+      if (!correctas.length) problemas.push('sin_opcion_correcta')
+      if (correctas.length > 1) problemas.push('multiples_correctas')
+      for (const c of r.claves) if (c.letra && !correctas.includes(c.letra)) problemas.push('clave_incorrecta')
+      const grupos = new Map<string, string[]>()
+      for (const [l, v] of valoresI) if (!iguales(v, igualdad)) grupos.set(`${v![0]}/${v![1]}`, [...(grupos.get(`${v![0]}/${v![1]}`) ?? []), l])
+      if ([...grupos.values()].some((ls) => ls.length > 1)) problemas.push('opciones_equivalentes')
+      return { ...base, verificable: true, tipo: 'igualdad', correctas, problemas: [...new Set(problemas)] }
+    }
+  }
+  // Pregunta por una propiedad (no por el valor): no verificable. Dos
+  // opciones del mismo valor siguen siendo un defecto, salvo que se pregunte
+  // por una forma concreta.
+  if (objetivoDelEnunciado(r.enunciado) === 'propiedad') {
+    if (r.opciones.size >= 2 && !preguntaPorForma(r.enunciado)) {
+      const unidadP = unidadComun([...r.opciones.values()].map((o) => o.texto))
+      const valoresP = [...r.opciones.values()].map((o) => { const op = operacionBinaria(o.texto); return op ? valorOperacion(op) : valorDe(o.texto, unidadP) })
+      if (valoresP.every((v) => v) && new Set(valoresP.map((v) => `${v![0]}/${v![1]}`)).size < valoresP.length) problemas.push('opciones_equivalentes')
+    }
+    return { ...base, problemas: [...new Set(problemas)] }
+  }
   if (r.opciones.size) {
     const textos = [...r.opciones.values()].map((o) => o.texto)
     const unidad = unidadComun(textos)
@@ -439,9 +520,15 @@ export type Auditoria = {
   material: Incoherencia[]
   rubrica: { criterios: number; minimo: number; maximo: number; rangos: number } | null
 }
-export function auditarReactivos(texto: string): Auditoria {
+export function auditarReactivos(texto: string, o: { opcionesEsperadas?: number | null } = {}): Auditoria {
   const reactivos = reactivosDe(texto)
-  const estados = reactivos.map(evaluarReactivo)
+  const vistos = new Set<number>()
+  const numerosRepetidos = new Set(reactivos.map((r) => r.numero).filter((n) => vistos.has(n) || !vistos.add(n)))
+  const estados = reactivos.map((r) => {
+    const e = evaluarReactivo(r)
+    const extra = integridadDe(r, { ...o, numerosRepetidos }).filter((d) => d === 'cantidad_opciones' || d === 'numeracion_duplicada')
+    return extra.length ? { ...e, problemas: [...new Set([...e.problemas, ...extra])] } : e
+  })
   const coherencia = coherenciaDelMaterial(texto, estados.length)
   const conOpciones = reactivos.filter((r) => r.opciones.size >= 2).map((r) => r.opciones.size).sort((x, y) => x - y)
   return {

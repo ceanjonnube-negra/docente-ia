@@ -8,12 +8,14 @@ import { readFileSync } from 'node:fs'
 import { contextoDeDestino, gradoExplicito } from '../lib/acervo/evidencia'
 import { conIdentidadMaterial, tipoMaterialDelTexto, tipoMaterialExplicito, tituloDeMaterialSolicitado } from '../lib/asistente/documentos'
 import { tipoDelDocumento } from '../lib/asistente/confirmacionOperacion'
-import { advertenciaMaterial } from '../lib/verificacion/advertencia'
-import { corregirMaterial } from '../lib/verificacion/correccion'
-import { auditarReactivos, evaluarReactivo, reactivosDe } from '../lib/verificacion/reactivos'
+import { advertenciaDeResiduales, leerResiduales } from '../lib/verificacion/advertencia'
+import { ajustarCitas, corregirMaterial } from '../lib/verificacion/correccion'
+import { auditarReactivos, evaluarReactivo, integridadDe, reactivosDe } from '../lib/verificacion/reactivos'
 import { APIConnectionTimeoutError, APIUserAbortError } from '@anthropic-ai/sdk'
 import { costoEstimadoUsd, medirCliente, TelemetriaTurno } from '../lib/asistente/telemetriaUso'
-import { lineaReparacion, reactivosParaReparar, repararMaterial, repararReactivoProgramatico, solicitudReparacion, instruccionesReparacion } from '../lib/verificacion/reparacion'
+import { marcadorFuentesConfirmadas, marcadorResiduales, mensajeDeRespuesta } from '../lib/asistente/textoFinalChat'
+import { textoParaCopiar } from '../lib/asistente/copiarRespuesta'
+import { advertenciaMaterial, cambiosPorRenglon, lineaIntegridad, lineaReparacion, residualesDe, nivelesDeValidacion, reactivosParaReparar, repararIntegridad, repararMaterial, repararReactivoProgramatico, solicitudReparacion, instruccionesReparacion } from '../lib/verificacion/reparacion'
 import { motivoErrorApi } from '../lib/verificacion/verificador'
 
 let fallos = 0
@@ -110,9 +112,11 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
   const T2R5 = F('r5-t2-cuestionario-sin-claves-6.txt')
   const sR4 = simulado({ reparaciones: [{ reactivo: 4, opciones: op([['a', '3/4 × 1/2'], ['b', '3/2 × 5/4'], ['c', '1/5 × 1/3'], ['d', '2/7 × 3/8']]), clave: 'b', procedimiento: '' }] })
   const t2 = await reparar(T2R5, { nivel: 'primaria', grado: 6, fase: 5 } as never, sR4)
-  verificar(t2.r.programaticas === 3 && t2.s.llamadas.length === 1 && t2.s.llamadas[0].contenido.includes('REACTIVO 4') && !/REACTIVO [1235]\b/.test(t2.s.llamadas[0].contenido) && problemas(t2.r.texto).length === 0
+  // R3 («¿qué operación…?», c y d valen 3/10) se detecta desde la ronda 6: la
+  // pregunta no es sobre una forma, así que dos opciones del mismo valor son defecto.
+  verificar(t2.r.programaticas === 4 && t2.r.reactivos.find((x) => x.numero === 3)?.semantica === 'pendiente' && t2.s.llamadas.length === 1 && t2.s.llamadas[0].contenido.includes('REACTIVO 4') && !/REACTIVO [1235]\b/.test(t2.s.llamadas[0].contenido) && problemas(t2.r.texto).length === 0
     && !/^\s*(?:respuesta(?:\s+correcta)?|clave)\s*:/im.test(t2.r.texto) && t2.r.texto.startsWith(T2R5.split('\n')[0]),
-    '3d. Ronda 5, T2 (cuestionario SIN claves): R1, R2 y R5 por código; solo R4 va a la IA (una llamada); no se agregan claves ni cambia la identidad')
+    '3d. Ronda 5, T2 (cuestionario SIN claves): R1, R2, R3 y R5 por código; solo R4 va a la IA (una llamada); no se agregan claves ni cambia la identidad')
   const r4T2 = reactivosDe(T2R5).find((r) => r.numero === 4)!
   verificar(evaluarReactivo(r4T2).tipo === 'comparacion' && evaluarReactivo(r4T2).problemas.includes('sin_opcion_correcta') && repararReactivoProgramatico(T2R5, 4, ['sin_opcion_correcta'] as never).hasOwnProperty('motivo'),
     '3e. T2 R4 («mayor que ambos factores»): la comparación exacta detecta que NINGUNA opción la cumple y el código no inventa una respuesta')
@@ -121,7 +125,7 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
   verificar(evaluarReactivo(reactivosDe(cmp)[0]).correctas.join() === 'a,b' && tcmp.s.llamadas.length === 0 && evaluarReactivo(reactivosDe(tcmp.r.texto)[0]).correctas.join() === 'a',
     '3f. Comparación con dos opciones que la cumplen: el código sustituye la sobrante por una operación que NO la cumple (aritmética exacta)')
   const t3 = await reparar(F('r5-t3-cuestionario-editado.txt'), { nivel: 'primaria', grado: 6, fase: 5 } as never, simulado({ reparaciones: [{ reactivo: 4, opciones: op([['a', '3/4 × 1/2'], ['b', '3/2 × 5/4'], ['c', '1/5 × 1/3'], ['d', '2/7 × 3/8']]), clave: 'b', procedimiento: '' }] }))
-  verificar(t3.r.programaticas === 4 && t3.s.llamadas.length === 1 && problemas(t3.r.texto).length === 0 && reactivosDe(t3.r.texto).length === 8, '3g. Ronda 5, T3 (edición): defectos heredados y el nuevo R7 por código; solo R4 a la IA')
+  verificar(t3.r.programaticas === 5 && t3.s.llamadas.length === 1 && problemas(t3.r.texto).length === 0 && reactivosDe(t3.r.texto).length === 8, '3g. Ronda 5, T3 (edición): defectos heredados y el nuevo R7 por código; solo R4 a la IA')
   // Materiales correctos intactos y ninguna reparación falsa en TODOS los fixtures.
   const todos = ['actividad-multiplicacion-fracciones.txt', 'actividad-resta-fracciones.txt', 'cuestionario-estados-materia-v1.txt', 'examen-sistema-solar.txt', 'problemas-perimetro.txt', 'r3-examen-estados-materia-6.txt', 'r3-examen-sistema-solar-5.txt', 'r3-problemas-perimetro-sin-encabezado.txt', 'r4-t5-actividad-resta-4.txt', 'r5-t5-examen-sistema-solar-5.txt', 'r5-t4-rubrica-exposiciones.txt']
   let intactos = true
@@ -163,7 +167,7 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
   verificar(auditarReactivos(sesgado).calidad.length > 0 && advertenciaMaterial(sesgado) === null && advertenciaMaterial(F('examen-sistema-solar.txt')) === null,
     '5d. Sin advertencias rutinarias: observaciones de calidad o contenido no verificable no generan aviso')
   const linea = lineaReparacion(t2.r, 'chat')
-  verificar(/^\[REPARACION\] ruta=chat estado=reparado programaticas=3 enviados_ia=1 aplicadas=4 rechazadas=0 semantica_pendiente=1 residuales=0 llamadas=1 detalle=r1\.programatica\.aplicada\.validada;r2\.programatica\.aplicada\.validada\.semantica_pendiente;r4\.ia\.aplicada/.test(linea) && / costo_usd=\d/.test(linea) && lineaReparacion(rT.r, 'chat').includes('costo_usd=desconocido') && !linea.includes('3/2'),
+  verificar(/^\[REPARACION\] ruta=chat estado=reparado programaticas=4 enviados_ia=1 aplicadas=5 rechazadas=0 semantica_pendiente=2 residuales=0 llamadas=1 detalle=r1\.programatica\.aplicada\.validada;r2\.programatica\.aplicada\.validada\.semantica_pendiente;r3\.programatica\.aplicada\.validada\.semantica_pendiente;r4\.ia\.aplicada/.test(linea) && / costo_usd=\d/.test(linea) && lineaReparacion(rT.r, 'chat').includes('costo_usd=desconocido') && !linea.includes('3/2'),
     '5e. Telemetría sin contenido: programáticas, enviados a IA, aceptadas, rechazadas, semántica pendiente, residuales, tokens, tiempo y costo (o «desconocido»)')
   verificar(costoEstimadoUsd('claude-haiku-5-5', { entrada: 3000, salida: 900, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) === 0.00075 && costoEstimadoUsd('claude-haiku-5-5', { entrada: 150_000, salida: 0, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) === 0.075 && costoEstimadoUsd('claude-sonnet-5-5', { entrada: 0, salida: 0, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 1_000_000, busquedas: 0 }) === 0.1,
     '5f. Tarifas oficiales (22-dic): Haiku 5.5 $0.10/$0.50 hasta 100K de prompt y $0.50/$2.50 por encima; Sonnet 5.5 lectura de caché 0.05× ($0.10)')
@@ -176,6 +180,88 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
   const filasTel = tel.filas()
   verificar((filasTel[0].etapas as { llamadas_costo_desconocido?: number }).llamadas_costo_desconocido === 1 && filasTel[2].estado === 'error',
     '5g. Telemetría consolidada del turno: la llamada interrumpida queda como «llamadas_costo_desconocido», no como un costo cero válido')
+
+  // 6. Integridad estructural (ronda 6, f8e75c1) antes del cálculo
+  const R6T1 = F('r6-t1-examen-fracciones-4-integridad.txt')
+  const R6T2 = F('r6-t2-cuestionario-sin-claves-4.txt')
+  const R6T3 = F('r6-t3-cuestionario-ampliado.txt')
+  const rs6 = reactivosDe(R6T1)
+  verificar(rs6.length === 15 && rs6.every((r) => r.claves.length === 1 && r.claves[0].letra) && rs6.find((r) => r.numero === 6)!.claves[0].letra === 'c',
+    '6a. T1: se leen las 15 claves con formato «Reactivo N — Respuesta: c) …» (antes, ninguna tenía letra)')
+  const r4 = rs6.find((r) => r.numero === 4)!
+  verificar(r4.apariciones!.length === 8 && integridadDe(r4).includes('bloque_duplicado') && integridadDe(r4).includes('opcion_autocorregida') && !evaluarReactivo(r4).verificable && evaluarReactivo(r4).problemas.includes('bloque_duplicado'),
+    '6b. El lector conserva las 8 apariciones de R4 (dos bloques y la autocorrección); el reactivo NO queda «no verificable» en silencio: el defecto se registra')
+  const i6 = repararIntegridad(R6T1, { fase: 4 })
+  const r4b = reactivosDe(i6.texto).find((r) => r.numero === 4)!
+  verificar(r4b.apariciones!.length === 4 && [...r4b.opciones.values()].map((o) => o.texto).join() === '1/8,2/8,3/8,6/8' && evaluarReactivo(r4b).correctas.join() === 'b' && !i6.texto.includes('no, mejor') && i6.resultados.some((x) => x.numero === 4 && x.defecto === 'bloque_duplicado' && x.resultado === 'reparada'),
+    '6c. R4: se conserva el ÚNICO bloque cuyo cálculo da una sola correcta (2/8 = 1/4) y coincide con la clave; el otro bloque y su autocorrección desaparecen')
+  const dosBloquesSinCalculo = '1. ¿Qué planeta es el más grande?\na) Marte\nb) Júpiter\nc) Venus\nd) Tierra\na) Saturno\nb) Júpiter\nc) Urano\nd) Mercurio\nRespuesta correcta: b) Júpiter\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3\nRespuesta correcta: a) 2'
+  const sinCalculo = repararIntegridad(dosBloquesSinCalculo)
+  verificar(sinCalculo.texto === dosBloquesSinCalculo && sinCalculo.resultados[0]?.resultado === 'residual' && sinCalculo.resultados[0]?.motivo === 'sin_bloque_comprobable',
+    '6d. Bloques duplicados sin cálculo posible: la coincidencia con la clave NO basta; queda como residual explícito')
+  const ceros = (t: string) => reactivosDe(t).filter((r) => [...r.opciones.values()].some((o) => /\/\s*0\b/.test(o.texto))).map((r) => r.numero)
+  const i62 = repararIntegridad(R6T2, { fase: 4 })
+  const i63 = repararIntegridad(R6T3, { fase: 4 })
+  const unaCorrecta = (t: string, n: number) => { const e = evaluarReactivo(reactivosDe(t).find((r) => r.numero === n)!); return e.verificable && e.correctas.length === 1 }
+  verificar(ceros(R6T1).join() === '7,8' && ceros(i6.texto).length === 0 && ceros(i62.texto).length === 0 && ceros(i63.texto).length === 0 && [7, 8].every((n) => unaCorrecta(i6.texto, n)) && unaCorrecta(i62.texto, 2) && [2, 12].every((n) => unaCorrecta(i63.texto, n)),
+    '6e. Denominadores cero (T1 R7, R8; T2 R2; T3 R2, R12): sustituidos; cada reactivo queda calculable con UNA sola correcta (no se quita ni se agrega otra)')
+  const ceroClave = '1. ¿Cuánto es 1/4 + 1/4?\na) 2/8\nb) 2/0\nc) 1/2\nd) 3/4\nRespuesta correcta: b) 2/0\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3\nRespuesta correcta: a) 2'
+  const ceroSinCalculo = '1. Ana comió una parte del pastel. ¿Qué fracción le queda?\na) 1/4\nb) 3/0\nc) 1/2\nd) 3/4\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3'
+  verificar(repararIntegridad(ceroClave).resultados[0]?.motivo === 'clave_en_opcion_invalida' && repararIntegridad(ceroSinCalculo).resultados[0]?.motivo === 'resultado_no_calculable' && advertenciaMaterial(ceroSinCalculo)!.includes('denominador cero'),
+    '6f. Denominador cero señalado por la clave, o sin resultado calculable: no se adivina; residual explícito con advertencia')
+  const auto = '1. ¿Cuánto es 1/8 + 2/8?\na) 3/16\nb) 3/8\nc) 2/8\nd) 4/16 no, mejor: 5/8\nRespuesta correcta: b) 3/8\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3\nRespuesta correcta: a) 2'
+  const autoAmbigua = auto.replace('4/16 no, mejor: 5/8', '4/16 no, mejor: 5/8 perdón, 6/8')
+  verificar(repararIntegridad(auto).texto.includes('d) 5/8\n') && repararIntegridad(autoAmbigua).resultados[0]?.resultado === 'residual',
+    '6g. Autocorrección interna: queda el valor final cuando es inequívoco; con varias correcciones encadenadas, residual')
+  const letras = '1. ¿Cuánto es 1/8 + 2/8?\na) 3/16\nb) 3/8\nc) 2/8\nc) 5/8\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3'
+  const letrasClave = `${letras.replace('\n\n2.', '\nRespuesta correcta: c) 2/8\n\n2.')}`
+  verificar(repararIntegridad(letras).texto.includes('c) 2/8\nd) 5/8') && repararIntegridad(letrasClave).resultados[0]?.motivo === 'clave_comprometida',
+    '6h. Letras repetidas: se reasignan en orden sin clave; si la clave apunta a la letra repetida, residual (no se compromete la respuesta)')
+  const vacia = '1. ¿Cuánto es 1/4 + 2/4?\na) 3/8\nb) 3/4\nc)\nd) 1/4\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3'
+  const otros = '1. ¿Cuánto es 1/4 + 2/4?\na) 3/8\nb) 3/4\nc) 1/4\nRespuesta correcta: e) 1/2\n\n1. ¿Cuánto es 1 + 1?\na) 2\nb) 3\nc) 4'
+  const res = repararIntegridad(otros, { opcionesEsperadas: 4 }).resultados.map((x) => `${x.defecto}.${x.resultado}`)
+  verificar(!/c\)\s*\n/.test(repararIntegridad(vacia).texto) && unaCorrecta(repararIntegridad(vacia).texto, 1) && ['clave_sin_opcion.residual', 'numeracion_duplicada.residual', 'cantidad_opciones.residual'].every((x) => res.includes(x)),
+    '6i. Opción vacía reparada; clave sin opción, numeración duplicada y cantidad de opciones distinta de la pedida: detectadas y residuales')
+  const v6 = corregirMaterial(i6.texto)
+  verificar(['r6.opciones_equivalentes', 'r13.opciones_equivalentes'].every((p) => problemas(i6.texto).includes(p)) && evaluarReactivo(reactivosDe(F('r4-t1-examen-suma-5.txt')).find((r) => r.numero === 5)!).problemas.length === 0,
+    '6j. Equivalencias de R6 y R13 detectadas («representa» ya no las suprime); T1 R5 de la ronda 4 sigue sin falsos defectos')
+  const forma = '1. Simplifica 6/8 a su mínima expresión.\na) 6/8\nb) 3/4\nc) 12/16\nd) 2/3\nRespuesta correcta: b) 3/4\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3\nRespuesta correcta: a) 2'
+  verificar(problemas(forma).length === 0 && evaluarReactivo(reactivosDe(forma)[0]).verificable === false, '6k. Pregunta por una forma concreta (mínima expresión): 6/8, 3/4 y 12/16 son distintas a propósito, sin falso defecto')
+  const fin6 = await repararMaterial(sinIA().cliente, v6.texto, v6.reparacion, { destino: { nivel: 'primaria', grado: 4, fase: 4 } })
+  verificar(problemas(fin6.texto).length === 0 && fin6.llamadas === 0 && advertenciaMaterial(fin6.texto) === null && nivelesDeValidacion(fin6.texto, 2) === 'estructura_ok=15/15 calculo_ok=5 semantica_pendiente=2 semantica_validada=0',
+    '6l. T1 completo: integridad → V3-A → V3-B programática, CERO llamadas, sin advertencia; niveles distinguen estructura, cálculo y semántica pendiente (nunca semántica validada)')
+  const d6 = reactivosDe(fin6.texto).find((r) => r.numero === 6)!
+  verificar([...d6.opciones.values()].every((o) => { const v = o.texto.match(/(\d+)\/(\d+)/); return !v || Number(v[1]) <= Number(v[2]) }),
+    '6m. Calidad: en un problema de fracciones propias (parte de 1 metro) el distractor sustituto no excede la unidad')
+  verificar(!/^\s*(?:respuesta(?:\s+correcta)?|clave)\s*:/im.test(i62.texto) && !/^\s*(?:respuesta(?:\s+correcta)?|clave)\s*:/im.test(i63.texto) && i63.texto.startsWith('📝 CUESTIONARIO'), '6n. Cuestionarios sin claves (T2, T3): no se agregan claves; identidad CUESTIONARIO')
+  const correctos6 = ['actividad-multiplicacion-fracciones.txt', 'examen-sistema-solar.txt', 'r3-examen-estados-materia-6.txt', 'r4-t5-actividad-resta-4.txt', 'r5-t5-examen-sistema-solar-5.txt', 'r6-t4-rubrica-exposiciones.txt', 'r6-t5-examen-estados-materia-6.txt']
+  verificar(correctos6.every((f) => { const x = repararIntegridad(F(f)); return x.texto === F(f) && !x.resultados.length }), `6o. ${correctos6.length} materiales correctos: integridad sin cambios ni hallazgos`)
+  verificar([i6, i62, i63].every((x) => { const y = repararIntegridad(x.texto); return y.texto === x.texto && !y.resultados.some((z) => z.resultado === 'reparada') }), '6p. Idempotencia de la reparación estructural')
+  const clavesAntes = R6T1.slice(R6T1.indexOf('🗝️'))
+  const clavesDespues = fin6.texto.slice(fin6.texto.indexOf('🗝️'))
+  verificar(clavesAntes === clavesDespues, '6q. Las explicaciones de la sección de claves se conservan íntegras')
+  const quitados = cambiosPorRenglon(R6T1, i6.texto)
+  const citaEnBloque = ajustarCitas([{ clave: 'E1', oracion: 'd) 4/16 no, mejor: 3/16' }], quitados)
+  verificar(quitados.some((c) => c.antes.includes('4/16 no, mejor') && c.despues === '') && citaEnBloque[0].oracion.trim() === '',
+    '6r. Renglones eliminados quedan registrados (antes → vacío) para revalidar o descartar las citas que los respaldaban')
+  verificar(!lineaIntegridad(i6.resultados, 'chat', nivelesDeValidacion(i6.texto, 0), 1).match(/\d+\/\d+\s*(?:no|mejor)|6\/16|2\/0/), '6s. Telemetría de integridad sin opciones originales ni modificadas')
+
+  // 7. Residuales: el servidor es la única fuente de la advertencia
+  const resFalla = residualesDe(rT.r.texto)
+  verificar(JSON.stringify(resFalla) === JSON.stringify([{ reactivo: 4, defecto: 'sin_opcion_correcta' }]) && residualesDe(fin6.texto).length === 0 && residualesDe(T5).length === 0,
+    '7a. Residuales del material DEFINITIVO: solo lo que queda sin resolver (R4 tras la falla); nada para defectos ya reparados ni materiales correctos')
+  const tresOpciones = '1. ¿Cuánto es 1/4 + 1/4?\na) 2/8\nb) 1/2\nc) 3/4\nRespuesta correcta: b) 1/2\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3\nc) 4\nd) 5\nRespuesta correcta: a) 2'
+  verificar(residualesDe(tresOpciones, { opcionesEsperadas: 4 }).some((x) => x.reactivo === 1 && x.defecto === 'cantidad_opciones') && !residualesDe(tresOpciones).length
+    && advertenciaDeResiduales(residualesDe(tresOpciones, { opcionesEsperadas: 4 }))!.includes('el reactivo 1 no tiene la cantidad de opciones que pediste'),
+    '7b. La cantidad de opciones pedida explícitamente llega como residual del servidor (el cliente no interpreta el pedido)')
+  verificar(advertenciaDeResiduales(resFalla) === advertenciaMaterial(rT.r.texto) && advertenciaDeResiduales([]) === null && advertenciaDeResiduales(undefined) === null,
+    '7c. La advertencia del cliente se arma SOLO con los residuales recibidos (sin analizar el texto); mensajes históricos sin residuales: sin advertencia')
+  verificar(leerResiduales([{ reactivo: 4, defecto: 'sin_opcion_correcta' }, { reactivo: 4, defecto: 'sin_opcion_correcta' }, { reactivo: 0, defecto: 'opcion_vacia' }, { reactivo: 2, defecto: 'inventado' }, { reactivo: null, defecto: 'escala_incompleta' }, 'x']).length === 2,
+    '7d. Lectura defensiva idéntica a la base: lista cerrada, reactivo 1..99 o null, sin duplicados')
+  const crudoConMarcas = `📝 EXAMEN\n\n1. ¿Cuánto es 1/4 + 1/4?${marcadorResiduales(resFalla)}${marcadorFuentesConfirmadas([{ tipo: 'acervo', identidad: 'edu:sep:x', autoridad: 'factual', titulo: 'L', url: 'https://x.gob.mx', pagina: 1, ciclo: null, edicionAnterior: false, nota: 'p. 1', consultadoEn: '2026-12-22T00:00:00Z' } as never])}`
+  const msg = mensajeDeRespuesta(crudoConMarcas)!
+  verificar(msg.texto === '📝 EXAMEN\n\n1. ¿Cuánto es 1/4 + 1/4?' && JSON.stringify(msg.residuales) === JSON.stringify(resFalla) && !textoParaCopiar({ id: 'm', rol: 'asistente', texto: msg.texto, creadoEn: 0 } as never)?.includes('RESIDUALES') && marcadorResiduales([]) === '',
+    '7e. El marcador [[RESIDUALES]] nunca queda en el texto, la vista previa ni lo copiado; convive con las fuentes')
 
   // Costo con el tamaño real de las solicitudes de esta ronda.
   // Calibrado con el verificador real (22-dic): ~2,500 tokens fijos de esquema y

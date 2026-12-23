@@ -1,0 +1,179 @@
+📝 EXAMEN
+Fase: Fase 4
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Fracciones
+Fecha: _______________
+
+🎯 PROPÓSITO
+Evaluar la comprensión y manejo de fracciones: representación, equivalencia, comparación, suma y resta con denominadores iguales y múltiplos, en situaciones vinculadas al contexto cotidiano.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención. Encierra en un círculo la letra de la respuesta correcta. Solo hay una respuesta correcta por pregunta.
+
+✏️ REACTIVOS
+
+1. ¿Qué fracción representa tres partes de un total de ocho partes iguales?
+
+a) 8/3
+b) 3/5
+c) 3/8
+d) 5/8
+
+2. En una barra de chocolate dividida en 4 partes iguales, Sofía se comió 1 parte. ¿Qué fracción comió Sofía?
+
+a) 4/1
+b) 1/3
+c) 3/4
+d) 1/4
+
+3. ¿Cuál de estas fracciones es equivalente a 1/2?
+
+a) 2/8
+b) 3/8
+c) 4/8
+d) 5/8
+
+4. ¿Cuál de estas fracciones es equivalente a 1/4?
+
+a) 2/8
+b) 1/8
+c) 3/8
+d) 4/16 no, mejor: 3/16
+
+a) 1/8
+b) 2/8
+c) 3/8
+d) 6/8
+
+5. Una pizza se cortó en 8 rebanadas iguales. Luis comió 2 rebanadas y Ana comió 3 rebanadas. ¿Qué fracción de la pizza comieron entre los dos?
+
+a) 6/8
+b) 5/16
+c) 5/8
+d) 1/8
+
+6. De una cinta de 1 metro dividida en 4 partes iguales, se usaron 3 partes. ¿Qué fracción de la cinta quedó sin usar?
+
+a) 3/4
+b) 1/2
+c) 1/4
+d) 2/4
+
+7. ¿Cuál es el resultado de 4/8 − 2/8?
+
+a) 2/16
+b) 6/8
+c) 2/0
+d) 2/8
+
+8. ¿Cuál es el resultado de 3/8 + 4/8?
+
+a) 7/16
+b) 7/0
+c) 7/8
+d) 1/8
+
+9. ¿Cuál de estas fracciones tiene el mayor valor?
+
+a) 1/8
+b) 3/8
+c) 2/8
+d) 7/8
+
+10. Para sumar 1/2 + 3/8, primero se convierte 1/2 a una fracción con denominador 8. ¿Cuál es esa fracción equivalente?
+
+a) 2/8
+b) 3/8
+c) 4/8
+d) 6/8
+
+11. Usando la conversión del reactivo anterior, ¿cuál es el resultado de 1/2 + 3/8?
+
+a) 4/10
+b) 7/8
+c) 7/16
+d) 4/8
+
+12. Un recipiente tiene capacidad para 8 tazas. Si está lleno hasta 6/8 de su capacidad, ¿cuántas tazas de líquido tiene?
+
+a) 8 tazas
+b) 5 tazas
+c) 6 tazas
+d) 4 tazas
+
+13. ¿Qué fracción representa la mitad de la mitad?
+
+a) 1/8
+b) 2/4
+c) 1/4
+d) 1/2
+
+14. En un grupo de 16 niños, la cuarta parte lleva lonchera. ¿Cuántos niños llevan lonchera?
+
+a) 8 niños
+b) 2 niños
+c) 12 niños
+d) 4 niños
+
+15. ¿Cuál de las siguientes opciones muestra tres fracciones equivalentes entre sí?
+
+a) 1/2, 2/4, 4/8
+b) 1/2, 1/4, 1/8
+c) 2/4, 3/6, 2/8
+d) 1/4, 2/4, 3/4
+
+📊 PUNTAJE
+Cada reactivo correcto vale 1 punto.
+Total: 15 puntos
+14–15 puntos: Excelente
+11–13 puntos: Bueno
+8–10 puntos: En desarrollo
+Menos de 8 puntos: Necesita apoyo
+
+
+🗝️ CLAVE DE RESPUESTAS CON PROCEDIMIENTO
+
+Reactivo 1 — Respuesta: c) 3/8
+Se leen los datos: 3 partes seleccionadas de 8 partes totales. La fracción se escribe como numerador/denominador, es decir, 3/8.
+
+Reactivo 2 — Respuesta: d) 1/4
+El total de partes es 4 (denominador) y Sofía comió 1 (numerador). La fracción es 1/4.
+
+Reactivo 3 — Respuesta: c) 4/8
+Para obtener una fracción equivalente a 1/2, se multiplica numerador y denominador por el mismo número: 1×4 = 4 y 2×4 = 8, por lo tanto 1/2 = 4/8.
+
+Reactivo 4 — Respuesta: b) 2/8
+Para obtener una fracción equivalente a 1/4, se multiplica numerador y denominador por 2: 1×2 = 2 y 4×2 = 8, por lo tanto 1/4 = 2/8.
+
+Reactivo 5 — Respuesta: c) 5/8
+Luis comió 2/8 y Ana comió 3/8. Como tienen el mismo denominador, se suman los numeradores: 2 + 3 = 5. El resultado es 5/8.
+
+Reactivo 6 — Respuesta: c) 1/4
+Se usaron 3/4 de la cinta. La fracción restante es: 4/4 − 3/4 = 1/4.
+
+Reactivo 7 — Respuesta: d) 2/8
+Al restar fracciones con el mismo denominador, se restan los numeradores y se conserva el denominador: 4 − 2 = 2, por lo tanto 4/8 − 2/8 = 2/8.
+
+Reactivo 8 — Respuesta: c) 7/8
+Al sumar fracciones con el mismo denominador, se suman los numeradores y se conserva el denominador: 3 + 4 = 7, por lo tanto 3/8 + 4/8 = 7/8.
+
+Reactivo 9 — Respuesta: d) 7/8
+Cuando las fracciones tienen el mismo denominador, se comparan por el numerador: 7 > 3 > 2 > 1, por lo tanto 7/8 es la mayor.
+
+Reactivo 10 — Respuesta: c) 4/8
+Se identifica que 8 es múltiplo de 2. Se convierte 1/2 a octavos: 1×4 = 4 y 2×4 = 8, por lo tanto 1/2 = 4/8.
+
+Reactivo 11 — Respuesta: b) 7/8
+Con la conversión del reactivo anterior: 4/8 + 3/8. Se suman los numeradores: 4 + 3 = 7. El resultado es 7/8.
+
+Reactivo 12 — Respuesta: c) 6 tazas
+El recipiente tiene 8 tazas en total y está lleno a 6/8. Se calcula: 8 × 6/8 = 48/8 = 6 tazas.
+
+Reactivo 13 — Respuesta: c) 1/4
+La mitad es 1/2. La mitad de la mitad es 1/2 ÷ 2 = 1/4. También se puede ver gráficamente: si se divide 1/2 en dos partes iguales, cada parte es 1/4.
+
+Reactivo 14 — Respuesta: d) 4 niños
+La cuarta parte de 16 es: 16 ÷ 4 = 4. Por lo tanto, 4 niños llevan lonchera.
+
+Reactivo 15 — Respuesta: a) 1/2, 2/4, 4/8
+Se verifica la equivalencia multiplicando: 1×2 = 2 y 2×2 = 4, entonces 1/2 = 2/4. Luego: 2×2 = 4 y 4×2 = 8, entonces 2/4 = 4/8. Las tres fracciones representan el mismo valor. Las demás opciones no cumplen esta condición.

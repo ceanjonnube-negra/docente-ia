@@ -1,20 +1,47 @@
 // lib/verificacion/advertencia.ts
 //
 // Advertencia de errores RESIDUALES de un material (compartido cliente/
-// servidor, sin IA): se deriva del mismo texto definitivo que ven la tarjeta,
-// el mensaje guardado y la recuperación, así que siempre coincide con él (y
-// desaparece si el docente lo corrige). Solo errores objetivos confirmados
-// por cálculo que afectan el uso del material; nunca observaciones de
-// calidad, cobertura incompleta ni falta de verificación semántica.
-// Se muestra fuera de la tarjeta (no se copia, imprime ni descarga).
-// Activa con el mismo interruptor de V3-B (CORRECCION_REPARACION), que
-// next.config.ts expone al cliente en el build.
+// servidor, sin IA y SIN analizar el texto). La única fuente de verdad es el
+// servidor: después de todas las reparaciones (integridad estructural, V3-A,
+// V3-B) revalida el material definitivo y guarda sus defectos objetivos que
+// quedan como metadata del mensaje (mensajes_chat.contenido.residuales, en la
+// misma inserción del turno; migración 20261226000000). El cliente solo los
+// presenta, fuera de la tarjeta (no se copian, imprimen ni descargan).
+// Solo errores objetivos confirmados que afectan el uso del material; nunca
+// observaciones de calidad. La ausencia de residuales NO significa validación
+// semántica completa (solo que no quedó ningún defecto objetivo detectable).
 
-import { auditarReactivos, type Incoherencia, type Problema } from './reactivos'
+export const DEFECTOS_RESIDUALES = [
+  'bloque_duplicado', 'letras_repetidas', 'opcion_vacia', 'denominador_cero', 'opcion_autocorregida', 'clave_sin_opcion', 'numeracion_duplicada', 'cantidad_opciones',
+  'multiples_correctas', 'sin_opcion_correcta', 'clave_incorrecta', 'opciones_equivalentes', 'respuesta_incorrecta', 'procedimiento_incorrecto', 'operacion_incorrecta', 'respuesta_inconsistente_con_operacion',
+  'puntaje_incoherente', 'escala_fuera_de_rango', 'escala_con_huecos', 'escala_traslapada', 'escala_incompleta',
+] as const
+export type DefectoResidual = (typeof DEFECTOS_RESIDUALES)[number]
+// reactivo: número del reactivo, o null si el defecto es de todo el material.
+export type Residual = { reactivo: number | null; defecto: DefectoResidual }
+export const MAXIMO_RESIDUALES = 60
 
-export const advertenciaActiva = () => process.env.CORRECCION_REPARACION === '1'
+// Lectura defensiva (misma forma que valida la base): lista cerrada,
+// reactivo 1..99 o null, sin duplicados, acotada.
+export function leerResiduales(valor: unknown): Residual[] {
+  if (!Array.isArray(valor)) return []
+  const vistos = new Set<string>()
+  const salida: Residual[] = []
+  for (const r of valor) {
+    if (!r || typeof r !== 'object') continue
+    const { reactivo, defecto } = r as { reactivo?: unknown; defecto?: unknown }
+    if (!(DEFECTOS_RESIDUALES as readonly string[]).includes(String(defecto))) continue
+    if (!(reactivo === null || (Number.isInteger(reactivo) && (reactivo as number) >= 1 && (reactivo as number) <= 99))) continue
+    const clave = `${reactivo}:${defecto}`
+    if (vistos.has(clave)) continue
+    vistos.add(clave)
+    salida.push({ reactivo: reactivo as number | null, defecto: defecto as DefectoResidual })
+    if (salida.length >= MAXIMO_RESIDUALES) break
+  }
+  return salida
+}
 
-const PROBLEMAS: Partial<Record<Problema, string>> = {
+const DEL_REACTIVO: Partial<Record<DefectoResidual, string>> = {
   multiples_correctas: 'tiene más de una opción correcta',
   sin_opcion_correcta: 'no tiene ninguna opción correcta',
   clave_incorrecta: 'tiene la clave incorrecta',
@@ -23,8 +50,16 @@ const PROBLEMAS: Partial<Record<Problema, string>> = {
   procedimiento_incorrecto: 'tiene un procedimiento incorrecto',
   operacion_incorrecta: 'tiene una operación incorrecta',
   respuesta_inconsistente_con_operacion: 'tiene una respuesta que no coincide con su operación',
+  bloque_duplicado: 'tiene dos bloques de opciones',
+  letras_repetidas: 'tiene letras de opción repetidas',
+  opcion_vacia: 'tiene una opción vacía',
+  denominador_cero: 'tiene una fracción con denominador cero',
+  opcion_autocorregida: 'tiene una opción con una corrección a medias',
+  clave_sin_opcion: 'tiene una clave que no corresponde a ninguna opción',
+  numeracion_duplicada: 'tiene la numeración repetida',
+  cantidad_opciones: 'no tiene la cantidad de opciones que pediste',
 }
-const MATERIAL: Partial<Record<Incoherencia, string>> = {
+const DEL_MATERIAL: Partial<Record<DefectoResidual, string>> = {
   puntaje_incoherente: 'el puntaje total no coincide con el valor por reactivo',
   escala_fuera_de_rango: 'la escala de la rúbrica sale del puntaje posible',
   escala_con_huecos: 'la escala de la rúbrica tiene huecos',
@@ -32,29 +67,19 @@ const MATERIAL: Partial<Record<Incoherencia, string>> = {
   escala_incompleta: 'la escala de la rúbrica no cubre todo el puntaje posible',
 }
 
-// El panel la consulta en cada render: se recuerda por texto (tope acotado).
-const memoria = new Map<string, string | null>()
-export function advertenciaMaterial(texto: string): string | null {
-  if (memoria.has(texto)) return memoria.get(texto)!
-  if (memoria.size >= 50) memoria.clear()
-  const advertencia = calcularAdvertencia(texto)
-  memoria.set(texto, advertencia)
-  return advertencia
-}
-
-function calcularAdvertencia(texto: string): string | null {
-  const a = auditarReactivos(texto)
+// Texto de la advertencia a partir de los residuales del servidor (null si
+// no hay ninguno).
+export function advertenciaDeResiduales(residuales: readonly Residual[] | null | undefined): string | null {
+  const lista = leerResiduales(residuales ?? [])
   const porReactivo = new Map<number, string[]>()
-  for (const p of a.problemas) {
-    const d = PROBLEMAS[p.problema]
+  const material: string[] = []
+  for (const r of lista) {
     // La clave incorrecta de un reactivo sin opción correcta ya está dicha.
-    if (!d || (p.problema === 'clave_incorrecta' && a.problemas.some((x) => x.numero === p.numero && x.problema === 'sin_opcion_correcta'))) continue
-    porReactivo.set(p.numero, [...new Set([...(porReactivo.get(p.numero) ?? []), d])])
+    if (r.defecto === 'clave_incorrecta' && lista.some((x) => x.reactivo === r.reactivo && x.defecto === 'sin_opcion_correcta')) continue
+    if (r.reactivo === null) { const d = DEL_MATERIAL[r.defecto]; if (d && !material.includes(d)) material.push(d); continue }
+    const d = DEL_REACTIVO[r.defecto]
+    if (d) porReactivo.set(r.reactivo, [...new Set([...(porReactivo.get(r.reactivo) ?? []), d])])
   }
-  const partes = [
-    ...[...porReactivo].map(([n, ds]) => `el reactivo ${n} ${ds.join(' y ')}`),
-    ...a.material.flatMap((m) => (MATERIAL[m] ? [MATERIAL[m]!] : [])),
-  ]
-  if (!partes.length) return null
-  return `Revisa antes de usar: ${partes.join('; ')}. Puedes pedirme que lo corrija.`
+  const partes = [...[...porReactivo].sort(([a], [b]) => a - b).map(([n, ds]) => `el reactivo ${n} ${ds.join(' y ')}`), ...material]
+  return partes.length ? `Revisa antes de usar: ${partes.join('; ')}. Puedes pedirme que lo corrija.` : null
 }

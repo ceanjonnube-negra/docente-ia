@@ -17,7 +17,7 @@ import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
 import { cantidadConfirmada, confirmacionFinalOperacion, tipoDelDocumento } from '@/lib/asistente/confirmacionOperacion'
 import { detectarConsultaCanonica } from '@/lib/chat/consultaCanonica'
 import { cancelarCambioPerfil, confirmarCambioPerfil, leerPropuestaPerfil, pideCambiarGrupoActivo, proponerCambioPerfil, respondeALaPropuesta, respuestaAPropuesta, TEXTO_PERFIL_CANCELADO, TEXTO_PERFIL_ERROR, TEXTO_PERFIL_SIN_CONVERSACION, TEXTO_PROPUESTA_NO_VIGENTE, TEXTO_PROPUESTA_VENCIDA, textoLimitacionGrupoActivo, textoPerfilActualizado, textoPropuestaPerfil } from '@/lib/chat/perfilDocenteChat'
-import { diferirFuentesAlTurno, diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
+import { diferirFuentesAlTurno, diferirResidualesAlTurno, diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { FiltroMarcadorPresentacion, neutralizarMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
 import { textoObservacionVoz } from '@/lib/asistente/aceptacionVoz'
 import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presentacion/emision'
@@ -31,7 +31,8 @@ import { observacionActiva, observarVerificacion, type SolicitudObservacion } fr
 import { reactivosDe } from '@/lib/verificacion/reactivos'
 import { ajustarCitas, correccionActiva, corregirMaterial, lineaCorreccion } from '@/lib/verificacion/correccion'
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
-import { LIMITES_REPARACION, lineaReparacion, repararMaterial, reparacionActiva } from '@/lib/verificacion/reparacion'
+import { cambiosPorRenglon, LIMITES_REPARACION, lineaIntegridad, lineaReparacion, nivelesDeValidacion, opcionesSolicitadas, repararIntegridad, repararMaterial, reparacionActiva, residualesDe } from '@/lib/verificacion/reparacion'
+import type { Residual } from '@/lib/verificacion/advertencia'
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -60,7 +61,7 @@ import { CONTRATO_FUNDAMENTACION, diagnosticoNormativoActivo, FiltroNormativo, f
 import { cargarPerfilEntrega, prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
 import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeReferente, evidenciaLocalSuficiente, faseDelGrupo, refiereFuenteAnterior, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, recuperarEvidencia, resolverMenciones, soloPideEnlace, textoEnlaceOficial, type DocumentoReferencia } from '@/lib/vigilancia/referencias/consulta'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
-import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
+import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { archivosDerivadosCanonicos, compactarHistorialConReferente, describirDocumento, leerReferente, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
@@ -1138,12 +1139,27 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   //      provisional (reparar), con latidos mientras se espera (latir).
   // Solo en generaciones educativas con contexto canónico. Cualquier falla
   // conserva el texto del paso anterior.
-  const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[] }> => {
+  const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; residuales: Residual[] }> => {
     const original = texto
-    if (!contextoEducativoDelTurno) return { texto, cambio: false, cambios: [] }
+    if (!contextoEducativoDelTurno) return { texto, cambio: false, cambios: [], residuales: [] }
     let actual = conIdentidadMaterial(texto, o.tipo)
     if (actual !== texto) console.log(`[DOCUMENTO] identidad explícita · ${tipoMaterialDelTexto(texto)} → ${o.tipo} · ruta=${ruta}`)
     let reparacion: ReturnType<typeof corregirMaterial>['reparacion'] | null = null
+    // Integridad estructural ANTES de cualquier cálculo: lectura completa,
+    // reparación inequívoca por código y, si no, residual explícito.
+    const t0Integridad = Date.now()
+    let integridad: ReturnType<typeof repararIntegridad>['resultados'] = []
+    let semanticaPendiente = 0
+    if (correccionActiva() || reparacionActiva()) {
+      try {
+        const r = repararIntegridad(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), fase: contextoEducativoDelTurno.fase })
+        actual = r.texto
+        integridad = r.resultados
+      } catch (e) {
+        console.error(`[INTEGRIDAD] sin reparación estructural (${(e as Error).name})`)
+      }
+    }
+    const msIntegridad = Date.now() - t0Integridad
     if (correccionActiva()) {
       try {
         const r = corregirMaterial(actual, { destino: contextoEducativoDelTurno })
@@ -1163,6 +1179,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           const r = await repararMaterial(medirCliente(client, telemetriaUso, 'herramienta'), actual, reparacion, { destino: contextoEducativoDelTurno, senal: cancelacion.señal })
           if (r.reactivos.length) console.log(lineaReparacion(r, ruta))
           actual = r.texto
+          semanticaPendiente = r.reactivos.filter((x) => x.semantica).length
         } catch (e) {
           console.error(`[REPARACION] sin reparación (${(e as Error).name}); se entrega el texto de V3-A`)
         } finally {
@@ -1170,10 +1187,18 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         }
       }
     }
-    // Las correcciones nunca agregan ni quitan renglones: cambios por renglón.
-    const a = original.split('\n')
-    const b = actual.split('\n')
-    return { texto: actual, cambio: actual !== original, cambios: a.length === b.length ? a.flatMap((l, i) => (l !== b[i] ? [{ antes: l, despues: b[i] }] : [])) : [] }
+    // Revalidación final y niveles (estructura, cálculo, semántica pendiente).
+    if (integridad.length || semanticaPendiente) { try { console.log(lineaIntegridad(integridad, ruta, nivelesDeValidacion(actual, semanticaPendiente), msIntegridad)) } catch { /* solo registro */ } }
+    // Residuales del material DEFINITIVO (única fuente de la advertencia): se
+    // guardan con el mensaje del turno y viajan en [[RESIDUALES]].
+    let residuales: Residual[] = []
+    if (correccionActiva() || reparacionActiva()) {
+      try { residuales = residualesDe(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')) }) } catch { residuales = [] }
+      diferirResidualesAlTurno(residuales)
+    }
+    // Cambios por renglón (también si una reparación quitó renglones), para
+    // revalidar las citas sobre el texto definitivo.
+    return { texto: actual, cambio: actual !== original, cambios: cambiosPorRenglon(original, actual), residuales }
   }
   // Renglones que cambió la corrección: las citas que los respaldaban se
   // vuelven a validar sobre el texto definitivo (validación determinista).
@@ -2578,9 +2603,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           }
           if (edicionDelReferente && resultadoEdicion === 'version') {
             vincularResultado({ versionDe: edicionDelReferente })
-            return `${confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}${marcaFuentesAcervo}`
+            return `${confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}`
           }
-          return `${confirmacionFinalOperacion({ resultado: 'nuevo', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcaFuentesAcervo}`
+          return `${confirmacionFinalOperacion({ resultado: 'nuevo', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}`
         }
         console.log(`[PIPELINE ${etiquetaCaso3}:contenido] Claude no produjo un documento formal — se entrega como respuesta normal`)
         // Claude no produjo un documento formal (era más bien una consulta
@@ -3084,6 +3109,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // mensaje. Transmitido: el texto final reemplaza al provisional.
           if (retenido) { textoEntregado = saneado; definitivoEmitido = true; controller.enqueue(encoder.encode(saneado)) }
           else if (saneado !== textoVisible) { textoEntregado = saneado; controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(saneado, 'utf-8').toString('base64')}]]`)) }
+          if (consolidado.residuales.length) controller.enqueue(encoder.encode(marcadorResiduales(consolidado.residuales)))
         }
         telemetriaUso.fijarRuta(rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno)
         console.log(`[USO_CHAT] ruta=${rutaDelTurno === 'general' && requiereConsultaOficial ? 'consulta_oficial' : rutaDelTurno} llamadas=${usoDelTurno.llamadas} entrada=${usoDelTurno.entrada} salida=${usoDelTurno.salida} cache_lectura=${usoDelTurno.cacheLectura} cache_escritura=${usoDelTurno.cacheEscritura} busquedas=${usoDelTurno.busquedas} fuentes_externas=${fuentesDelTurno.filter((f) => f.tipo === 'oficial_externa').length} duracion_ms=${Date.now() - inicioRequestMs}`)
@@ -3104,6 +3130,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
             textoEdicionDefinitivo = textoEntregado = consolidadoEdicion.texto
             controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(consolidadoEdicion.texto, 'utf-8').toString('base64')}]]`))
           }
+          if (consolidadoEdicion.residuales.length) controller.enqueue(encoder.encode(marcadorResiduales(consolidadoEdicion.residuales)))
         }
         // Retenido sin paso por la consolidación anterior: se entrega lo generado
         // (nunca un mensaje vacío).

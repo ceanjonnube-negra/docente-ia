@@ -11,8 +11,8 @@ import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { conTurnoDuradero, huellaSolicitud, MENSAJE_CONVERSACION_OCUPADA, PLAZO_TURNO_SEGUNDOS, textoVisibleDeRespuesta, type DependenciasTurno } from '../lib/chat/turnosChat'
 import { registrarAjuste } from '../lib/planeacion/modificarPlaneacion'
-import { diferirFuentesAlTurno } from '../lib/chat/contextoTurno'
-import { extraerMarcadorTurno, marcadorFuentesConfirmadas } from '../lib/asistente/textoFinalChat'
+import { diferirFuentesAlTurno, diferirResidualesAlTurno } from '../lib/chat/contextoTurno'
+import { extraerMarcadorTurno, marcadorFuentesConfirmadas, marcadorResiduales } from '../lib/asistente/textoFinalChat'
 
 let fallos = 0
 function verificar(condicion: boolean, nombre: string) {
@@ -299,6 +299,43 @@ async function main() {
     await sinMigracion.terminar()
     verificar(intentos === 2 && extraerMarcadorTurno(t3).turno?.estado === 'completado' && extraerMarcadorTurno(t3).turno?.fuentesGuardadas === undefined,
       '7c. Base sin la migración: el mensaje se guarda sin fuentes (un reintento atómico) y el cliente las agrega como antes (compatibilidad)')
+  }
+
+  // ============================================================
+  // 8. Residuales del material guardados por el servidor (20261226000000)
+  // ============================================================
+  {
+    const FUENTE = { tipo: 'acervo', identidad: 'edu:sep:prueba', autoridad: 'factual', titulo: 'Libro — SEP', url: 'https://ejemplo.invalid', pagina: 12, ciclo: '2025-2026', edicionAnterior: false, nota: 'p. 12', consultadoEn: '2026-12-22T00:00:00Z' }
+    const RES = [{ reactivo: 4, defecto: 'sin_opcion_correcta' as const }, { reactivo: 7, defecto: 'cantidad_opciones' as const }]
+    const conResiduales = (diferir: boolean) => ({ procesar: async () => new Response(new ReadableStream({
+      async start(c) {
+        await espera(5)
+        c.enqueue(new TextEncoder().encode('📝 EXAMEN\n\n1. ¿Cuánto es 1 + 1?\na) 2\nb) 3'))
+        if (diferir) { diferirFuentesAlTurno([FUENTE as never]); diferirResidualesAlTurno(RES) }
+        c.enqueue(new TextEncoder().encode(marcadorResiduales(RES)))
+        c.enqueue(new TextEncoder().encode(marcadorFuentesConfirmadas([FUENTE as never])))
+        c.close()
+      },
+    }), { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }) })
+    const pedir = (n: number) => peticion({ requestId: `req-residuales-${n}`, mensajeUsuarioId: `${CONV}:msg-r${n}`, protocoloTurno: 1 })
+    const e = entorno()
+    await leerTodo(await conTurnoDuradero(pedir(1), conResiduales(true).procesar, e.deps))
+    await e.terminar()
+    const c1 = e.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args
+    const contenido1 = c1?.p_contenido as { residuales?: unknown[]; fuentesConfirmadas?: unknown[] } | null
+    verificar(contenido1?.residuales?.length === 2 && contenido1?.fuentesConfirmadas?.length === 1 && !String(c1?.p_texto_final).includes('RESIDUALES') && String(c1?.p_texto_final).startsWith('📝 EXAMEN'),
+      '8a. Residuales que difirió la ruta: en la MISMA llamada atómica, junto a las fuentes; el marcador nunca queda en el texto guardado')
+    const falsificado = entorno()
+    await leerTodo(await conTurnoDuradero(pedir(2), conResiduales(false).procesar, falsificado.deps))
+    await falsificado.terminar()
+    verificar(falsificado.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args.p_contenido === null, '8b. Un marcador de residuales solo en el texto no se guarda (la fuente de verdad es la ruta)')
+    let intentos = 0
+    const sinMigracion = entorno({ completar: async (args) => { intentos++; return (args.p_contenido as Record<string, unknown> | null)?.residuales ? { data: null, error: { message: 'contenido_invalido' } } : { data: { resultado: 'completado', turno: { id: TURNO, mensaje_asistente_id: `${CONV}:turno-${TURNO}` } }, error: null } } })
+    const t3 = await leerTodo(await conTurnoDuradero(pedir(3), conResiduales(true).procesar, sinMigracion.deps))
+    await sinMigracion.terminar()
+    const ultimo = sinMigracion.servidor.filter((x) => x.nombre === 'completar_turno_chat').pop()?.args.p_contenido as Record<string, unknown> | null
+    verificar(intentos === 2 && extraerMarcadorTurno(t3).turno?.estado === 'completado' && !ultimo?.residuales && (ultimo?.fuentesConfirmadas as unknown[])?.length === 1,
+      '8c. Base sin la migración de residuales: un reintento atómico sin ellos que CONSERVA las fuentes; el mensaje se guarda')
   }
 
   console.log(fallos === 0 ? '\nTodas las pruebas pasaron.' : `\n${fallos} prueba(s) fallaron.`)

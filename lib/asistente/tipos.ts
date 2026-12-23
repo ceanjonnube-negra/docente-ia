@@ -12,6 +12,7 @@ import type { PropuestaListaParaCliente, VistaOperacionPropuestaLista } from '..
 import type { FormatoEntrega } from './documentos'
 import type { MarcaTurno } from './textoFinalChat'
 import type { FuenteConfirmada } from './fuentesConfirmadas'
+import type { Residual } from '../verificacion/advertencia'
 import type { Presentacion } from '../presentacion/contrato'
 import type { EventoOperacion } from './progresoOperacion'
 
@@ -149,6 +150,9 @@ export type MensajeConversacion = {
   // mensajes_chat.contenido; el servidor la usa como referente del turno
   // siguiente, nunca como autorización (lib/asistente/fuentesConfirmadas.ts).
   fuentesConfirmadas?: FuenteConfirmada[]
+  // Defectos objetivos que el material definitivo conserva, según el SERVIDOR
+  // (mensajes_chat.contenido.residuales): única fuente de la advertencia.
+  residuales?: Residual[]
   // Presentaciones del MPI (lib/presentacion): bloques visuales validados que
   // complementan el texto; sus índices de fuentes apuntan a fuentesConfirmadas.
   // Viajan en mensajes_chat.contenido y se revalidan al dibujarse.
@@ -392,7 +396,7 @@ export type EventoMotor =
   // app/api/chat/route.ts) — AsistenteService lo usa como señal para
   // recargar EstadoAsistente.perfil, la única fuente que consumen el
   // menú lateral, /dashboard/inicio y el resto de la interfaz.
-  | { tipo: 'respuesta-final'; texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoOriginal?: string; acciones?: AccionMensaje[]; datosAccionCalendario?: DiferenciaCalendario[]; accionNavegacion?: AccionNavegacion; perfilActualizado?: boolean; propuestaLista?: PropuestaListaParaCliente; fuentesConfirmadas?: FuenteConfirmada[]; presentaciones?: Presentacion[]; turno?: MarcaTurno | { estado: 'sin_confirmar'; requestId: string }; versionDe?: string; derivadoDe?: string }
+  | { tipo: 'respuesta-final'; texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoOriginal?: string; acciones?: AccionMensaje[]; datosAccionCalendario?: DiferenciaCalendario[]; accionNavegacion?: AccionNavegacion; perfilActualizado?: boolean; propuestaLista?: PropuestaListaParaCliente; fuentesConfirmadas?: FuenteConfirmada[]; residuales?: Residual[]; presentaciones?: Presentacion[]; turno?: MarcaTurno | { estado: 'sin_confirmar'; requestId: string }; versionDe?: string; derivadoDe?: string }
   // Turno duradero cuya respuesta no llegó completa por este stream: se
   // recupera consultando el servidor (nunca generando otra vez).
   // 'pendiente': se cortó la conexión o se agotó la inactividad del stream.

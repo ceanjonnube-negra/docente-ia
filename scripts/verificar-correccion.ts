@@ -15,16 +15,16 @@ function verificar(ok: boolean, nombre: string) { console.log(`${ok ? '✓' : '�
 const D = 'scripts/fixtures/materiales-reales/'
 const fx = (n: string) => readFileSync(`${D}${n}.txt`, 'utf8')
 
-// 1. Los 25 fixtures reales (destino = el que declara cada material)
+// 1. Los 30 fixtures reales (destino = el que declara cada material)
 const resultados = readdirSync(D).map((f) => { const t = readFileSync(D + f, 'utf8'); const r = corregirMaterial(t, { destino: contextoDelDocumento(t) }); return { f, t, r, r2: corregirMaterial(r.texto, { destino: contextoDelDocumento(t) }) } })
 const conCambio = resultados.filter((x) => x.r.cambio).map((x) => x.f)
-verificar(resultados.length === 25 && conCambio.join() === 'actividad-suma-fracciones-con-errores.txt,r3-rubrica-exposicion.txt,rubrica-exposicion-oral.txt',
-  '1a. De 25 materiales reales, solo cambian el de clave inequívocamente incorrecta y las dos rúbricas con el extremo de escala fuera de rango; los correctos quedan intactos')
+verificar(resultados.length === 30 && conCambio.join() === 'actividad-suma-fracciones-con-errores.txt,r3-rubrica-exposicion.txt,rubrica-exposicion-oral.txt',
+  '1a. De 30 materiales reales, solo cambian el de clave inequívocamente incorrecta y las dos rúbricas con el extremo de escala fuera de rango; los correctos quedan intactos')
 const suma = resultados.find((x) => x.f.startsWith('actividad-suma'))!
 verificar(suma.r.texto.includes('5 — b) 9/12') && !suma.r.texto.includes('5 — c) 7/12') && suma.r.correcciones.map((c) => `r${c.reactivo}.${c.tipo}.${c.resultado}`).join() === 'r5.clave.aplicada'
   && !auditarReactivos(suma.r.texto).problemas.some((p) => p.problema === 'clave_incorrecta') && suma.r.texto.replace('5 — b) 9/12', '') === suma.t.replace('5 — c) 7/12', ''),
   '1b. Clave corregida a la única opción correcta (letra y valor); el resto del material no cambia')
-verificar(resultados.every((x) => !x.r2.cambio), '1c. Idempotencia: corregir un material ya corregido no cambia nada (25/25)')
+verificar(resultados.every((x) => !x.r2.cambio), '1c. Idempotencia: corregir un material ya corregido no cambia nada (30/30)')
 const t1 = resultados.find((x) => x.f.startsWith('r3-examen-multiplicacion'))!
 verificar(!t1.r.cambio && t1.r.reparacion.requiereLlamada && t1.r.reparacion.reactivos.join() === '1,2,4,7,8,9,10' && t1.r.reparacion.hallazgos.every((h) => h.tipo === 'multiples_correctas' || h.tipo === 'opciones_equivalentes'),
   '1d. Varias correctas y opciones equivalentes NO se corrigen: quedan para V3-B, agrupadas en UNA solicitud por material (7 reactivos)')

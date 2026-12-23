@@ -23,7 +23,7 @@ import { fechaISOHoy, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeSer
 import { esVerificacionCalendarioConImagen } from '@/lib/calendario/analisisCalendario'
 import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esConfirmacionDePlaneacionGuardada, esVersionGuardadaMostrada } from '@/lib/planeacion/extraerBorrador'
-import { extraerDerivadoDe, extraerFuentesConfirmadas, extraerVersionDe, type MarcaTurno } from './textoFinalChat'
+import { extraerDerivadoDe, extraerFuentesConfirmadas, extraerResiduales, extraerVersionDe, type MarcaTurno } from './textoFinalChat'
 import { consultaPlaneacionEnServidor } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import {
   esTarjetaAcademica,
@@ -902,6 +902,10 @@ class AsistenteServiceImpl {
   // [[FUENTES_CONFIRMADAS]] de texto_crudo y se agregan al incorporarse, igual
   // que en vivo (la sincronización las sube a esa MISMA fila).
   private fuentesRecuperadas = new Map<string, { conversacion: string; fuentes: NonNullable<MensajeConversacion['fuentesConfirmadas']> }>()
+  // Residuales de una respuesta recuperada: la fila del servidor ya los trae
+  // (migración 20261226000000); en una base sin ella viajan en el
+  // [[RESIDUALES]] de texto_crudo y se agregan igual que las fuentes.
+  private residualesRecuperados = new Map<string, { conversacion: string; residuales: NonNullable<MensajeConversacion['residuales']> }>()
   // Una sola sincronización a la vez por conversación (la apertura y el
   // envío comparten la misma) y la hora de la última exitosa: un fallo
   // nunca cuenta como actualizada.
@@ -1026,6 +1030,11 @@ class AsistenteServiceImpl {
       if (conversacion !== id || !this.mensajes.some((m) => m.id === idMensaje)) continue
       this.mensajes = this.mensajes.map((m) => (m.id === idMensaje && !m.fuentesConfirmadas?.length ? { ...m, fuentesConfirmadas: fuentes } : m))
       this.fuentesRecuperadas.delete(idMensaje)
+    }
+    for (const [idMensaje, { conversacion, residuales }] of this.residualesRecuperados) {
+      if (conversacion !== id || !this.mensajes.some((m) => m.id === idMensaje)) continue
+      this.mensajes = this.mensajes.map((m) => (m.id === idMensaje && !m.residuales?.length ? { ...m, residuales } : m))
+      this.residualesRecuperados.delete(idMensaje)
     }
     const documentoNuevo = documentoTrasIncorporar(combinados, nuevos, this.documentoActivo)
     if (documentoNuevo?.noRecuperado) {
@@ -2160,6 +2169,12 @@ class AsistenteServiceImpl {
         if (evento.fuentesConfirmadas?.length && this.turnoAbierto) {
           const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
           if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], fuentesConfirmadas: evento.fuentesConfirmadas }, ...this.mensajes.slice(i + 1)]
+        }
+        // Residuales del material según el servidor (metadata, nunca visible):
+        // la advertencia se deriva solo de ellos.
+        if (evento.residuales?.length && this.turnoAbierto) {
+          const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
+          if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], residuales: evento.residuales }, ...this.mensajes.slice(i + 1)]
         }
         // Presentaciones del MPI (ya validadas por el motor): datos del mensaje,
         // igual que su procedencia.
@@ -3835,6 +3850,8 @@ class AsistenteServiceImpl {
       else if (derivadoDe && idLocal) this.versionesRecuperadas.set(idLocal, { conversacion: r.conversacion, origen: derivadoDe, derivado: true })
       const fuentes = extraerFuentesConfirmadas(turno.texto_crudo ?? '').fuentesConfirmadas
       if (fuentes?.length && idLocal) this.fuentesRecuperadas.set(idLocal, { conversacion: r.conversacion, fuentes })
+      const residuales = extraerResiduales(turno.texto_crudo ?? '').residuales
+      if (residuales?.length && idLocal) this.residualesRecuperados.set(idLocal, { conversacion: r.conversacion, residuales })
       await this.traerMensajeCanonico(r.conversacion, turno.mensaje_asistente_id)
     }
     this.terminarRecuperacion(requestId)

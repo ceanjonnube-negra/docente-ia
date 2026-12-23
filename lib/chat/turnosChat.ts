@@ -41,6 +41,7 @@ import { after } from 'next/server'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { marcadorTurno as marca, mensajeDeRespuesta, textoVisibleDeRespuesta, type MarcaTurno } from '../asistente/textoFinalChat'
 import { leerFuentesConfirmadas } from '../asistente/fuentesConfirmadas'
+import { leerResiduales } from '../verificacion/advertencia'
 import { presentacionesActivas } from '../presentacion/contrato'
 import { ejecutarEnTurno, type ContextoTurno } from './contextoTurno'
 
@@ -289,7 +290,10 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     const fuentes = mensaje ? leerFuentesConfirmadas(contexto.fuentes ?? []) : []
     // Vínculo documental que la ruta validó y difirió al turno (nunca los
     // marcadores del texto): se guarda atómicamente con el mensaje.
-    const contenido = tarjetas || contexto.vinculo || fuentes.length ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}) } : null
+    // Residuales del material definitivo (calculados por la ruta tras todas las
+    // reparaciones; nunca del cliente ni del texto): con el mensaje.
+    const residuales = mensaje ? leerResiduales(contexto.residuales ?? []) : []
+    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}) } : null
     // Un borrador de ajuste sin mensaje no se podría aprobar: no es un resultado utilizable.
     if (protocolo === 1 && contexto.ajuste && visible === null) {
       await fallar('error_persistencia', crudo, 'borrador de ajuste sin texto final')
@@ -306,6 +310,16 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     })
     let enviado = contenido
     let r = await completarCon(enviado)
+    // Una base sin la migración de residuales (20261226000000) rechaza la
+    // clave: el mensaje se guarda sin ellos (atómico: el intento rechazado no
+    // dejó nada) y el cliente los conserva del marcador como metadata.
+    if (r.error && residuales.length && enviado) {
+      console.warn(`[TURNO] residuales rechazados al guardar (${r.error.message}); se guarda el mensaje sin ellos`)
+      const sinResiduales: Record<string, unknown> = { ...enviado }
+      delete sinResiduales.residuales
+      enviado = Object.keys(sinResiduales).length ? sinResiduales as typeof contenido : null
+      r = await completarCon(enviado)
+    }
     // Una base sin la migración de fuentes (20261225000000) rechaza la clave:
     // el mensaje se guarda sin ellas y el cliente las agrega como siempre (la
     // función es atómica: el intento rechazado no dejó nada).

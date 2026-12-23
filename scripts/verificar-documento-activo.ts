@@ -110,7 +110,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const { contextoDelDocumento, contextoDeDestino, generaContenidoEducativo, priorizarPorNivel } = await import('../lib/acervo/evidencia')
   const { fuentesDeCitas } = await import('../lib/acervo/citas')
   const { esPedidoDocumentoNuevo, documentoTrasPreambulo, esDocumentoFormal } = await import('../lib/asistente/documentos')
-  const { extraerTextoFinal, mensajeDeRespuesta } = await import('../lib/asistente/textoFinalChat')
+  const { extraerResiduales, extraerTextoFinal, mensajeDeRespuesta } = await import('../lib/asistente/textoFinalChat')
   const { sinMarcadoresDeOperacion } = await import('../lib/asistente/progresoOperacion')
   const { recomendarPorPerfil } = await import('../lib/verificacion/seleccion')
   const chat = await import('../app/api/chat/route')
@@ -356,8 +356,11 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' } })]
   r = await enviar('Hazme 6 ejercicios de suma de fracciones con opciones y respuestas', { documentoReferente: undefined })
   const persistido = mensajeDeRespuesta(r.texto)?.texto ?? ''
-  const visibleCliente = sinMarcadoresDeOperacion(r.texto)
-  verificar(persistido.includes('5 — b) 9/12') && !r.texto.includes('5 — c) 7/12') && r.texto.includes('[[LATIDO]]') && !extraerTextoFinal(r.texto).textoFinal && visibleCliente.trim() === persistido.trim() && registro.some((l) => l.startsWith('[CORRECCION] ruta=chat aplicadas=1')),
+  // El cliente quita también la metadata de residuales (V3-B apagado aquí:
+  // R2 y R6 siguen con varias correctas y el servidor los envía).
+  const visibleCliente = extraerResiduales(sinMarcadoresDeOperacion(r.texto)).texto
+  const residuales12b = mensajeDeRespuesta(r.texto)?.residuales ?? []
+  verificar(persistido.includes('5 — b) 9/12') && !r.texto.includes('5 — c) 7/12') && r.texto.includes('[[LATIDO]]') && !extraerTextoFinal(r.texto).textoFinal && visibleCliente.trim() === persistido.trim() && residuales12b.map((x) => `r${x.reactivo}.${x.defecto}`).join() === 'r2.multiples_correctas,r6.multiples_correctas' && registro.some((l) => l.startsWith('[CORRECCION] ruta=chat aplicadas=1')),
     '12b. Encendido: el material NUNCA se transmite provisional (solo latidos); se entrega una vez, corregido; lo que ve el docente, la tarjeta, lo guardado y lo recuperado coinciden')
   canonico = SUMA_ERR
   nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' } })]
@@ -383,7 +386,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
 
   // 13. Defectos de la ronda real (ab18b90) y V3-B en la ruta, con IA simulada
   const { auditarReactivos } = await import('../lib/verificacion/reactivos')
-  const { advertenciaMaterial } = await import('../lib/verificacion/advertencia')
+  const { advertenciaMaterial } = await import('../lib/verificacion/reparacion')
   const T1 = readFileSync('scripts/fixtures/materiales-reales/r4-t1-examen-suma-5.txt', 'utf8')
   const T2 = readFileSync('scripts/fixtures/materiales-reales/r4-t2-cuestionario-multiplicacion-6.txt', 'utf8')
   const T3 = readFileSync('scripts/fixtures/materiales-reales/r4-t3-cuestionario-editado.txt', 'utf8')
@@ -437,13 +440,14 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   r = await enviar('Ahora hazme un cuestionario de seis preguntas para 6°', { documentoReferente: undefined })
   const t2r5 = mensajeDeRespuesta(r.texto)?.texto ?? ''
   verificar(llamadasReparacion.length === 1 && llamadasReparacion[0].includes('REACTIVO 4') && !/REACTIVO [1235]\b/.test(llamadasReparacion[0]) && auditarReactivos(t2r5).problemas.length === 0 && !/^\s*(?:respuesta(?:\s+correcta)?|clave)\s*:/im.test(t2r5) && t2r5.startsWith('📝 CUESTIONARIO'),
-    '13k. Ronda 5, T2 (sin claves): R1, R2 y R5 por código; UNA llamada solo con R4; sin claves agregadas; identidad CUESTIONARIO')
+    '13k. Ronda 5, T2 (sin claves): R1, R2, R3 y R5 por código; UNA llamada solo con R4; sin claves agregadas; identidad CUESTIONARIO')
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
   generado = T2R5; reparacionRuta = 500; llamadasReparacion = []
   r = await enviar('Ahora hazme un cuestionario de seis preguntas para 6°', { documentoReferente: undefined })
   const conFalla = mensajeDeRespuesta(r.texto)?.texto ?? ''
-  verificar(llamadasReparacion.length === 1 && auditarReactivos(conFalla).problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r4.sin_opcion_correcta' && !r.texto.includes('[[ERROR') && registro.some((l) => /^\[REPARACION\] ruta=chat estado=parcial motivo=api:500 programaticas=3/.test(l) && l.includes('costo_usd=desconocido')) && (advertenciaMaterial(conFalla) ?? '').includes('el reactivo 4 no tiene ninguna opción correcta'),
-    '13f. Falla de la IA: se entregan las reparaciones programáticas (sin reintentos), costo desconocido, y la advertencia señala solo el error residual')
+  verificar(llamadasReparacion.length === 1 && auditarReactivos(conFalla).problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r4.sin_opcion_correcta' && !r.texto.includes('[[ERROR') && registro.some((l) => /^\[REPARACION\] ruta=chat estado=parcial motivo=api:500 programaticas=4/.test(l) && l.includes('costo_usd=desconocido')) && (advertenciaMaterial(conFalla) ?? '').includes('el reactivo 4 no tiene ninguna opción correcta')
+    && JSON.stringify(mensajeDeRespuesta(r.texto)?.residuales) === JSON.stringify([{ reactivo: 4, defecto: 'sin_opcion_correcta' }]) && !conFalla.includes('RESIDUALES'),
+    '13f. Falla de la IA: se entregan las reparaciones programáticas (sin reintentos), costo desconocido; el SERVIDOR envía como residual solo R4 (fuera del texto)')
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
   generado = T2R5; reparacionRuta = { reparaciones: [REP_R4] }; llamadasReparacion = []; retrasoReparacion = 5_600
   r = await enviar('Ahora hazme un cuestionario de seis preguntas para 6°', { documentoReferente: undefined })
@@ -451,6 +455,31 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const antesDelMaterial = r.texto.slice(0, r.texto.indexOf('📝'))
   verificar((antesDelMaterial.match(/\[\[LATIDO\]\]/g) ?? []).length >= 2 && antesDelMaterial.replace(/\[\[LATIDO\]\]/g, '').trim() === '' && auditarReactivos(mensajeDeRespuesta(r.texto)?.texto ?? '').problemas.length === 0,
     '13i. Reparación lenta (5.6 s): los latidos siguen durante la espera y antes del material definitivo no se transmite nada más')
+  // Ronda 6: integridad estructural antes del cálculo, en la ruta
+  const R6T1 = readFileSync('scripts/fixtures/materiales-reales/r6-t1-examen-fracciones-4-integridad.txt', 'utf8')
+  const R6T2 = readFileSync('scripts/fixtures/materiales-reales/r6-t2-cuestionario-sin-claves-4.txt', 'utf8')
+  const R6T3 = readFileSync('scripts/fixtures/materiales-reales/r6-t3-cuestionario-ampliado.txt', 'utf8')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+  generado = R6T1; reparacionRuta = null; llamadasReparacion = []
+  r = await enviar('Hazme un examen de matemáticas de fracciones para 4°, 15 reactivos de opción múltiple con cuatro opciones', { documentoReferente: undefined })
+  const r6t1 = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  verificar(llamadasReparacion.length === 0 && auditarReactivos(r6t1).problemas.length === 0 && !/\/0\b|no, mejor/.test(r.texto) && sinMarcadoresDeOperacion(r.texto).trim() === r6t1.trim() && advertenciaMaterial(r6t1) === null && !r.texto.includes('[[RESIDUALES') && !mensajeDeRespuesta(r.texto)?.residuales
+    && registro.some((l) => l.startsWith('[INTEGRIDAD] ruta=chat reparadas=3 residuales=0') && l.includes('estructura_ok=15/15') && l.includes('semantica_validada=0')),
+    '13l. Ronda 6, T1: bloque duplicado, autocorrección y denominadores cero reparados por código ANTES del cálculo; R6 y R13 después; cero llamadas; nada provisional; lo visible = lo guardado')
+  nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+  generado = R6T2; llamadasReparacion = []
+  r = await enviar('Ahora hazme un cuestionario de opción múltiple de suma y resta de fracciones para 4°, 10 preguntas, sin respuestas', { documentoReferente: undefined })
+  const r6t2 = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  verificar(r6t2.startsWith('📝 CUESTIONARIO') && !/\/0\b/.test(r6t2) && !/^\s*(?:respuesta(?:\s+correcta)?|clave)\s*:/im.test(r6t2) && llamadasReparacion.length === 0,
+    '13m. Ronda 6, T2 (sin claves): «3/0» sustituido; sin claves agregadas; identidad CUESTIONARIO; cero llamadas')
+  canonico = r6t2
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: MATERIAL })]
+  generado = R6T3; llamadasReparacion = []
+  r = await enviar('Agrégale cinco preguntas más conservando las diez anteriores', { historial: [{ role: 'user', content: 'Hazme un cuestionario' }, { role: 'assistant', content: r6t2 }], documentoReferente: { id: 'msg-cuestionario-r6', texto: r6t2 } })
+  const r6t3 = mensajeDeRespuesta(r.texto)?.texto ?? ''
+  verificar(r6t3.startsWith('📝 CUESTIONARIO') && auditarReactivos(r6t3).reactivos === 15 && !/\/0\b/.test(r.texto) && r.versionDe === 'msg-cuestionario-r6' && (r.texto.match(/\[\[VERSION_DE:/g) ?? []).length === 1 && llamadasReparacion.length === 0,
+    '13n. Ronda 6, T3 (edición): «3/0» heredado y «4/0» nuevo sustituidos DENTRO de una sola versión; identidad conservada; cero llamadas')
+  canonico = ''
   delete process.env.CORRECCION_REPARACION
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
   generado = T1; reparacionRuta = null; llamadasReparacion = []
@@ -460,7 +489,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
   generado = T1
   r = await enviar('Hazme un examen de 8 preguntas de suma de fracciones para 5° de primaria', { documentoReferente: undefined })
-  verificar(r.texto.startsWith('📝 EXAMEN') && !r.texto.includes('[[LATIDO]]') && llamadasReparacion.length === 0 && !registro.some((l) => /\[(CORRECCION|REPARACION)\]/.test(l)), '13h. Ambos interruptores apagados: streaming y contenido como antes')
+  verificar(r.texto.startsWith('📝 EXAMEN') && !r.texto.includes('[[LATIDO]]') && !r.texto.includes('[[RESIDUALES') && llamadasReparacion.length === 0 && !registro.some((l) => /\[(CORRECCION|REPARACION|INTEGRIDAD)\]/.test(l)), '13h. Ambos interruptores apagados: streaming y contenido como antes')
   reparacionRuta = null
 
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
