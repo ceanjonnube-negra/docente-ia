@@ -8,8 +8,8 @@
 //   npx tsx scripts/verificar-edicion-parcial.ts
 
 import { readdirSync, readFileSync } from 'node:fs'
-import { aplicarEdicion, ensamblarEdicion, lineaAlcance, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
-import { describirDocumento } from '../lib/chat/referenteDocumento'
+import { type OpcionesPlan, aplicarEdicion, ensamblarEdicion, lineaAlcance, totalesDeMensaje, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
+import { conservacionExplicita, describirDocumento } from '../lib/chat/referenteDocumento'
 import { alcanceValido, conciliarDocumentoActivo, normalizarClasificacion, type ClasificacionNivel0 } from '../lib/clasificadorNivel0'
 import { aplicarParches, conservaFuera, huellaDe, validarParches } from '../lib/chat/parches'
 import { auditarReactivos, estructuraDe, evaluarPuntaje, reactivosDe, referenciasEstructurales, seccionDePuntaje, zonasDeReactivos } from '../lib/verificacion/reactivos'
@@ -30,8 +30,8 @@ const zonaSinNumero = (t: string, k: number) => zonasDeReactivos(t).filter((z) =
 // 1. Mapa estructural
 const materiales = readdirSync(D).sort()
 const mapas = materiales.map((f) => ({ f, t: F(f), m: mapaDelDocumento(F(f)) }))
-verificar(mapas.length === 46 && mapas.every(({ t, m }) => m.reactivos === estructuraDe(t).reactivos.length && m.unidades.every((u) => u.inicio >= 0 && u.fin <= t.length && u.inicio < u.fin) && new Set(m.unidades.map((u) => u.id)).size === m.unidades.length),
-  '1a. 46 materiales reales: identificadores únicos, rangos dentro del snapshot y los mismos reactivos que el lector estructural')
+verificar(mapas.length === 47 && mapas.every(({ t, m }) => m.reactivos === estructuraDe(t).reactivos.length && m.unidades.every((u) => u.inicio >= 0 && u.fin <= t.length && u.inicio < u.fin) && new Set(m.unidades.map((u) => u.id)).size === m.unidades.length),
+  '1a. 47 materiales reales: identificadores únicos, rangos dentro del snapshot y los mismos reactivos que el lector estructural')
 verificar(mapas.every(({ m }) => { const s = m.unidades.filter((u) => u.tipo === 'seccion'); return s.every((a, i) => i === 0 || a.inicio >= s[i - 1].fin) && m.unidades.filter((u) => u.tipo === 'reactivo').every((r) => r.padre && s.some((x) => x.id === r.padre && x.rol === 'reactivos')) }),
   '1b. Secciones en orden y sin traslapes; cada reactivo pertenece a una sección de reactivos')
 verificar(mapas.every(({ m }) => m.unidades.filter((u) => u.tipo === 'parrafo').every((p) => { const s = m.unidades.find((x) => x.id === p.padre)!; return p.inicio >= s.inicio && p.fin <= s.fin }))
@@ -299,6 +299,78 @@ const dup = normalizarAlcance([{ operacion: 'sustituir', objetivo: ['R7'] }, { o
 verificar(lineaAlcance(dup.cambios) === 'sustituir:R7|eliminar:R2' && dup.fusiones.join() === 'R7→R7,R2→R2' && lineaAlcance([{ operacion: 'mover', objetivo: ['R9'], destino: { antesDe: 'R6' } }, { operacion: 'corregir', objetivo: ['R7'], aspecto: 'clave' }]) === 'mover:R9<R6|corregir:R7#clave'
   && mapaCompacto(m16).includes('Rn = pregunta completa (enunciado, opciones, respuesta y explicación); Rn.clave = SOLO su respuesta y explicación'),
   '15e. Objetivos equivalentes deduplicados; telemetría del alcance solo con operaciones e identificadores; la leyenda del mapa explica que Rn incluye su respuesta y explicación')
+
+// 16. Operación principal, dependencias mencionadas, modificaciones independientes y conflictos (ronda 16, 11:18)
+const V2 = F('r16-t3-version-r3-r5-base-eliminacion-4.txt')
+const REAL: AlcanceEdicion = { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'sustituir', objetivo: ['S4'] }, { operacion: 'sustituir', objetivo: ['S5'] }, { operacion: 'sustituir', objetivo: ['S6'] }] }
+const CONSERVA = { conservacionExplicita: true }
+const resumen = (t: string, a: AlcanceEdicion, o: OpcionesPlan = CONSERVA) => { const d = planificarEdicion(t, a, null, o); return d.via === 'parches' ? `${d.plan.cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}`).join(',')}|gen=${d.plan.generar.map((g) => `${g.unidad}:${g.motivo}`).join(',')}|men=${d.plan.mencionadas.join(',')}|n=${d.plan.reactivos?.despues ?? '-'}` : `${d.via}:${'motivo' in d ? d.motivo : ''}` }
+const SOLO_ELIMINAR = resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] })
+verificar(resumen(V2, REAL) === 'eliminar:R4|gen=S5+S6:dependencia|men=S4(renumeracion),S5(puntaje),S6(puntaje)|n=9' && SOLO_ELIMINAR === 'eliminar:R4|gen=S5+S6:dependencia|men=|n=9',
+  '16a. Alcance REAL del fallo (eliminar R4 + «sustituir» S4, S5, S6): la renumeración, el puntaje y la escala mencionados son dependencias de la eliminación; mismo plan que eliminar R4 solo, con UNA zona (la escala) y sin regenerar secciones')
+verificar([{ operacion: 'eliminar', objetivo: ['R4.clave'] }, { operacion: 'actualizar', objetivo: ['S7'] }, { operacion: 'actualizar', objetivo: ['R5', 'R6'] }, { operacion: 'corregir', objetivo: ['S5'] }].every((extra) => resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, extra as never] }).startsWith('eliminar:R4|gen=S5+S6:dependencia|men='))
+  && resumen(V2, { cambios: [{ operacion: 'mover', objetivo: ['R7'], destino: { antesDe: 'R6' } }, { operacion: 'actualizar', objetivo: ['S4'] }, { operacion: 'actualizar', objetivo: ['S7'] }] }) === 'mover:R7|gen=|men=S4(renumeracion),S7(renumeracion)|n=9'.replace('n=9', 'n=10'),
+  '16b. Redundancias y dependencias mencionadas: eliminar también la clave, «actualizar» claves o reactivos siguientes, «corregir» el puntaje; mover con renumeración mencionada')
+const conEscala = (fr: string) => { const p = plan(planificarEdicion(V2, REAL, null, CONSERVA))!; const g = p.generar[0]; const actual = V2.slice(g.inicio, g.fin); return ensamblarEdicion(V2, p, { [g.unidad]: fr.replace('#', actual) }) }
+const escala16 = (t: string) => t.replace('Puntaje total: 10 puntos.', 'Puntaje total: 9 puntos.').replace('9 – 10 puntos', '8 – 9 puntos').replace('7 – 8 puntos', '6 – 7 puntos').replace('5 – 6 puntos', '4 – 5 puntos').replace('0 – 4 puntos', '0 – 3 puntos')
+const pR = plan(planificarEdicion(V2, REAL, null, CONSERVA))!
+const r16 = ensamblarEdicion(V2, pR, { [pR.generar[0].unidad]: escala16(V2.slice(pR.generar[0].inicio, pR.generar[0].fin)) })
+const t16 = 'texto' in r16 ? r16.texto : ''
+const m2 = mapaDelDocumento(V2)
+const seccion = (t: string, id: string) => { const u = mapaDelDocumento(t).unidades.find((x) => x.id === id)!; return t.slice(u.inicio, u.fin) }
+verificar(!!t16 && reactivosDe(t16).length === 9 && [1, 2, 3].every((k) => zonaSinNumero(t16, k) === zonaSinNumero(V2, k)) && [5, 6, 7, 8, 9, 10].every((k) => zonaSinNumero(t16, k - 1) === zonaSinNumero(V2, k))
+  && seccion(t16, 'S1') === seccion(V2, 'S1') && seccion(t16, 'S2') === seccion(V2, 'S2') && seccion(t16, 'S3') === seccion(V2, 'S3') && t16.includes('Puntaje total: 9 puntos.') && t16.includes('8 – 9 puntos: Excelente.') && !t16.includes('Excelente. Domina el concepto de fracciones equivalentes y lo aplica con seguridad.\n7 – 8')
+  && conservaFuera(V2, t16, 'parches' in r16 ? r16.parches : []) && m2.reactivos === 10 && !conEscala('#').hasOwnProperty('texto'),
+  '16c. Ensamblado: 9 reactivos, R1–R3 idénticos y R5–R10 → R4–R9 idénticos salvo su número; encabezado, propósito e instrucciones intactos; total y escala a 9 con los mismos niveles; la escala sin ajustar se rechaza')
+const v9 = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'], total: 9 }, { operacion: 'actualizar', objetivo: ['S5', 'S6'] }] })
+const v10 = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'actualizar', objetivo: ['S5'], total: 10 }] })
+const v10m = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] }, null, { totalesMensaje: totalesDeMensaje('Elimina la pregunta 4 y deja un puntaje total de 12 puntos') })
+const v9m = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] }, null, { totalesMensaje: totalesDeMensaje('Elimina la 4; ajusta el puntaje total a 9 puntos') })
+const vOrigen = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] }, null, { totalesMensaje: totalesDeMensaje('Elimina la 4: el total de 10 puntos debe bajar') })
+verificar(v9.via === 'parches' && v10.via === 'documento_vigente' && v10.motivo === 'total_incompatible' && JSON.stringify(v10.datos) === JSON.stringify({ pedido: 10, calculado: 9, reactivos: 9, valor: 1 })
+  && mensajeDeDecision(v10, m2) === 'Pediste un total de 10 puntos, pero con 9 preguntas de 1 punto cada una el total es 9. No hice el cambio para no dejar el puntaje incoherente; dime si quieres cambiar el valor de cada pregunta.'
+  && planificarEdicion(V2, { cambios: [{ operacion: 'reformular', objetivo: ['S2'], total: 12 }] }).via === 'documento_vigente'
+  && v10m.via === 'documento_vigente' && v10m.motivo === 'total_incompatible' && v9m.via === 'parches' && vOrigen.via === 'parches',
+  '16d. Puntaje explícito: compatible (9) → se aplica; incompatible (10 con 9 preguntas de 1 punto) → aviso; si Nivel0 OMITE «total», el lector estructural lo encuentra en el mensaje (12 → aviso; 9 → se aplica; el total vigente de origen no cuenta)')
+verificar(resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'reformular', objetivo: ['S6'] }] }) === 'eliminar:R4,reformular:S6|gen=S5+S6:dependencia|men=|n=9'
+  && resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'reformular', objetivo: ['S2'] }] }) === 'eliminar:R4,reformular:S2|gen=S2:solicitada,S5+S6:dependencia|men=|n=9'
+  && resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'reformular', objetivo: ['S4'] }] }).startsWith('eliminar:R4,reformular:R1+R2+R3+R5+R6+R7+R8+R9+R10|gen=R1:solicitada,R1.clave:solicitada,R2:solicitada')
+  && zonasParaPrompt(V2, plan(planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'reformular', objetivo: ['S3'] }] }))!).zonas.find((z) => z.id === 'S3')!.indicacion.includes('quedará con 9 preguntas y un total de 9 puntos'),
+  '16e. Modificación independiente frente a dependencia: transformar la escala se ejecuta (una sola zona combinada, solicitada); reformular el propósito sigue aparte; transformar la parte reescribe solo sus reactivos restantes; las instrucciones generadas conocen la cantidad final')
+verificar(resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'sustituir', objetivo: ['R4.clave'] }] }) === 'aclaracion:objetivos_superpuestos'
+  && resumen(V2, { cambios: [{ operacion: 'mover', objetivo: ['R7'], destino: { antesDe: 'R6' } }, { operacion: 'reformular', objetivo: ['S4'] }] }) === 'aclaracion:objetivos_superpuestos'
+  && resumen(V2, { cambios: [{ operacion: 'actualizar', objetivo: ['S5'] }] }) === 'aclaracion:actualizar_sin_dependencia'
+  && resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'mover', objetivo: ['R7'], destino: { antesDe: 'R6' } }] }) === 'aclaracion:operaciones_combinadas',
+  '16f. Conflictos reales y planes contradictorios → aclaración ANTES de generar: cambiar la clave de un reactivo eliminado, mover y transformar su parte, «actualizar» sin operación principal, eliminar y mover a la vez')
+verificar(JSON.stringify(planificarEdicion(V2, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5 }, { operacion: 'actualizar', objetivo: ['S5', 'S6'] }] })) === '{"via":"anexo","cantidad":5}'
+  && planificarEdicion(V2, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5, total: 15 }] }).via === 'anexo'
+  && (planificarEdicion(V2, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5, total: 20 }] }) as { motivo?: string }).motivo === 'total_incompatible'
+  && (planificarEdicion(V2, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5 }, { operacion: 'reformular', objetivo: ['S2'] }] }) as { motivo?: string }).motivo === 'alcance_mixto',
+  '16g. Ampliación: agregar preguntas con puntaje y escala mencionados → anexo; total compatible (15) → anexo; incompatible (20) → aviso; agregar y reformular otra sección → aclaración')
+const sinGenerar = (a: AlcanceEdicion) => { const p = plan(planificarEdicion(V2, a)); return !!p && p.generar.length === 0 }
+verificar(resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'sustituir', objetivo: ['S5'] }, { operacion: 'sustituir', objetivo: ['S6'] }, { operacion: 'reformular', objetivo: ['S6'] }] }) === 'eliminar:R4,reformular:S6|gen=S5+S6:dependencia|men=S5(puntaje),S6(puntaje)|n=9'
+  && sinGenerar({ cambios: [{ operacion: 'mover', objetivo: ['R7'], destino: { antesDe: 'R6' } }, { operacion: 'actualizar', objetivo: ['S4'] }] }) && lineaAlcance(REAL.cambios) === 'eliminar:R4|sustituir:S4|sustituir:S5|sustituir:S6',
+  '16h. Plan saneado antes de generar: zonas solicitadas y de dependencia sobre el mismo rango → UNA zona, sin duplicados ni traslapes; mover con renumeración mencionada no genera nada')
+
+// 17. Intención: consecuencia explícita frente a modificación real; restricciones de las zonas combinadas
+const SIN: OpcionesPlan = {}
+const amb16 = (a: AlcanceEdicion) => { const d = planificarEdicion(V2, a, null, SIN); return d.via === 'aclaracion' ? `${d.motivo}:${d.objetivos.join(',')}` : resumen(V2, a, SIN) }
+verificar(amb16(REAL) === 'dependencia_o_contenido:R4,S4' && amb16({ cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'sustituir', objetivo: ['S6'] }] }) === 'dependencia_o_contenido:R4,S6'
+  && amb16({ cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'actualizar', objetivo: ['S4', 'S5', 'S6'] }] }) === 'eliminar:R4|gen=S5+S6:dependencia|men=S4(renumeracion),S5(puntaje),S6(puntaje)|n=9'
+  && resumen(V2, REAL) === 'eliminar:R4|gen=S5+S6:dependencia|men=S4(renumeracion),S5(puntaje),S6(puntaje)|n=9'
+  && mensajeDeDecision(planificarEdicion(V2, REAL, null, SIN), m2) === 'Puedo hacer ese cambio y ajustar automáticamente la numeración, el puntaje y la escala, conservando sus criterios. ¿También quieres cambiar el contenido de «📊 PUNTAJE»?'.replace('«📊 PUNTAJE»', '«✏️ REACTIVOS»') + ' Responde «solo ajústalo» o dime qué cambio quieres.'
+  && conservacionExplicita('Elimina la 4. Conserva exactamente igual el contenido de las demás preguntas') && !conservacionExplicita('Elimina la 4 y cambia la escala'),
+  '17a. «actualizar» = consecuencia (siempre); «sustituir/corregir» sobre la envolvente se absorbe SOLO con conservación explícita (caso real R16); sin ella → aclaración específica, nunca absorción silenciosa')
+const pc = plan(planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'reformular', objetivo: ['S6'] }] }, null, CONSERVA))!
+const gz = pc.generar[0]
+const u5 = m2.unidades.find((u) => u.id === 'S5')!, u6 = m2.unidades.find((u) => u.id === 'S6')!
+const zonaCombinada = V2.slice(gz.inicio, gz.fin)
+const reformada = escala16(zonaCombinada).replace('Excelente. Domina el concepto de fracciones equivalentes y lo aplica con seguridad.', 'Sobresaliente. Resuelve con autonomía problemas de equivalencia en contextos variados.')
+const conS5Alterado = reformada.replace('Cada reactivo correcto vale 1 punto.', 'Cada respuesta acertada otorga 1 punto.')
+verificar(pc.generar.length === 1 && gz.inicio === u5.inicio && gz.fin >= u6.fin - 1 && gz.solicitadas?.length === 1 && gz.solicitadas[0].inicio > u6.inicio && gz.solicitadas[0].fin <= gz.fin && gz.solicitadas[0].inicio > u5.fin && gz.motivo === 'dependencia'
+  && 'texto' in ensamblarEdicion(V2, pc, { [gz.unidad]: reformada }) && mot(ensamblarEdicion(V2, pc, { [gz.unidad]: conS5Alterado })) === 'criterios_de_escala'
+  && zonasParaPrompt(V2, pc).zonas[0].indicacion.includes('En «📈 ESCALA DE DESEMPEÑO» aplica además la instrucción del maestro (reformular)'),
+  '17b. Zonas combinadas: la zona final es la ya autorizada (nunca mayor); la petición libera SOLO la escala (sus descripciones pueden cambiar); la parte de puntaje conserva sus restricciones (alterarla se rechaza)')
 
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }

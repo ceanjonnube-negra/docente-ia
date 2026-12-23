@@ -1,0 +1,125 @@
+📝 EXAMEN
+Fase: Fase 4
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Fracciones equivalentes
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que el alumno identifique, compare y obtenga fracciones equivalentes usando representaciones gráficas y procedimientos numéricos, en situaciones vinculadas a mediciones y repartos de su contexto.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención. Elige la opción que consideres correcta y márcala con una X. Solo hay una respuesta correcta por pregunta. Trabaja con orden y cuida tu escritura.
+
+✏️ REACTIVOS
+
+1. ¿Cuál de las siguientes fracciones es equivalente a 1/2?
+
+a) 2/6
+b) 3/8
+c) 4/8
+d) 2/5
+
+2. Lupita cortó una cinta en 4 partes iguales y pintó 2. Su primo cortó una cinta igual en 8 partes iguales y pintó 4. ¿Pintaron la misma cantidad de cinta?
+
+a) No, porque los denominadores son diferentes.
+b) Sí, porque 2/4 y 4/8 son fracciones equivalentes.
+c) No, porque 2 es menor que 4.
+d) Sí, pero solo si las cintas son del mismo color.
+
+3. Sofía tiene una barra de chocolate dividida en 4 partes iguales y come 3. ¿Cuál de las siguientes fracciones representa la misma cantidad que 3/4?
+
+a) 6/12
+b) 9/12
+c) 6/10
+d) 8/12
+
+4. ¿Qué fracción equivalente a 1/2 se puede expresar en octavos?
+
+a) 2/8
+b) 3/8
+c) 4/8
+d) 6/8
+
+5. Martín dice que la fracción equivalente a 3/4 con denominador 16 es 12/16. ¿Tiene razón? ¿Qué número falta para completar: 3/4 = ___/16?
+
+a) 9
+b) 10
+c) 12
+d) 14
+
+6. Carlos tiene un pastel dividido en 8 rebanadas iguales y come 2. Diana tiene un pastel idéntico dividido en 4 rebanadas y come 1. ¿Comieron la misma cantidad?
+
+a) No, porque Carlos comió más rebanadas.
+b) Sí, porque 2/8 y 1/4 son fracciones equivalentes.
+c) No, porque los pasteles estaban divididos de forma diferente.
+d) Sí, pero solo si los pasteles son del mismo sabor.
+
+7. En una fiesta se repartieron pizzas iguales. Ana comió 2/4 de su pizza y Bruno comió 4/8 de la suya. ¿Cuál de las siguientes afirmaciones es correcta?
+
+a) Ana comió más, porque su denominador es menor.
+b) Bruno comió más, porque tiene más partes.
+c) Comieron la misma cantidad, porque 2/4 y 4/8 son fracciones equivalentes.
+d) No se puede saber, porque las pizzas estaban cortadas diferente.
+
+8. Para sumar 1/2 + 3/8, primero se convierte 1/2 en una fracción equivalente con denominador 8. ¿Cuál es esa fracción equivalente?
+
+a) 2/8
+b) 3/8
+c) 4/8
+d) 5/8
+
+9. Rodrigo dice que 2/4 y 3/6 son equivalentes porque los dos representan la mitad de un entero. ¿Tiene razón?
+
+a) No, porque los numeradores son distintos.
+b) Sí, porque ambas fracciones representan 1/2.
+c) No, porque los denominadores son distintos.
+d) Sí, pero solo si se suma el numerador y el denominador.
+
+10. ¿Cuál de las siguientes opciones muestra correctamente dos fracciones equivalentes a 1/4?
+
+a) 2/6 y 3/8
+b) 2/8 y 4/16
+c) 3/8 y 6/16
+d) 1/8 y 2/12
+
+📊 PUNTAJE
+Cada reactivo correcto vale 1 punto.
+Puntaje total: 10 puntos.
+
+📈 ESCALA DE DESEMPEÑO
+9 – 10 puntos: Excelente. Domina el concepto de fracciones equivalentes y lo aplica con seguridad.
+7 – 8 puntos: Bueno. Comprende la idea central con pequeñas áreas de oportunidad.
+5 – 6 puntos: En desarrollo. Identifica algunas equivalencias, pero requiere reforzar el procedimiento.
+0 – 4 puntos: Necesita apoyo. Requiere acompañamiento directo para comprender las fracciones equivalentes.
+
+🔑 CLAVE DE RESPUESTAS CON EXPLICACIONES
+
+PREGUNTA 1 — Respuesta correcta: c) 4/8
+Para obtener una fracción equivalente a 1/2, se multiplica el numerador y el denominador por el mismo número: 1×4 = 4 y 2×4 = 8, lo que da 4/8. Las demás opciones no guardan esa relación de proporcionalidad con 1/2.
+
+PREGUNTA 2 — Respuesta correcta: b) Sí, porque 2/4 y 4/8 son fracciones equivalentes.
+2/4 equivale a 4/8 porque al multiplicar numerador y denominador de 2/4 por 2 se obtiene 4/8. Ambas representan la misma parte de la cinta.
+
+PREGUNTA 3 — Respuesta correcta: b) 9/12
+Al multiplicar numerador y denominador de 3/4 por 3 se obtiene 9/12: 3×3 = 9 y 4×3 = 12. La opción a) 6/12 equivale a 1/2, no a 3/4. La opción c) 6/10 no guarda relación de proporcionalidad con 3/4. La opción d) 8/12 equivale a 2/3, no a 3/4.
+
+PREGUNTA 4 — Respuesta correcta: c) 4/8
+Para expresar 1/2 en octavos se multiplica numerador y denominador por 4: 1×4 = 4 y 2×4 = 8. La fracción equivalente es 4/8.
+
+PREGUNTA 5 — Respuesta correcta: c) 12
+Para obtener una fracción equivalente a 3/4 con denominador 16, se identifica cuántas veces cabe 4 en 16: 16 ÷ 4 = 4. Luego se multiplica el numerador por ese mismo número: 3×4 = 12. Por lo tanto, 3/4 = 12/16. Martín tiene razón. Las demás opciones no resultan de multiplicar numerador y denominador de 3/4 por el mismo número entero.
+
+PREGUNTA 6 — Respuesta correcta: b) Sí, porque 2/8 y 1/4 son fracciones equivalentes.
+Al dividir numerador y denominador de 2/8 entre 2 se obtiene 1/4. Ambas fracciones representan la misma cantidad del pastel, aunque estén divididos en diferente número de partes.
+
+PREGUNTA 7 — Respuesta correcta: c) Comieron la misma cantidad, porque 2/4 y 4/8 son fracciones equivalentes.
+Al multiplicar numerador y denominador de 2/4 por 2 se obtiene 4/8: 2×2 = 4 y 4×2 = 8. Ambas fracciones representan exactamente la mitad de la pizza, aunque esté cortada en diferente número de partes. El tamaño de cada rebanada cambia, pero la cantidad total consumida es la misma.
+
+PREGUNTA 8 — Respuesta correcta: c) 4/8
+Para convertir 1/2 en una fracción con denominador 8 se multiplica numerador y denominador por 4: 1×4 = 4 y 2×4 = 8. Así, 1/2 = 4/8, y la suma queda 4/8 + 3/8 = 7/8.
+
+PREGUNTA 9 — Respuesta correcta: b) Sí, porque ambas fracciones representan 1/2.
+2/4 se simplifica a 1/2 (dividiendo entre 2) y 3/6 también se simplifica a 1/2 (dividiendo entre 3). Rodrigo tiene razón: las dos fracciones son equivalentes entre sí y equivalen a la mitad del entero.
+
+PREGUNTA 10 — Respuesta correcta: b) 2/8 y 4/16
+1/4 multiplicado por 2 da 2/8, y multiplicado por 4 da 4/16. Ambas son fracciones equivalentes a 1/4. Las demás opciones no guardan relación de proporcionalidad con 1/4.

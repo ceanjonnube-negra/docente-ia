@@ -64,9 +64,9 @@ import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeRef
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
-import { archivosDerivadosCanonicos, compactarHistorialConReferente, contenidoConservado, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
+import { archivosDerivadosCanonicos, compactarHistorialConReferente, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
-import { ensamblarEdicion, lineaAlcance, lineaEdicion, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
+import { ensamblarEdicion, lineaAlcance, lineaEdicion, mapaDelDocumento, totalesDeMensaje, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
@@ -1716,7 +1716,7 @@ ${partes.claves}` : partes.reactivos
         if (!anexoDelTurno && !tipoHerramientaEfectivo) {
           // Alcance recibido (solo operaciones e identificadores validados).
           console.log(`[NIVEL0] alcance=${clasificacion.alcance_edicion ? lineaAlcance(clasificacion.alcance_edicion.cambios) : 'omitido'}`)
-          const decision: ReturnType<typeof planificarEdicion> = clasificacion.alcance_edicion ? planificarEdicion(referente.texto, clasificacion.alcance_edicion) : { via: 'aclaracion', motivo: 'alcance_omitido', objetivos: [] }
+          const decision: ReturnType<typeof planificarEdicion> = clasificacion.alcance_edicion ? planificarEdicion(referente.texto, clasificacion.alcance_edicion, null, { conservacionExplicita: conservacionExplicita(String(mensaje ?? '')), totalesMensaje: totalesDeMensaje(String(mensaje ?? '')) }) : { via: 'aclaracion', motivo: 'alcance_omitido', objetivos: [] }
           console.log(lineaEdicion(decision))
           const aviso = mensajeDeDecision(decision, mapaDelDocumento(referente.texto))
           if (aviso) return respuestaTexto(aviso)

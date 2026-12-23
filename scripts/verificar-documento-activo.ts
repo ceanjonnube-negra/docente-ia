@@ -801,6 +801,26 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       && f16 === esperado16 && sinR7(f16) === sinR7(R16) && f16.includes(R7P) && f16.includes(K7P) && x.versionDe === 'msg-base' && !x.texto.includes('@@ZONA')
       && registro.some((l) => l === '[NIVEL0] alcance=sustituir:R7|sustituir:R7.clave') && registro.some((l) => l.startsWith('[EDICION] via=parches cambios=sustituir:R7 fusionados=R7.clave→R7')),
       '16n. Ronda 16 real: R7 + R7.clave se fusionan; UNA generación solo de R7 y su clave (con la instrucción completa); R7 y su respuesta actualizados; los otros nueve reactivos con sus explicaciones, propósito, instrucciones, puntaje y escala idénticos; versión nueva; sin regeneración completa')
+    // Ronda 16 (11:18, real): eliminar R4 mencionando renumeración, puntaje y
+    // escala → la eliminación con sus dependencias (una sola generación: la escala).
+    const V2 = F('r16-t3-version-r3-r5-base-eliminacion-4.txt')
+    const M18 = 'Elimina únicamente la pregunta 4 y su respuesta con explicación. Renumera las preguntas restantes y sus claves, ajusta el puntaje total a 9 puntos y actualiza la escala de desempeño. Conserva exactamente igual el contenido de las demás preguntas, respuestas, explicaciones, propósito e instrucciones.'
+    const REAL18 = { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'sustituir', objetivo: ['S4'] }, { operacion: 'sustituir', objetivo: ['S5'] }, { operacion: 'sustituir', objetivo: ['S6'] }] }
+    const p18 = (edicion.planificarEdicion(V2, REAL18 as never, null, { conservacionExplicita: true }) as { plan: { generar: { inicio: number; fin: number; unidad: string }[] } }).plan
+    const escala18 = V2.slice(p18.generar[0].inicio, p18.generar[0].fin).replace('Puntaje total: 10 puntos.', 'Puntaje total: 9 puntos.').replace('9 – 10 puntos', '8 – 9 puntos').replace('7 – 8 puntos', '6 – 7 puntos').replace('5 – 6 puntos', '4 – 5 puntos').replace('0 – 4 puntos', '0 – 3 puntos')
+    const FR18 = `@@ZONA:${p18.generar[0].unidad}@@\n${escala18}`
+    x = await parcial(V2, FR18, M18, REAL18)
+    const f18 = x.mensaje?.texto ?? ''
+    verificar(x.generaciones === 1 && x.mensajeGenerado.includes('@@ZONA:S5+S6@@') && !x.mensajeGenerado.includes('@@ZONA:S4') && !x.mensajeGenerado.includes('@@ZONA:R') && !esEdicion(x.mensajeGenerado)
+      && f18.trimEnd() === (() => { const d = edicion.planificarEdicion(V2, REAL18 as never, null, { conservacionExplicita: true }); if (d.via !== 'parches') return null; const z = edicion.separarZonas(FR18, d.plan); if ('motivo' in z) return null; const y = edicion.ensamblarEdicion(V2, d.plan, z.fragmentos); return 'texto' in y ? y.texto.trimEnd() : null })() && reactivosDe(f18).length === 9 && f18.includes('Puntaje total: 9 puntos.') && x.versionDe === 'msg-base' && !x.texto.includes('@@ZONA')
+      && registro.some((l) => l.startsWith('[EDICION] via=parches cambios=eliminar:R4 dependencias_mencionadas=S4(renumeracion),S5(puntaje),S6(puntaje)')),
+      '16o. Ronda 16 real (eliminar R4 con renumeración, puntaje y escala mencionados): sin aclaración; UNA generación SOLO de la escala; 9 reactivos renumerados; versión nueva; nada más regenerado')
+    x = await parcial(V2, 'NO DEBE USARSE', 'Elimina la pregunta 4, renumera y cambia el puntaje y la escala', REAL18)
+    verificar(x.generaciones === 0 && x.texto.startsWith('Puedo hacer ese cambio y ajustar automáticamente la numeración, el puntaje y la escala') && !x.versionDe && registro.some((l) => l.startsWith('[EDICION] via=aclaracion motivo=dependencia_o_contenido')),
+      '16q. El mismo alcance SIN conservación explícita en el mensaje: no se puede distinguir ajuste de cambio de contenido → aclaración específica, sin generación ni versión')
+    x = await parcial(V2, 'NO DEBE USARSE', 'Elimina la pregunta 4 y deja el total en 10 puntos', { cambios: [{ operacion: 'eliminar', objetivo: ['R4'], total: 10 }] })
+    verificar(x.generaciones === 0 && x.texto.startsWith('Pediste un total de 10 puntos, pero con 9 preguntas de 1 punto cada una el total es 9.') && !x.versionDe,
+      '16p. Puntaje explícito incompatible: aviso breve con ambas cifras, sin generación ni versión (documento vigente)')
     // Pedido no inequívoco: flujo completo de siempre.
     r = await ampliar(T2, T3, 'Agrega 2 preguntas y cambia la redacción de la 3')
     verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && !registro.some((l) => l.startsWith('[ANEXO]')) && !registro.some((l) => l.startsWith('[CONSERVACION]')), '15f. Pedido con otros cambios: edición completa de siempre (sin anexo ni restauración)')

@@ -432,6 +432,11 @@ export function solicitudDeAnexo(mensaje: string, existentes: number): { cantida
 // editado se parece más a su original que a cualquier otro); si no, null y
 // el documento vigente se conserva.
 const CONSERVA = /\b(?:conserv|manten|mantien|deja|dejando|respet)\w*\s+(?:\w+\s+){0,8}?(?:intact|igual|sin\s+(?:cambio|modificac)|tal\s+(?:cual|como))|\bsin\s+(?:cambiar|modificar|tocar|alterar)\s+(?:\w+\s+){0,3}?(?:anteriores|existentes|originales|actuales|preguntas|reactivos|ejercicios|problemas)|\b(?:anteriores|existentes|originales|actuales)\s+(?:\w+\s+){0,2}?(?:intact|sin\s+cambios)/
+// Señal de conservación explícita del resto («conserva igual lo demás»),
+// aunque el pedido también modifique algo (eliminar una pregunta).
+export function conservacionExplicita(mensaje: string): boolean {
+  return CONSERVA.test(mensaje.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase())
+}
 export function conservacionSolicitada(mensaje: string): boolean {
   const n = pedidoSinModificacion(mensaje)
   return n !== null && CONSERVA.test(mensaje.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase())

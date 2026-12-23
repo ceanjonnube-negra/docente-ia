@@ -114,15 +114,21 @@ export function mapaDelDocumento(texto: string): MapaDocumento {
 
 // ---------- Alcance, plan y decisión ----------
 
-export type Operacion = 'sustituir' | 'reformular' | 'ampliar' | 'resumir' | 'corregir' | 'eliminar' | 'mover' | 'agregar'
+// actualizar: ajuste estructural como CONSECUENCIA de otra operación (renumerar,
+// cantidad, puntaje, escala); nunca un cambio de contenido propio.
+export type Operacion = 'sustituir' | 'reformular' | 'ampliar' | 'resumir' | 'corregir' | 'eliminar' | 'mover' | 'agregar' | 'actualizar'
 export type Aspecto = 'enunciado' | 'opciones' | 'clave' | 'explicacion'
-export type CambioSolicitado = { operacion: Operacion; objetivo: string[]; aspecto?: Aspecto | null; destino?: { antesDe?: string; despuesDe?: string } | null; cantidad?: number | null }
+// total: puntaje total que el docente indicó explícitamente (se comprueba contra
+// el canónico: valor × reactivos finales; nunca se impone).
+export type CambioSolicitado = { operacion: Operacion; objetivo: string[]; aspecto?: Aspecto | null; destino?: { antesDe?: string; despuesDe?: string } | null; cantidad?: number | null; total?: number | null }
 export type AlcanceEdicion = { cambios: CambioSolicitado[] }
 
 export type ParcheEdicion = Parche & { origen: 'solicitado' | 'dependencia'; unidad: string }
 // contexto: rango de SOLO LECTURA que la generación necesita (enunciado y
 // opciones al corregir una clave o una explicación).
-export type ZonaPorGenerar = Rango & { unidad: string; operacion: Operacion; aspecto: Aspecto | null; motivo: 'solicitada' | 'dependencia'; numero?: number; contexto?: Rango }
+// solicitadas: partes de una zona de DEPENDENCIA que el docente pidió
+// transformar (solo ahí se liberan las restricciones de la dependencia).
+export type ZonaPorGenerar = Rango & { unidad: string; operacion: Operacion; aspecto: Aspecto | null; motivo: 'solicitada' | 'dependencia'; numero?: number; contexto?: Rango; solicitadas?: (Rango & { operacion: Operacion })[] }
 export type PlanEdicion = {
   huella: string
   cambios: CambioSolicitado[]
@@ -137,15 +143,22 @@ export type PlanEdicion = {
   corregidos: number[]
   // Normalización del alcance (fusiones por inclusión, sin contenido).
   fusiones: string[]
+  // Dependencias que el docente mencionó y que el servidor resuelve como
+  // consecuencias de la operación principal (sin regenerar esas unidades).
+  mencionadas: string[]
 }
 export type DecisionEdicion =
   | { via: 'completa' }
   | { via: 'anexo'; cantidad: number }
   | { via: 'aclaracion'; motivo: string; objetivos: string[] }
-  | { via: 'documento_vigente'; motivo: string }
+  | { via: 'documento_vigente'; motivo: string; datos?: Record<string, number> }
   | { via: 'parches'; plan: PlanEdicion }
 
-const OPERACIONES: readonly Operacion[] = ['sustituir', 'reformular', 'ampliar', 'resumir', 'corregir', 'eliminar', 'mover', 'agregar']
+const OPERACIONES: readonly Operacion[] = ['sustituir', 'reformular', 'ampliar', 'resumir', 'corregir', 'eliminar', 'mover', 'agregar', 'actualizar']
+// Ajuste de una unidad cuyo contenido queda DETERMINADO por la operación
+// principal (renumerar una parte, ajustar puntaje y escala); transformar
+// (reformular, ampliar, resumir) es un cambio de contenido independiente.
+const AJUSTE: readonly Operacion[] = ['actualizar', 'corregir', 'sustituir']
 const ASPECTOS: readonly Aspecto[] = ['enunciado', 'opciones', 'clave', 'explicacion']
 
 // Número de cabecera de una zona de reactivo o de su clave agrupada
@@ -209,7 +222,7 @@ const traslapan = (a: Rango, b: Rango) => a.inicio < b.fin && b.inicio < a.fin
 // Eliminar o mover junto con otra operación sobre la misma unidad no se
 // fusiona: sigue siendo un conflicto (aclaración). La instrucción completa
 // del docente llega intacta a la generación.
-const GENERATIVAS: readonly Operacion[] = ['sustituir', 'reformular', 'ampliar', 'resumir', 'corregir']
+const GENERATIVAS: readonly Operacion[] = ['sustituir', 'reformular', 'ampliar', 'resumir', 'corregir', 'actualizar']
 type Pieza = { indice: number; operacion: Operacion; id: string; aspecto: Aspecto | null; destino: CambioSolicitado['destino']; cantidad: CambioSolicitado['cantidad'] }
 export function normalizarAlcance(cambios: CambioSolicitado[], mapa: MapaDocumento): { cambios: CambioSolicitado[]; fusiones: string[] } {
   const porId = new Map(mapa.unidades.map((u) => [u.id, u]))
@@ -254,9 +267,108 @@ export function normalizarAlcance(cambios: CambioSolicitado[], mapa: MapaDocumen
   return { cambios: [...grupos.values()], fusiones }
 }
 // Alcance en telemetría: solo operaciones e identificadores validados.
-export const lineaAlcance = (cambios: CambioSolicitado[]) => cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}${c.aspecto ? `#${c.aspecto}` : ''}${c.destino?.antesDe ? `<${c.destino.antesDe}` : c.destino?.despuesDe ? `>${c.destino.despuesDe}` : ''}${c.cantidad ? `x${c.cantidad}` : ''}`).join('|') || '-'
+export const lineaAlcance = (cambios: CambioSolicitado[]) => cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}${c.aspecto ? `#${c.aspecto}` : ''}${c.destino?.antesDe ? `<${c.destino.antesDe}` : c.destino?.despuesDe ? `>${c.destino.despuesDe}` : ''}${c.cantidad ? `x${c.cantidad}` : ''}${c.total ? `=${c.total}` : ''}`).join('|') || '-'
 
-export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huellaEsperada: string | null = null): DecisionEdicion {
+// ---------- Operación principal, dependencias y conflictos ----------
+// La envolvente de dependencias de cada operación PRINCIPAL (eliminar o mover
+// reactivos) se calcula desde el documento canónico: sus claves, la parte que
+// los contiene y la sección de claves (renumeración), las secciones de
+// puntaje y escala y las que declaran cantidad o total (solo si cambia la
+// cantidad). Cada cambio adicional se clasifica:
+//   - dependencia mencionada: un AJUSTE (actualizar, corregir, sustituir)
+//     sobre una unidad de la envolvente → la resuelve la operación principal;
+//   - redundancia: eliminar la clave de un reactivo eliminado;
+//   - modificación independiente: transformar (reformular, ampliar, resumir)
+//     puntaje o escala, o el resto de una parte de la que se elimina un
+//     reactivo → se ejecuta tal cual (sus zonas se combinan con las de la
+//     dependencia);
+//   - conflicto real: generar sobre un reactivo eliminado o movido, mover y
+//     transformar su parte, «actualizar» sin una operación principal.
+// «actualizar» es siempre consecuencia. «sustituir» o «corregir» sobre una
+// unidad de la envolvente solo se absorbe si el docente pidió conservar
+// explícitamente lo demás (entonces la única lectura coherente es el ajuste);
+// sin esa señal no se puede distinguir de un cambio real de contenido →
+// aclaración específica (dependencia_o_contenido).
+function clasificarDependencias(cambios: CambioSolicitado[], mapa: MapaDocumento, texto: string, conservacion: boolean): { cambios: CambioSolicitado[]; mencionadas: string[] } | { motivo: string; objetivos: string[] } {
+  const porId = new Map(mapa.unidades.map((u) => [u.id, u]))
+  const reactivosDe = (id: string) => { const u = porId.get(id); if (!u) return []; if (u.tipo === 'reactivo') return [u.numero!]; if (u.tipo === 'seccion' && u.rol === 'reactivos') return mapa.unidades.filter((x) => x.tipo === 'reactivo' && x.padre === u.id).map((x) => x.numero!); return [] }
+  const esPrincipal = (c: CambioSolicitado) => (c.operacion === 'eliminar' || c.operacion === 'mover') && c.objetivo.some((id) => reactivosDe(id).length)
+  const principales = cambios.filter(esPrincipal)
+  const eliminados = new Set(principales.filter((c) => c.operacion === 'eliminar').flatMap((c) => c.objetivo.flatMap(reactivosDe)))
+  const movidos = new Set(principales.filter((c) => c.operacion === 'mover').flatMap((c) => c.objetivo.flatMap(reactivosDe)))
+  const afectados = new Set([...eliminados, ...movidos])
+  const contenedores = new Set(mapa.unidades.filter((u) => (u.tipo === 'seccion' && u.rol === 'claves') || (u.tipo === 'seccion' && u.rol === 'reactivos' && mapa.unidades.some((r) => r.tipo === 'reactivo' && r.padre === u.id && afectados.has(r.numero!)))).map((u) => u.id))
+  const puntaje = new Set(eliminados.size ? mapa.unidades.filter((u) => u.tipo === 'seccion' && u.rol === 'puntaje').map((u) => u.id) : [])
+  const refs = eliminados.size ? referenciasEstructurales(texto) : null
+  const conReferencias = new Set(refs ? mapa.unidades.filter((u) => (u.tipo === 'seccion' || u.tipo === 'parrafo') && [...refs.cantidades, ...refs.totales].some((x) => x.inicio >= u.inicio && x.fin <= u.fin)).map((u) => u.id) : [])
+  const conflicto = (id: string) => ({ motivo: 'objetivos_superpuestos', objetivos: [principales[0]?.objetivo[0] ?? id, id] })
+  const salida: CambioSolicitado[] = []
+  const mencionadas: string[] = []
+  for (const c of cambios) {
+    if (esPrincipal(c)) { salida.push(c); continue }
+    const quedan: string[] = []
+    for (const id of c.objetivo) {
+      const u = porId.get(id)!
+      const numero = u.tipo === 'reactivo' || u.tipo === 'clave' ? u.numero! : null
+      const ajuste = AJUSTE.includes(c.operacion)
+      // Ajuste de contenido ambiguo (sustituir/corregir) sin conservación explícita.
+      const ambiguo = ajuste && c.operacion !== 'actualizar' && !conservacion
+      if (numero !== null && afectados.has(numero)) {
+        if (c.operacion === 'eliminar' && eliminados.has(numero)) { mencionadas.push(`${id}(redundante)`); continue }
+        if (c.operacion === 'actualizar') { mencionadas.push(`${id}(renumeracion)`); continue }
+        return conflicto(id)
+      }
+      if (numero !== null && principales.length && c.operacion === 'actualizar') { mencionadas.push(`${id}(renumeracion)`); continue }
+      if (u.tipo === 'seccion' && contenedores.has(id) && principales.length) {
+        if (ambiguo) return { motivo: 'dependencia_o_contenido', objetivos: [principales[0].objetivo[0], id] }
+        if (ajuste) { mencionadas.push(`${id}(renumeracion)`); continue }
+        // Transformar la parte de la que se elimina un reactivo: sus demás reactivos.
+        if (u.rol === 'reactivos' && !movidos.size) { quedan.push(...mapa.unidades.filter((r) => r.tipo === 'reactivo' && r.padre === u.id && !eliminados.has(r.numero!)).map((r) => r.id)); continue }
+        return conflicto(id)
+      }
+      if (u.tipo === 'seccion' && puntaje.has(id)) {
+        if (ambiguo) return { motivo: 'dependencia_o_contenido', objetivos: [principales[0].objetivo[0], id] }
+        if (ajuste) { mencionadas.push(`${id}(puntaje)`); continue }
+        quedan.push(id)
+        continue
+      }
+      if (conReferencias.has(id) && c.operacion === 'actualizar') { mencionadas.push(`${id}(referencias)`); continue }
+      if (c.operacion === 'actualizar') return { motivo: 'actualizar_sin_dependencia', objetivos: [id] }
+      quedan.push(id)
+    }
+    if (quedan.length) salida.push({ ...c, objetivo: [...new Set(quedan)] })
+  }
+  return { cambios: salida, mencionadas }
+}
+// Secciones que solo acompañan a una operación sobre el documento completo
+// (puntaje, escala, claves, partes o referencias): su ajuste es consecuencia.
+const esMencionGlobal = (c: CambioSolicitado, mapa: MapaDocumento, texto: string) => {
+  if (!AJUSTE.includes(c.operacion)) return false
+  const refs = referenciasEstructurales(texto)
+  return c.objetivo.every((id) => { const u = mapa.unidades.find((x) => x.id === id); return !!u && ((u.tipo === 'seccion' && (u.rol === 'puntaje' || u.rol === 'claves' || u.rol === 'reactivos')) || (!!refs && [...refs.cantidades, ...refs.totales].some((x) => x.inicio >= u.inicio && x.fin <= u.fin))) })
+}
+// Total explícito contra el canónico (valor × reactivos finales).
+// Protección complementaria: si Nivel0 no lo escribió en «total», los
+// totales que el lector estructural encuentre en el mensaje (excepto el total
+// vigente, que es la cifra de origen) se comprueban igual.
+export const totalesDeMensaje = (mensaje: string) => referenciasEstructurales(mensaje)?.totales.map((t) => t.valor) ?? []
+function totalIncompatible(texto: string, cambios: CambioSolicitado[], n: number, m: number, delMensaje: number[] = []): DecisionEdicion | null {
+  const declarados = [...new Set(cambios.map((c) => c.total).filter((t): t is number => typeof t === 'number'))]
+  if (!declarados.length && !delMensaje.length) return null
+  const deps = dependenciasDePuntaje(texto, n, m)
+  const vigente = 'motivo' in deps || deps.valor === null ? null : deps.valor * n
+  const pedidos = declarados.length ? declarados : [...new Set(delMensaje)].filter((t) => vigente === null || Math.abs(t - vigente) > 1e-9 || n === m)
+  if (!pedidos.length) return null
+  if ('motivo' in deps || deps.valor === null) return { via: 'documento_vigente', motivo: 'total_no_comprobable', datos: { pedido: pedidos[0] } }
+  const calculado = deps.valor * m
+  const distinto = pedidos.find((t) => Math.abs(t - calculado) > 1e-9)
+  return distinto === undefined ? null : { via: 'documento_vigente', motivo: 'total_incompatible', datos: { pedido: distinto, calculado, reactivos: m, valor: deps.valor } }
+}
+
+// opciones: señales del pedido calculadas por el servidor (sin IA):
+// conservación explícita y totales que el lector encuentra en el mensaje.
+export type OpcionesPlan = { conservacionExplicita?: boolean; totalesMensaje?: number[] }
+export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huellaEsperada: string | null = null, opciones: OpcionesPlan = {}): DecisionEdicion {
   const mapa = mapaDelDocumento(texto)
   const aclarar = (motivo: string, objetivos: string[] = []): DecisionEdicion => ({ via: 'aclaracion', motivo, objetivos })
   const vigente = (motivo: string): DecisionEdicion => ({ via: 'documento_vigente', motivo })
@@ -265,18 +377,27 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   if (!recibidos.length || recibidos.some((c) => !c || !OPERACIONES.includes(c.operacion) || !Array.isArray(c.objetivo) || !c.objetivo.length)) return aclarar('sin_objetivo')
   let cambios = recibidos
   let fusiones: string[] = []
-  // Global: SOLO un cambio sobre el documento completo.
-  if (cambios.some((c) => c.objetivo.includes('documento'))) {
-    if (cambios.length !== 1 || cambios[0].objetivo.length !== 1) return aclarar('alcance_mixto', ['documento'])
+  // Global: UN cambio sobre el documento completo; las demás menciones solo
+  // pueden ser consecuencias (puntaje, escala, claves, partes o referencias).
+  const globales = cambios.filter((c) => c.objetivo.includes('documento'))
+  if (globales.length) {
+    const g = globales[0]
+    const resto = cambios.filter((c) => c !== g)
+    if (globales.length !== 1 || g.objetivo.length !== 1 || !resto.every((c) => esMencionGlobal(c, mapa, texto))) return aclarar('alcance_mixto', ['documento'])
     // Agregar preguntas (con cantidad) → anexo; agregar otra cosa al
     // documento (una conclusión, una sección) → edición completa.
-    if (cambios[0].operacion === 'agregar' && cambios[0].cantidad && cambios[0].cantidad > 0) return { via: 'anexo', cantidad: cambios[0].cantidad }
+    if (g.operacion === 'agregar' && g.cantidad && g.cantidad > 0) return totalIncompatible(texto, cambios, mapa.reactivos, mapa.reactivos + g.cantidad, opciones.totalesMensaje) ?? { via: 'anexo', cantidad: g.cantidad }
     return { via: 'completa' }
   }
   const porId = new Map(mapa.unidades.map((u) => [u.id, u]))
   const inexistentes = [...new Set(cambios.flatMap((c) => [...c.objetivo, ...(c.destino?.antesDe ? [c.destino.antesDe] : []), ...(c.destino?.despuesDe ? [c.destino.despuesDe] : [])]))].filter((id) => !porId.has(id))
   if (inexistentes.length) return aclarar('objetivo_inexistente', inexistentes)
   ;({ cambios, fusiones } = normalizarAlcance(recibidos, mapa))
+  const clasificados = clasificarDependencias(cambios, mapa, texto, !!opciones.conservacionExplicita)
+  if ('motivo' in clasificados) return aclarar(clasificados.motivo, clasificados.objetivos)
+  cambios = clasificados.cambios
+  const mencionadas = clasificados.mencionadas
+  if (!cambios.length) return aclarar('sin_objetivo')
   const objetivos = cambios.flatMap((c) => c.objetivo.map((id) => porId.get(id)!))
   // Cada unidad en un solo cambio y sin superponerse con otra (R7 y R7.clave,
   // S4 y un reactivo de S4): el alcance sería ambiguo.
@@ -490,6 +611,29 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
       }
     }
   }
+  // Total explícito del docente: debe coincidir con el canónico.
+  const total = totalIncompatible(texto, recibidos, mapa.reactivos, reactivos?.despues ?? mapa.reactivos, opciones.totalesMensaje)
+  if (total) return total
+  // Zonas por generar: una sola por rango. Una zona contenida en otra (la
+  // escala solicitada dentro de la dependencia de puntaje y escala) se
+  // combina con la mayor; si alguna es solicitada, la combinada también.
+  for (let i = 0; i < generar.length; i++) for (let j = i + 1; j < generar.length; j++) {
+    const a = generar[i], b = generar[j]
+    if (!traslapan(a, b) && !(a.inicio === b.inicio && a.fin === b.fin)) continue
+    const mayor = a.inicio <= b.inicio && a.fin >= b.fin ? a : b.inicio <= a.inicio && b.fin >= a.fin ? b : null
+    if (!mayor || a.numero !== b.numero && a.numero !== undefined && b.numero !== undefined) return aclarar('operaciones_combinadas', cambios.flatMap((c) => c.objetivo))
+    const menor = mayor === a ? b : a
+    // Nunca más allá del rango ya autorizado (el de la zona mayor). Una
+    // petición dentro de una dependencia libera solo SU parte: el resto
+    // conserva las restricciones de la dependencia.
+    if (menor.motivo === 'solicitada' && mayor.motivo === 'dependencia') mayor.solicitadas = [...(mayor.solicitadas ?? []), { inicio: menor.inicio, fin: menor.fin, operacion: menor.operacion }, ...(menor.solicitadas ?? [])]
+    generar.splice(generar.indexOf(menor), 1)
+    i = -1
+    break
+  }
+  // Una zona SOLICITADA que contiene referencias de cantidad o total: la
+  // generación las escribe (el documento final se valida contra el canónico).
+  for (let i = parches.length - 1; i >= 0; i--) if (parches[i].unidad === 'referencias' && generar.some((g) => g.motivo === 'solicitada' && parches[i].inicio >= g.inicio && parches[i].fin <= g.fin)) parches.splice(i, 1)
   // Un reactivo por generar que además se renumera (otra eliminación en el
   // mismo pedido): la zona generada ya lleva su número final.
   if (reactivos) for (const g of generar) {
@@ -505,7 +649,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   if (generar.some((g) => finales.some((p) => traslapan(g, p) || (p.inicio === p.fin && p.inicio > g.inicio && p.inicio < g.fin)))) return aclarar('operaciones_combinadas', cambios.flatMap((c) => c.objetivo))
   const motivo = validarParches(texto, finales)
   if (motivo) return vigente(`parches_${motivo}`)
-  return { via: 'parches', plan: { huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, corregidos, fusiones } }
+  return { via: 'parches', plan: { huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, corregidos, fusiones, mencionadas } }
 }
 
 // Zona de reactivo con su número de cabecera cambiado (null si no se puede
@@ -742,9 +886,21 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
       if (nueva.problemas.length || (previa.verificable && !nueva.verificable)) return 'puntaje'
       // Una escala ajustada como DEPENDENCIA conserva sus criterios: mismos
       // niveles con las mismas descripciones y los mismos renglones.
-      if (generada.motivo === 'dependencia') {
+      if (generada.motivo === 'dependencia' && !generada.solicitadas?.length) {
         const la = lecturaDeEscala(antes.texto), lf = lecturaDeEscala(despues.texto)
         if (la.descripciones.join('\n') !== lf.descripciones.join('\n') || la.resto.join('\n') !== lf.resto.join('\n')) return 'criterios_de_escala'
+      } else if (generada.motivo === 'dependencia') {
+        // Cada sección de la dependencia que NO se pidió transformar conserva
+        // sus criterios (se ubica por su mismo título en el documento final).
+        const mf = mapaDelDocumento(final)
+        for (const u of mapaDelDocumento(original).unidades.filter((x) => x.tipo === 'seccion' && x.inicio >= generada.inicio && x.fin <= generada.fin)) {
+          if (generada.solicitadas!.some((q) => traslapan(u, q))) continue
+          const titulo = original.slice(u.inicio, u.fin).split('\n')[0]
+          const f = mf.unidades.find((x) => x.tipo === 'seccion' && final.slice(x.inicio, x.fin).split('\n')[0] === titulo)
+          if (!f) return 'criterios_de_escala'
+          const la = lecturaDeEscala(original.slice(u.inicio, u.fin)), lf = lecturaDeEscala(final.slice(f.inicio, f.fin))
+          if (la.descripciones.join('\n') !== lf.descripciones.join('\n') || la.resto.join('\n') !== lf.resto.join('\n')) return 'criterios_de_escala'
+        }
       }
     } else {
       const previos = new Set(previa.problemas)
@@ -773,6 +929,8 @@ export function mensajeDeDecision(d: DecisionEdicion, mapa: MapaDocumento): stri
       case 'destino_no_indicado': return '¿A qué posición quieres moverla? Por ejemplo, «antes de la pregunta 3».'
       case 'destino_no_aplicable': return 'Solo puedo mover una pregunta antes o después de otra pregunta, o un párrafo junto a otro párrafo. ¿Dónde la coloco?'
       case 'cantidad_no_indicada': return '¿Cuántas preguntas quieres agregar?'
+      case 'dependencia_o_contenido': return `Puedo hacer ese cambio y ajustar automáticamente la numeración, el puntaje y la escala, conservando sus criterios. ¿También quieres cambiar el contenido de ${nombreDe(d.objetivos[1] ?? '', mapa)}? Responde «solo ajústalo» o dime qué cambio quieres.`
+      case 'actualizar_sin_dependencia': return `¿Qué cambio quieres hacer en el documento? Puedo ajustar la numeración, el puntaje y la escala cuando eliminas, mueves o agregas preguntas, pero necesito saber cuál es ese cambio.${resumen}`
       case 'operaciones_combinadas': return 'Ese cambio combina operaciones que se afectan entre sí (por ejemplo, mover y eliminar preguntas a la vez). ¿Lo hacemos en dos pasos? Dime cuál va primero.'
       default: return `¿Qué parte del documento quieres cambiar? Indícame, por ejemplo, el número de la pregunta o el nombre de la sección.${resumen}`
     }
@@ -780,6 +938,8 @@ export function mensajeDeDecision(d: DecisionEdicion, mapa: MapaDocumento): stri
   if (d.via === 'documento_vigente') {
     const base = 'así que dejé el documento como estaba.'
     switch (d.motivo) {
+      case 'total_incompatible': { const x = d.datos ?? {}; return `Pediste un total de ${x.pedido} puntos, pero con ${x.reactivos} ${x.reactivos === 1 ? 'pregunta' : 'preguntas'} de ${x.valor} ${x.valor === 1 ? 'punto' : 'puntos'} cada una el total es ${x.calculado}. No hice el cambio para no dejar el puntaje incoherente; dime si quieres cambiar el valor de cada pregunta.` }
+      case 'total_no_comprobable': return `No pude comprobar que el total de ${d.datos?.pedido ?? ''} puntos coincida con el valor de cada pregunta, ${base}`
       case 'referencias_cruzadas': return `No hice el cambio porque el documento menciona la numeración de las preguntas en otras partes y quedaría inconsistente; ${base} Si quieres, dime cómo ajustar esas referencias.`
       case 'mover_entre_secciones': return `No moví la pregunta porque quedaría en otra parte del examen y cambiaría su clasificación; ${base}`
       case 'seccion_vacia': return `Si quito esas preguntas, su parte quedaría vacía; ${base} ¿Quieres eliminar la parte completa?`
@@ -825,16 +985,23 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
   const encabezado = primera && primera.rol !== 'reactivos' ? texto.slice(primera.inicio, Math.min(primera.fin, primera.inicio + 500)).trim() : ''
   const accion = (g: ZonaPorGenerar) => `${g.operacion}${g.aspecto ? ` (solo ${g.aspecto === 'clave' ? 'la respuesta correcta' : g.aspecto === 'explicacion' ? 'la explicación' : g.aspecto === 'opciones' ? 'las opciones' : 'el enunciado'})` : ''}`
   const m = plan.reactivos?.despues ?? mapa.reactivos
+  // Cantidad final cuando la edición la cambia (zonas que la mencionan).
+  const cantidad = plan.reactivos && plan.reactivos.despues !== plan.reactivos.antes ? ` El documento quedará con ${m} preguntas${plan.valor !== null ? ` y un total de ${plan.valor * m} puntos` : ''}: cualquier cantidad o total que escribas debe coincidir.` : ''
   const zonas = plan.generar.map((g): ZonaParaPrompt => {
     const actual = texto.slice(g.inicio, g.fin)
     const contexto = g.contexto ? texto.slice(g.contexto.inicio, g.contexto.fin) : null
     const agrupada = mapa.modoClaves === 'agrupada'
     let indicacion: string
-    if (g.motivo === 'dependencia') indicacion = `Ajusta esta sección de puntaje y escala a ${m} reactivos${plan.valor !== null ? ` (total: ${plan.valor * m} puntos)` : ''}: cambia SOLO las cifras para que la escala vaya de 0 al total sin huecos ni traslapes; conserva exactamente sus títulos, sus niveles y las descripciones de cada nivel. No agregues ni quites niveles.`
+    if (g.motivo === 'dependencia' && g.solicitadas?.length) {
+      const pedidas = mapa.unidades.filter((u) => u.tipo === 'seccion' && g.solicitadas!.some((q) => traslapan(u, q)))
+      indicacion = `Ajusta estas secciones de puntaje y escala a ${m} reactivos${plan.valor !== null ? ` (total: ${plan.valor * m} puntos)` : ''}, sin huecos ni traslapes y con sus mismos títulos. En ${pedidas.map((u) => `«${u.rotulo}»`).join(' y ')} aplica además la instrucción del maestro (${g.solicitadas.map((q) => q.operacion).join(', ')}); en las demás cambia SOLO las cifras y conserva sus niveles y descripciones.`
+    }
+    else if (g.motivo === 'dependencia') indicacion = `Ajusta esta sección de puntaje y escala a ${m} reactivos${plan.valor !== null ? ` (total: ${plan.valor * m} puntos)` : ''}: cambia SOLO las cifras para que la escala vaya de 0 al total sin huecos ni traslapes; conserva exactamente sus títulos, sus niveles y las descripciones de cada nivel. No agregues ni quites niveles.`
     else if (/^R\d+\.clave$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe la respuesta correcta y su explicación de la pregunta ${g.numero}, con el mismo formato${agrupada ? ` y empezando con su número (${g.numero}.)` : ''}. La letra debe ser una de las opciones de la pregunta, que se muestra como contexto y NO cambia.`
     else if (/^R\d+$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe la pregunta ${g.numero} completa con el número ${g.numero}, el mismo formato y la misma cantidad de opciones${agrupada ? '. SIN su respuesta: la respuesta va en la zona ' + `R${g.numero}.clave` : ', con su respuesta correcta y su explicación como la actual'}.`
-    else if (/\.P\d+$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe el párrafo nuevo.`
-    else indicacion = `Acción: ${accion(g)}. Escribe el contenido nuevo de la sección «${mapa.unidades.find((u) => u.id === g.unidad)?.rotulo ?? g.unidad}», SIN su título (el título se conserva).`
+    else if (/\.P\d+$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe el párrafo nuevo.${cantidad}`
+    else if (g.unidad.includes('+')) indicacion = `Acción: ${accion(g)}. Escribe estas secciones COMPLETAS, con sus mismos títulos (${g.unidad.split('+').map((id) => `«${mapa.unidades.find((u) => u.id === id)?.rotulo ?? id}»`).join(' y ')}).${cantidad}`
+    else indicacion = `Acción: ${accion(g)}. Escribe el contenido nuevo de la sección «${mapa.unidades.find((u) => u.id === g.unidad)?.rotulo ?? g.unidad}», SIN su título (el título se conserva).${cantidad}`
     return { id: g.unidad, actual, contexto, indicacion }
   })
   return { encabezado, zonas }
@@ -844,5 +1011,5 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
 export function lineaEdicion(d: DecisionEdicion): string {
   if (d.via !== 'parches') return `[EDICION] via=${d.via}${'motivo' in d ? ` motivo=${d.motivo}` : ''}${d.via === 'aclaracion' && d.objetivos.length ? ` objetivos=${d.objetivos.join(',')}` : ''}`
   const p = d.plan
-  return `[EDICION] via=parches cambios=${p.cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}`).join(',')}${p.fusiones.length ? ` fusionados=${p.fusiones.join(',')}` : ''} parches=${p.parches.length} generar=${p.generar.map((g) => g.unidad).join(',') || '-'} dependencias=${p.dependencias.join('+') || '-'} reactivos=${p.reactivos ? `${p.reactivos.antes}->${p.reactivos.despues}` : '-'}`
+  return `[EDICION] via=parches cambios=${p.cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}`).join(',')}${p.fusiones.length ? ` fusionados=${p.fusiones.join(',')}` : ''}${p.mencionadas.length ? ` dependencias_mencionadas=${p.mencionadas.join(',')}` : ''} parches=${p.parches.length} generar=${p.generar.map((g) => g.unidad).join(',') || '-'} dependencias=${p.dependencias.join('+') || '-'} reactivos=${p.reactivos ? `${p.reactivos.antes}->${p.reactivos.despues}` : '-'}`
 }

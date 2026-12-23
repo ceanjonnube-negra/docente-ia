@@ -217,6 +217,14 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const d = await enviar({ mensaje: 'Quita la pregunta 1 y pásalo a PDF', ...ref() })
     verificar(d.caso3 === 0 && d.stream === 0 && d.archivo?.tipo === 'pdf' && d.contenido === DOC.replace('1. Ordena de menor a mayor: 3/4, 1/8, 1/2.\n2. Escribe', '1. Escribe') && d.versionDe === 'msg-7' && subidas === 1,
       '5e. Edición determinista con formato: sin llamada de generación; PDF del documento renumerado; versión nueva')
+    clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'pdf', alcance_edicion: { cambios: [{ operacion: 'eliminar', objetivo: ['R1'] }, { operacion: 'actualizar', objetivo: ['S1'] }] } }
+    const dm = await enviar({ mensaje: 'Quita la pregunta 1, renumera las demás y pásalo a PDF', ...ref() })
+    const registroDm = [...registro]
+    clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'pdf', alcance_edicion: { cambios: [{ operacion: 'eliminar', objetivo: ['R1'] }, { operacion: 'sustituir', objetivo: ['S1'] }] } }
+    const da = await enviar({ mensaje: 'Quita la pregunta 1, cambia la actividad y pásalo a PDF', ...ref() })
+    verificar(da.caso3 === 0 && !da.archivo && subidas === 0 && !da.versionDe && da.texto.includes('¿También quieres cambiar el contenido de')
+      && dm.caso3 === 0 && dm.archivo?.tipo === 'pdf' && dm.contenido === d.contenido && dm.versionDe === 'msg-7' && registroDm.some((l) => l.includes('dependencias_mencionadas=S1(renumeracion)')),
+      '5g. Eliminación con su renumeración mencionada («actualizar») y formato: edición determinista, PDF del documento actualizado; con «sustituir» y sin conservación explícita → aclaración, ningún archivo')
     clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'pdf', alcance_edicion: { cambios: [{ operacion: 'sustituir', objetivo: ['R9'] }] } }
     const a = await enviar({ mensaje: 'Cambia la pregunta 9 y pásalo a PDF', ...ref() })
     clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'pdf', alcance_edicion: null }
