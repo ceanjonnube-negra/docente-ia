@@ -132,8 +132,8 @@ verificar(bloque.includes('[E1] Secretaría de Educación Pública') && bloque.i
   '8j. Paquete: claves, edición y ciclo, reglas de respaldo, ejemplos correctos y autoridad curricular; sin URLs para el modelo')
 verificar(terminosPresentes('Caras planas iguales en un prisma', ['plan', 'iguala']).length === 0 && terminosPresentes(IGUALA, ['plan', 'iguala']).length === 2, '8k. Pertinencia por palabras exactas: «planas iguales» no es «Plan de Iguala»')
 const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
-verificar(/userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocumento\s*\n\s*&& generaContenidoEducativo\(/.test(ruta) && /if \(acervoActivo\(\) && contextoEducativoDelTurno\)/.test(ruta) && /filtroCitas = evidenciaAcervo\?\.piezas\.length \? new FiltroCitasAcervo\(\) : null/.test(ruta) && /quitarCitasAcervo\(textoModelo\)/.test(ruta) && /bloque\.replace\(\/\\s\*\\\[\[EC\]/.test(ruta),
-  '8l. Ruta: evidencia en toda generación educativa, también ediciones con contenido (no normativa, imágenes ni entregas sin cambios); claves filtradas en stream, documentos y visuales')
+verificar(/userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocumento\s*\n\s*&& generaContenidoEducativo\(/.test(ruta) && /if \(acervoActivo\(\) && contextoEducativoDelTurno && !soloEstructural\)/.test(ruta) && /const soloEstructural = !!parcialDelTurno && parcialDelTurno\.generar\.every\(\(g\) => g\.motivo === 'dependencia'\)/.test(ruta) && /filtroCitas = evidenciaAcervo\?\.piezas\.length \? new FiltroCitasAcervo\(\) : null/.test(ruta) && /quitarCitasAcervo\(textoModelo\)/.test(ruta) && /bloque\.replace\(\/\\s\*\\\[\[EC\]/.test(ruta),
+  '8l. Ruta: evidencia en toda generación educativa, también ediciones con contenido (no normativa, imágenes, entregas sin cambios ni ediciones parciales solo estructurales); claves filtradas en stream, documentos y visuales')
 
 // ============================================================
 // 10. Ajuste tras la prueba real en iPhone: normalización, unidades de cita

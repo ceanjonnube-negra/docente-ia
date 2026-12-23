@@ -11,6 +11,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { type OpcionesPlan, aplicarEdicion, ensamblarEdicion, lineaAlcance, totalesDeMensaje, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
 import { compactarHistorialConReferente, conservacionExplicita, describirDocumento, historialParaGeneracion } from '../lib/chat/referenteDocumento'
 import { residualesDe } from '../lib/verificacion/reparacion'
+import { construirPromptParcial } from '../lib/asistente/documentos'
 import { alcanceValido, conciliarDocumentoActivo, normalizarClasificacion, type ClasificacionNivel0 } from '../lib/clasificadorNivel0'
 import { aplicarParches, conservaFuera, huellaDe, validarParches } from '../lib/chat/parches'
 import { auditarReactivos, estructuraDe, evaluarPuntaje, reactivosDe, referenciasEstructurales, seccionDePuntaje, zonasDeReactivos } from '../lib/verificacion/reactivos'
@@ -468,6 +469,55 @@ const porPrueba = ([[4, 6], [5, 8], [6, 10], [7, 14]] as const).map(([n, k]) => 
 console.info(`   · historial estimado por prueba (tokens ≈ caracteres/4): ${porPrueba.join(' · ')}`)
 verificar(porPrueba.every((x) => { const [, a2, b2] = x.match(/:(\d+)→(\d+)/)!.map(Number); return b2 < a2 * 0.2 }),
   '20c. Pruebas 4–7 de la ronda 16 (historial reconstruido con los fixtures reales): el historial de la generación baja más de 80 % en todas')
+
+// 21. Instrucciones de zona derivadas del plan y de la estructura (ronda 17, 14:17)
+const V7 = readFileSync('scripts/fixtures/ediciones/r17-t1-v7-sustituir-r10-mercado-4.txt', 'utf8')
+const SOL17 = 'Sustituye únicamente la pregunta 10 por una situación práctica de fracciones equivalentes relacionada con la compra de fruta en el mercado. Incluye cuatro opciones, una sola respuesta correcta y su explicación. Conserva exactamente igual todo lo demás.'
+const plan17 = (cambio: Record<string, unknown>) => { const d = planificarEdicion(V7, { cambios: [{ objetivo: ['R10'], ...cambio }] } as never); return d.via === 'parches' ? d.plan : null }
+const indicaciones = (plan: ReturnType<typeof plan17>) => Object.fromEntries(zonasParaPrompt(V7, plan!).zonas.map((z) => [z.id, z.indicacion]))
+const ps = plan17({ operacion: 'sustituir' })!
+const is = indicaciones(ps)
+const prompt17 = construirPromptParcial(SOL17, zonasParaPrompt(V7, ps))
+verificar(ps.generar.map((g) => g.unidad).join() === 'R10,R10.clave' && is['R10.clave'].includes('Empieza exactamente con «PREGUNTA 10 — Respuesta correcta:»') && is['R10.clave'].includes('opciones NUEVAS') && !is['R10.clave'].includes('(10.)') && !is['R10.clave'].includes('NO cambia')
+  && is.R10.includes('SIN su respuesta') && is.R10.includes('debe corresponder a las opciones que escribas aquí') && !prompt17.includes('se muestra como contexto y NO cambia'),
+  '21a. Sustituir un reactivo con clave agrupada (v7, solicitud real de las 14:17): la clave sigue su encabezado real «PREGUNTA 10 — Respuesta correcta:», sin «(10.)», y corresponde a las opciones NUEVAS')
+const pcl = plan17({ operacion: 'corregir', aspectos: ['clave'] })
+const po = plan17({ operacion: 'reformular', aspectos: ['opciones'] })
+const pe = plan17({ operacion: 'reformular', aspectos: ['explicacion'] })
+const pq = plan17({ operacion: 'reformular', aspectos: ['enunciado'] })
+const ic = pcl && indicaciones(pcl), io = po && indicaciones(po), ie = pe && indicaciones(pe), iq = pq && indicaciones(pq)
+console.info(`   · zonas: clave=${pcl?.generar.map((g) => g.unidad)} opciones=${po?.generar.map((g) => g.unidad)} explicacion=${pe?.generar.map((g) => g.unidad)} enunciado=${pq?.generar.map((g) => g.unidad)}`)
+verificar(!!ic && !!ic['R10.clave'] && ic['R10.clave'].includes('opciones actuales') && !ic['R10.clave'].includes('NUEVAS') && ic['R10.clave'].includes('«PREGUNTA 10 — Respuesta correcta:»')
+  && !!io && io['R10.clave'].includes('la respuesta correcta se conserva') && !io['R10.clave'].includes('NUEVAS') && !io.R10.includes('debe corresponder')
+  && !!ie && !!ie['R10.clave'] && ie['R10.clave'].includes('Conserva exactamente la letra y el texto de la respuesta correcta actual')
+  && !!iq && Object.values(iq).every((t) => !t.includes('NUEVAS')),
+  '21b. Cada caso con su instrucción: corregir la respuesta (opciones actuales), solo opciones (cambian los distractores; la respuesta correcta se conserva, como exige el validador), solo explicación (conserva la respuesta), solo enunciado (opciones intactas)')
+const pcomb = planificarEdicion(V7, { cambios: [{ operacion: 'sustituir', objetivo: ['R10'] }, { operacion: 'corregir', objetivo: ['R9'], aspectos: ['clave'] }] } as never)
+const icomb = pcomb.via === 'parches' ? indicaciones(pcomb.plan) : {} as Record<string, string>
+verificar(pcomb.via === 'parches' && icomb['R10.clave']?.includes('opciones NUEVAS') && icomb['R9.clave']?.includes('opciones actuales') && !icomb['R9.clave'].includes('NUEVAS') && icomb['R9.clave'].includes('«PREGUNTA 9 — Respuesta correcta:»'),
+  '21b2. Operación combinada (sustituir R10 + corregir la respuesta de R9): cada clave recibe la instrucción de su propio alcance')
+const INTER = F('actividad-resta-fracciones.txt')
+const di = planificarEdicion(INTER, { cambios: [{ operacion: 'sustituir', objetivo: ['R2'] }] } as never)
+const ii = di.via === 'parches' ? zonasParaPrompt(INTER, di.plan).zonas : []
+verificar(ii.length === 1 && ii[0].id === 'R2' && ii[0].indicacion.includes('con su respuesta correcta y su explicación como la actual') && !ii[0].indicacion.includes('.clave'),
+  '21c. Claves intercaladas: una sola zona por reactivo, con su respuesta y explicación junto a la pregunta (sin zona de clave ni encabezado supuesto)')
+// Validador sobre v7: lo autorizado se ensambla exacto; las claves inválidas se rechazan con detalle estructural y sin contenido.
+const R17 = '10. En el mercado, Ana compró 2/4 de kilo de uvas y Luis compró una cantidad equivalente. ¿Cuál de las siguientes cantidades compró Luis?\n\na) 1/4 de kilo\nb) 4/8 de kilo\nc) 3/4 de kilo\nd) 5/8 de kilo'
+const K17 = 'PREGUNTA 10 — Respuesta correcta: b) 4/8 de kilo\nAl multiplicar numerador y denominador de 2/4 por 2 se obtiene 4/8: 2×2 = 4 y 4×2 = 8. Las otras opciones representan cantidades distintas.'
+const ensamblar17 = (r: string, k: string): { motivo: string; detalle?: string } | { texto: string } => { const sep = separarZonas(`@@ZONA:R10@@\n${r}\n@@ZONA:R10.clave@@\n${k}`, ps); return 'motivo' in sep ? sep : ensamblarEdicion(V7, ps, sep.fragmentos) }
+const ok17 = ensamblar17(R17, K17)
+const zs = ps.generar
+verificar('texto' in ok17 && ok17.texto === V7.slice(0, zs[0].inicio) + R17 + V7.slice(zs[0].fin, zs[1].inicio) + K17 + V7.slice(zs[1].fin),
+  '21d. Fragmento válido: ensamblado byte a byte (todo lo no autorizado idéntico)')
+const casos17: [string, string, string, string][] = [
+  ['respuesta en la zona de la pregunta', R17 + '\n\nRespuesta correcta: b) 4/8 de kilo', K17, 'regla=seccion'],
+  ['letra inexistente', R17, K17.replace('b) 4/8', 'e) 4/8'), 'regla=letra_inexistente'],
+  ['clave sin letra', R17, K17.replace('b) 4/8 de kilo', '4/8 de kilo'), 'regla=sin_letra'],
+  ['numeración duplicada', R17, K17.replace('PREGUNTA 10 — ', '10. PREGUNTA 10 — '), 'regla='],
+]
+const detalles = casos17.map(([n, r, k, regla]) => { const x = ensamblar17(r, k); return { n, ok: 'motivo' in x && x.motivo === 'claves' && !!x.detalle?.includes(regla) && !/kilo|uvas|Ana|mercado/.test(x.detalle ?? ''), d: 'motivo' in x ? `${x.motivo} ${x.detalle ?? ''}` : 'ensamblado' } })
+for (const d of detalles) console.info(`   · ${d.n}: ${d.d}`)
+verificar(detalles.every((d) => d.ok), '21e. Claves inválidas → rechazo seguro «claves» con la regla específica e indicadores estructurales (cantidades, secciones, letras), sin texto del reactivo')
 
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }

@@ -1320,7 +1320,7 @@ ${partes.claves}` : partes.reactivos
       fragmentos = consolidados.fragmentos
     }
     const r = ensamblarEdicion(documento, plan, fragmentos)
-    console.log(`[EDICION] ${'texto' in r ? 'ensamblado' : 'rechazado'} zonas=${plan.generar.map((g) => g.unidad).join(',') || '-'} parches=${'texto' in r ? r.parches.length : '-'} residuales=${'texto' in r ? r.residuales.map((x) => `${x.reactivo ?? 'm'}.${x.defecto}`).join(',') || '-' : '-'}${'motivo' in r ? ` motivo=${r.motivo}` : ''} salida=${usoDelTurno.salida} ms=${Date.now() - t0}`)
+    console.log(`[EDICION] ${'texto' in r ? 'ensamblado' : 'rechazado'} zonas=${plan.generar.map((g) => g.unidad).join(',') || '-'} parches=${'texto' in r ? r.parches.length : '-'} residuales=${'texto' in r ? r.residuales.map((x) => `${x.reactivo ?? 'm'}.${x.defecto}`).join(',') || '-' : '-'}${'motivo' in r ? ` motivo=${r.motivo}${r.detalle ? ` ${r.detalle}` : ''}` : ''} salida=${usoDelTurno.salida} ms=${Date.now() - t0}`)
     return 'texto' in r ? { texto: r.texto, residuales: r.residuales } : r
   }
   // V3-A/V3-B sobre los reactivos GENERADOS únicamente: cada reactivo se
@@ -3512,9 +3512,18 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // Retenido sin paso por la consolidación anterior: se entrega lo generado
         // (nunca un mensaje vacío).
         if (retenido && !definitivoEmitido) { definitivoEmitido = true; controller.enqueue(encoder.encode(textoEntregado)) }
+        // Entrega atómica: un contenido DESCARTADO (edición parcial, anexo o
+        // edición completa rechazados) no aporta fuentes, menciones, precisión
+        // ni observación; el turno es solo el aviso y el documento vigente y
+        // sus metadatos quedan como estaban (sin versión ni residuales: arriba).
+        if (edicionDescartada) {
+          if (fuentesDelTurno.length || filtroCitas?.citas.length) console.log(`[FUENTES] descartadas motivo=contenido_rechazado fuentes=${fuentesDelTurno.length} citas=${filtroCitas?.citas.length ?? 0}`)
+          fuentesDelTurno = []
+        } else {
         agregarReferenciasMencionadas(textoVisible)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
         observarPrecision(textoEntregado, citasDefinitivas(filtroCitas?.citas ?? []), filtroCitas ? presentarCitasAcervo(citasDefinitivas(filtroCitas.citas)) : new Set(), 'chat', edicionDelReferente && referente ? referente.texto : null)
+        }
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcarFuentesDelTurno(fuentesDelTurno)))
         if (presentacionDelTurno && userId) {
           const marca = await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [presentacionDelTurno], fuentesDelTurno)

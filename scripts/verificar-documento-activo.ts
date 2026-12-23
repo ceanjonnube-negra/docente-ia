@@ -60,6 +60,8 @@ let nivel0: string[] = []
 let generado = ''
 let llamadas: Cuerpo[] = []
 let rpcs: { nombre: string; cuerpo: unknown }[] = []
+// Fragmentos que devuelve la búsqueda del acervo (vacío salvo en las pruebas de fuentes).
+let filasAcervo: unknown[] = []
 // Copia canónica del documento activo (mensajes_chat).
 let canonico = ''
 // contenido de la fila canónica del referente (p. ej. sus fuentesConfirmadas).
@@ -111,7 +113,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     return new Response(eventos.map(sse).join(''), { headers: { 'content-type': 'text/event-stream' } })
   }
   if (url.includes('api.openai.com')) return json({ error: { message: 'sin red' } }, 400)
-  if (url.includes('/rest/v1/rpc/buscar_acervo')) { rpcs.push({ nombre: 'buscar_acervo', cuerpo: JSON.parse(String(init?.body ?? '{}')) }); return json([]) }
+  if (url.includes('/rest/v1/rpc/buscar_acervo')) { rpcs.push({ nombre: 'buscar_acervo', cuerpo: JSON.parse(String(init?.body ?? '{}')) }); return json(filasAcervo) }
   if (url.includes('/rest/v1/conversaciones_chat')) { const fila = { id: CONV, grupo_contexto_version: 0, grupo_id: null, eliminada_en: null }; return json(objeto ? fila : [fila]) }
   if (url.includes('/rest/v1/mensajes_chat')) { const fila = { rol: 'asistente', texto: canonico || EXAMEN, contenido: contenidoCanonico }; return json(objeto ? fila : [fila]) }
   if (url.includes('prueba.supabase.co')) return json(objeto ? null : [])
@@ -923,6 +925,37 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     delete process.env.ACERVO_EDUCATIVO
     verificar(rpcEstructural === 0 && acervoOmitido && rpcContenido > 0,
       '16y. Evidencia proporcional: eliminar con ajuste de escala (solo estructural) no recupera evidencia; generar contenido nuevo (sustituir R7) sí')
+    // ---------- Entrega atómica (ronda 17, 14:17): fuentes solo de lo aceptado ----------
+    const V7 = readFileSync('scripts/fixtures/ediciones/r17-t1-v7-sustituir-r10-mercado-4.txt', 'utf8')
+    const SOL17 = 'Sustituye únicamente la pregunta 10 por una situación práctica de fracciones equivalentes relacionada con la compra de fruta en el mercado. Incluye cuatro opciones, una sola respuesta correcta y su explicación. Conserva exactamente igual todo lo demás.'
+    const R17 = '10. En el mercado, Ana compró 2/4 de kilo de uvas y Luis compró una cantidad equivalente. ¿Cuál de las siguientes cantidades compró Luis?\n\na) 1/4 de kilo\nb) 4/8 de kilo\nc) 3/4 de kilo\nd) 5/8 de kilo'
+    const K17 = 'PREGUNTA 10 — Respuesta correcta: b) 4/8 de kilo\nAl multiplicar numerador y denominador de 2/4 por 2 se obtiene 4/8: 2×2 = 4 y 4×2 = 8. Las fracciones equivalentes representan la misma cantidad [E1].'
+    const SUST17 = { cambios: [{ operacion: 'sustituir', objetivo: ['R10'] }] }
+    const { planificarEdicion } = await import('../lib/chat/edicionParcial')
+    const zs17 = (planificarEdicion(V7, SUST17 as never) as { plan: { generar: { inicio: number; fin: number }[] } }).plan.generar
+    process.env.ACERVO_EDUCATIVO = '1'
+    filasAcervo = [{ fragmento_id: 1, identidad: 'edu:sep:nuestros-saberes-3', titulo: 'Nuestros saberes: Libro para alumnos, maestros y familia. Tercer grado', institucion: 'SEP', autoridad: 'factual', ciclo: null, pagina: 99, encabezado: 'Fracciones equivalentes', texto: 'Las fracciones equivalentes representan la misma cantidad aunque tengan distinto numerador y denominador, por ejemplo 2/4 y 4/8 de una fruta comprada en el mercado.', url: 'https://x.gob.mx/nuestros-saberes-3.pdf#page=99', niveles: ['primaria'], grados: [3, 4], fases: [4], puntaje: 9 }]
+    const rechazo17 = await parcial(V7, `@@ZONA:R10@@\n${R17}\n\nRespuesta correcta: b) 4/8 de kilo [E1]\n@@ZONA:R10.clave@@\n${K17}`, SOL17, SUST17)
+    const regRechazo = [...registro]
+    const exito17 = await parcial(V7, `@@ZONA:R10@@\n${R17}\n@@ZONA:R10.clave@@\n${K17}`, SOL17, SUST17)
+    const regExito = [...registro]
+    canonico = V7; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] } })]; generado = '@@REACTIVOS_NUEVOS@@\nX [E1]'
+    const anexo17 = await enviar('Agrega dos preguntas más al final', { historial: [], documentoReferente: { id: 'msg-base', texto: V7 } })
+    const regAnexo = [...registro]
+    delete process.env.ACERVO_EDUCATIVO
+    filasAcervo = []
+    const fuentesDe = (t: string) => extraerFuentesConfirmadas(t).fuentesConfirmadas ?? []
+    const citado = (l: string[]) => l.some((x) => /^\[ACERVO\] citas=1 claves_validas=E1/.test(x))
+    verificar(rechazo17.mensaje?.texto?.startsWith('No pude aplicar ese cambio') === true && rechazo17.fuentes.length === 0 && !rechazo17.versionDe && !rechazo17.mensaje?.residuales && regRechazo.some((l) => /^\[FUENTES\] descartadas motivo=contenido_rechazado fuentes=0 citas=[1-9]/.test(l)) && !regRechazo.some((l) => l.startsWith('[ACERVO] citas='))
+      && regRechazo.some((l) => l.startsWith('[FUENTES] descartadas motivo=contenido_rechazado')) && !regRechazo.some((l) => l.startsWith('[PRECISION]'))
+      && regRechazo.some((l) => l.includes('motivo=claves regla=seccion reactivo=10')) && !regRechazo.some((l) => l.startsWith('[EDICION] rechazado') && /kilo|uvas|mercado/.test(l)),
+      '17a. Edición parcial RECHAZADA que citó el acervo: sin fuentes, versión, residuales ni precisión; el registro dice la regla de claves y sus indicadores, sin texto del reactivo')
+    verificar(exito17.mensaje?.texto === V7.slice(0, zs17[0].inicio) + R17 + V7.slice(zs17[0].fin, zs17[1].inicio) + K17.replace(' [E1]', '') + V7.slice(zs17[1].fin) && exito17.versionDe === 'msg-base'
+      && exito17.fuentes.some((f) => 'identidad' in f && f.identidad === 'edu:sep:nuestros-saberes-3') && citado(regExito) && !regExito.some((l) => l.startsWith('[FUENTES] descartadas')),
+      '17b. La misma edición ACEPTADA (v7, solicitud de las 14:17): ensamblado byte a byte, versión del referente y la fuente válida citada se conserva')
+    verificar(mensajeDeRespuesta(anexo17.texto)?.texto?.startsWith('No pude agregar los reactivos') === true && fuentesDe(anexo17.texto).length === 0 && !anexo17.versionDe && !mensajeDeRespuesta(anexo17.texto)?.residuales
+      && !regAnexo.some((l) => l.startsWith('[PRECISION]')) && regAnexo.some((l) => l.startsWith('[ANEXO] rechazado')),
+      '17c. Anexo RECHAZADO que citó el acervo: sin fuentes, versión, residuales ni precisión del fragmento descartado')
     // Alcance: anexo y edición completa reciben el documento UNA vez (en la
     // instrucción); la conversación general conserva su historial tal cual.
     const veces = (t: string, sub: string) => t.split(sub).length - 1

@@ -902,7 +902,7 @@ export function separarZonas(generado: string, plan: PlanEdicion): { fragmentos:
   return { fragmentos }
 }
 
-export type ResultadoEdicion = { texto: string; parches: Parche[]; residuales: Residual[] } | { motivo: string }
+export type ResultadoEdicion = { texto: string; parches: Parche[]; residuales: Residual[] } | { motivo: string; detalle?: string }
 
 // Operaciones solo deterministas (sin generación).
 export function aplicarEdicion(texto: string, plan: PlanEdicion): ResultadoEdicion {
@@ -921,7 +921,8 @@ export function ensamblarEdicion(texto: string, plan: PlanEdicion, fragmentos: R
   const final = aplicarParches(texto, parches)
   if (!conservaFuera(texto, final, parches)) return { motivo: 'conservacion' }
   const v = validarEdicion(texto, final, plan, fragmentos)
-  if (v) return { motivo: v }
+  // «motivo:detalle» → detalle estructural para la telemetría (sin contenido).
+  if (v) { const i = v.indexOf(':'); return i < 0 ? { motivo: v } : { motivo: v.slice(0, i), detalle: v.slice(i + 1) } }
   let residuales: Residual[] = []
   try { residuales = residualesDe(final) } catch { residuales = [] }
   return { texto: final, parches, residuales }
@@ -990,10 +991,14 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
       if ((plan.protegidas[b] ?? []).some((l) => rn.opciones.get(l)?.texto.trim() !== ro.opciones.get(l)?.texto.trim())) return 'opciones_protegidas'
       if (!libre('opciones') && [...ro.opciones].some(([l, o]) => rn.opciones.get(l)?.texto.trim() !== o.texto.trim())) return 'contexto_modificado'
       const secciones = (r: Reactivo) => [...new Set(r.claves.map((c) => c.seccion))].sort().join()
-      if (secciones(ro) !== secciones(rn) || rn.claves.length !== ro.claves.length) return 'claves'
-      if (ro.claves.every((c) => c.letra) && rn.claves.some((c) => !c.letra || !rn.opciones.has(c.letra))) return 'claves'
+      // Indicadores estructurales del rechazo (cantidades, secciones y letras; nunca texto).
+      const claves = (regla: string) => `claves:regla=${regla} reactivo=${b} claves_antes=${ro.claves.length}@${secciones(ro) || '-'} claves_despues=${rn.claves.length}@${secciones(rn) || '-'} letras_antes=${ro.claves.map((c) => c.letra ?? '?').join('') || '-'} letras_despues=${rn.claves.map((c) => c.letra ?? '?').join('') || '-'} opciones=${[...rn.opciones.keys()].join('') || '-'}`
+      if (secciones(ro) !== secciones(rn)) return claves('seccion')
+      if (rn.claves.length !== ro.claves.length) return claves('cantidad')
+      if (ro.claves.every((c) => c.letra) && rn.claves.some((c) => !c.letra)) return claves('sin_letra')
+      if (ro.claves.every((c) => c.letra) && rn.claves.some((c) => !rn.opciones.has(c.letra!))) return claves('letra_inexistente')
       // Sin autorización sobre la respuesta: misma letra y la MISMA opción correcta.
-      if (!libre('clave') && (rn.claves.map((c) => c.letra).join() !== ro.claves.map((c) => c.letra).join() || ro.claves.some((c) => c.letra && rn.opciones.get(c.letra)?.texto.trim() !== ro.opciones.get(c.letra)?.texto.trim()))) return 'claves'
+      if (!libre('clave') && (rn.claves.map((c) => c.letra).join() !== ro.claves.map((c) => c.letra).join() || ro.claves.some((c) => c.letra && rn.opciones.get(c.letra)?.texto.trim() !== ro.opciones.get(c.letra)?.texto.trim()))) return claves('respuesta_modificada')
       if (!libre('explicacion') && !libre('clave') && explicacionDe(original, ro) !== explicacionDe(final, rn)) return 'contexto_modificado'
       if (conExplicacion(original, ro) && !conExplicacion(final, rn)) return 'explicaciones'
     }
@@ -1156,6 +1161,47 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
   const m = plan.reactivos?.despues ?? mapa.reactivos
   // Cantidad final cuando la edición la cambia (zonas que la mencionan).
   const cantidad = plan.reactivos && plan.reactivos.despues !== plan.reactivos.antes ? ` El documento quedará con ${m} preguntas${plan.valor !== null ? ` y un total de ${plan.valor * m} puntos` : ''}: cualquier cantidad o total que escribas debe coincidir.` : ''
+  // Instrucciones de reactivo y clave derivadas del PLAN (qué zonas del mismo
+  // reactivo se generan y con qué aspectos) y de la estructura canónica (el
+  // encabezado real de su clave), nunca de un formato supuesto.
+  const reactivosCanonicos = estructuraDe(texto).reactivos
+  const zonaDe = (num: number, sufijo: string) => plan.generar.find((x) => x.numero === num && x.unidad === `R${num}${sufijo}`)
+  // ¿Las opciones del reactivo se escriben de nuevo en este plan? ¿Y su
+  // respuesta correcta puede cambiar (aspecto «clave» libre en su zona)?
+  const opcionesNuevas = (num: number) => { const z = zonaDe(num, ''); if (!z) return false; const a = conjuntoDe(z); return !a || a.includes('opciones') }
+  const claveLibre = (num: number) => { const z = zonaDe(num, '.clave'); if (!z) return false; const a = conjuntoDe(z); return !a || a.includes('clave') }
+  // Encabezado real de la clave hasta su letra («PREGUNTA 10 — Respuesta correcta:»).
+  const encabezadoClave = (g: ZonaPorGenerar): string | null => {
+    const k = original(g.numero!)
+    const c = reactivosCanonicos.find((r) => r.numero === k)?.claves.find((x) => x.inicio >= g.inicio && x.inicio < g.fin)
+    if (!c?.letra) return null
+    const renglon = texto.slice(c.inicio, texto.indexOf('\n', c.inicio) < 0 ? g.fin : Math.min(g.fin, texto.indexOf('\n', c.inicio)))
+    const m = renglon.match(new RegExp(`^(.*?)(?:^|[\\s(*])${c.letra}\\s*[).:—–-]`, 'i'))
+    const previo = m?.[1]?.trim()
+    if (!previo) return null
+    return k === g.numero ? previo : previo.replace(new RegExp(`\\b${k}\\b`), String(g.numero))
+  }
+  const instruccionClave = (g: ZonaPorGenerar): string => {
+    const num = g.numero!
+    const a = conjuntoDe(g)
+    const encabezado = encabezadoClave(g)
+    const formato = encabezado ? `Empieza exactamente con «${encabezado}», seguido de la letra y el texto de la opción correcta, como la clave actual; no agregues otra numeración.` : 'Usa el mismo formato que su contenido actual, sin agregar otra numeración.'
+    const zonaPregunta = zonaDe(num, '')
+    const letra = opcionesNuevas(num) && claveLibre(num)
+      ? `La pregunta ${num} se escribe de nuevo en la zona R${num}: la letra debe ser una de sus opciones NUEVAS y la explicación debe referirse a esas opciones, no a las del contenido actual.`
+      : opcionesNuevas(num) ? `Las opciones de la pregunta ${num} cambian, pero la respuesta correcta se conserva (misma letra y mismo texto de esa opción); la explicación debe referirse a las opciones nuevas.`
+      : a && !a.includes('clave') ? 'Conserva exactamente la letra y el texto de la respuesta correcta actual.'
+      : `${zonaPregunta ? `Las opciones de la pregunta ${num} no cambian` : `La pregunta ${num} no cambia${g.contexto ? ' (se muestra como contexto)' : ''}`}: la letra debe ser una de sus opciones actuales.`
+    return `Escribe la respuesta correcta y su explicación de la pregunta ${num}. ${formato} ${letra}`
+  }
+  const instruccionReactivo = (g: ZonaPorGenerar, agrupada: boolean): string => {
+    const num = g.numero!
+    const nuevas = opcionesNuevas(num) && claveLibre(num)
+    const respuesta = agrupada
+      ? `. SIN su respuesta: la respuesta va en la zona R${num}.clave${zonaDe(num, '.clave') && nuevas ? ' y debe corresponder a las opciones que escribas aquí' : ''}`
+      : `, con su respuesta correcta y su explicación como la actual${nuevas ? ', correspondientes a las opciones que escribas' : ''}`
+    return `Escribe la pregunta ${num} completa con el número ${num}, el mismo formato y la misma cantidad de opciones${respuesta}.`
+  }
   const zonas = plan.generar.map((g): ZonaParaPrompt => {
     const actual = texto.slice(g.inicio, g.fin)
     const contexto = g.contexto ? texto.slice(g.contexto.inicio, g.contexto.fin) : null
@@ -1166,8 +1212,8 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
       indicacion = `Ajusta estas secciones de puntaje y escala a ${m} reactivos${plan.valor !== null ? ` (total: ${plan.valor * m} puntos)` : ''}, sin huecos ni traslapes y con sus mismos títulos. En ${pedidas.map((u) => `«${u.rotulo}»`).join(' y ')} aplica además la instrucción del maestro (${g.solicitadas.map((q) => q.operacion).join(', ')}); en las demás cambia SOLO las cifras y conserva sus niveles y descripciones.`
     }
     else if (g.motivo === 'dependencia') indicacion = `Ajusta esta sección de puntaje y escala a ${m} reactivos${plan.valor !== null ? ` (total: ${plan.valor * m} puntos)` : ''}: cambia SOLO las cifras para que la escala vaya de 0 al total sin huecos ni traslapes; conserva exactamente sus títulos, sus niveles y las descripciones de cada nivel. No agregues ni quites niveles.`
-    else if (/^R\d+\.clave$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. Escribe la respuesta correcta y su explicación de la pregunta ${g.numero}, con el mismo formato${agrupada ? ` y empezando con su número (${g.numero}.)` : ''}. La letra debe ser una de las opciones de la pregunta, que se muestra como contexto y NO cambia.`
-    else if (/^R\d+$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. Escribe la pregunta ${g.numero} completa con el número ${g.numero}, el mismo formato y la misma cantidad de opciones${agrupada ? '. SIN su respuesta: la respuesta va en la zona ' + `R${g.numero}.clave` : ', con su respuesta correcta y su explicación como la actual'}.`
+    else if (/^R\d+\.clave$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. ${instruccionClave(g)}`
+    else if (/^R\d+$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. ${instruccionReactivo(g, agrupada)}`
     else if (/\.P\d+$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe el párrafo nuevo.${cantidad}`
     else if (g.unidad.includes('+')) indicacion = `Acción: ${accion(g)}. Escribe estas secciones COMPLETAS, con sus mismos títulos (${g.unidad.split('+').map((id) => `«${mapa.unidades.find((u) => u.id === id)?.rotulo ?? id}»`).join(' y ')}).${cantidad}`
     else indicacion = `Acción: ${accion(g)}. Escribe el contenido nuevo de la sección «${mapa.unidades.find((u) => u.id === g.unidad)?.rotulo ?? g.unidad}», SIN su título (el título se conserva).${cantidad}`
