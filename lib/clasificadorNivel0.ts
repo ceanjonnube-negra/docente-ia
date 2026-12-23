@@ -18,7 +18,7 @@ import { CancelacionChat } from './chat/cancelacionChat';
 import type { DescriptorDocumento } from './chat/referenteDocumento';
 import type { AlcanceEdicion } from './chat/edicionParcial';
 import type { ConsultaCanonica } from './chat/consultaCanonica';
-import { debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError } from './ia/erroresProveedor';
+import { debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from './ia/erroresProveedor';
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -230,7 +230,8 @@ export type ClasificacionNivel0 = {
   // mínima, tiempo agotado). Distingue este respaldo de una intención
   // conversacion_general válida. Quien llama no debe generar documentos,
   // valoraciones ni acciones con una clasificación así.
-  fallo_tecnico?: { motivo: 'json_invalido' | 'forma_invalida' | 'sin_texto' | 'error_llamada'; stop_reason: string | null; longitud: number; tokens_salida: number | null };
+  // categoria: la del error del proveedor (solo en error_llamada).
+  fallo_tecnico?: { motivo: 'json_invalido' | 'forma_invalida' | 'sin_texto' | 'error_llamada'; stop_reason: string | null; longitud: number; tokens_salida: number | null; categoria?: CategoriaErrorIA };
 };
 
 export const PROPOSITOS_RESPUESTA = ['dato', 'orientacion', 'actividad', 'prioridad'] as const;
@@ -562,8 +563,12 @@ export const MAX_TOKENS_NIVEL0 = 1500;
 // acciones operativas (y sin forma de documento formal, así que nada se
 // guarda en el historial). null si la clasificación es válida.
 export const RESPUESTA_FALLO_CLASIFICACION = 'No pude procesar tu mensaje en este momento. ¿Puedes intentarlo de nuevo?';
+// Créditos del proveedor agotados (categoría confirmada): repetir la solicitud
+// seguirá fallando, así que no se invita a hacerlo. Sin detalles técnicos.
+export const RESPUESTA_SERVICIO_NO_DISPONIBLE = 'El servicio de IA no está disponible temporalmente. Por favor, inténtalo más tarde.';
 export function respuestaAnteFalloTecnico(c: Pick<ClasificacionNivel0, 'fallo_tecnico'>): string | null {
-  return c.fallo_tecnico ? RESPUESTA_FALLO_CLASIFICACION : null;
+  if (!c.fallo_tecnico) return null;
+  return c.fallo_tecnico.categoria === 'creditos' ? RESPUESTA_SERVICIO_NO_DISPONIBLE : RESPUESTA_FALLO_CLASIFICACION;
 }
 
 type ClienteClasificador = { messages: { create: (p: Anthropic.MessageCreateParamsNonStreaming, o?: { timeout?: number; signal?: AbortSignal; maxRetries?: number }) => Promise<Anthropic.Message> } };
@@ -645,7 +650,7 @@ async function intentarClasificacion(parametros: Anthropic.MessageCreateParamsNo
     const reintentable = debeReintentarProveedor(e, detalle.categoria);
     console.error(`[NIVEL0] fallo técnico intento=${intento} motivo=error_llamada ${lineaDetalleError(detalle)} reintentable=${reintentable} ms=${Date.now() - inicio}`);
     return {
-      resultado: { ...FALLBACK, fallo_tecnico: { motivo: 'error_llamada', stop_reason: null, longitud: 0, tokens_salida: null } },
+      resultado: { ...FALLBACK, fallo_tecnico: { motivo: 'error_llamada', stop_reason: null, longitud: 0, tokens_salida: null, categoria: detalle.categoria } },
       reintento: reintentable ? { esperaMs: detalle.esperaSugeridaMs ?? ESPERA_REINTENTO_DEFECTO_MS } : null,
     };
   }

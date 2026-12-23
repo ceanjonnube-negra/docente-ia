@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import Anthropic from '@anthropic-ai/sdk'
 import { createClient } from '@supabase/supabase-js'
-import { clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaCanonica, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico, type PerfilContenido } from '@/lib/clasificadorNivel0'
+import { clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaCanonica, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico, RESPUESTA_SERVICIO_NO_DISPONIBLE, type PerfilContenido } from '@/lib/clasificadorNivel0'
 import { aprobarAjusteSiCorresponde, avisoAjustePublicado, cicloDelAjuste, mensajeAjusteObsoleto, ordenAprobarDesdeEdicion } from '@/lib/planeacion/aprobarAjuste'
 import { ajusteDesdeConsultada, anotarFormatoPendiente, decidirEdicionGuardada, guardarReferenciaPlaneacion, resolverAjustePendiente, resolverVersionPedida, type ResolucionAjuste } from '@/lib/planeacion/consultaPlaneaciones'
 import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesdeResumen, sinPeticionDeFormato, soloPideFormato, type AjusteRegistrado, type FormatoAjuste, type ReferenciaAjuste } from '@/lib/planeacion/modificarPlaneacion'
@@ -66,7 +66,7 @@ import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, mar
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { archivosDerivadosCanonicos, compactarHistorialConReferente, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
-import { ensamblarEdicion, lineaAlcance, lineaEdicion, mapaDelDocumento, totalesDeMensaje, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
+import { ensamblarEdicion, lineaAlcance, lineaEdicion, mapaDelDocumento, totalDeAmpliacion, totalesDeMensaje, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
@@ -189,6 +189,10 @@ function respuestaTexto(texto: string, marcadorPresentacion = ''): Response {
 // console.error para diagnóstico; esto es lo único que llega al chat.
 const MENSAJE_ERROR_GENERICO = 'No fue posible completar la solicitud en este momento. Intenta de nuevo en unos segundos.'
 const MENSAJE_ERROR_DOCUMENTO = 'No fue posible generar el documento en este momento. Toca para intentar de nuevo.'
+// Créditos del proveedor agotados (categoría confirmada): no se invita a
+// repetir una solicitud que seguirá fallando; el detalle queda en el registro.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const mensajeDeFalla = (err: any, porDefecto: string) => (clasificarErrorIA(err) === 'creditos' ? RESPUESTA_SERVICIO_NO_DISPONIBLE : porDefecto)
 // Editar y entregar un documento del que no queda texto en esta conversación:
 // se dice con claridad en vez de convertir una versión anterior o inventarlo.
 // Editar y entregar cuando no se sabe con seguridad qué documento es (nombra
@@ -904,7 +908,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         }
         const codigo = err instanceof ErrorHerramientaDocumento ? err.codigo : `${ETIQUETA_MODULO[tipoHerramientaSolicitado]}-GEN`
         console.error(`Error ejecutando herramienta de documento [${codigo}]:`, err)
-        return NextResponse.json({ error: MENSAJE_ERROR_DOCUMENTO }, { status: 502 })
+        return NextResponse.json({ error: mensajeDeFalla(err, MENSAJE_ERROR_DOCUMENTO) }, { status: 502 })
       }
     }
     // No había documento recuperable (ni mandado por el cliente ni en el
@@ -1699,6 +1703,10 @@ ${partes.claves}` : partes.reactivos
         // Pedido de anexo que el documento no admite: motivo (sin contenido).
         if (pedidoAnexo && !planAnexo) console.log(`[ANEXO] sin_plan motivo=${diagnosticoAnexo?.motivo ?? '-'} solicitados=${pedidoAnexo.cantidad}`)
         if (planAnexo && pedidoAnexo) {
+          // Total explícito (alcance de Nivel0 o mensaje) contra el canónico
+          // antes de confirmar la ampliación: contradicción → documento vigente.
+          const contradiccion = totalDeAmpliacion(referente.texto, pedidoAnexo.cantidad, clasificacion.alcance_edicion?.cambios ?? [], totalesDeMensaje(String(mensaje ?? '')))
+          if (contradiccion) { console.log(lineaEdicion(contradiccion)); return respuestaTexto(mensajeDeDecision(contradiccion, mapaDelDocumento(referente.texto)) ?? MENSAJE_ANEXO_NO_SEGURO) }
           anexoDelTurno = { plan: planAnexo, cantidad: pedidoAnexo.cantidad }
           mensajeConDocumento = construirPromptAnexo(referente.texto, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: pedidoAnexo.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })
           console.log(`[ANEXO] plan modo=${planAnexo.modo} existentes=${planAnexo.existentes} solicitados=${pedidoAnexo.cantidad} puntaje=${planAnexo.puntaje ? 'si' : 'no'} referencias_total=${planAnexo.referencias.filter((r) => r.tipo === 'total').length} referencias_cantidad=${planAnexo.referencias.filter((r) => r.tipo === 'cantidad').length}`)
@@ -2889,7 +2897,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         }
         const codigo = err instanceof ErrorHerramientaDocumento ? err.codigo : `${ETIQUETA_MODULO[tipoCaso3]}-GEN`
         console.error(`Error generando y finalizando documento en un solo paso [${codigo}]:`, err)
-        throw new ErrorOperacion(MENSAJE_ERROR_DOCUMENTO)
+        throw new ErrorOperacion(mensajeDeFalla(err, MENSAJE_ERROR_DOCUMENTO))
       }
 }, { intencion: edicionDelReferente ? 'editar' : 'crear', ...(edicionDelReferente && referente ? { documento: tipoDelDocumento(referente.texto) } : {}), ...(tipoCaso3 === 'word' || tipoCaso3 === 'pdf' || tipoCaso3 === 'powerpoint' || tipoCaso3 === 'excel' ? { formato: tipoCaso3 } : {}), ...(edicionDelReferente ? { referenteId: edicionDelReferente } : {}) })
   }
@@ -2916,7 +2924,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
     // ver ARQUITECTURA MAESTRA, principio de ERRORES.
     console.error(`[IA:conversacion] Falla definitiva (categoría=${clasificarErrorIA(err)}):`, err)
     console.log(`[STREAM][chat] errorEtapa=antes_de_stream nombreError=${err instanceof Error ? err.name : 'desconocido'} duracionTotalMs=${Date.now() - inicioRequestMs}`)
-    return NextResponse.json({ error: MENSAJE_ERROR_GENERICO }, { status: 502 })
+    return NextResponse.json({ error: mensajeDeFalla(err, MENSAJE_ERROR_GENERICO) }, { status: 502 })
   }
 
   const encoder = new TextEncoder()

@@ -352,6 +352,9 @@ const esMencionGlobal = (c: CambioSolicitado, mapa: MapaDocumento, texto: string
 // totales que el lector estructural encuentre en el mensaje (excepto el total
 // vigente, que es la cifra de origen) se comprueban igual.
 export const totalesDeMensaje = (mensaje: string) => referenciasEstructurales(mensaje)?.totales.map((t) => t.valor) ?? []
+// Comprobación canónica del total para CUALQUIER ruta de ampliación (también
+// el anexo que tiene prioridad por la regla anterior): mismo validador.
+export const totalDeAmpliacion = (texto: string, cantidad: number, cambios: CambioSolicitado[], delMensaje: number[] = []) => { const n = mapaDelDocumento(texto).reactivos; return totalIncompatible(texto, cambios, n, n + cantidad, delMensaje) }
 function totalIncompatible(texto: string, cambios: CambioSolicitado[], n: number, m: number, delMensaje: number[] = []): DecisionEdicion | null {
   const declarados = [...new Set(cambios.map((c) => c.total).filter((t): t is number => typeof t === 'number'))]
   if (!declarados.length && !delMensaje.length) return null

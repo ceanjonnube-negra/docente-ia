@@ -93,6 +93,9 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       if (typeof reparacionRuta === 'number' || !reparacionRuta) return json({ type: 'error', error: { type: 'api_error', message: 'falla simulada' } }, typeof reparacionRuta === 'number' ? reparacionRuta : 500)
       return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify({ no_reparables: [], ...reparacionRuta }) }], stop_reason: 'end_turn', usage: { input_tokens: 3000, output_tokens: 900 } })
     }
+    // Créditos del proveedor agotados (simulación de la respuesta real 400).
+    if (!cuerpo.stream && nivel0[0] === 'SIN_CREDITOS') { nivel0.shift(); return json({ type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } }, 400) }
+    if (cuerpo.stream && generado === 'SIN_CREDITOS') return json({ type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } }, 400)
     if (!cuerpo.stream) {
       const texto = nivel0.length ? nivel0.shift()! : clasif({ intencion_principal: 'conversacion_general' })
       return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: texto }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
@@ -821,6 +824,31 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     x = await parcial(V2, 'NO DEBE USARSE', 'Elimina la pregunta 4 y deja el total en 10 puntos', { cambios: [{ operacion: 'eliminar', objetivo: ['R4'], total: 10 }] })
     verificar(x.generaciones === 0 && x.texto.startsWith('Pediste un total de 10 puntos, pero con 9 preguntas de 1 punto cada una el total es 9.') && !x.versionDe,
       '16p. Puntaje explícito incompatible: aviso breve con ambas cifras, sin generación ni versión (documento vigente)')
+    // Total explícito en la ampliación que tiene prioridad (regla anterior):
+    // misma comprobación canónica antes de confirmar el anexo.
+    const AMPLIA = 'Agrega cinco preguntas más de comprensión conceptual sobre fracciones equivalentes, conserva intactas las diez preguntas anteriores e incluye sus respuestas y explicaciones.'
+    x = await parcial(R14, 'NO DEBE USARSE', `${AMPLIA} Deja un puntaje total de 20 puntos.`, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5 }] })
+    const viaMensaje = x
+    x = await parcial(R14, 'NO DEBE USARSE', AMPLIA, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5, total: 20 }] })
+    const viaNivel0 = x
+    x = await parcial(R14, '@@REACTIVOS_NUEVOS@@\nX', `${AMPLIA} Deja un puntaje total de 15 puntos.`, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5, total: 15 }] })
+    verificar([viaMensaje, viaNivel0].every((y) => y.generaciones === 0 && y.texto.startsWith('Pediste un total de 20 puntos, pero con 15 preguntas de 1 punto cada una el total es 15.') && !y.versionDe)
+      && x.generaciones === 1 && x.mensajeGenerado.includes('@@REACTIVOS_NUEVOS@@'),
+      '16r. Ampliación por la regla con prioridad: un total incompatible (20 con 15 preguntas de 1 punto), leído del mensaje o del campo «total», conserva el documento y avisa, sin generar ni versionar; uno compatible (15) sigue por el anexo')
+    // Créditos agotados: mensaje profesional sin invitar a reintentar ni
+    // exponer detalles; el diagnóstico queda en el registro; sin reintentos.
+    canonico = R14; nivel0 = ['SIN_CREDITOS']; generado = ''
+    r = await enviar('Cambia la pregunta 7', { historial: [{ role: 'user', content: 'Hazme un examen' }, { role: 'assistant', content: R14 }], documentoReferente: { id: 'msg-base', texto: R14 } })
+    const n0Creditos = llamadas.filter((c) => !c.stream).length
+    const registroCreditos = [...registro]
+    verificar(r.texto === 'El servicio de IA no está disponible temporalmente. Por favor, inténtalo más tarde.' && !llamadas.some((c) => c.stream) && n0Creditos === 1 && !/credit|billing|anthropic|saldo|clave/i.test(r.texto)
+      && registroCreditos.some((l) => l.includes('[NIVEL0] fallo técnico') && l.includes('categoria=creditos') && l.includes('reintentable=false')),
+      '16s. Nivel0 sin créditos: «El servicio de IA no está disponible temporalmente…» (sin invitar a repetir ni detalles de facturación); un solo intento; diagnóstico en el registro')
+    nivel0 = [clasif({ intencion_principal: 'conversacion_general' })]; generado = 'SIN_CREDITOS'
+    r = await enviar('Explícame qué son las fracciones equivalentes', { historial: [], documentoReferente: undefined })
+    verificar(r.status === 502 && JSON.parse(r.texto).error === 'El servicio de IA no está disponible temporalmente. Por favor, inténtalo más tarde.' && llamadas.filter((c) => c.stream).length === 1 && registro.some((l) => l.includes('categoría=creditos')),
+      '16t. Generación principal sin créditos: el mismo mensaje profesional, sin reintento; el diagnóstico técnico solo en el registro')
+    generado = ''
     // Pedido no inequívoco: flujo completo de siempre.
     r = await ampliar(T2, T3, 'Agrega 2 preguntas y cambia la redacción de la 3')
     verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && !registro.some((l) => l.startsWith('[ANEXO]')) && !registro.some((l) => l.startsWith('[CONSERVACION]')), '15f. Pedido con otros cambios: edición completa de siempre (sin anexo ni restauración)')
