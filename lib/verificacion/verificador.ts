@@ -37,10 +37,10 @@ import { datosVerificables, palabras, raiz } from '@/lib/acervo/citas'
 import type { PiezaEvidencia } from '@/lib/acervo/evidencia'
 import { auditarReactivos, evaluarReactivo, reactivosDe, tramosDe, ubicar, type Auditoria, type Reactivo, type Seccion } from './reactivos'
 import { senalesParaRevision } from '@/lib/acervo/riesgo'
-import type { ContextoEducativo } from '@/lib/acervo/evidencia'
+import { contextoDelDocumento, type ContextoEducativo } from '@/lib/acervo/evidencia'
+import { createHash } from 'node:crypto'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { reactivoEnPosicion, zonasDeReactivos } from './reactivos'
-import type { Residual } from './advertencia'
 
 export { claveCalculada } from './reactivos'
 
@@ -417,11 +417,13 @@ export function lineaVerificacion(r: ResultadoVerificacion, ruta: string, selecc
 // a la observación cuando se ejecuta. Revisión estructurada: cada reactivo
 // con su enunciado, opciones, respuesta, explicación, precisión conceptual,
 // adecuación al grado y ambigüedad, orientada por señales deterministas
-// (riesgo.ts) que NO son errores. NUNCA modifica el material: la
-// clasificación del modelo no prueba un error. Solo los hallazgos
-// «error_objetivo» cuyo fragmento EXACTO está en la zona de su reactivo se
-// registran como residual «afirmacion_dudosa» (advertencia, no error
-// comprobado); las imprecisiones y simplificaciones solo se registran.
+// (riesgo.ts) que NO son errores. Corre DESPUÉS de la entrega (observación
+// en after()) y NUNCA modifica el material ni crea residuales visibles: la
+// clasificación del modelo no prueba un error (ronda 8: su único aviso fue
+// un falso positivo). Sus hallazgos solo se registran como metadatos
+// (reactivo, parte, gravedad, tipo, ubicación y huella del fragmento).
+// En una edición se revisan solo los reactivos nuevos o cambiados cuando la
+// correspondencia es inequívoca (alcanceDeRevision).
 // Las correcciones respaldadas por documentos quedan fuera de este alcance.
 // Ante falla, límite de tiempo o respuesta inválida: sin reintento, sin
 // residuales inventados y sin declarar revisada la semántica.
@@ -471,14 +473,18 @@ export function instruccionesSemanticas(): string {
   ].join('\n')
 }
 
-export type HallazgoRegistrado = { reactivo: number | null; parte: string; gravedad: string; tipo: string; respaldo: string; ubicado: boolean }
+export type HallazgoRegistrado = { reactivo: number | null; parte: string; gravedad: string; tipo: string; respaldo: string; ubicado: boolean; huella: string }
 export type ResultadoSemantico = {
   estado: 'revisado' | 'error' | 'omitido'
   motivoError?: string
   revisados: number
   total: number
   hallazgos: HallazgoRegistrado[]
-  dudosas: Residual[]
+  // Errores objetivos ubicados en su reactivo (solo telemetría; no son avisos).
+  objetivosUbicados: number
+  // Reactivos que el modelo SÍ respondió (base de la constancia de revisión).
+  numerosRevisados: number[]
+  alcance: 'completo' | 'incremental'
   senales: number
   uso: { entrada: number; salida: number }
   costoUsd: number | null
@@ -487,12 +493,14 @@ export type ResultadoSemantico = {
 
 const contextoTexto = (c: ContextoEducativo | null | undefined) => (c && (c.nivel || c.fase) ? [c.nivel, c.grado ? `${c.grado}°` : '', c.fase ? `fase ${c.fase}` : ''].filter(Boolean).join(' · ') : 'no indicado')
 
-export async function verificarSemantico(cliente: ClienteMensajes, entrada: { texto: string; contexto?: ContextoEducativo | null; senal?: AbortSignal }): Promise<ResultadoSemantico> {
+export async function verificarSemantico(cliente: ClienteMensajes, entrada: { texto: string; contexto?: ContextoEducativo | null; senal?: AbortSignal; reactivos?: number[] }): Promise<ResultadoSemantico> {
   const t0 = Date.now()
-  const texto = entrada.texto
+  // Incremental: solo los reactivos indicados (con el encabezado del material).
+  const texto = entrada.reactivos ? textoReducido(entrada.texto, entrada.reactivos) : entrada.texto
+  const alcance = entrada.reactivos ? 'incremental' as const : 'completo' as const
   const zonas = zonasDeReactivos(texto)
   const numeros = [...new Set(reactivosDe(texto).map((r) => r.numero))]
-  const base: ResultadoSemantico = { estado: 'omitido', revisados: 0, total: numeros.length, hallazgos: [], dudosas: [], senales: 0, uso: { entrada: 0, salida: 0 }, costoUsd: 0, ms: 0 }
+  const base: ResultadoSemantico = { estado: 'omitido', revisados: 0, total: numeros.length, hallazgos: [], objetivosUbicados: 0, numerosRevisados: [], alcance, senales: 0, uso: { entrada: 0, salida: 0 }, costoUsd: 0, ms: 0 }
   if (!numeros.length || texto.length > LIMITES_SEMANTICA.caracteresEntrada) return { ...base, motivoError: !numeros.length ? 'sin_reactivos' : 'longitud', ms: Date.now() - t0 }
   const porNumero = numeros.map((n) => ({ numero: n, texto: zonas.filter((z) => z.numero === n).map((z) => texto.slice(z.inicio, z.fin)).join('\n') }))
   const senales = senalesParaRevision(porNumero)
@@ -531,14 +539,12 @@ export async function verificarSemantico(cliente: ClienteMensajes, entrada: { te
   }
   const revisados = new Set<number>()
   const hallazgos: HallazgoRegistrado[] = []
-  const dudosas = new Map<string, Residual>()
   const registrar = (h: H, reactivo: number | null) => {
     if (!valido(h)) return
     const ubicado = ubicarFragmento(String(h.fragmento), reactivo)
-    hallazgos.push({ reactivo, parte: String(h.parte ?? ''), gravedad: String(h.gravedad), tipo: String(h.tipo ?? ''), respaldo: String(h.respaldo ?? ''), ubicado })
-    // Solo errores objetivos ubicados; los de escritura los cubre la
-    // detección determinista de alfabetos mezclados.
-    if (h.gravedad === 'error_objetivo' && ubicado && h.tipo !== 'error_de_escritura') dudosas.set(`${reactivo}`, { reactivo, defecto: 'afirmacion_dudosa' })
+    // Huella del fragmento (sin su texto) para auditar casos como R10.
+    const huella = createHash('sha256').update(String(h.fragmento).trim()).digest('hex').slice(0, 10)
+    hallazgos.push({ reactivo, parte: String(h.parte ?? ''), gravedad: String(h.gravedad), tipo: String(h.tipo ?? ''), respaldo: String(h.respaldo ?? ''), ubicado, huella })
   }
   for (const r of datos.reactivos as { numero?: unknown; hallazgos?: unknown }[]) {
     const n = Number(r?.numero)
@@ -547,11 +553,57 @@ export async function verificarSemantico(cliente: ClienteMensajes, entrada: { te
     for (const h of Array.isArray(r.hallazgos) ? r.hallazgos as H[] : []) registrar(h, n)
   }
   for (const h of datos.generales as H[]) registrar(h, null)
-  return { estado: 'revisado', revisados: revisados.size, total: numeros.length, hallazgos, dudosas: [...dudosas.values()], senales: conteoSenales, uso, costoUsd, ms: Date.now() - t0 }
+  return { estado: 'revisado', revisados: revisados.size, total: numeros.length, hallazgos, objetivosUbicados: hallazgos.filter((h) => h.gravedad === 'error_objetivo' && h.ubicado).length, numerosRevisados: [...revisados].sort((a, b) => a - b), alcance, senales: conteoSenales, uso, costoUsd, ms: Date.now() - t0 }
 }
 
 // Telemetría sin contenido (sin fragmentos, opciones ni reemplazos).
-export function lineaSemantica(r: ResultadoSemantico, ruta: string): string {
+// revision: completa | parcial (no respondió todos los reactivos del alcance)
+// | omitida | fallida. Nunca «validada».
+export const revisionDe = (r: Pick<ResultadoSemantico, 'estado' | 'revisados' | 'total'>) => (r.estado === 'error' ? 'fallida' : r.estado === 'omitido' ? 'omitida' : r.revisados < r.total ? 'parcial' : 'completa')
+export function lineaSemantica(r: ResultadoSemantico, ruta: string, totalMaterial?: number): string {
   const cuenta = (g: string) => r.hallazgos.filter((h) => h.gravedad === g).length
-  return `[SEMANTICA] ruta=${ruta} estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} modelo=${MODELO_SEMANTICO} esfuerzo=${LIMITES_SEMANTICA.esfuerzo} revisados=${r.revisados}/${r.total} hallazgos=objetivo:${cuenta('error_objetivo')},imprecision:${cuenta('imprecision_relevante')},aceptable:${cuenta('simplificacion_aceptable')} no_ubicados=${r.hallazgos.filter((h) => !h.ubicado).length} dudosas=${r.dudosas.length} respaldo_documental=0 senales=${r.senales} entrada=${r.uso.entrada} salida=${r.uso.salida} ms=${r.ms} costo_usd=${r.costoUsd ?? 'desconocido'}`
+  const detalle = r.hallazgos.map((h) => `${h.reactivo ? `r${h.reactivo}` : '-'}.${h.parte}.${h.gravedad}.${h.tipo}.${h.ubicado ? 'ubicado' : 'no_ubicado'}.${h.huella}`).join(';') || '-'
+  return `[SEMANTICA] ruta=${ruta} revision=${revisionDe(r)} estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} alcance=${r.alcance}${r.alcance === 'incremental' && totalMaterial ? `:${r.total}/${totalMaterial}` : ''} modelo=${MODELO_SEMANTICO} esfuerzo=${LIMITES_SEMANTICA.esfuerzo} revisados=${r.revisados}/${r.total} hallazgos=objetivo:${cuenta('error_objetivo')},imprecision:${cuenta('imprecision_relevante')},aceptable:${cuenta('simplificacion_aceptable')} no_ubicados=${r.hallazgos.filter((h) => !h.ubicado).length} objetivos_ubicados=${r.objetivosUbicados} avisos=0 semantica_validada=0 respaldo_documental=0 senales=${r.senales} detalle=${detalle} entrada=${r.uso.entrada} salida=${r.uso.salida} ms=${r.ms} costo_usd=${r.costoUsd ?? 'desconocido'}`
+}
+
+// ---------- Alcance incremental de la revisión (ediciones) ----------
+// Texto de una zona de reactivo completa (bloque + explicación en la clave).
+const zonaDe = (texto: string, zonas: ReturnType<typeof zonasDeReactivos>, n: number) => zonas.filter((z) => z.numero === n).map((z) => texto.slice(z.inicio, z.fin).trim()).join('\n')
+const preambuloDe = (texto: string) => { const r = reactivosDe(texto)[0]; return r ? texto.slice(0, r.inicio).trim() : texto.trim() }
+// Huella de revisión de un reactivo: su zona completa + el encabezado del
+// material + el contexto canónico. Un reactivo idéntico solo se omite si hay
+// CONSTANCIA de que esta misma huella ya se revisó (revisión respondida, no
+// omitida, fallida ni ausente); otro contexto o encabezado es otra huella.
+export function huellaRevision(texto: string, numero: number, contexto: ContextoEducativo | null | undefined): string {
+  const c = contextoDelDocumento(texto)
+  const clave = [preambuloDe(texto), `${contexto?.nivel ?? '-'}|${contexto?.grado ?? '-'}|${contexto?.fase ?? '-'}`, `${c?.nivel ?? '-'}|${c?.grado ?? '-'}|${c?.fase ?? '-'}`, zonaDe(texto, zonasDeReactivos(texto), numero)].join('\n\u0000')
+  return createHash('sha256').update(clave).digest('hex')
+}
+// completo: no hay snapshot, cambió el encabezado (grado, propósito,
+// instrucciones…), el contexto, o la correspondencia no es inequívoca
+// (numeración repetida, reactivos quitados o renumerados).
+// incremental: los nuevos, los cambiados y los idénticos SIN constancia de
+// revisión (revisado); sin_cambios: todos idénticos y con constancia.
+export function alcanceDeRevision(anterior: string | null | undefined, nuevo: string, revisado: (numero: number) => boolean = () => false): { modo: 'completo' } | { modo: 'incremental'; reactivos: number[] } | { modo: 'sin_cambios' } {
+  if (!anterior) return { modo: 'completo' }
+  const na = reactivosDe(anterior).map((r) => r.numero)
+  const nn = reactivosDe(nuevo).map((r) => r.numero)
+  if (!na.length || new Set(na).size !== na.length || new Set(nn).size !== nn.length || na.some((n) => !nn.includes(n))) return { modo: 'completo' }
+  if (preambuloDe(anterior) !== preambuloDe(nuevo)) return { modo: 'completo' }
+  const ca = contextoDelDocumento(anterior)
+  const cn = contextoDelDocumento(nuevo)
+  if ((ca?.fase ?? null) !== (cn?.fase ?? null) || (ca?.grado ?? null) !== (cn?.grado ?? null) || (ca?.nivel ?? null) !== (cn?.nivel ?? null)) return { modo: 'completo' }
+  const za = zonasDeReactivos(anterior)
+  const zn = zonasDeReactivos(nuevo)
+  const pendientes = nn.filter((n) => !na.includes(n) || zonaDe(anterior, za, n) !== zonaDe(nuevo, zn, n) || !revisado(n))
+  if (!pendientes.length) return { modo: 'sin_cambios' }
+  return pendientes.length === nn.length ? { modo: 'completo' } : { modo: 'incremental', reactivos: pendientes }
+}
+// Encabezado del material + solo los reactivos indicados (con su explicación).
+export function textoReducido(texto: string, numeros: number[]): string {
+  const zonas = zonasDeReactivos(texto)
+  const reactivos = reactivosDe(texto).filter((r) => numeros.includes(r.numero))
+  const bloques = reactivos.map((r) => texto.slice(r.inicio, r.fin).trim())
+  const claves = zonas.filter((z) => numeros.includes(z.numero) && !reactivos.some((r) => r.inicio === z.inicio)).map((z) => texto.slice(z.inicio, z.fin).trim())
+  return [preambuloDe(texto), ...bloques, ...(claves.length ? ['🔑 CLAVE DE RESPUESTAS', ...claves] : [])].join('\n\n')
 }

@@ -62,6 +62,8 @@ let llamadas: Cuerpo[] = []
 let rpcs: { nombre: string; cuerpo: unknown }[] = []
 // Copia canónica del documento activo (mensajes_chat).
 let canonico = ''
+// contenido de la fila canónica del referente (p. ej. sus fuentesConfirmadas).
+let contenidoCanonico: Record<string, unknown> = {}
 // V3-B: respuesta simulada de la llamada de reparación (cuerpo JSON o estado HTTP).
 let reparacionRuta: { reparaciones: unknown[]; no_reparables?: number[] } | number | null = null
 let llamadasReparacion: string[] = []
@@ -106,7 +108,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('api.openai.com')) return json({ error: { message: 'sin red' } }, 400)
   if (url.includes('/rest/v1/rpc/buscar_acervo')) { rpcs.push({ nombre: 'buscar_acervo', cuerpo: JSON.parse(String(init?.body ?? '{}')) }); return json([]) }
   if (url.includes('/rest/v1/conversaciones_chat')) { const fila = { id: CONV, grupo_contexto_version: 0, grupo_id: null, eliminada_en: null }; return json(objeto ? fila : [fila]) }
-  if (url.includes('/rest/v1/mensajes_chat')) { const fila = { rol: 'asistente', texto: canonico || EXAMEN, contenido: {} }; return json(objeto ? fila : [fila]) }
+  if (url.includes('/rest/v1/mensajes_chat')) { const fila = { rol: 'asistente', texto: canonico || EXAMEN, contenido: contenidoCanonico }; return json(objeto ? fila : [fila]) }
   if (url.includes('prueba.supabase.co')) return json(objeto ? null : [])
   return json({}, 404)
 }) as typeof fetch
@@ -500,59 +502,58 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   verificar(r.texto.startsWith('📝 EXAMEN') && !r.texto.includes('[[LATIDO]]') && !r.texto.includes('[[RESIDUALES') && llamadasReparacion.length === 0 && !registro.some((l) => /\[(CORRECCION|REPARACION|INTEGRIDAD)\]/.test(l)), '13h. Ambos interruptores apagados: streaming y contenido como antes')
   reparacionRuta = null
 
-  // 14. V4: revisión semántica en la ruta (respuestas reales de la evaluación, simuladas)
+  // 14. Verificación final: V4 fuera del camino crítico; avisos solo deterministas; continuidad de fuentes
   {
-    const RESP = JSON.parse(readFileSync('scripts/fixtures/semantica/respuestas-evaluacion.json', 'utf8'))
+    const { extraerFuentesConfirmadas } = await import('../lib/asistente/textoFinalChat')
     const R7S = readFileSync('scripts/fixtures/materiales-reales/r7-t5-examen-estados-materia-6.txt', 'utf8')
     const R5S = readFileSync('scripts/fixtures/materiales-reales/r5-t5-examen-sistema-solar-5.txt', 'utf8')
-    const R6T1M = readFileSync('scripts/fixtures/materiales-reales/r6-t1-examen-fracciones-4-integridad.txt', 'utf8')
+    const T3R8 = readFileSync('scripts/fixtures/materiales-reales/r8-t3-examen-fracciones-equivalentes-4.txt', 'utf8')
+    const T4R8 = readFileSync('scripts/fixtures/materiales-reales/r8-t4-examen-fracciones-ampliado.txt', 'utf8')
     const CIENCIA = { tipos: ['evaluacion_con_claves', 'tecnico_cientifico'], riesgo: 'alto' }
     const OPS = { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' }
     process.env.CORRECCION_DETERMINISTA = '1'; process.env.CORRECCION_REPARACION = '1'; process.env.CORRECCION_SEMANTICA = '1'
-    canonico = ''; reparacionRuta = null
-    const pedir = async (texto: string, msg: string, perfil: unknown, sem: unknown, extra: Record<string, unknown> = { documentoReferente: undefined }) => {
+    canonico = ''; reparacionRuta = null; contenidoCanonico = {}
+    const pedir = async (texto: string, msg: string, perfil: unknown, extra: Record<string, unknown> = { documentoReferente: undefined }) => {
       nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: perfil })]
-      generado = texto; semanticaRuta = sem; llamadasSemantica = []
+      generado = texto; semanticaRuta = { reactivos: [], generales: [] }; llamadasSemantica = []
       return enviar(msg, extra)
     }
-    r = await pedir(R7S, 'Hazme un examen de estados de la materia para 6°', CIENCIA, RESP['H-r7-estados-6'])
+    r = await pedir(R7S, 'Hazme un examen de estados de la materia para 6°', CIENCIA)
     const m7 = mensajeDeRespuesta(r.texto)
-    verificar(llamadasSemantica.length === 1 && m7?.texto.trim() === R7S.trim() && m7?.texto.includes('subliман') && JSON.stringify(m7?.residuales) === JSON.stringify([{ reactivo: 7, defecto: 'texto_mezclado' }])
-      && registro.some((l) => /^\[SEMANTICA\] ruta=chat estado=revisado .*revisados=10\/10/.test(l)) && registro.some((l) => l.includes('verificacion_semantica=completa') && l.includes('semantica_validada=0')),
-      '14a. Ronda 7 T5: UNA revisión semántica; el material se entrega y guarda SIN cambios semánticos (ni la palabra mezclada); residual texto_mezclado en R7')
-    r = await pedir(R5S, 'Hazme un examen del Sistema Solar para 5°', CIENCIA, RESP['E-r5-sistema-solar-5'])
-    const m5 = mensajeDeRespuesta(r.texto)
-    verificar(llamadasSemantica.length === 1 && m5?.texto.trim() === R5S.trim() && JSON.stringify(m5?.residuales) === JSON.stringify([{ reactivo: 4, defecto: 'afirmacion_dudosa' }]),
-      '14b. Ronda 5 T5: el error objetivo ubicado en R4 queda como afirmación dudosa (advertencia); el texto no cambia')
-    r = await pedir(R7S, 'Hazme un examen de estados de la materia para 6°', CIENCIA, 500)
-    const mf = mensajeDeRespuesta(r.texto)
-    verificar(llamadasSemantica.length === 1 && mf?.texto.trim() === R7S.trim() && JSON.stringify(mf?.residuales) === JSON.stringify([{ reactivo: 7, defecto: 'texto_mezclado' }]) && !r.texto.includes('[[ERROR')
-      && registro.some((l) => /^\[SEMANTICA\] ruta=chat estado=error motivo=api:500/.test(l) && l.includes('costo_usd=desconocido')) && registro.some((l) => l.includes('verificacion_semantica=fallida')),
-      '14c. Falla de V4: sin reintento; material entregado y guardado; sin afirmaciones inventadas (solo el residual determinista); verificación «fallida»')
-    const puro = '📝 ACTIVIDAD\n\n1. ¿Cuánto es 2/5 + 1/5?\na) 3/5\nb) 3/10\nc) 2/5\nRespuesta correcta: a) 3/5\n\n2. ¿Cuánto es 3/4 − 1/4?\na) 2/4\nb) 1/4\nc) 3/4\nRespuesta correcta: a) 2/4'
-    r = await pedir(puro, 'Hazme una actividad de suma y resta de fracciones para 4°', OPS, { reactivos: [], generales: [] })
-    const sinV4 = llamadasSemantica.length
-    r = await pedir(R6T1M, 'Hazme un examen de fracciones para 4°', OPS, { reactivos: [], generales: [] })
-    verificar(sinV4 === 0 && llamadasSemantica.length === 1 && registro.some((l) => l.includes('verificacion_semantica=incompleta')),
-      '14d. Solo cálculo cubierto: sin V4 (camino determinista); material mixto con explicaciones conceptuales: con V4 (una revisión incompleta no se declara completa)')
-    canonico = R7S
-    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: CIENCIA })]
-    const editado = `${R7S}\n\n📌 NOTA PARA EL ALUMNO\nRepasa los cambios de estado antes del examen.`
-    generado = editado; semanticaRuta = RESP['H-r7-estados-6']; llamadasSemantica = []
-    r = await enviar('Agrégale una nota final', { historial: [{ role: 'user', content: 'Hazme un examen' }, { role: 'assistant', content: R7S }], documentoReferente: { id: 'msg-ciencia', texto: R7S } })
-    verificar(llamadasSemantica.length === 1 && (mensajeDeRespuesta(r.texto)?.texto ?? '').trim() === editado.trim() && (mensajeDeRespuesta(r.texto)?.texto ?? '').startsWith(R7S.trim()) && r.versionDe === 'msg-ciencia' && (r.texto.match(/\[\[VERSION_DE:/g) ?? []).length === 1,
-      '14e. Edición: una sola versión; el documento anterior se conserva carácter por carácter y la edición se entrega tal cual (V4 no modifica nada)')
-    canonico = ''
+    verificar(llamadasSemantica.length === 0 && m7?.texto.trim() === R7S.trim() && JSON.stringify(m7?.residuales) === JSON.stringify([{ reactivo: 7, defecto: 'texto_mezclado' }]) && !registro.some((l) => l.includes('[SEMANTICA]')),
+      '14a. Con V4 activo, la entrega NO espera al verificador (ninguna llamada durante la solicitud); material intacto; aviso determinista texto_mezclado')
+    r = await pedir(R5S, 'Hazme un examen del Sistema Solar para 5°', CIENCIA)
+    verificar(llamadasSemantica.length === 0 && !mensajeDeRespuesta(r.texto)?.residuales && !r.texto.includes('afirmacion_dudosa'), '14b. Ningún aviso nace solo del juicio del modelo (sin afirmacion_dudosa)')
+    r = await pedir(T4R8, 'Hazme un examen de fracciones equivalentes para 4°', OPS)
+    const m14 = mensajeDeRespuesta(r.texto)
+    verificar(JSON.stringify(m14?.residuales) === JSON.stringify([{ reactivo: 14, defecto: 'operacion_incorrecta' }]) && m14?.texto.trim() === T4R8.trim(),
+      '14c. Ronda 8 R14: igualdades falsas → aviso determinista operacion_incorrecta, persistido con el mensaje; el texto no se reescribe')
     delete process.env.CORRECCION_SEMANTICA
-    r = await pedir(R7S, 'Hazme un examen de estados de la materia para 6°', CIENCIA, RESP['H-r7-estados-6'])
-    verificar(llamadasSemantica.length === 0 && !mensajeDeRespuesta(r.texto)?.residuales && !registro.some((l) => l.includes('[SEMANTICA]')),
-      '14f. CORRECCION_SEMANTICA apagado: sin revisión semántica ni residuales V4 (comportamiento anterior)')
+    r = await pedir(R7S, 'Hazme un examen de estados de la materia para 6°', CIENCIA)
+    verificar(JSON.stringify(mensajeDeRespuesta(r.texto)?.residuales) === JSON.stringify([{ reactivo: 7, defecto: 'texto_mezclado' }]), '14d. texto_mezclado ya no depende del interruptor semántico (control estructural)')
+    // Continuidad de fuentes: ampliación que conserva T3 carácter por carácter.
+    const FUENTE = { tipo: 'acervo', identidad: 'ref:sep:programa-sintetico-fase-4', autoridad: 'curricular', titulo: 'Programa sintético de la Fase 4 — SEP', url: 'https://www.gob.mx/sep', pagina: 12, ciclo: null, edicionAnterior: false, nota: 'p. 12', consultadoEn: '2026-12-22T00:00:00Z' }
+    canonico = T3R8; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }
+    const editar = async (generadoEdicion: string) => {
+      nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS })]
+      generado = generadoEdicion
+      return enviar('Agrega cinco reactivos de comprensión y conserva intactos los diez anteriores', { historial: [{ role: 'user', content: 'Hazme un examen' }, { role: 'assistant', content: T3R8 }], documentoReferente: { id: 'msg-fracciones', texto: T3R8 } })
+    }
+    r = await editar(T4R8)
+    const heredadas = extraerFuentesConfirmadas(r.texto).fuentesConfirmadas ?? []
+    verificar(r.versionDe === 'msg-fracciones' && heredadas.length === 1 && (heredadas[0] as { heredada?: boolean }).heredada === true && (heredadas[0] as { identidad?: string }).identidad === FUENTE.identidad
+      && registro.some((l) => l.startsWith('[FUENTES] ruta=edicion herencia=si heredadas=1')),
+      '14e. Ampliación que conserva todo el contenido anterior: la fuente verificada se conserva como HEREDADA sin que el generador la vuelva a citar')
+    r = await editar(T4R8.replace(/\n2\. [\s\S]*?(?=\n3\. )/, '\n'))
+    verificar(!(extraerFuentesConfirmadas(r.texto).fuentesConfirmadas ?? []).length && registro.some((l) => l.includes('[FUENTES] ruta=edicion herencia=no motivo=contenido_no_conservado')),
+      '14f. Si se quitó contenido anterior no se hereda nada (política segura)')
+    canonico = ''; contenidoCanonico = {}
     delete process.env.CORRECCION_DETERMINISTA; delete process.env.CORRECCION_REPARACION
     semanticaRuta = null
   }
 
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
-  verificar(/Nunca dos verificaciones del mismo material/.test(ruta) && /if \(observacionActiva\(\) && !observacionDelTurno && !semanticaDelTurno\)/.test(ruta), '14g. Nunca se programan la observación y V4 para el mismo material')
+  verificar(/Una sola observación por material \(V4 o la anterior, nunca ambas\)/.test(ruta) && /if \(\(observacionActiva\(\) \|\| semanticaActiva\(\)\) && !observacionDelTurno\)/.test(ruta), '14g. Una sola observación por material (V4 la sustituye; nunca ambas)')
   verificar(/generaContenidoEducativo\(\{ intencion: clasificacion\.intencion_principal/.test(ruta) && /observacionDelTurno = \{ texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo/.test(ruta) && !/if \(!evidenciaAcervo\) return\n/.test(ruta),
     '5d. La observación del verificador se programa en toda generación educativa (con o sin evidencia), no solo cuando hubo acervo')
   verificar(/perfil: perfilContenidoDelTurno/.test(ruta) && /perfilContenidoDelTurno = clasificacion\.perfil_contenido/.test(ruta), '5e. El perfil del contenido llega a la observación desde la misma clasificación')

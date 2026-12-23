@@ -1,0 +1,182 @@
+📝 EXAMEN
+Fase: Fase 4
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Fracciones equivalentes
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que los alumnos comprendan el concepto de equivalencia entre fracciones, identifiquen fracciones equivalentes mediante representaciones gráficas y procedimientos numéricos, y las apliquen en situaciones de medición y reparto.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención. Encierra en un círculo la letra de la respuesta correcta. Solo hay una respuesta correcta por pregunta.
+
+✏️ REACTIVOS
+
+SECCIÓN A — COMPRENSIÓN DEL CONCEPTO DE EQUIVALENCIA
+
+1. ¿Qué significa que dos fracciones sean equivalentes?
+
+a) Que tienen el mismo numerador
+b) Que tienen el mismo denominador
+c) Que representan la misma cantidad o la misma parte de un entero, aunque estén escritas de forma diferente
+d) Que son iguales solo si tienen los mismos números
+
+Respuesta correcta: c
+Explicación matemática y conceptual: Dos fracciones son equivalentes cuando representan exactamente la misma parte de un entero, aunque su numerador y denominador sean distintos. Por ejemplo, 1/2 y 4/8 parecen diferentes, pero si divides un entero en dos partes iguales y tomas una, o lo divides en ocho partes y tomas cuatro, obtienes exactamente la misma porción. La equivalencia no depende de que los números sean iguales, sino de que la relación entre numerador y denominador represente lo mismo.
+
+2. ¿Cuál de las siguientes afirmaciones describe mejor cómo se obtiene una fracción equivalente?
+
+a) Sumando el mismo número al numerador y al denominador
+b) Multiplicando o dividiendo el numerador y el denominador por un mismo número entero distinto de cero
+c) Restando el numerador al denominador
+d) Cambiando el numerador por el denominador
+
+Respuesta correcta: b
+Explicación matemática y conceptual: Para obtener fracciones equivalentes se multiplica o divide tanto el numerador como el denominador por el mismo número entero (distinto de cero). Esto mantiene la misma relación entre las dos partes de la fracción. Por ejemplo, 1/2 multiplicado por 4 en numerador y denominador da 4/8, que es equivalente. Sumar el mismo número no conserva esa relación: 1/2 y 2/3 no son equivalentes, aunque se le sumó 1 a cada término.
+
+3. Una pizza se cortó en 4 partes iguales y Juan comió 2. Otra pizza del mismo tamaño se cortó en 8 partes iguales y María comió 4. ¿Comieron la misma cantidad?
+
+a) No, porque los números son diferentes
+b) Sí, porque 2/4 y 4/8 son fracciones equivalentes
+c) No, porque María comió más pedazos
+d) Sí, pero solo si las pizzas tienen el mismo sabor
+
+Respuesta correcta: b
+Explicación matemática y conceptual: 2/4 y 4/8 son fracciones equivalentes porque representan la misma parte del entero: la mitad de cada pizza. Si multiplicas el numerador y el denominador de 2/4 por 2, obtienes 4/8. Esto confirma que, aunque los pedazos sean de distinto tamaño, la cantidad total consumida es idéntica. Lo importante en la equivalencia no es el número de pedazos, sino la proporción que representan del total.
+
+4. ¿Por qué NO son equivalentes las fracciones 1/3 y 2/5?
+
+a) Porque el denominador de 2/5 es más grande
+b) Porque no existe ninguna relación entre sus numeradores y denominadores que muestre que representan la misma parte del entero
+c) Porque una tiene numerador 1 y la otra tiene numerador 2
+d) Porque los denominadores son iguales
+
+Respuesta correcta: b
+Explicación matemática y conceptual: Para que 1/3 y 2/5 fueran equivalentes, tendría que existir un número entero por el cual multiplicar (o dividir) tanto el numerador como el denominador de una para obtener la otra. Si multiplicas 1 por 2 obtienes 2, pero si multiplicas 3 por 2 obtienes 6, no 5. La relación no es la misma y, por tanto, representan partes distintas del entero.
+
+5. En una clase se preguntó cuál fracción representa la mitad de un entero. Tres alumnos respondieron: Ana dijo 1/2, Luis dijo 3/6 y Sofía dijo 4/8. ¿Quién o quiénes tienen razón?
+
+a) Solo Ana, porque 1/2 es la fracción más sencilla
+b) Solo Luis, porque usó números más grandes
+c) Los tres, porque 1/2, 3/6 y 4/8 son fracciones equivalentes entre sí
+d) Ninguno, porque la mitad no se puede expresar de más de una manera
+
+Respuesta correcta: c
+Explicación matemática y conceptual: Las tres fracciones son equivalentes porque todas representan exactamente la mitad de un entero. Se puede verificar multiplicando: 1×3=3 y 2×3=6, por lo que 1/2 = 3/6. Del mismo modo, 1×4=4 y 2×4=8, confirmando que 1/2 = 4/8. Un mismo valor puede expresarse de infinitas formas como fracción equivalente, todas igualmente correctas.
+
+SECCIÓN B — EJERCICIOS DE CÁLCULO
+
+6. ¿Cuál de las siguientes fracciones es equivalente a 1/2?
+
+a) 2/6
+b) 3/8
+c) 4/8
+d) 3/5
+
+Respuesta correcta: c
+Explicación matemática y conceptual: Para obtener una fracción equivalente a 1/2 se multiplica el numerador y el denominador por el mismo número. Si se multiplica por 4: 1×4=4 y 2×4=8, lo que da 4/8. Las demás opciones no cumplen esta condición: 2/6 equivale a 1/3, no a 1/2; 3/8 no tiene esa relación con 1/2; y 3/5 tampoco.
+
+7. Completa la fracción equivalente: 3/4 = ___/8
+
+a) 5
+b) 6
+c) 7
+d) 4
+
+Respuesta correcta: b
+Explicación matemática y conceptual: Para pasar de denominador 4 a denominador 8, se multiplica por 2 (porque 4×2=8). La misma operación debe aplicarse al numerador: 3×2=6. Por lo tanto, 3/4 = 6/8. Se puede comprobar de manera inversa: si divides 6/8 entre 2 en numerador y denominador, obtienes 3/4. Ambas fracciones representan las mismas tres cuartas partes de un entero.
+
+8. ¿Cuál de estas fracciones es equivalente a 2/4?
+
+a) 3/6
+b) 4/6
+c) 1/8
+d) 2/8
+
+Respuesta correcta: a
+Explicación matemática y conceptual: 2/4 se puede simplificar dividiendo numerador y denominador entre 2, lo que da 1/2. Ahora hay que buscar cuál de las opciones también equivale a 1/2. En 3/6, si divides entre 3 en ambos términos obtienes 1/2: correcto. En 4/6, dividir entre 2 da 2/3: no equivale. En 1/8 y 2/8 la relación tampoco corresponde a 1/2. Por lo tanto, 2/4 = 3/6.
+
+9. Una receta pide 3/4 de taza de azúcar. Si solo tienes una taza medidora de octavos, ¿cuántos octavos necesitas medir?
+
+a) 4/8
+b) 5/8
+c) 6/8
+d) 7/8
+
+Respuesta correcta: c
+Explicación matemática y conceptual: Para convertir 3/4 a octavos, se multiplica el numerador y el denominador por 2: 3×2=6 y 4×2=8. Entonces 3/4 = 6/8. Esto significa que para medir la misma cantidad con una taza de octavos, se necesitan 6 octavos. Esta situación muestra cómo las fracciones equivalentes tienen una aplicación directa en situaciones cotidianas de medición.
+
+10. ¿Cuál de las siguientes series muestra tres fracciones equivalentes entre sí?
+
+a) 1/2, 2/6, 3/8
+b) 1/4, 2/8, 4/16
+c) 1/3, 2/4, 3/6
+d) 2/3, 3/4, 4/5
+
+Respuesta correcta: b
+Explicación matemática y conceptual: En la serie 1/4, 2/8 y 4/16, cada fracción se obtiene multiplicando la anterior por 2 en numerador y denominador: 1×2=2 y 4×2=8, luego 2×2=4 y 8×2=16. Las tres representan exactamente la misma parte del entero: una cuarta parte. Las demás series mezclan fracciones con distintos valores: por ejemplo, 1/2 y 2/6 no son equivalentes porque 2/6 equivale a 1/3.
+
+SECCIÓN C — COMPRENSIÓN CONCEPTUAL AMPLIADA
+
+11. Carlos dice que si tiene la fracción 2/3, puede obtener una fracción equivalente sumando 2 al numerador y 2 al denominador, obteniendo 4/5. ¿Tiene razón?
+
+a) Sí, porque sumó el mismo número a ambos términos
+b) Sí, porque 4/5 es mayor que 2/3
+c) No, porque sumar el mismo número a numerador y denominador no conserva la relación entre ellos
+d) No, porque solo se puede sumar 1
+
+Respuesta correcta: c
+Explicación matemática y conceptual: Carlos comete un error muy común. Sumar el mismo número a ambos términos no produce fracciones equivalentes. Para comprobarlo: 2/3 representa aproximadamente 0.666 del entero, mientras que 4/5 representa 0.8 del entero. Son cantidades distintas. La equivalencia solo se conserva cuando se multiplica o divide numerador y denominador por el mismo número entero, no cuando se suma o resta.
+
+12. ¿Cuántas fracciones equivalentes puede tener una fracción como 1/3?
+
+a) Solo una, que es 2/6
+b) Exactamente tres: 2/6, 3/9 y 4/12
+c) Ninguna, porque cada fracción es única
+d) Infinitas, porque se puede multiplicar numerador y denominador por cualquier número entero positivo
+
+Respuesta correcta: d
+Explicación matemática y conceptual: Toda fracción tiene infinitas fracciones equivalentes, porque se puede multiplicar su numerador y denominador por cualquier número entero positivo: 1/3 = 2/6 = 3/9 = 4/12 = 5/15 = 6/18… y así indefinidamente. Todas representan exactamente la misma parte del entero. Por eso, cuando se trabaja con fracciones equivalentes no hay una sola respuesta posible, sino una familia infinita de fracciones que expresan el mismo valor.
+
+13. Un listón mide 1/2 metro. Sofía dice que ese listón también mide 4/8 de metro. ¿Es correcta su afirmación y por qué?
+
+a) No, porque 1/2 y 4/8 son fracciones completamente diferentes
+b) Sí, porque 1/2 y 4/8 son fracciones equivalentes que representan la misma longitud
+c) No, porque para medir en octavos se necesita otro instrumento
+d) Sí, pero solo si el listón está doblado en cuatro partes
+
+Respuesta correcta: b
+Explicación matemática y conceptual: Sofía tiene razón. 1/2 y 4/8 son fracciones equivalentes: si multiplicas el numerador y el denominador de 1/2 por 4, obtienes 4/8. Ambas fracciones representan exactamente la misma longitud: la mitad de un metro. Las fracciones equivalentes son especialmente útiles en situaciones de medición, ya que permiten expresar la misma cantidad usando diferentes unidades de división sin cambiar el valor real.
+
+14. Observa las siguientes fracciones: 3/9, 1/3 y 5/15. ¿Qué tienen en común?
+
+a) Que todas tienen numeradores distintos y no guardan relación entre sí
+b) Que son equivalentes entre sí porque todas representan una tercera parte del entero
+c) Que son equivalentes solo 3/9 y 1/3, pero 5/15 es diferente
+d) Que ninguna de las tres representa una fracción válida
+
+Respuesta correcta: b
+Explicación matemática y conceptual: Las tres fracciones son equivalentes porque todas representan exactamente la misma parte del entero: un tercio. Se puede verificar simplificando cada una dividiendo numerador y denominador entre el mismo número: 3/9 ÷ 3 = 1/3, y 5/15 ÷ 5 = 1/3. También se puede ir en sentido contrario: 1/3 × 3 = 3/9 y 1/3 × 5 = 5/15. Este tipo de ejercicio ayuda a reconocer que una fracción puede "disfrazarse" con distintos números sin cambiar su valor.
+
+15. Rodrigo tiene que repartir una barra de chocolate entre sus amigos. Si la divide en 4 partes iguales y da 2, ¿cuál de las siguientes reparticiones daría exactamente la misma cantidad de chocolate a sus amigos?
+
+a) Dividirla en 6 partes y dar 3
+b) Dividirla en 8 partes y dar 3
+c) Dividirla en 10 partes y dar 6
+d) Dividirla en 12 partes y dar 5
+
+Respuesta correcta: a
+Explicación matemática y conceptual: Dar 2 de 4 partes equivale a la fracción 2/4, que simplificada es 1/2. Para que otra repartición dé la misma cantidad, su fracción también debe equivaler a 1/2. En la opción a, dar 3 de 6 partes es 3/6, que dividida entre 3 en numerador y denominador da 1/2: correcto. En la opción b, 3/8 no equivale a 1/2. En la opción c, 6/10 equivale a 3/5, no a 1/2. En la opción d, 5/12 tampoco es equivalente a 1/2. Solo la opción a garantiza que los amigos reciban exactamente la misma porción de chocolate.
+
+📊 PUNTAJE
+Cada pregunta correcta vale 1 punto.
+Total: 15 puntos
+
+Sección A — Comprensión del concepto de equivalencia (preguntas 1 a 5): 5 puntos
+Sección B — Ejercicios de cálculo (preguntas 6 a 10): 5 puntos
+Sección C — Comprensión conceptual ampliada (preguntas 11 a 15): 5 puntos
+
+14-15 puntos: Excelente
+11-13 puntos: Bueno
+8-10 puntos: Suficiente
+0-7 puntos: Necesita reforzamiento

@@ -29,6 +29,9 @@ import { formas, terminosDeConsulta } from '../acervo/recuperar'
 import { esDocumentoAcademicoReservado, esDocumentoFormal, LIMITE_CARACTERES_DOCUMENTO } from '../asistente/documentos'
 import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
+import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
+import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
+import { zonasDeReactivos } from '../verificacion/reactivos'
 
 export const FORMATOS_ENTREGA = ['word', 'pdf', 'powerpoint', 'excel'] as const
 export type FormatoEntregaReferente = (typeof FORMATOS_ENTREGA)[number]
@@ -107,7 +110,10 @@ function documentoDeFila(fila: { rol?: string; texto?: string | null; contenido?
 
 // conversacionPropia: id de la conversación ya confirmada como del docente
 // (vínculo con RLS), o null si no lo está.
-export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento): Promise<EstadoReferente> {
+// fuentes: si se da, recibe las fuentes del acervo guardadas con la fila
+// canónica de un referente válido (misma lectura, RLS; nunca las del cliente),
+// para la continuidad de fuentes en ediciones.
+export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteAcervo[]): Promise<EstadoReferente> {
   if (!conversacionSolicitada) return 'sin_conversacion'
   if (!conversacionPropia) return 'conversacion_no_verificada'
   try {
@@ -115,7 +121,9 @@ export async function validarReferente(sb: SupabaseClient, conversacionSolicitad
     if (error) return 'error'
     if (!data) return 'no_persistido'
     const documento = documentoDeFila(data as { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null })
-    return documento !== null && normal(documento) === normal(referente.texto) ? 'valido' : 'invalido'
+    if (documento === null || normal(documento) !== normal(referente.texto)) return 'invalido'
+    fuentes?.push(...leerFuentesConfirmadas((data as { contenido?: { fuentesConfirmadas?: unknown } | null }).contenido?.fuentesConfirmadas ?? []).filter((f): f is FuenteAcervo => f.tipo === 'acervo'))
+    return 'valido'
   } catch {
     return 'error'
   }
@@ -217,4 +225,34 @@ export function resultadoEdicionReferente(generado: string, referente: Referente
   if (!esDocumentoFormal(generado)) return 'no_documento'
   if (normal(generado) === normal(referente.texto)) return 'sin_cambios'
   return conservaIdentidad(referente.texto, generado) ? 'version' : 'documento_distinto'
+}
+
+
+// ---------------------------------------------------------------------
+// Continuidad de fuentes en ediciones. Una ampliación que CONSERVA todo el
+// contenido anterior carácter por carácter (cada reactivo con su
+// explicación), con el mismo contexto educativo y el mismo tema, sigue
+// respaldada por las fuentes del acervo verificadas en la versión anterior:
+// no hace falta que el generador las vuelva a citar. Si se quitó o cambió
+// algo, o cambió el tema o el grado, no se hereda (no se sabe qué respaldaba).
+// canonico: contexto educativo canónico del turno; si existe, el documento
+// anterior debe declarar un contexto compatible (si no se puede demostrar, no
+// se hereda): la coincidencia textual sola no basta.
+export function contenidoConservado(anterior: string, nuevo: string, canonico: ContextoEducativo | null = null): boolean {
+  const za = zonasDeReactivos(anterior)
+  if (!za.length) return false
+  const zn = zonasDeReactivos(nuevo)
+  const zona = (t: string, zs: typeof za, n: number) => zs.filter((z) => z.numero === n).map((z) => t.slice(z.inicio, z.fin).trim()).join('\n')
+  const numeros = [...new Set(za.map((z) => z.numero))]
+  if (numeros.some((n) => zona(anterior, za, n) !== zona(nuevo, zn, n))) return false
+  const ca = contextoDelDocumento(anterior)
+  const cn = contextoDelDocumento(nuevo)
+  if ((ca?.fase ?? null) !== (cn?.fase ?? null) || (ca?.grado ?? null) !== (cn?.grado ?? null) || (ca?.nivel ?? null) !== (cn?.nivel ?? null)) return false
+  if (canonico && (canonico.fase !== null || canonico.grado !== null || canonico.nivel !== null)) {
+    if (!ca) return false
+    const campos = (['fase', 'grado', 'nivel'] as const).filter((k) => canonico[k] !== null && ca[k] !== null)
+    if (!campos.length || campos.some((k) => canonico[k] !== ca[k])) return false
+  }
+  const tema = (t: string) => t.split('\n').slice(0, 15).find((l) => /^\s*tema\s*:/i.test(l))?.trim() ?? null
+  return tema(anterior) === tema(nuevo)
 }

@@ -228,7 +228,7 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
   const forma = '1. Simplifica 6/8 a su mínima expresión.\na) 6/8\nb) 3/4\nc) 12/16\nd) 2/3\nRespuesta correcta: b) 3/4\n\n2. ¿Cuánto es 1 + 1?\na) 2\nb) 3\nRespuesta correcta: a) 2'
   verificar(problemas(forma).length === 0 && evaluarReactivo(reactivosDe(forma)[0]).verificable === false, '6k. Pregunta por una forma concreta (mínima expresión): 6/8, 3/4 y 12/16 son distintas a propósito, sin falso defecto')
   const fin6 = await repararMaterial(sinIA().cliente, v6.texto, v6.reparacion, { destino: { nivel: 'primaria', grado: 4, fase: 4 } })
-  verificar(problemas(fin6.texto).length === 0 && fin6.llamadas === 0 && advertenciaMaterial(fin6.texto) === null && nivelesDeValidacion(fin6.texto, 2) === 'estructura_ok=15/15 calculo_ok=5 semantica_pendiente=2 semantica_revisada_modelo=0 semantica_respaldada=0 semantica_validada=0 hallazgos_no_resueltos=0 verificacion_semantica=no_aplica',
+  verificar(problemas(fin6.texto).length === 0 && fin6.llamadas === 0 && advertenciaMaterial(fin6.texto) === null && nivelesDeValidacion(fin6.texto, 2) === 'estructura_ok=15/15 calculo_ok=5 semantica_pendiente=2 semantica_respaldada=0 semantica_validada=0 verificacion_semantica=no_aplica',
     '6l. T1 completo: integridad → V3-A → V3-B programática, CERO llamadas, sin advertencia; niveles distinguen estructura, cálculo y semántica pendiente (nunca semántica validada)')
   const d6 = reactivosDe(fin6.texto).find((r) => r.numero === 6)!
   verificar([...d6.opciones.values()].every((o) => { const v = o.texto.match(/(\d+)\/(\d+)/); return !v || Number(v[1]) <= Number(v[2]) }),

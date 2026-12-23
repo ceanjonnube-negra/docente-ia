@@ -179,8 +179,8 @@ async function main() {
   const RESTA = ['✏️ EJERCICIOS', '', '1. 3/4 − 1/8 = ________', '', 'Respuesta: 3/4 = 6/8, entonces 6/8 − 1/8 = 5/8', '', '2. 1/2 × 3/4 = ________', '', 'Respuesta: 1 × 3 = 3 y 2 × 4 = 8, entonces el resultado es 3/8.', '',
     '3. 5/6 − 1/3 = ________', '', 'Respuesta: 1/3 = 2/6, entonces 5/6 − 2/6 = 4/6', '', '4. 2/5 + 1/5 = ________', '', 'Respuesta: 2/5 + 1/5 = 3/10'].join('\n')
   const ar = auditarReactivos(RESTA)
-  verificar(ar.verificables === 4 && ar.problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r3.procedimiento_incorrecto,r3.respuesta_incorrecta,r4.procedimiento_incorrecto,r4.respuesta_incorrecta',
-    '11b. Respuestas abiertas: procedimiento encadenado (− × ·, «y», resultado en prosa) y resultado final, exactos')
+  verificar(ar.verificables === 4 && ar.problemas.map((p) => `r${p.numero}.${p.problema}`).join() === 'r3.procedimiento_incorrecto,r3.respuesta_incorrecta,r3.operacion_incorrecta,r4.procedimiento_incorrecto,r4.respuesta_incorrecta,r4.operacion_incorrecta',
+    '11b. Respuestas abiertas: procedimiento encadenado (− × ·, «y», resultado en prosa) y resultado final, exactos; sus igualdades falsas también son operacion_incorrecta')
   const HISTORIA = ['1. ¿En qué año se consumó la Independencia?', 'a) 1810', 'b) 1821', '', '2. ¿Cuánto es 1/2 + 1/2?', 'a) un entero', 'b) 2/4', '', '🔑 RESPUESTAS', '1 — b) 1821', '2 — a) un entero'].join('\n')
   const ah = auditarReactivos(HISTORIA)
   verificar(ah.reactivos === 2 && ah.verificables === 0 && ah.problemas.length === 0, '11c. Sin operación, o con una opción no numérica: NO verificable (nunca correcto por defecto)')
@@ -309,9 +309,9 @@ async function main() {
   verificar(/^\[VERIFICACION\] ruta=documento omitido=ya_observado perfil=- contexto=destino:F5\.primaria\.5,declarado:[^ ]+,discrepancias:[^ ]+ turno=t-1$/.test(repetida) && llamadasObs === 1, '10d. Una sola ejecución por turno y ejecución (reintento o reconexión en la misma instancia → omitido)')
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   const usos = ruta.match(/observarVerificacion\([^)]*\)/g) ?? []
-  verificar(/import \{ observacionActiva, observarVerificacion, type SolicitudObservacion \} from '@\/lib\/verificacion\/observacion'/.test(ruta) && /import \{ lineaSemantica, semanticaActiva, verificarSemantico, type ResultadoSemantico \} from '@\/lib\/verificacion\/verificador'/.test(ruta) && !/verificarContenido|verificarMaterial/.test(ruta)
+  verificar(/import \{ observacionActiva, observarVerificacion, type SolicitudObservacion \} from '@\/lib\/verificacion\/observacion'/.test(ruta) && /import \{ semanticaActiva \} from '@\/lib\/verificacion\/verificador'/.test(ruta) && !/verificarContenido|verificarMaterial|verificarSemantico/.test(ruta)
     && usos.length === 1 && /after\(async \(\) => \{\s*if \(!observacionDelTurno\) return\s*const linea = await observarVerificacion\(client, supabaseRAG, observacionDelTurno\)\s*if \(linea\) console\.log\(linea\)/.test(ruta),
-    '10e. La observación solo entra dentro de after() (solo se registra); del verificador la ruta usa únicamente la revisión semántica V4 (nunca la corrección de la observación)')
+    '10e. La observación (anterior o V4) solo entra dentro de after() y solo se registra; la ruta no llama a ningún verificador')
 
   console.log('')
   if (fallos) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }

@@ -467,16 +467,15 @@ export function repararIntegridad(texto: string, o: { opcionesEsperadas?: number
 
 // Niveles de validación del texto definitivo (nunca se declara una
 // validación semántica que no ocurrió).
-// semantica: resultado de V4 (null si no se ejecutó). Revisada por modelo no
-// es validada; la respaldada documentalmente está desactivada (0).
-export function nivelesDeValidacion(texto: string, semanticaPendiente: number, semantica: { estado: string; revisados: number; total: number; dudosas: unknown[] } | null = null): string {
+// semantica: 'diferida' si V4 revisará después de la entrega (su resultado
+// va en su propia línea [SEMANTICA]); la entrega nunca declara semántica
+// revisada, respaldada ni validada.
+export function nivelesDeValidacion(texto: string, semanticaPendiente: number, semantica: 'diferida' | null = null): string {
   const reactivos = reactivosDe(texto)
   const estados = reactivos.map(evaluarReactivo)
   const estructura = reactivos.filter((r) => !integridadDe(r).length).length
   const calculo = estados.filter((e) => e.verificable && !e.problemas.length).length
-  const verificacion = !semantica || semantica.estado === 'omitido' ? 'no_aplica' : semantica.estado === 'error' ? 'fallida' : semantica.revisados < semantica.total ? 'incompleta' : 'completa'
-  const revisada = semantica?.estado === 'revisado' ? semantica.revisados : 0
-  return `estructura_ok=${estructura}/${reactivos.length} calculo_ok=${calculo} semantica_pendiente=${semanticaPendiente} semantica_revisada_modelo=${revisada} semantica_respaldada=0 semantica_validada=0 hallazgos_no_resueltos=${semantica?.dudosas.length ?? 0} verificacion_semantica=${verificacion}`
+  return `estructura_ok=${estructura}/${reactivos.length} calculo_ok=${calculo} semantica_pendiente=${semanticaPendiente} semantica_respaldada=0 semantica_validada=0 verificacion_semantica=${semantica ?? 'no_aplica'}`
 }
 
 export function lineaIntegridad(resultados: ResultadoIntegridad[], ruta: string, niveles: string, ms: number): string {

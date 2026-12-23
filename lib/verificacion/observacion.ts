@@ -25,14 +25,19 @@ import { compararContexto, type ContextoEducativo, type EvidenciaAcervo } from '
 import type { PerfilContenido } from '@/lib/clasificadorNivel0'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { buscadorDelAcervo } from './evidenciaBajoDemanda'
-import { esMaterial, verificarMaterial } from './seleccion'
-import { facturacionDesconocida, lineaAuditoria, lineaVerificacion } from './verificador'
+import { contenidoConceptualPendiente, esMaterial, seleccionarModelo, verificarMaterial } from './seleccion'
+import { alcanceDeRevision, facturacionDesconocida, huellaRevision, lineaAuditoria, lineaSemantica, lineaVerificacion, semanticaActiva, verificarSemantico } from './verificador'
+import { reactivosDe } from './reactivos'
 
 export const observacionActiva = (env = process.env) => env.VERIFICACION_OBSERVACION === '1' && env.VERCEL_ENV === 'preview'
 
 // Turnos ya observados en esta instancia (tope acotado).
 const observados = new Set<string>()
 const MAXIMO_OBSERVADOS = 500
+// Constancia de revisión semántica (huellaRevision) de esta instancia: sin
+// ella, un reactivo idéntico se vuelve a revisar (instancia nueva = completa).
+const revisiones = new Set<string>()
+const MAXIMO_REVISIONES = 5000
 
 export type SolicitudObservacion = {
   texto: string
@@ -45,12 +50,14 @@ export type SolicitudObservacion = {
   citas: Cita[]
   aceptadas: ReadonlySet<string>
   turno: { turnoId: string; ejecucionId: string } | null
+  // Snapshot del documento editado (V4 incremental); null fuera de una edición.
+  anterior?: string | null
 }
 
 // Decide si se observa (sin llamadas): devuelve el motivo de omisión o null.
 // 'silencio': ni generación educativa ni material (nada que registrar).
 export function motivoOmision(s: SolicitudObservacion, env = process.env): string | null {
-  if (!observacionActiva(env)) return 'desactivada'
+  if (!observacionActiva(env) && !semanticaActiva(env)) return 'desactivada'
   const material = esMaterial(s.texto)
   if (!s.contexto) return material ? 'sin_turno_educativo' : 'silencio'
   if (!s.turno) return 'sin_turno_duradero'
@@ -77,6 +84,27 @@ export async function observarVerificacion(cliente: Cliente, sb: SupabaseClient,
   const clave = `${s.turno!.turnoId}:${s.turno!.ejecucionId}`
   if (observados.size >= MAXIMO_OBSERVADOS) observados.clear()
   observados.add(clave)
+  // V4 (CORRECCION_SEMANTICA) SUSTITUYE a la observación anterior: una sola
+  // llamada, después de la entrega, solo registro. Se omite si el cálculo
+  // cubre todo sin prosa conceptual o si una edición no cambió ningún reactivo.
+  if (semanticaActiva(env)) {
+    try {
+      const revisado = (n: number) => revisiones.has(huellaRevision(s.texto, n, s.contexto))
+      const total = reactivosDe(s.texto).length
+      if (!seleccionarModelo(s.texto, { perfil: s.perfil ?? null }).verificar && !contenidoConceptualPendiente(s.texto)) return `[SEMANTICA] ruta=${s.ruta} revision=omitida motivo=cubierto_determinista reactivos=${total} llamadas=0 turno=${s.turno!.turnoId}`
+      const alcance = alcanceDeRevision(s.anterior, s.texto, revisado)
+      if (alcance.modo === 'sin_cambios') return `[SEMANTICA] ruta=${s.ruta} revision=omitida motivo=sin_cambios reactivos=${total} llamadas=0 turno=${s.turno!.turnoId}`
+      const r = await verificarSemantico(cliente as never, { texto: s.texto, contexto: s.contexto, ...(alcance.modo === 'incremental' ? { reactivos: alcance.reactivos } : {}) })
+      // Constancia SOLO de los reactivos que el modelo respondió.
+      if (r.estado === 'revisado') {
+        if (revisiones.size >= MAXIMO_REVISIONES) revisiones.clear()
+        for (const n of r.numerosRevisados) revisiones.add(huellaRevision(s.texto, n, s.contexto))
+      }
+      return `${lineaSemantica(r, s.ruta, total)} llamadas=${r.estado === 'omitido' ? 0 : 1} turno=${s.turno!.turnoId}`
+    } catch (e) {
+      return `[SEMANTICA] ruta=${s.ruta} revision=fallida motivo=excepcion:${(e as Error).name.slice(0, 40)} turno=${s.turno!.turnoId}`
+    }
+  }
   try {
     const { resultado, seleccion, respaldoTecnico, previo } = await verificarMaterial(cliente, {
       texto: s.texto, tipo: 'material', evidencia: s.evidencia?.piezas ?? [], buscarEvidencia: buscadorDelAcervo(sb, s.contexto!, env),

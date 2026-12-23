@@ -339,6 +339,34 @@ export function palabrasMezcladas(texto: string): { palabra: string; posicion: n
   return [...texto.matchAll(MEZCLA)].map((m) => ({ palabra: m[0], posicion: m.index! }))
 }
 
+// Igualdades EXPLÍCITAS escritas en cualquier parte de un texto (enunciado,
+// explicación, procedimiento), sin depender de encabezados: cadenas
+// «expr = expr (= expr…)» con enteros, fracciones, paréntesis, signos y
+// + − × ÷, evaluadas con aritmética racional exacta (precedencia incluida).
+// Se comprueban solo las inequívocas: al menos un lado con operación; nunca
+// decimales, porcentajes, unidades, variables o letras pegadas, ni
+// expresiones precedidas por una palabra que las modifica («1/2 de 8 = 4»,
+// «por», «entre», «veces»). «≈» o «aproximadamente» no son «=». Lo que no se
+// interpreta con certeza no se juzga.
+const NUM_IG = String.raw`\d+(?:\s*\/\s*\d+)?`
+const TERM_IG = String.raw`(?:\(\s*)*-?\s*${NUM_IG}(?:\s*\))*`
+const EXPR_IG = String.raw`${TERM_IG}(?:\s*[-+*÷]\s*${TERM_IG})*`
+const CADENA_IG = new RegExp(String.raw`(?<![\p{L}\d.,/%°)])(?<!\b(?:de|del|por|entre|veces|aprox(?:imadamente)?)\s+)(${EXPR_IG})((?:\s*=\s*${EXPR_IG})+)(?![\p{L}\d%°(/]|\s*\/|[.,]\d)`, 'giu')
+export function igualdadesDe(texto: string): { verificadas: number; incorrectas: string[] } {
+  let verificadas = 0
+  const incorrectas: string[] = []
+  const t = plano(texto).replace(/([\d)])\s+x\s+([\d(])/gi, '$1 * $2')
+  for (const m of t.matchAll(CADENA_IG)) {
+    const partes = m[0].split('=').map((x) => x.trim())
+    if (!partes.some((x) => /\d\s*[-+*÷]\s*[\d(-]|\)\s*[-+*÷]/.test(x))) continue
+    const valores = partes.map((x) => evaluar(x) ?? racional(x.replace(/[()\s]/g, '')))
+    if (valores.some((v) => !v)) continue
+    verificadas++
+    if (valores.some((v, i) => i > 0 && !iguales(v, valores[i - 1]))) incorrectas.push(m[0].trim())
+  }
+  return { verificadas, incorrectas }
+}
+
 export type Problema = DefectoIntegridad | 'clave_incorrecta' | 'multiples_correctas' | 'sin_opcion_correcta' | 'opciones_equivalentes' | 'respuesta_incorrecta' | 'procedimiento_incorrecto' | 'operacion_incorrecta' | 'respuesta_inconsistente_con_operacion'
 export type EstadoReactivo = {
   numero: number
@@ -546,9 +574,15 @@ export function auditarReactivos(texto: string, o: { opcionesEsperadas?: number 
   const reactivos = reactivosDe(texto)
   const vistos = new Set<number>()
   const numerosRepetidos = new Set(reactivos.map((r) => r.numero).filter((n) => vistos.has(n) || !vistos.add(n)))
+  // Igualdades explícitas en TODA la zona de cada reactivo (bloque y su
+  // explicación en la clave): una demostrablemente falsa es operacion_incorrecta.
+  const zonas = zonasDeReactivos(texto)
+  const igualdades = new Map<number, { verificadas: number; incorrectas: number }>()
+  for (const z of zonas) { const g = igualdadesDe(texto.slice(z.inicio, z.fin)); const prev = igualdades.get(z.numero) ?? { verificadas: 0, incorrectas: 0 }; igualdades.set(z.numero, { verificadas: prev.verificadas + g.verificadas, incorrectas: prev.incorrectas + g.incorrectas.length }) }
   const estados = reactivos.map((r) => {
     const e = evaluarReactivo(r)
-    const extra = integridadDe(r, { ...o, numerosRepetidos }).filter((d) => d === 'cantidad_opciones' || d === 'numeracion_duplicada')
+    const extra: Problema[] = integridadDe(r, { ...o, numerosRepetidos }).filter((d) => d === 'cantidad_opciones' || d === 'numeracion_duplicada')
+    if (igualdades.get(r.numero)?.incorrectas) extra.push('operacion_incorrecta')
     return extra.length ? { ...e, problemas: [...new Set([...e.problemas, ...extra])] } : e
   })
   const coherencia = coherenciaDelMaterial(texto, estados.length)
