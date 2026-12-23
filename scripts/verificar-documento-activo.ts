@@ -785,6 +785,22 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const fin = x.mensaje?.texto ?? ''
     verificar(x.generaciones === 1 && fin.includes('8. Respuesta correcta: a — 1/4') && fin.includes('7. Respuesta correcta: c — 8/12') && (x.mensaje?.residuales ?? []).some((y) => y.reactivo === 8 && y.defecto === 'clave_incorrecta') && !(x.mensaje?.residuales ?? []).some((y) => y.reactivo === 7) && x.versionDe === 'msg-base',
       '16m. V3-A solo sobre la zona: la clave incorrecta GENERADA en R7 se corrige (conservando su formato); el defecto preexistente de R8 no se toca y queda como residual')
+    // Ronda 16 (real): «Cambia únicamente la pregunta 7 … Actualiza su
+    // respuesta correcta y explicación» → Nivel0 nombra R7 y R7.clave.
+    const R16 = F('r16-t1-examen-claves-agrupadas-pregunta-mayusculas-4.txt')
+    const M16 = 'Cambia únicamente la pregunta 7 por un problema de fracciones equivalentes relacionado con el reparto de pizzas. Actualiza su respuesta correcta y explicación. Conserva todo lo demás exactamente igual.'
+    const R7P = '7. Ana y Beto compraron dos pizzas del mismo tamaño. Ana comió 2/4 de la suya y Beto 1/2 de la otra. ¿Qué pareja de fracciones representa la misma cantidad de pizza?\n\na) 2/4 y 1/2\nb) 2/4 y 1/3\nc) 1/2 y 3/4\nd) 2/4 y 3/8'
+    const K7P = 'PREGUNTA 7 — Respuesta correcta: a) 2/4 y 1/2\nAl dividir numerador y denominador de 2/4 entre 2 se obtiene 1/2: 2÷2 = 1 y 4÷2 = 2. Ana y Beto comieron la misma cantidad de pizza.'
+    const m16 = edicion.mapaDelDocumento(R16)
+    const z7 = m16.unidades.find((u) => u.id === 'R7')!.zonas!
+    const esperado16 = R16.slice(0, z7[0].inicio) + R7P + R16.slice(z7[0].fin, z7[1].inicio) + K7P + R16.slice(z7[1].fin)
+    x = await parcial(R16, `@@ZONA:R7@@\n${R7P}\n@@ZONA:R7.clave@@\n${K7P}`, M16, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }, { operacion: 'sustituir', objetivo: ['R7.clave'] }] })
+    const f16 = x.mensaje?.texto ?? ''
+    const sinR7 = (t: string) => { const m = edicion.mapaDelDocumento(t); const z = m.unidades.find((u) => u.id === 'R7')!.zonas!; return t.slice(0, z[0].inicio) + t.slice(z[0].fin, z[1].inicio) + t.slice(z[1].fin) }
+    verificar(x.generaciones === 1 && x.mensajeGenerado.includes('@@ZONA:R7@@') && x.mensajeGenerado.includes('@@ZONA:R7.clave@@') && !esEdicion(x.mensajeGenerado) && x.mensajeGenerado.includes(M16)
+      && f16 === esperado16 && sinR7(f16) === sinR7(R16) && f16.includes(R7P) && f16.includes(K7P) && x.versionDe === 'msg-base' && !x.texto.includes('@@ZONA')
+      && registro.some((l) => l === '[NIVEL0] alcance=sustituir:R7|sustituir:R7.clave') && registro.some((l) => l.startsWith('[EDICION] via=parches cambios=sustituir:R7 fusionados=R7.clave→R7')),
+      '16n. Ronda 16 real: R7 + R7.clave se fusionan; UNA generación solo de R7 y su clave (con la instrucción completa); R7 y su respuesta actualizados; los otros nueve reactivos con sus explicaciones, propósito, instrucciones, puntaje y escala idénticos; versión nueva; sin regeneración completa')
     // Pedido no inequívoco: flujo completo de siempre.
     r = await ampliar(T2, T3, 'Agrega 2 preguntas y cambia la redacción de la 3')
     verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && !registro.some((l) => l.startsWith('[ANEXO]')) && !registro.some((l) => l.startsWith('[CONSERVACION]')), '15f. Pedido con otros cambios: edición completa de siempre (sin anexo ni restauración)')

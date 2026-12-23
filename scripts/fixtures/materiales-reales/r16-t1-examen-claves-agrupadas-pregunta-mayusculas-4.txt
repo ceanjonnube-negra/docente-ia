@@ -1,0 +1,125 @@
+📝 EXAMEN
+Fase: Fase 4
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Fracciones equivalentes
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que el alumno identifique, compare y obtenga fracciones equivalentes usando representaciones gráficas y procedimientos numéricos, en situaciones vinculadas a mediciones y repartos de su contexto.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención. Elige la opción que consideres correcta y márcala con una X. Solo hay una respuesta correcta por pregunta. Trabaja con orden y cuida tu escritura.
+
+✏️ REACTIVOS
+
+1. ¿Cuál de las siguientes fracciones es equivalente a 1/2?
+
+a) 2/6
+b) 3/8
+c) 4/8
+d) 2/5
+
+2. Lupita cortó una cinta en 4 partes iguales y pintó 2. Su primo cortó una cinta igual en 8 partes iguales y pintó 4. ¿Pintaron la misma cantidad de cinta?
+
+a) No, porque los denominadores son diferentes.
+b) Sí, porque 2/4 y 4/8 son fracciones equivalentes.
+c) No, porque 2 es menor que 4.
+d) Sí, pero solo si las cintas son del mismo color.
+
+3. Para obtener una fracción equivalente a 3/4, se multiplica el numerador y el denominador por el mismo número. ¿Cuál de las siguientes opciones es equivalente a 3/4?
+
+a) 6/10
+b) 6/8
+c) 9/16
+d) 4/5
+
+4. ¿Qué fracción equivalente a 1/2 se puede expresar en octavos?
+
+a) 2/8
+b) 3/8
+c) 4/8
+d) 6/8
+
+5. Observa la siguiente serie de fracciones equivalentes: 1/2 = 2/4 = 4/8 = ___/16. ¿Qué número completa correctamente la serie?
+
+a) 6
+b) 8
+c) 10
+d) 12
+
+6. Carlos tiene un pastel dividido en 8 rebanadas iguales y come 2. Diana tiene un pastel idéntico dividido en 4 rebanadas y come 1. ¿Comieron la misma cantidad?
+
+a) No, porque Carlos comió más rebanadas.
+b) Sí, porque 2/8 y 1/4 son fracciones equivalentes.
+c) No, porque los pasteles estaban divididos de forma diferente.
+d) Sí, pero solo si los pasteles son del mismo sabor.
+
+7. ¿Cuál de estas parejas de fracciones NO son equivalentes?
+
+a) 1/2 y 2/4
+b) 2/4 y 4/8
+c) 3/4 y 6/8
+d) 1/2 y 3/8
+
+8. Para sumar 1/2 + 3/8, primero se convierte 1/2 en una fracción equivalente con denominador 8. ¿Cuál es esa fracción equivalente?
+
+a) 2/8
+b) 3/8
+c) 4/8
+d) 5/8
+
+9. Rodrigo dice que 2/4 y 3/6 son equivalentes porque los dos representan la mitad de un entero. ¿Tiene razón?
+
+a) No, porque los numeradores son distintos.
+b) Sí, porque ambas fracciones representan 1/2.
+c) No, porque los denominadores son distintos.
+d) Sí, pero solo si se suma el numerador y el denominador.
+
+10. ¿Cuál de las siguientes opciones muestra correctamente dos fracciones equivalentes a 1/4?
+
+a) 2/6 y 3/8
+b) 2/8 y 4/16
+c) 3/8 y 6/16
+d) 1/8 y 2/12
+
+📊 PUNTAJE
+Cada reactivo correcto vale 1 punto.
+Puntaje total: 10 puntos.
+
+📈 ESCALA DE DESEMPEÑO
+9 – 10 puntos: Excelente. Domina el concepto de fracciones equivalentes y lo aplica con seguridad.
+7 – 8 puntos: Bueno. Comprende la idea central con pequeñas áreas de oportunidad.
+5 – 6 puntos: En desarrollo. Identifica algunas equivalencias, pero requiere reforzar el procedimiento.
+0 – 4 puntos: Necesita apoyo. Requiere acompañamiento directo para comprender las fracciones equivalentes.
+
+🔑 CLAVE DE RESPUESTAS CON EXPLICACIONES
+
+PREGUNTA 1 — Respuesta correcta: c) 4/8
+Para obtener una fracción equivalente a 1/2, se multiplica el numerador y el denominador por el mismo número: 1×4 = 4 y 2×4 = 8, lo que da 4/8. Las demás opciones no guardan esa relación de proporcionalidad con 1/2.
+
+PREGUNTA 2 — Respuesta correcta: b) Sí, porque 2/4 y 4/8 son fracciones equivalentes.
+2/4 equivale a 4/8 porque al multiplicar numerador y denominador de 2/4 por 2 se obtiene 4/8. Ambas representan la misma parte de la cinta.
+
+PREGUNTA 3 — Respuesta correcta: b) 6/8
+Al multiplicar numerador y denominador de 3/4 por 2: 3×2 = 6 y 4×2 = 8, se obtiene 6/8. Las demás opciones no resultan de multiplicar por un mismo número entero.
+
+PREGUNTA 4 — Respuesta correcta: c) 4/8
+Para expresar 1/2 en octavos se multiplica numerador y denominador por 4: 1×4 = 4 y 2×4 = 8. La fracción equivalente es 4/8.
+
+PREGUNTA 5 — Respuesta correcta: b) 8
+La serie sigue el patrón de multiplicar numerador y denominador de 1/2 por potencias de 2. El término anterior es 4/8; al multiplicar 1×8 = 8 y 2×8 = 16, el numerador que completa la serie es 8.
+
+PREGUNTA 6 — Respuesta correcta: b) Sí, porque 2/8 y 1/4 son fracciones equivalentes.
+Al dividir numerador y denominador de 2/8 entre 2 se obtiene 1/4. Ambas fracciones representan la misma cantidad del pastel, aunque estén divididos en diferente número de partes.
+
+PREGUNTA 7 — Respuesta correcta: d) 1/2 y 3/8
+Para verificar equivalencia se puede multiplicar numerador y denominador de 1/2 para intentar llegar a octavos: 1×4 = 4 y 2×4 = 8, lo que da 4/8, no 3/8. Las demás parejas sí son equivalentes entre sí.
+
+PREGUNTA 8 — Respuesta correcta: c) 4/8
+Para convertir 1/2 en una fracción con denominador 8 se multiplica numerador y denominador por 4: 1×4 = 4 y 2×4 = 8. Así, 1/2 = 4/8, y la suma queda 4/8 + 3/8 = 7/8.
+
+PREGUNTA 9 — Respuesta correcta: b) Sí, porque ambas fracciones representan 1/2.
+2/4 se simplifica a 1/2 (dividiendo entre 2) y 3/6 también se simplifica a 1/2 (dividiendo entre 3). Rodrigo tiene razón: las dos fracciones son equivalentes entre sí y equivalen a la mitad del entero.
+
+PREGUNTA 10 — Respuesta correcta: b) 2/8 y 4/16
+1/4 multiplicado por 2 da 2/8, y multiplicado por 4 da 4/16. Ambas son fracciones equivalentes a 1/4. Las demás opciones no guardan relación de proporcionalidad con 1/4.

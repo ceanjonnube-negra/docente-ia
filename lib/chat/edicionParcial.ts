@@ -135,6 +135,8 @@ export type PlanEdicion = {
   valor: number | null
   // Reactivos cuya clave se corrigió de forma determinista (alcance propio).
   corregidos: number[]
+  // Normalización del alcance (fusiones por inclusión, sin contenido).
+  fusiones: string[]
 }
 export type DecisionEdicion =
   | { via: 'completa' }
@@ -197,13 +199,72 @@ function referenciasCruzadas(texto: string, mapa: MapaDocumento): { numeros: Set
 
 const traslapan = (a: Rango, b: Rango) => a.inicio < b.fin && b.inicio < a.fin
 
+// ---------- Normalización del alcance por inclusión estructural ----------
+// Redundancia estructural ≠ conflicto. Antes de validar superposiciones, un
+// cambio GENERATIVO cuyo objetivo está CONTENIDO en otro cambio generativo
+// explícito se fusiona en el mayor (R7 + R7.clave → R7; S3 + S3.P1 → S3;
+// R7 + R7 con aspecto → R7); los equivalentes se deduplican (R7.clave = R7
+// con aspecto clave o explicación). Solo por inclusión en la jerarquía del
+// mapa: unidades que comparten un padre (R3 y R5) nunca amplían el alcance.
+// Eliminar o mover junto con otra operación sobre la misma unidad no se
+// fusiona: sigue siendo un conflicto (aclaración). La instrucción completa
+// del docente llega intacta a la generación.
+const GENERATIVAS: readonly Operacion[] = ['sustituir', 'reformular', 'ampliar', 'resumir', 'corregir']
+type Pieza = { indice: number; operacion: Operacion; id: string; aspecto: Aspecto | null; destino: CambioSolicitado['destino']; cantidad: CambioSolicitado['cantidad'] }
+export function normalizarAlcance(cambios: CambioSolicitado[], mapa: MapaDocumento): { cambios: CambioSolicitado[]; fusiones: string[] } {
+  const porId = new Map(mapa.unidades.map((u) => [u.id, u]))
+  const piezas: Pieza[] = cambios.flatMap((c, indice) => c.objetivo.map((id) => ({ indice, operacion: c.operacion, id, aspecto: c.aspecto ?? null, destino: c.destino ?? null, cantidad: c.cantidad ?? null })))
+  const ancestros = (id: string) => { const r: string[] = []; let u = porId.get(id); while (u?.padre) { r.push(u.padre); u = porId.get(u.padre) } return r }
+  const reactivo = (p: Pieza) => { const u = porId.get(p.id); return u && (u.tipo === 'reactivo' || u.tipo === 'clave') ? u.numero! : null }
+  // Zona de respuesta y explicación (Rk.clave, o Rk con aspecto clave/explicación).
+  const esClave = (p: Pieza) => porId.get(p.id)?.tipo === 'clave' || (porId.get(p.id)?.tipo === 'reactivo' && (p.aspecto === 'clave' || p.aspecto === 'explicacion'))
+  const nombre = (p: Pieza) => `${p.id}${p.aspecto ? `#${p.aspecto}` : ''}`
+  const contiene = (a: Pieza, b: Pieza): boolean => {
+    const ua = porId.get(a.id)
+    if (!ua) return false
+    // Reactivo completo: contiene su clave y cualquier aspecto propio.
+    if (ua.tipo === 'reactivo' && a.aspecto === null) return reactivo(b) === ua.numero && !(b.id === a.id && b.aspecto === null)
+    // Zonas equivalentes de respuesta y explicación del mismo reactivo.
+    if (esClave(a) && esClave(b)) return reactivo(a) === reactivo(b)
+    // Sección o párrafo explícitos: contienen a sus descendientes.
+    return a.aspecto === null && ancestros(b.id).includes(a.id)
+  }
+  const vivas = piezas.map(() => true)
+  const fusiones: string[] = []
+  for (let j = 0; j < piezas.length; j++) for (let i = 0; i < piezas.length; i++) {
+    if (i === j || !vivas[i] || !vivas[j]) continue
+    const a = piezas[i], b = piezas[j]
+    const duplicada = a.operacion === b.operacion && a.id === b.id && a.aspecto === b.aspecto && i < j
+    const fusionable = GENERATIVAS.includes(a.operacion) && GENERATIVAS.includes(b.operacion) && contiene(a, b) && (!contiene(b, a) || i < j)
+    if (!duplicada && !fusionable) continue
+    vivas[j] = false
+    // Respuesta + explicación: la zona fusionada admite cambiar la respuesta.
+    if (fusionable && esClave(a) && esClave(b) && (a.aspecto === 'clave' || b.aspecto === 'clave' || porId.get(b.id)?.tipo === 'clave')) a.aspecto = porId.get(a.id)?.tipo === 'reactivo' ? 'clave' : a.aspecto
+    fusiones.push(`${nombre(b)}→${nombre(a)}`)
+  }
+  // Un cambio por (orden original, operación, aspecto, destino, cantidad).
+  const grupos = new Map<string, CambioSolicitado>()
+  piezas.forEach((p, k) => {
+    if (!vivas[k]) return
+    const clave = JSON.stringify([p.indice, p.operacion, p.aspecto, p.destino, p.cantidad])
+    const g = grupos.get(clave)
+    if (g) g.objetivo.push(p.id)
+    else grupos.set(clave, { operacion: p.operacion, objetivo: [p.id], aspecto: p.aspecto, destino: p.destino, cantidad: p.cantidad })
+  })
+  return { cambios: [...grupos.values()], fusiones }
+}
+// Alcance en telemetría: solo operaciones e identificadores validados.
+export const lineaAlcance = (cambios: CambioSolicitado[]) => cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}${c.aspecto ? `#${c.aspecto}` : ''}${c.destino?.antesDe ? `<${c.destino.antesDe}` : c.destino?.despuesDe ? `>${c.destino.despuesDe}` : ''}${c.cantidad ? `x${c.cantidad}` : ''}`).join('|') || '-'
+
 export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huellaEsperada: string | null = null): DecisionEdicion {
   const mapa = mapaDelDocumento(texto)
   const aclarar = (motivo: string, objetivos: string[] = []): DecisionEdicion => ({ via: 'aclaracion', motivo, objetivos })
   const vigente = (motivo: string): DecisionEdicion => ({ via: 'documento_vigente', motivo })
   if (huellaEsperada !== null && huellaEsperada !== mapa.huella) return vigente('snapshot')
-  const cambios = Array.isArray(alcance?.cambios) ? alcance.cambios : []
-  if (!cambios.length || cambios.some((c) => !c || !OPERACIONES.includes(c.operacion) || !Array.isArray(c.objetivo) || !c.objetivo.length)) return aclarar('sin_objetivo')
+  const recibidos = Array.isArray(alcance?.cambios) ? alcance.cambios : []
+  if (!recibidos.length || recibidos.some((c) => !c || !OPERACIONES.includes(c.operacion) || !Array.isArray(c.objetivo) || !c.objetivo.length)) return aclarar('sin_objetivo')
+  let cambios = recibidos
+  let fusiones: string[] = []
   // Global: SOLO un cambio sobre el documento completo.
   if (cambios.some((c) => c.objetivo.includes('documento'))) {
     if (cambios.length !== 1 || cambios[0].objetivo.length !== 1) return aclarar('alcance_mixto', ['documento'])
@@ -215,6 +276,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   const porId = new Map(mapa.unidades.map((u) => [u.id, u]))
   const inexistentes = [...new Set(cambios.flatMap((c) => [...c.objetivo, ...(c.destino?.antesDe ? [c.destino.antesDe] : []), ...(c.destino?.despuesDe ? [c.destino.despuesDe] : [])]))].filter((id) => !porId.has(id))
   if (inexistentes.length) return aclarar('objetivo_inexistente', inexistentes)
+  ;({ cambios, fusiones } = normalizarAlcance(recibidos, mapa))
   const objetivos = cambios.flatMap((c) => c.objetivo.map((id) => porId.get(id)!))
   // Cada unidad en un solo cambio y sin superponerse con otra (R7 y R7.clave,
   // S4 y un reactivo de S4): el alcance sería ambiguo.
@@ -443,7 +505,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   if (generar.some((g) => finales.some((p) => traslapan(g, p) || (p.inicio === p.fin && p.inicio > g.inicio && p.inicio < g.fin)))) return aclarar('operaciones_combinadas', cambios.flatMap((c) => c.objetivo))
   const motivo = validarParches(texto, finales)
   if (motivo) return vigente(`parches_${motivo}`)
-  return { via: 'parches', plan: { huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, corregidos } }
+  return { via: 'parches', plan: { huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, corregidos, fusiones } }
 }
 
 // Zona de reactivo con su número de cabecera cambiado (null si no se puede
@@ -749,7 +811,7 @@ export function mapaCompacto(mapa: MapaDocumento): string {
     if (parrafos.length > 1) parrafos.forEach((p) => lineas.push(`  ${p.id} «${p.rotulo}»`))
     if (conRotulos) propios.forEach((r) => lineas.push(`  R${r.numero} «${r.rotulo}»`))
   }
-  if (reactivos.some((r) => mapa.unidades.some((u) => u.id === `R${r.numero}.clave`))) lineas.push('Rn.clave = respuesta y explicación de Rn')
+  if (reactivos.some((r) => mapa.unidades.some((u) => u.id === `R${r.numero}.clave`))) lineas.push('Rn = pregunta completa (enunciado, opciones, respuesta y explicación); Rn.clave = SOLO su respuesta y explicación')
   return lineas.join('\n').slice(0, 2400)
 }
 
@@ -782,5 +844,5 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
 export function lineaEdicion(d: DecisionEdicion): string {
   if (d.via !== 'parches') return `[EDICION] via=${d.via}${'motivo' in d ? ` motivo=${d.motivo}` : ''}${d.via === 'aclaracion' && d.objetivos.length ? ` objetivos=${d.objetivos.join(',')}` : ''}`
   const p = d.plan
-  return `[EDICION] via=parches cambios=${p.cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}`).join(',')} parches=${p.parches.length} generar=${p.generar.map((g) => g.unidad).join(',') || '-'} dependencias=${p.dependencias.join('+') || '-'} reactivos=${p.reactivos ? `${p.reactivos.antes}->${p.reactivos.despues}` : '-'}`
+  return `[EDICION] via=parches cambios=${p.cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}`).join(',')}${p.fusiones.length ? ` fusionados=${p.fusiones.join(',')}` : ''} parches=${p.parches.length} generar=${p.generar.map((g) => g.unidad).join(',') || '-'} dependencias=${p.dependencias.join('+') || '-'} reactivos=${p.reactivos ? `${p.reactivos.antes}->${p.reactivos.despues}` : '-'}`
 }

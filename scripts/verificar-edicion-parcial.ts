@@ -8,7 +8,7 @@
 //   npx tsx scripts/verificar-edicion-parcial.ts
 
 import { readdirSync, readFileSync } from 'node:fs'
-import { aplicarEdicion, ensamblarEdicion, lineaEdicion, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
+import { aplicarEdicion, ensamblarEdicion, lineaAlcance, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
 import { describirDocumento } from '../lib/chat/referenteDocumento'
 import { alcanceValido, conciliarDocumentoActivo, normalizarClasificacion, type ClasificacionNivel0 } from '../lib/clasificadorNivel0'
 import { aplicarParches, conservaFuera, huellaDe, validarParches } from '../lib/chat/parches'
@@ -30,8 +30,8 @@ const zonaSinNumero = (t: string, k: number) => zonasDeReactivos(t).filter((z) =
 // 1. Mapa estructural
 const materiales = readdirSync(D).sort()
 const mapas = materiales.map((f) => ({ f, t: F(f), m: mapaDelDocumento(F(f)) }))
-verificar(mapas.length === 45 && mapas.every(({ t, m }) => m.reactivos === estructuraDe(t).reactivos.length && m.unidades.every((u) => u.inicio >= 0 && u.fin <= t.length && u.inicio < u.fin) && new Set(m.unidades.map((u) => u.id)).size === m.unidades.length),
-  '1a. 45 materiales reales: identificadores únicos, rangos dentro del snapshot y los mismos reactivos que el lector estructural')
+verificar(mapas.length === 46 && mapas.every(({ t, m }) => m.reactivos === estructuraDe(t).reactivos.length && m.unidades.every((u) => u.inicio >= 0 && u.fin <= t.length && u.inicio < u.fin) && new Set(m.unidades.map((u) => u.id)).size === m.unidades.length),
+  '1a. 46 materiales reales: identificadores únicos, rangos dentro del snapshot y los mismos reactivos que el lector estructural')
 verificar(mapas.every(({ m }) => { const s = m.unidades.filter((u) => u.tipo === 'seccion'); return s.every((a, i) => i === 0 || a.inicio >= s[i - 1].fin) && m.unidades.filter((u) => u.tipo === 'reactivo').every((r) => r.padre && s.some((x) => x.id === r.padre && x.rol === 'reactivos')) }),
   '1b. Secciones en orden y sin traslapes; cada reactivo pertenece a una sección de reactivos')
 verificar(mapas.every(({ m }) => m.unidades.filter((u) => u.tipo === 'parrafo').every((p) => { const s = m.unidades.find((x) => x.id === p.padre)!; return p.inicio >= s.inicio && p.fin <= s.fin }))
@@ -61,7 +61,7 @@ verificar(planificarEdicion(R14, { cambios: [{ operacion: 'reformular', objetivo
 const amb = (a: AlcanceEdicion) => { const d = planificarEdicion(R14, a); return d.via === 'aclaracion' ? `${d.motivo}:${d.objetivos.join(',')}` : d.via }
 verificar(amb({ cambios: [] }) === 'sin_objetivo:' && amb({ cambios: [{ operacion: 'sustituir', objetivo: ['R17'] }] }) === 'objetivo_inexistente:R17'
   && amb({ cambios: [{ operacion: 'sustituir', objetivo: ['R3', 'documento'] }] }) === 'alcance_mixto:documento'
-  && amb({ cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }, { operacion: 'corregir', objetivo: ['R7.clave'] }] }).startsWith('objetivos_superpuestos')
+  && amb({ cambios: [{ operacion: 'eliminar', objetivo: ['R7'] }, { operacion: 'corregir', objetivo: ['R7.clave'] }] }).startsWith('objetivos_superpuestos')
   && amb({ cambios: [{ operacion: 'eliminar', objetivo: ['S5'] }, { operacion: 'sustituir', objetivo: ['R3'] }] }).startsWith('objetivos_superpuestos')
   && amb({ cambios: [{ operacion: 'reformular', objetivo: ['S3'], aspecto: 'clave' }] }) === 'aspecto_no_aplicable:S3'
   && amb({ cambios: [{ operacion: 'mover', objetivo: ['R7'] }] }) === 'destino_no_indicado:R7' && amb({ cambios: [{ operacion: 'mover', objetivo: ['R7'], destino: { antesDe: 'S3' } }] }).startsWith('destino_no_aplicable')
@@ -273,6 +273,32 @@ const m14x = mapaDelDocumento(R14)
 verificar(mensajeDeDecision(planificarEdicion(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R17'] }] }), m14x) === 'No encontré la pregunta 17 en el documento. El documento tiene 10 preguntas. ¿Cuál quieres cambiar?'
   && mensajeDeDecision(planificarEdicion(R14, { cambios: [] }), m14x)!.startsWith('¿Qué parte del documento quieres cambiar?') && mensajeDeDecision(planificarEdicion(R14, { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }), m14x) === null,
   '14d. Aclaración indispensable, sin modelo: qué no se encontró y cuántas preguntas tiene; una edición válida no genera aviso')
+
+// 15. Normalización del alcance por inclusión estructural (ronda 16)
+const R16 = F('r16-t1-examen-claves-agrupadas-pregunta-mayusculas-4.txt')
+const m16 = mapaDelDocumento(R16)
+const zonas16 = (a: AlcanceEdicion) => { const d = planificarEdicion(R16, a); return d.via === 'parches' ? `${d.plan.generar.map((g) => `${g.unidad}${g.aspecto ? '#' + g.aspecto : ''}`).join(',')}|${d.plan.cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}`).join(',')}|${d.plan.fusiones.join(',')}` : `${d.via}:${'motivo' in d ? d.motivo : ''}` }
+verificar(zonas16({ cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }, { operacion: 'sustituir', objetivo: ['R7.clave'] }] }) === 'R7,R7.clave|sustituir:R7|R7.clave→R7'
+  && zonas16({ cambios: [{ operacion: 'sustituir', objetivo: ['R7', 'R7.clave'] }] }) === 'R7,R7.clave|sustituir:R7|R7.clave→R7'
+  && zonas16({ cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }, { operacion: 'corregir', objetivo: ['R7'], aspecto: 'clave' }] }) === 'R7,R7.clave|sustituir:R7|R7#clave→R7',
+  '15a. Ronda 16 (real): las tres representaciones del registro (R7 + R7.clave en dos cambios, en uno, o R7 + aspecto clave) → UNA edición de R7 con su clave; fusión registrada')
+verificar(zonas16({ cambios: [{ operacion: 'corregir', objetivo: ['R7.clave'] }] }).startsWith('R7.clave#clave|corregir:R7.clave|') && (plan(planificarEdicion(R16, { cambios: [{ operacion: 'corregir', objetivo: ['R7.clave'] }] }))?.generar[0].contexto?.fin ?? 0) > 0
+  && zonas16({ cambios: [{ operacion: 'reformular', objetivo: ['R3', 'R5'] }] }) === 'R3,R3.clave,R5,R5.clave|reformular:R3+R5|'
+  && zonas16({ cambios: [{ operacion: 'reformular', objetivo: ['R3'] }, { operacion: 'reformular', objetivo: ['R5'] }] }) === 'R3,R3.clave,R5,R5.clave|reformular:R3,reformular:R5|',
+  '15b. Conservación del alcance: solo R7.clave → solo respuesta y explicación (enunciado y opciones como contexto); R3 + R5 → exclusivamente esos dos, nunca su sección')
+const sec = m16.unidades.find((u) => u.rol === 'reactivos')!.id
+verificar(zonas16({ cambios: [{ operacion: 'reformular', objetivo: ['S3'] }, { operacion: 'reformular', objetivo: ['S3.P1'] }] }) === 'S3|reformular:S3|S3.P1→S3'
+  && zonas16({ cambios: [{ operacion: 'reformular', objetivo: ['S2.P1'] }, { operacion: 'reformular', objetivo: ['S3.P1'] }] }) === 'S2.P1,S3.P1|reformular:S2.P1,reformular:S3.P1|'
+  && zonas16({ cambios: [{ operacion: 'reformular', objetivo: [sec] }, { operacion: 'sustituir', objetivo: ['R7'] }] }).split('|')[0].split(',').length === 20,
+  '15c. Sección + párrafo propio → la sección (autorizada explícitamente); párrafos de secciones distintas no se fusionan; una parte de reactivos autorizada contiene a R7')
+verificar(zonas16({ cambios: [{ operacion: 'eliminar', objetivo: ['R7'] }, { operacion: 'sustituir', objetivo: ['R7.clave'] }] }) === 'aclaracion:objetivos_superpuestos'
+  && zonas16({ cambios: [{ operacion: 'mover', objetivo: ['R7'], destino: { antesDe: 'R6' } }, { operacion: 'reformular', objetivo: ['R7'] }] }) === 'aclaracion:objetivos_superpuestos'
+  && zonas16({ cambios: [{ operacion: 'eliminar', objetivo: ['S3'] }, { operacion: 'reformular', objetivo: ['S3.P1'] }] }) === 'aclaracion:objetivos_superpuestos',
+  '15d. Conflictos reales (eliminar R7 y cambiar su respuesta; mover y reformular R7; eliminar una sección y reformular su párrafo) → aclaración, documento vigente')
+const dup = normalizarAlcance([{ operacion: 'sustituir', objetivo: ['R7'] }, { operacion: 'sustituir', objetivo: ['R7'] }, { operacion: 'eliminar', objetivo: ['R2'] }, { operacion: 'eliminar', objetivo: ['R2'] }], m16)
+verificar(lineaAlcance(dup.cambios) === 'sustituir:R7|eliminar:R2' && dup.fusiones.join() === 'R7→R7,R2→R2' && lineaAlcance([{ operacion: 'mover', objetivo: ['R9'], destino: { antesDe: 'R6' } }, { operacion: 'corregir', objetivo: ['R7'], aspecto: 'clave' }]) === 'mover:R9<R6|corregir:R7#clave'
+  && mapaCompacto(m16).includes('Rn = pregunta completa (enunciado, opciones, respuesta y explicación); Rn.clave = SOLO su respuesta y explicación'),
+  '15e. Objetivos equivalentes deduplicados; telemetría del alcance solo con operaciones e identificadores; la leyenda del mapa explica que Rn incluye su respuesta y explicación')
 
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }
