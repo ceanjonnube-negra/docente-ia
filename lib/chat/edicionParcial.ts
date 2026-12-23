@@ -20,9 +20,9 @@
 // edición completa); dependencia no comprobable → documento vigente intacto.
 
 import { aplicarParches, conservaFuera, huellaDe, validarParches, type Parche, type Rango } from './parches'
-import { cifraDe, coherenciaDelMaterial, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, type Reactivo } from '../verificacion/reactivos'
+import { cifraDe, coherenciaDelMaterial, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, type Reactivo } from '../verificacion/reactivos'
 import { corregirClave, reescribirClave } from '../verificacion/correccion'
-import { residualesDe } from '../verificacion/reparacion'
+import { aceptarReparacion, repararReactivoProgramatico, residualesDe, type DefectoReparable } from '../verificacion/reparacion'
 import type { Residual } from '../verificacion/advertencia'
 
 // ---------- Mapa del documento ----------
@@ -42,6 +42,9 @@ export type Unidad = Rango & {
 export type MapaDocumento = {
   huella: string
   unidades: Unidad[]
+  // Defectos que la auditoría encuentra en ESTE snapshot (residuales de la
+  // versión vigente, recalculados: nunca los de una versión anterior).
+  defectos: Residual[]
   reactivos: number
   modoClaves: 'intercalada' | 'agrupada' | 'sin_claves' | 'mixta' | null
   confiable: boolean
@@ -104,6 +107,7 @@ export function mapaDelDocumento(texto: string): MapaDocumento {
   const consecutivos = rs.every((r, i) => r.numero === i + 1)
   return {
     huella: huellaDe(texto),
+    defectos: (() => { try { return residualesDe(texto).filter((x) => x.reactivo !== null) } catch { return [] } })(),
     unidades,
     reactivos: rs.length,
     modoClaves: !rs.length ? null : enClave ? 'agrupada' : enLinea ? 'intercalada' : sinClaves ? 'sin_claves' : 'mixta',
@@ -120,7 +124,10 @@ export type Operacion = 'sustituir' | 'reformular' | 'ampliar' | 'resumir' | 'co
 export type Aspecto = 'enunciado' | 'opciones' | 'clave' | 'explicacion'
 // total: puntaje total que el docente indicó explícitamente (se comprueba contra
 // el canónico: valor × reactivos finales; nunca se impone).
-export type CambioSolicitado = { operacion: Operacion; objetivo: string[]; aspecto?: Aspecto | null; destino?: { antesDe?: string; despuesDe?: string } | null; cantidad?: number | null; total?: number | null }
+// aspectos: varios aspectos de un mismo reactivo en UNA operación lógica
+// (opciones y explicación); lo no incluido se conserva.
+// opciones_protegidas: letras de opciones que el docente pidió conservar.
+export type CambioSolicitado = { operacion: Operacion; objetivo: string[]; aspecto?: Aspecto | null; aspectos?: Aspecto[] | null; opciones_protegidas?: string[] | null; destino?: { antesDe?: string; despuesDe?: string } | null; cantidad?: number | null; total?: number | null }
 export type AlcanceEdicion = { cambios: CambioSolicitado[] }
 
 export type ParcheEdicion = Parche & { origen: 'solicitado' | 'dependencia'; unidad: string }
@@ -128,7 +135,7 @@ export type ParcheEdicion = Parche & { origen: 'solicitado' | 'dependencia'; uni
 // opciones al corregir una clave o una explicación).
 // solicitadas: partes de una zona de DEPENDENCIA que el docente pidió
 // transformar (solo ahí se liberan las restricciones de la dependencia).
-export type ZonaPorGenerar = Rango & { unidad: string; operacion: Operacion; aspecto: Aspecto | null; motivo: 'solicitada' | 'dependencia'; numero?: number; contexto?: Rango; solicitadas?: (Rango & { operacion: Operacion })[] }
+export type ZonaPorGenerar = Rango & { unidad: string; operacion: Operacion; aspecto: Aspecto | null; aspectos?: Aspecto[] | null; motivo: 'solicitada' | 'dependencia'; numero?: number; contexto?: Rango; solicitadas?: (Rango & { operacion: Operacion })[] }
 export type PlanEdicion = {
   huella: string
   cambios: CambioSolicitado[]
@@ -146,6 +153,14 @@ export type PlanEdicion = {
   // Dependencias que el docente mencionó y que el servidor resuelve como
   // consecuencias de la operación principal (sin regenerar esas unidades).
   mencionadas: string[]
+  // Aspectos autorizados por reactivo (número FINAL); null = reactivo completo.
+  permitidos: Record<number, Aspecto[] | null>
+  // Corrección de defectos detectados (número FINAL): los SOLICITADOS (su
+  // aspecto principal está autorizado) deben desaparecer; los previos no
+  // autorizados se conservan como residuales; ninguno nuevo puede aparecer.
+  defectos: { numero: number; solicitados: string[]; previos: string[] }[]
+  // Opciones que el docente protegió (número FINAL → letras).
+  protegidas: Record<number, string[]>
 }
 export type DecisionEdicion =
   | { via: 'completa' }
@@ -159,6 +174,30 @@ const OPERACIONES: readonly Operacion[] = ['sustituir', 'reformular', 'ampliar',
 // principal (renumerar una parte, ajustar puntaje y escala); transformar
 // (reformular, ampliar, resumir) es un cambio de contenido independiente.
 const AJUSTE: readonly Operacion[] = ['actualizar', 'corregir', 'sustituir']
+const TODOS_ASPECTOS: Aspecto[] = ['enunciado', 'opciones', 'clave', 'explicacion']
+// Aspectos que necesita corregir cada defecto comprobado (auditoría). Los
+// errores de operación dependen de lo que esté mal: si la respuesta también lo
+// está, se corrigen respuesta y explicación; si no, solo la explicación.
+const DEFECTO_OPCIONES = new Set(['opciones_equivalentes', 'multiples_correctas', 'sin_opcion_correcta', 'letras_repetidas', 'opcion_vacia', 'cantidad_opciones', 'bloque_duplicado', 'opcion_autocorregida', 'clave_sin_opcion'])
+const DEFECTO_RESPUESTA = new Set(['clave_incorrecta', 'respuesta_incorrecta', 'respuesta_inconsistente_con_operacion'])
+const DEFECTO_EXPLICACION = new Set(['operacion_incorrecta', 'procedimiento_incorrecto'])
+// Aspectos necesarios para corregir los defectos; null si alguno no tiene
+// categoría reconocida (nunca autoriza por sí solo el reactivo completo).
+export function aspectosDeDefectos(defectos: string[]): Aspecto[] | null {
+  const a = new Set<Aspecto>()
+  for (const d of defectos) {
+    if (DEFECTO_OPCIONES.has(d)) ['opciones', 'clave', 'explicacion'].forEach((x) => a.add(x as Aspecto))
+    else if (DEFECTO_RESPUESTA.has(d)) ['clave', 'explicacion'].forEach((x) => a.add(x as Aspecto))
+    else if (DEFECTO_EXPLICACION.has(d)) a.add('explicacion')
+    else return null
+  }
+  return TODOS_ASPECTOS.filter((x) => a.has(x))
+}
+// Aspecto principal de un defecto: si está autorizado, el defecto se considera
+// SOLICITADO (debe desaparecer); si no, es previo y se conserva como residual.
+const aspectoPrincipal = (d: string): Aspecto | null => (DEFECTO_OPCIONES.has(d) ? 'opciones' : DEFECTO_RESPUESTA.has(d) ? 'clave' : DEFECTO_EXPLICACION.has(d) ? 'explicacion' : null)
+const NOMBRE_DEFECTO: Record<string, string> = { opciones_equivalentes: 'opciones equivalentes', multiples_correctas: 'varias respuestas correctas', sin_opcion_correcta: 'ninguna opción correcta', clave_incorrecta: 'respuesta marcada incorrecta', operacion_incorrecta: 'operación incorrecta en la explicación', procedimiento_incorrecto: 'procedimiento incorrecto', respuesta_incorrecta: 'respuesta incorrecta', respuesta_inconsistente_con_operacion: 'respuesta inconsistente con la operación', letras_repetidas: 'letras de opciones repetidas', opcion_vacia: 'opción vacía', cantidad_opciones: 'cantidad de opciones distinta', bloque_duplicado: 'bloque duplicado', denominador_cero: 'denominador cero', opcion_autocorregida: 'opción autocorregida', clave_sin_opcion: 'respuesta sin opción', texto_mezclado: 'texto con caracteres mezclados' }
+export const nombreDefecto = (d: string) => NOMBRE_DEFECTO[d] ?? d.replace(/_/g, ' ')
 const ASPECTOS: readonly Aspecto[] = ['enunciado', 'opciones', 'clave', 'explicacion']
 
 // Número de cabecera de una zona de reactivo o de su clave agrupada
@@ -223,20 +262,20 @@ const traslapan = (a: Rango, b: Rango) => a.inicio < b.fin && b.inicio < a.fin
 // fusiona: sigue siendo un conflicto (aclaración). La instrucción completa
 // del docente llega intacta a la generación.
 const GENERATIVAS: readonly Operacion[] = ['sustituir', 'reformular', 'ampliar', 'resumir', 'corregir', 'actualizar']
-type Pieza = { indice: number; operacion: Operacion; id: string; aspecto: Aspecto | null; destino: CambioSolicitado['destino']; cantidad: CambioSolicitado['cantidad'] }
+type Pieza = { indice: number; operacion: Operacion; id: string; aspecto: Aspecto | null; aspectos: Aspecto[] | null; protegidas: string[] | null; destino: CambioSolicitado['destino']; cantidad: CambioSolicitado['cantidad'] }
 export function normalizarAlcance(cambios: CambioSolicitado[], mapa: MapaDocumento): { cambios: CambioSolicitado[]; fusiones: string[] } {
   const porId = new Map(mapa.unidades.map((u) => [u.id, u]))
-  const piezas: Pieza[] = cambios.flatMap((c, indice) => c.objetivo.map((id) => ({ indice, operacion: c.operacion, id, aspecto: c.aspecto ?? null, destino: c.destino ?? null, cantidad: c.cantidad ?? null })))
+  const piezas: Pieza[] = cambios.flatMap((c, indice) => c.objetivo.map((id) => ({ indice, operacion: c.operacion, id, aspecto: c.aspectos?.length ? null : c.aspecto ?? null, aspectos: c.aspectos?.length ? [...c.aspectos] : null, protegidas: c.opciones_protegidas?.length ? [...c.opciones_protegidas] : null, destino: c.destino ?? null, cantidad: c.cantidad ?? null })))
   const ancestros = (id: string) => { const r: string[] = []; let u = porId.get(id); while (u?.padre) { r.push(u.padre); u = porId.get(u.padre) } return r }
   const reactivo = (p: Pieza) => { const u = porId.get(p.id); return u && (u.tipo === 'reactivo' || u.tipo === 'clave') ? u.numero! : null }
   // Zona de respuesta y explicación (Rk.clave, o Rk con aspecto clave/explicación).
   const esClave = (p: Pieza) => porId.get(p.id)?.tipo === 'clave' || (porId.get(p.id)?.tipo === 'reactivo' && (p.aspecto === 'clave' || p.aspecto === 'explicacion'))
-  const nombre = (p: Pieza) => `${p.id}${p.aspecto ? `#${p.aspecto}` : ''}`
+  const nombre = (p: Pieza) => `${p.id}${p.aspecto ? `#${p.aspecto}` : p.aspectos ? `#${p.aspectos.join('+')}` : ''}`
   const contiene = (a: Pieza, b: Pieza): boolean => {
     const ua = porId.get(a.id)
     if (!ua) return false
     // Reactivo completo: contiene su clave y cualquier aspecto propio.
-    if (ua.tipo === 'reactivo' && a.aspecto === null) return reactivo(b) === ua.numero && !(b.id === a.id && b.aspecto === null)
+    if (ua.tipo === 'reactivo' && a.aspecto === null && !a.aspectos) return reactivo(b) === ua.numero && !(b.id === a.id && b.aspecto === null && !b.aspectos)
     // Zonas equivalentes de respuesta y explicación del mismo reactivo.
     if (esClave(a) && esClave(b)) return reactivo(a) === reactivo(b)
     // Sección o párrafo explícitos: contienen a sus descendientes.
@@ -255,19 +294,36 @@ export function normalizarAlcance(cambios: CambioSolicitado[], mapa: MapaDocumen
     if (fusionable && esClave(a) && esClave(b) && (a.aspecto === 'clave' || b.aspecto === 'clave' || porId.get(b.id)?.tipo === 'clave')) a.aspecto = porId.get(a.id)?.tipo === 'reactivo' ? 'clave' : a.aspecto
     fusiones.push(`${nombre(b)}→${nombre(a)}`)
   }
-  // Un cambio por (orden original, operación, aspecto, destino, cantidad).
+  // Varios aspectos de UN mismo reactivo (o su clave) → una operación
+  // lógica con el conjunto de aspectos; lo no incluido se conserva.
+  const conjunto = (p: Pieza): Aspecto[] | null => p.aspectos ?? (p.aspecto ? [p.aspecto] : porId.get(p.id)?.tipo === 'clave' ? ['clave', 'explicacion'] : null)
+  for (let i = 0; i < piezas.length; i++) for (let j = i + 1; j < piezas.length; j++) {
+    const a = piezas[i], b = piezas[j]
+    if (!vivas[i] || !vivas[j] || !GENERATIVAS.includes(a.operacion) || !GENERATIVAS.includes(b.operacion)) continue
+    const ka = reactivo(a), kb = reactivo(b)
+    const ca = conjunto(a), cb = conjunto(b)
+    if (ka === null || ka !== kb || !ca || !cb) continue
+    vivas[j] = false
+    fusiones.push(`${nombre(b)}→${nombre(a)}`)
+    if (b.protegidas) a.protegidas = [...new Set([...(a.protegidas ?? []), ...b.protegidas])]
+    a.id = `R${ka}`
+    a.aspecto = null
+    a.aspectos = TODOS_ASPECTOS.filter((x) => ca.includes(x) || cb.includes(x))
+    if (a.operacion !== b.operacion && b.operacion === 'corregir') a.operacion = 'corregir'
+  }
+  // Un cambio por (orden original, operación, aspectos, destino, cantidad).
   const grupos = new Map<string, CambioSolicitado>()
   piezas.forEach((p, k) => {
     if (!vivas[k]) return
-    const clave = JSON.stringify([p.indice, p.operacion, p.aspecto, p.destino, p.cantidad])
+    const clave = JSON.stringify([p.indice, p.operacion, p.aspecto, p.aspectos, p.protegidas, p.destino, p.cantidad])
     const g = grupos.get(clave)
     if (g) g.objetivo.push(p.id)
-    else grupos.set(clave, { operacion: p.operacion, objetivo: [p.id], aspecto: p.aspecto, destino: p.destino, cantidad: p.cantidad })
+    else grupos.set(clave, { operacion: p.operacion, objetivo: [p.id], aspecto: p.aspecto, ...(p.aspectos ? { aspectos: p.aspectos } : {}), ...(p.protegidas ? { opciones_protegidas: p.protegidas } : {}), destino: p.destino, cantidad: p.cantidad })
   })
   return { cambios: [...grupos.values()], fusiones }
 }
 // Alcance en telemetría: solo operaciones e identificadores validados.
-export const lineaAlcance = (cambios: CambioSolicitado[]) => cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}${c.aspecto ? `#${c.aspecto}` : ''}${c.destino?.antesDe ? `<${c.destino.antesDe}` : c.destino?.despuesDe ? `>${c.destino.despuesDe}` : ''}${c.cantidad ? `x${c.cantidad}` : ''}${c.total ? `=${c.total}` : ''}`).join('|') || '-'
+export const lineaAlcance = (cambios: CambioSolicitado[]) => cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}${c.aspectos?.length ? `#${c.aspectos.join('+')}` : c.aspecto ? `#${c.aspecto}` : ''}${c.destino?.antesDe ? `<${c.destino.antesDe}` : c.destino?.despuesDe ? `>${c.destino.despuesDe}` : ''}${c.cantidad ? `x${c.cantidad}` : ''}${c.total ? `=${c.total}` : ''}`).join('|') || '-'
 
 // ---------- Operación principal, dependencias y conflictos ----------
 // La envolvente de dependencias de cada operación PRINCIPAL (eliminar o mover
@@ -410,7 +466,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
     if (a.id === b.id || za.some((x) => zb.some((y) => traslapan(x, y))) || (b.padre === a.id) || (a.padre === b.id) || traslapan(a, b)) return aclarar('objetivos_superpuestos', [a.id, b.id])
   }
   for (const c of cambios) {
-    if (c.aspecto != null && (!ASPECTOS.includes(c.aspecto) || c.objetivo.some((id) => porId.get(id)!.tipo !== 'reactivo'))) return aclarar('aspecto_no_aplicable', c.objetivo)
+    if ((c.aspecto != null || c.aspectos?.length) && ((c.aspecto != null && !ASPECTOS.includes(c.aspecto)) || c.aspectos?.some((x) => !ASPECTOS.includes(x)) || c.objetivo.some((id) => porId.get(id)!.tipo !== 'reactivo'))) return aclarar('aspecto_no_aplicable', c.objetivo)
     if (c.operacion === 'mover') {
       const destino = c.destino?.antesDe ?? c.destino?.despuesDe
       if (c.objetivo.length !== 1 || !destino || (c.destino?.antesDe && c.destino?.despuesDe)) return aclarar('destino_no_indicado', c.objetivo)
@@ -429,19 +485,27 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   const dependencias = new Set<string>()
   const eliminar = new Set<number>()
   const corregidos: number[] = []
+  // Por número ORIGINAL; se trasladan a la numeración final al terminar.
+  const permitidos = new Map<number, Aspecto[] | null>()
+  const defectosObjetivo = new Map<number, { solicitados: string[]; previos: string[] }>()
+  const protegidas = new Map<number, string[]>()
   const quitarRangos: { rango: Rango; unidad: string }[] = []
   let permutacion: { desde: number; hasta: number; orden: number[]; padre: string } | null = null
   let permutacionParrafos: { slots: Unidad[]; orden: Unidad[] } | null = null
   // Zonas por generar de una unidad (rangos exactos del snapshot). null si
   // la unidad no admite una generación parcial segura.
-  const porGenerar = (u: Unidad, c: CambioSolicitado, aspectoForzado: Aspecto | null = null): string | null => {
-    const aspecto = aspectoForzado ?? c.aspecto ?? null
-    const zona = (r: Rango, unidad: string, extra: Partial<ZonaPorGenerar> = {}) => generar.push({ inicio: r.inicio, fin: r.fin, unidad, operacion: c.operacion, aspecto, motivo: 'solicitada', ...extra })
-    if (u.tipo === 'clave') return porGenerar(porId.get(`R${u.numero}`)!, c, 'clave')
+  const porGenerar = (u: Unidad, c: CambioSolicitado, forzados: Aspecto[] | null = null): string | null => {
+    // Conjunto de aspectos autorizados (null = la unidad completa).
+    const conjunto: Aspecto[] | null = forzados ?? (c.aspectos?.length ? c.aspectos : c.aspecto ? [c.aspecto] : null)
+    const aspecto: Aspecto | null = conjunto ? (conjunto.every((x) => x === 'clave' || x === 'explicacion') ? (conjunto.includes('clave') ? 'clave' : 'explicacion') : conjunto.length === 1 ? conjunto[0] : null) : null
+    const zona = (r: Rango, unidad: string, extra: Partial<ZonaPorGenerar> = {}) => generar.push({ inicio: r.inicio, fin: r.fin, unidad, operacion: c.operacion, aspecto, ...(conjunto ? { aspectos: conjunto } : {}), motivo: 'solicitada', ...extra })
+    if (u.tipo === 'clave') return porGenerar(porId.get(`R${u.numero}`)!, c, conjunto ?? ['clave', 'explicacion'])
     if (u.tipo === 'reactivo') {
       const zs = u.zonas!
       const r = e.reactivos.find((x) => x.numero === u.numero)!
-      if (aspecto === 'clave' || aspecto === 'explicacion') {
+      permitidos.set(u.numero!, conjunto)
+      if (c.opciones_protegidas?.length) protegidas.set(u.numero!, c.opciones_protegidas)
+      if (conjunto && conjunto.every((x) => x === 'clave' || x === 'explicacion')) {
         // Clave y explicación se generan juntas, con el enunciado y las
         // opciones como contexto de solo lectura.
         if (mapa.modoClaves === 'agrupada' && zs.length === 2) { zona(zs[1], `R${u.numero}.clave`, { numero: u.numero, contexto: zs[0] }); return null }
@@ -452,7 +516,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
         return null
       }
       zona(zs[0], `R${u.numero}`, { numero: u.numero })
-      if (zs.length === 2) zona(zs[1], `R${u.numero}.clave`, { numero: u.numero, aspecto })
+      if (zs.length === 2) zona(zs[1], `R${u.numero}.clave`, { numero: u.numero })
       return null
     }
     if (u.tipo === 'parrafo') { zona(u, u.id); return null }
@@ -514,14 +578,44 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
           permutacionParrafos = { slots, orden }
         }
       }
-      else if (c.operacion === 'corregir' && (u.tipo === 'clave' || (u.tipo === 'reactivo' && (c.aspecto ?? 'clave') === 'clave'))) {
-        // Determinista SOLO si el reactivo es calculable y la clave es
-        // inequívocamente incorrecta (V3-A sobre ESE reactivo); si no,
-        // requiere juicio: zona por generar (fase 2).
-        const r = e.reactivos.find((x) => x.numero === u.numero)!
-        const propios = clavesCorregidas(texto, r)
-        if (propios) { propios.forEach((p) => parches.push({ ...p, origen: 'solicitado', unidad: id })); corregidos.push(u.numero!) }
-        else { const m = porGenerar(porId.get(`R${u.numero}`)!, c, 'clave'); if (m) return vigente(m) }
+      else if (c.operacion === 'corregir' && (u.tipo === 'clave' || u.tipo === 'reactivo')) {
+        // Corregir un reactivo: los aspectos explícitos del docente mandan;
+        // si no los dio, los determina el defecto COMPROBADO en el snapshot
+        // vigente (auditoría); sin defecto conocido, la respuesta (como
+        // siempre). Primero lo determinista y seguro (V3-A de la clave; V3-B
+        // programática de las opciones); si no basta, una zona por generar.
+        const k = u.numero!
+        const r = e.reactivos.find((x) => x.numero === k)!
+        const defectosK = mapa.defectos.filter((x) => x.reactivo === k).map((x) => x.defecto as string)
+        const explicitos = c.aspectos?.length ? c.aspectos : c.aspecto ? [c.aspecto] : u.tipo === 'clave' ? ['clave', 'explicacion'] as Aspecto[] : null
+        // Sin aspectos explícitos, un defecto sin categoría reconocida no
+        // autoriza nada: aclaración (nunca el reactivo completo).
+        const derivados = defectosK.length ? aspectosDeDefectos(defectosK) : ['clave'] as Aspecto[]
+        if (!explicitos && !derivados) return aclarar('defecto_sin_alcance', [`R${k}`])
+        const conjunto: Aspecto[] = explicitos ?? derivados!
+        const protegidasK = c.opciones_protegidas ?? []
+        if (protegidasK.some((l) => !r.opciones.has(l))) return aclarar('opcion_protegida_inexistente', [`R${k}`])
+        if (protegidasK.length) protegidas.set(k, protegidasK)
+        // Solicitados: defectos cuyo aspecto principal está autorizado.
+        const solicitados = defectosK.filter((d) => { const a = aspectoPrincipal(d); return !!a && conjunto.includes(a) })
+        if (defectosK.length) defectosObjetivo.set(k, { solicitados, previos: defectosK })
+        // Restricciones incompatibles con el defecto: todas las opciones
+        // equivalentes están protegidas (o son la respuesta que no se puede cambiar).
+        if (solicitados.includes('opciones_equivalentes')) {
+          const fijas = new Set([...protegidasK, ...(conjunto.includes('clave') ? [] : r.claves.map((x) => x.letra).filter((l): l is string => !!l))])
+          const grupos = [...r.opciones].map(([l, o]) => ({ l, v: racional(o.texto.trim()) })).filter((x) => x.v)
+          const iguales = grupos.filter((x) => grupos.some((y) => y.l !== x.l && iguales_(x.v!, y.v!)))
+          if (iguales.length && iguales.every((x) => fijas.has(x.l))) return aclarar('restricciones_incompatibles', [`R${k}`])
+        }
+        const respetaProtegidas = (candidato: Parche[]) => { if (!protegidasK.length) return true; const t = aplicarParches(texto, candidato); const rn = estructuraDe(t).reactivos.find((x) => x.numero === k); return !!rn && protegidasK.every((l) => rn.opciones.get(l)?.texto.trim() === r.opciones.get(l)!.texto.trim()) }
+        const soloRespuesta = conjunto.every((x) => x === 'clave' || x === 'explicacion') && conjunto.includes('clave')
+        const propios = soloRespuesta ? clavesCorregidas(texto, r) : null
+        if (propios) { propios.forEach((p) => parches.push({ ...p, origen: 'solicitado', unidad: id })); corregidos.push(k); permitidos.set(k, ['clave']); continue }
+        const reparables = solicitados.filter((d): d is DefectoReparable => ['multiples_correctas', 'opciones_equivalentes', 'sin_opcion_correcta'].includes(d))
+        const programatica = reparables.length && conjunto.includes('opciones') ? reparacionProgramatica(texto, k, reparables) : null
+        if (programatica && respetaProtegidas(programatica)) { programatica.forEach((p) => parches.push({ ...p, origen: 'solicitado', unidad: id })); permitidos.set(k, conjunto); continue }
+        const m = porGenerar(porId.get(`R${k}`)!, c, conjunto)
+        if (m) return vigente(m)
       }
       else { const m = porGenerar(u, c); if (m) return vigente(m) }
     }
@@ -652,7 +746,12 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   if (generar.some((g) => finales.some((p) => traslapan(g, p) || (p.inicio === p.fin && p.inicio > g.inicio && p.inicio < g.fin)))) return aclarar('operaciones_combinadas', cambios.flatMap((c) => c.objetivo))
   const motivo = validarParches(texto, finales)
   if (motivo) return vigente(`parches_${motivo}`)
-  return { via: 'parches', plan: { huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, corregidos, fusiones, mencionadas } }
+  const final = (k: number) => reactivos?.mapeo.find(([a]) => a === k)?.[1] ?? k
+  const permitidosFinales: Record<number, Aspecto[] | null> = {}
+  for (const [k, a] of permitidos) permitidosFinales[final(k)] = a
+  const protegidasFinales: Record<number, string[]> = {}
+  for (const [k, l] of protegidas) protegidasFinales[final(k)] = l
+  return { via: 'parches', plan: { huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales } }
 }
 
 // Zona de reactivo con su número de cabecera cambiado (null si no se puede
@@ -680,6 +779,19 @@ function clavesCorregidas(texto: string, r: Reactivo): Parche[] | null {
     parches.push({ inicio: c.inicio, fin: c.fin, texto: linea })
   }
   return aplicarParches(texto, parches) === v.nuevo ? parches : null
+}
+
+// Reparación programática (V3-B) de UN reactivo expresada como parches de sus
+// zonas; solo si la reparación se acepta (aceptarReparacion) y el resultado
+// es exactamente el ensamblado de esos parches. null si no es segura.
+function reparacionProgramatica(texto: string, numero: number, defectos: DefectoReparable[]): Parche[] | null {
+  const p = repararReactivoProgramatico(texto, numero, defectos)
+  if (!('texto' in p) || aceptarReparacion(texto, p.texto, numero, { procedimientoRecortado: p.recortada })) return null
+  const antes = zonasDeReactivos(texto).filter((z) => z.numero === numero)
+  const despues = zonasDeReactivos(p.texto).filter((z) => z.numero === numero)
+  if (antes.length !== despues.length) return null
+  const parches = antes.map((z, i) => ({ inicio: z.inicio, fin: z.fin, texto: p.texto.slice(despues[i].inicio, despues[i].fin) }))
+  return validarParches(texto, parches) === null && aplicarParches(texto, parches) === p.texto ? parches : null
 }
 
 // Dependencias del puntaje al cambiar la cantidad de reactivos (n → m):
@@ -819,6 +931,12 @@ function conExplicacion(texto: string, r: Reactivo): boolean {
   const fijos = new Set([r.inicio, ...[...r.opciones.values()].map((o) => o.inicio), ...r.claves.map((c) => c.inicio)])
   return zonasDeReactivos(texto).filter((z) => z.numero === r.numero).some((z) => renglonesDe(texto.slice(z.inicio, z.fin)).some((l) => !fijos.has(z.inicio + l.inicio) && l.texto.trim().split(/\s+/).length >= 5 && !fijos.has(z.inicio + l.inicio + (l.texto.length - l.texto.trimStart().length))))
 }
+// Explicación de un reactivo: sus renglones que no son enunciado, opción ni
+// clave (para conservarla cuando no se autorizó cambiarla).
+function explicacionDe(texto: string, r: Reactivo): string {
+  const fijos = new Set([r.inicio, ...[...r.opciones.values()].map((o) => o.inicio), ...r.claves.map((c) => c.inicio)])
+  return zonasDeReactivos(texto).filter((z) => z.numero === r.numero).flatMap((z) => renglonesDe(texto.slice(z.inicio, z.fin)).filter((l, i) => i > 0 && l.texto.trim() && !fijos.has(z.inicio + l.inicio) && !fijos.has(z.inicio + l.inicio + (l.texto.length - l.texto.trimStart().length))).map((l) => l.texto.trim())).join('\n')
+}
 // Renglones de una escala: descripción (sin las cifras del rango) y el resto
 // de renglones sin cifras (títulos, valor, total).
 function lecturaDeEscala(seccion: string): { descripciones: string[]; resto: string[] } {
@@ -846,7 +964,7 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
   if (n || ef.reactivos.length) {
     if (!ef.confiable || ef.reactivos.length !== m || ef.reactivos.some((r, i) => r.numero !== i + 1)) return 'estructura'
     // Reactivos ajenos al alcance: idénticos salvo su número de cabecera.
-    const objetivo = new Set([...zonasReactivo.map((g) => g.numero!), ...plan.corregidos])
+    const objetivo = new Set([...zonasReactivo.map((g) => g.numero!), ...plan.corregidos, ...Object.keys(plan.permitidos).map(Number)])
     const mapeo = plan.reactivos?.mapeo ?? ea.reactivos.map((r) => [r.numero, r.numero] as [number, number])
     const za = zonasDeReactivos(original)
     const zf = zonasDeReactivos(final)
@@ -858,16 +976,38 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
       const ro = ea.reactivos.find((r) => r.numero === a)!
       const rn = ef.reactivos.find((r) => r.numero === b)
       if (!rn) return 'estructura'
-      const aspectos = new Set<Aspecto | null>(plan.corregidos.includes(b) ? ['clave'] : zonasReactivo.filter((g) => g.numero === b).map((g) => g.aspecto))
-      const soloClave = [...aspectos].every((x) => x === 'clave' || x === 'explicacion')
-      if (ro.opciones.size && (rn.opciones.size < 2 || (!aspectos.has('opciones') && rn.opciones.size !== ro.opciones.size))) return 'opciones'
+      // Restricciones del CONJUNTO de aspectos autorizados: lo no incluido se
+      // conserva (null = reactivo completo, sin restricciones de contenido).
+      const permitido = b in plan.permitidos ? plan.permitidos[b] : plan.corregidos.includes(b) ? ['clave'] as Aspecto[] : null
+      const libre = (x: Aspecto) => !permitido || permitido.includes(x)
+      // La cantidad de opciones solo cambia con el aspecto «opciones» explícito.
+      if (ro.opciones.size && (rn.opciones.size < 2 || (!permitido?.includes('opciones') && rn.opciones.size !== ro.opciones.size))) return 'opciones'
       if (rn.apariciones && rn.apariciones.length !== rn.opciones.size) return 'opciones'
-      if (soloClave && (rn.enunciado.trim() !== ro.enunciado.trim() || [...ro.opciones].some(([l, o]) => rn.opciones.get(l)?.texto.trim() !== o.texto.trim()))) return 'contexto_modificado'
+      if (!libre('enunciado') && rn.enunciado.trim() !== ro.enunciado.trim()) return 'contexto_modificado'
+      // Opciones protegidas por el docente: misma letra, texto idéntico.
+      if ((plan.protegidas[b] ?? []).some((l) => rn.opciones.get(l)?.texto.trim() !== ro.opciones.get(l)?.texto.trim())) return 'opciones_protegidas'
+      if (!libre('opciones') && [...ro.opciones].some(([l, o]) => rn.opciones.get(l)?.texto.trim() !== o.texto.trim())) return 'contexto_modificado'
       const secciones = (r: Reactivo) => [...new Set(r.claves.map((c) => c.seccion))].sort().join()
       if (secciones(ro) !== secciones(rn) || rn.claves.length !== ro.claves.length) return 'claves'
       if (ro.claves.every((c) => c.letra) && rn.claves.some((c) => !c.letra || !rn.opciones.has(c.letra))) return 'claves'
-      if (aspectos.has('explicacion') && [...aspectos].every((x) => x === 'explicacion') && rn.claves.map((c) => c.letra).join() !== ro.claves.map((c) => c.letra).join()) return 'claves'
+      // Sin autorización sobre la respuesta: misma letra y la MISMA opción correcta.
+      if (!libre('clave') && (rn.claves.map((c) => c.letra).join() !== ro.claves.map((c) => c.letra).join() || ro.claves.some((c) => c.letra && rn.opciones.get(c.letra)?.texto.trim() !== ro.opciones.get(c.letra)?.texto.trim()))) return 'claves'
+      if (!libre('explicacion') && !libre('clave') && explicacionDe(original, ro) !== explicacionDe(final, rn)) return 'contexto_modificado'
       if (conExplicacion(original, ro) && !conExplicacion(final, rn)) return 'explicaciones'
+    }
+    // Corrección de defectos detectados: en esos reactivos no puede quedar
+    // ningún defecto (ni el pedido ni uno nuevo). Los demás residuales del
+    // documento siguen en la versión nueva tal como estén.
+    // Proporcional al alcance: los solicitados desaparecen; los previos no
+    // autorizados pueden seguir (residuales); ninguno nuevo.
+    if (plan.defectos.length) {
+      let rf: Residual[] = []
+      try { rf = residualesDe(final) } catch { rf = [] }
+      for (const d of plan.defectos) {
+        const quedan = rf.filter((x) => x.reactivo === d.numero).map((x) => x.defecto as string)
+        if (quedan.some((x) => d.solicitados.includes(x))) return 'defecto_persistente'
+        if (quedan.some((x) => !d.previos.includes(x))) return 'defecto_nuevo'
+      }
     }
   }
   // Referencias estructurales: la cantidad y el total declarados siguen al documento.
@@ -933,9 +1073,16 @@ export function mensajeDeDecision(d: DecisionEdicion, mapa: MapaDocumento): stri
       case 'destino_no_aplicable': return 'Solo puedo mover una pregunta antes o después de otra pregunta, o un párrafo junto a otro párrafo. ¿Dónde la coloco?'
       case 'cantidad_no_indicada': return '¿Cuántas preguntas quieres agregar?'
       case 'dependencia_o_contenido': return `Puedo hacer ese cambio y ajustar automáticamente la numeración, el puntaje y la escala, conservando sus criterios. ¿También quieres cambiar el contenido de ${nombreDe(d.objetivos[1] ?? '', mapa)}? Responde «solo ajústalo» o dime qué cambio quieres.`
+      case 'defecto_sin_alcance': return `Detecté un posible error en ${nombreDe(d.objetivos[0] ?? '', mapa)}, pero no puedo determinar con seguridad qué parte corregir. ¿Qué quieres que cambie: el enunciado, las opciones, la respuesta o la explicación?`
+      case 'restricciones_incompatibles': return `Para corregir el error de ${nombreDe(d.objetivos[0] ?? '', mapa)} habría que cambiar alguna de las opciones que pediste conservar. ¿Cuál de ellas puedo modificar?`
+      case 'opcion_protegida_inexistente': return `${nombreDe(d.objetivos[0] ?? '', mapa).replace(/^l/, 'L')} no tiene alguna de las opciones que pediste conservar. ¿Cuáles quieres conservar?`
       case 'actualizar_sin_dependencia': return `¿Qué cambio quieres hacer en el documento? Puedo ajustar la numeración, el puntaje y la escala cuando eliminas, mueves o agregas preguntas, pero necesito saber cuál es ese cambio.${resumen}`
       case 'operaciones_combinadas': return 'Ese cambio combina operaciones que se afectan entre sí (por ejemplo, mover y eliminar preguntas a la vez). ¿Lo hacemos en dos pasos? Dime cuál va primero.'
-      default: return `¿Qué parte del documento quieres cambiar? Indícame, por ejemplo, el número de la pregunta o el nombre de la sección.${resumen}`
+      default: {
+        const conDefecto = [...new Set(mapa.defectos.map((x) => x.reactivo!))].sort((a, b) => a - b)
+        if (conDefecto.length > 1) return `Detecté posibles errores en las preguntas ${conDefecto.slice(0, -1).join(', ')} y ${conDefecto[conDefecto.length - 1]}. ¿Cuál quieres que corrija, o las corrijo todas?`
+        return `¿Qué parte del documento quieres cambiar? Indícame, por ejemplo, el número de la pregunta o el nombre de la sección.${resumen}`
+      }
     }
   }
   if (d.via === 'documento_vigente') {
@@ -972,9 +1119,12 @@ export function mapaCompacto(mapa: MapaDocumento): string {
     if (parrafos.length === 1) l += ' (1 párrafo)'
     lineas.push(l)
     if (parrafos.length > 1) parrafos.forEach((p) => lineas.push(`  ${p.id} «${p.rotulo}»`))
-    if (conRotulos) propios.forEach((r) => lineas.push(`  R${r.numero} «${r.rotulo}»`))
+    const marca = (n: number) => { const d = mapa.defectos.filter((x) => x.reactivo === n).map((x) => nombreDefecto(x.defecto)); return d.length ? ` ⚠ ${d.join(', ')}` : '' }
+    if (conRotulos) propios.forEach((r) => lineas.push(`  R${r.numero} «${r.rotulo}»${marca(r.numero!)}`))
+    else propios.filter((r) => marca(r.numero!)).forEach((r) => lineas.push(`  R${r.numero}${marca(r.numero!)}`))
   }
   if (reactivos.some((r) => mapa.unidades.some((u) => u.id === `R${r.numero}.clave`))) lineas.push('Rn = pregunta completa (enunciado, opciones, respuesta y explicación); Rn.clave = SOLO su respuesta y explicación')
+  if (mapa.defectos.length) lineas.push('⚠ = posible error detectado por la aplicación en esta versión del documento')
   return lineas.join('\n').slice(0, 2400)
 }
 
@@ -986,7 +1136,21 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
   const mapa = mapaDelDocumento(texto)
   const primera = mapa.unidades.find((u) => u.tipo === 'seccion')
   const encabezado = primera && primera.rol !== 'reactivos' ? texto.slice(primera.inicio, Math.min(primera.fin, primera.inicio + 500)).trim() : ''
-  const accion = (g: ZonaPorGenerar) => `${g.operacion}${g.aspecto ? ` (solo ${g.aspecto === 'clave' ? 'la respuesta correcta' : g.aspecto === 'explicacion' ? 'la explicación' : g.aspecto === 'opciones' ? 'las opciones' : 'el enunciado'})` : ''}`
+  const NOMBRE_ASPECTO: Record<Aspecto, string> = { enunciado: 'el enunciado', opciones: 'las opciones', clave: 'la respuesta correcta', explicacion: 'la explicación' }
+  const conjuntoDe = (g: ZonaPorGenerar): Aspecto[] | null => g.aspectos ?? (g.aspecto ? [g.aspecto] : null)
+  const accion = (g: ZonaPorGenerar) => { const a = conjuntoDe(g); return `${g.operacion}${a ? ` (solo ${a.map((x) => NOMBRE_ASPECTO[x]).join(' y ')}; conserva exactamente ${TODOS_ASPECTOS.filter((x) => !a.includes(x) && !(x === 'explicacion' && a.includes('clave'))).map((x) => x === 'clave' ? 'la respuesta correcta (su letra y el texto de esa opción)' : NOMBRE_ASPECTO[x]).join(', ') || 'lo demás'})` : ''}` }
+  // Defecto detectado (descripción determinista de la auditoría).
+  const original = (num: number) => plan.reactivos?.mapeo.find(([, b]) => b === num)?.[0] ?? num
+  const defectoDe = (g: ZonaPorGenerar) => {
+    const objetivo = plan.defectos.find((d) => d.numero === g.numero)
+    if (g.numero === undefined || !objetivo?.solicitados.length) return ''
+    const k = original(g.numero)
+    const tipos = objetivo.solicitados
+    const r = estructuraDe(texto).reactivos.find((x) => x.numero === k)
+    const iguales = r && tipos.includes('opciones_equivalentes') ? [...r.opciones].filter(([, o], i, todas) => todas.some(([, p], j) => j !== i && racional(p.texto.trim()) && racional(o.texto.trim()) && iguales_(racional(p.texto.trim())!, racional(o.texto.trim())!))).map(([l]) => `${l})`) : []
+    const protegidasG = plan.protegidas[g.numero] ?? []
+    return ` Error detectado que debes corregir: ${tipos.map(nombreDefecto).join(', ')}${iguales.length ? ` (las opciones ${iguales.join(' y ')} representan el mismo valor; debe quedar una sola opción correcta y las demás distintas entre sí)` : ''}.${protegidasG.length ? ` Conserva exactamente las opciones ${protegidasG.map((l) => `${l})`).join(' y ')}.` : ''}`
+  }
   const m = plan.reactivos?.despues ?? mapa.reactivos
   // Cantidad final cuando la edición la cambia (zonas que la mencionan).
   const cantidad = plan.reactivos && plan.reactivos.despues !== plan.reactivos.antes ? ` El documento quedará con ${m} preguntas${plan.valor !== null ? ` y un total de ${plan.valor * m} puntos` : ''}: cualquier cantidad o total que escribas debe coincidir.` : ''
@@ -1000,8 +1164,8 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
       indicacion = `Ajusta estas secciones de puntaje y escala a ${m} reactivos${plan.valor !== null ? ` (total: ${plan.valor * m} puntos)` : ''}, sin huecos ni traslapes y con sus mismos títulos. En ${pedidas.map((u) => `«${u.rotulo}»`).join(' y ')} aplica además la instrucción del maestro (${g.solicitadas.map((q) => q.operacion).join(', ')}); en las demás cambia SOLO las cifras y conserva sus niveles y descripciones.`
     }
     else if (g.motivo === 'dependencia') indicacion = `Ajusta esta sección de puntaje y escala a ${m} reactivos${plan.valor !== null ? ` (total: ${plan.valor * m} puntos)` : ''}: cambia SOLO las cifras para que la escala vaya de 0 al total sin huecos ni traslapes; conserva exactamente sus títulos, sus niveles y las descripciones de cada nivel. No agregues ni quites niveles.`
-    else if (/^R\d+\.clave$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe la respuesta correcta y su explicación de la pregunta ${g.numero}, con el mismo formato${agrupada ? ` y empezando con su número (${g.numero}.)` : ''}. La letra debe ser una de las opciones de la pregunta, que se muestra como contexto y NO cambia.`
-    else if (/^R\d+$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe la pregunta ${g.numero} completa con el número ${g.numero}, el mismo formato y la misma cantidad de opciones${agrupada ? '. SIN su respuesta: la respuesta va en la zona ' + `R${g.numero}.clave` : ', con su respuesta correcta y su explicación como la actual'}.`
+    else if (/^R\d+\.clave$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. Escribe la respuesta correcta y su explicación de la pregunta ${g.numero}, con el mismo formato${agrupada ? ` y empezando con su número (${g.numero}.)` : ''}. La letra debe ser una de las opciones de la pregunta, que se muestra como contexto y NO cambia.`
+    else if (/^R\d+$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. Escribe la pregunta ${g.numero} completa con el número ${g.numero}, el mismo formato y la misma cantidad de opciones${agrupada ? '. SIN su respuesta: la respuesta va en la zona ' + `R${g.numero}.clave` : ', con su respuesta correcta y su explicación como la actual'}.`
     else if (/\.P\d+$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe el párrafo nuevo.${cantidad}`
     else if (g.unidad.includes('+')) indicacion = `Acción: ${accion(g)}. Escribe estas secciones COMPLETAS, con sus mismos títulos (${g.unidad.split('+').map((id) => `«${mapa.unidades.find((u) => u.id === id)?.rotulo ?? id}»`).join(' y ')}).${cantidad}`
     else indicacion = `Acción: ${accion(g)}. Escribe el contenido nuevo de la sección «${mapa.unidades.find((u) => u.id === g.unidad)?.rotulo ?? g.unidad}», SIN su título (el título se conserva).${cantidad}`
@@ -1014,5 +1178,5 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
 export function lineaEdicion(d: DecisionEdicion): string {
   if (d.via !== 'parches') return `[EDICION] via=${d.via}${'motivo' in d ? ` motivo=${d.motivo}` : ''}${d.via === 'aclaracion' && d.objetivos.length ? ` objetivos=${d.objetivos.join(',')}` : ''}`
   const p = d.plan
-  return `[EDICION] via=parches cambios=${p.cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}`).join(',')}${p.fusiones.length ? ` fusionados=${p.fusiones.join(',')}` : ''}${p.mencionadas.length ? ` dependencias_mencionadas=${p.mencionadas.join(',')}` : ''} parches=${p.parches.length} generar=${p.generar.map((g) => g.unidad).join(',') || '-'} dependencias=${p.dependencias.join('+') || '-'} reactivos=${p.reactivos ? `${p.reactivos.antes}->${p.reactivos.despues}` : '-'}`
+  return `[EDICION] via=parches cambios=${p.cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}`).join(',')}${p.fusiones.length ? ` fusionados=${p.fusiones.join(',')}` : ''}${p.mencionadas.length ? ` dependencias_mencionadas=${p.mencionadas.join(',')}` : ''}${p.defectos.length ? ` defectos=${p.defectos.map((d) => `${d.numero}:${d.solicitados.join('+') || '-'}`).join(',')}` : ''} parches=${p.parches.length} generar=${p.generar.map((g) => g.unidad).join(',') || '-'} dependencias=${p.dependencias.join('+') || '-'} reactivos=${p.reactivos ? `${p.reactivos.antes}->${p.reactivos.despues}` : '-'}`
 }

@@ -849,6 +849,29 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     verificar(r.status === 502 && JSON.parse(r.texto).error === 'El servicio de IA no está disponible temporalmente. Por favor, inténtalo más tarde.' && llamadas.filter((c) => c.stream).length === 1 && registro.some((l) => l.includes('categoría=creditos')),
       '16t. Generación principal sin créditos: el mismo mensaje profesional, sin reintento; el diagnóstico técnico solo en el registro')
     generado = ''
+    // Ronda 16, prueba 7 (real): corregir el defecto detectado de R10.
+    const V6 = F('r16-t6-ampliado-r10-opciones-equivalentes-4.txt')
+    const M7 = 'Corrige únicamente el error que detectaste en la pregunta 10. Conserva su enunciado y la respuesta correcta b) 1/2, sustituye la opción incorrecta que genera la duplicidad y ajusta su explicación. Conserva exactamente iguales las demás preguntas, opciones, respuestas, explicaciones, propósito, instrucciones, puntaje y escala de desempeño.'
+    const P7 = { cambios: [{ operacion: 'corregir', objetivo: ['R10'], aspecto: 'opciones' }, { operacion: 'corregir', objetivo: ['R10'], aspecto: 'explicacion' }] }
+    const z10 = edicion.mapaDelDocumento(V6).unidades.find((u) => u.id === 'R10')!.zonas!
+    const R10OK = V6.slice(z10[0].inicio, z10[0].fin).replace('d) 2/4', 'd) 2/5')
+    const K10OK = 'PREGUNTA 10 — Respuesta correcta: b) 1/2\nPara simplificar 3/6 se divide numerador y denominador entre 3: 3÷3 = 1 y 6÷3 = 2, lo que da 1/2. Las opciones a) 1/3, c) 2/3 y d) 2/5 no representan la misma cantidad que 3/6.'
+    x = await parcial(V6, `@@ZONA:R10@@\n${R10OK}\n@@ZONA:R10.clave@@\n${K10OK}`, M7, P7)
+    const f7 = x.mensaje?.texto ?? ''
+    const sistemaNivel0 = JSON.stringify(llamadas.filter((c) => !c.stream).map((c) => c.system))
+    verificar(x.generaciones === 1 && x.mensajeGenerado.includes('@@ZONA:R10@@') && x.mensajeGenerado.includes('las opciones b) y d) representan el mismo valor') && !esEdicion(x.mensajeGenerado)
+      && f7 === V6.slice(0, z10[0].inicio) + R10OK + V6.slice(z10[0].fin, z10[1].inicio) + K10OK + V6.slice(z10[1].fin) && !x.mensaje?.residuales && x.versionDe === 'msg-base' && !x.texto.includes('@@ZONA')
+      && sistemaNivel0.includes('⚠ opciones equivalentes') && registro.some((l) => l.startsWith('[EDICION] via=parches cambios=corregir:R10 fusionados=') && l.includes('defectos=10')),
+      '16u. Prueba 7 real: Nivel0 ve R10 marcado con ⚠; opciones + explicación de R10 en UNA generación con el defecto descrito; enunciado y b) 1/2 conservados; defecto resuelto; los demás reactivos y secciones idénticos; versión nueva sin residuales')
+    // La generación deja la duplicidad, pero su explicación ya no la cita:
+    // V3-B sobre ESA zona la repara (sin llamada) y la versión sale limpia.
+    x = await parcial(V6, `@@ZONA:R10@@\n${V6.slice(z10[0].inicio, z10[0].fin)}\n@@ZONA:R10.clave@@\n${K10OK}`, M7, P7)
+    const reparadaEnZona = x.versionDe === 'msg-base' && !x.mensaje?.residuales && registro.some((l) => l.startsWith('[REPARACION] ruta=parcial estado=reparado') && l.includes('enviados_ia=0'))
+    // Ni la generación ni la reparación lo resuelven (la explicación sigue
+    // citando la opción duplicada): documento vigente, sin versión ni reintento.
+    x = await parcial(V6, `@@ZONA:R10@@\n${V6.slice(z10[0].inicio, z10[0].fin)}\n@@ZONA:R10.clave@@\n${V6.slice(z10[1].inicio, z10[1].fin).replace('Para simplificar', 'Al simplificar')}`, M7, P7)
+    verificar(reparadaEnZona && x.generaciones === 1 && (x.mensaje?.texto ?? '').startsWith('No logré corregir ese error sin modificar otras partes del documento') && !x.versionDe && registro.some((l) => l.includes('[EDICION] rechazado') && l.includes('motivo=defecto_persistente')),
+      '16v. Si la generación deja el defecto, V3-B lo repara SOLO en la zona cuando es seguro; si aun así persiste: documento vigente (con su advertencia), sin versión engañosa ni reintento')
     // Pedido no inequívoco: flujo completo de siempre.
     r = await ampliar(T2, T3, 'Agrega 2 preguntas y cambia la redacción de la 3')
     verificar(r.mensajeGenerado.includes('Devuelve el documento COMPLETO') && !registro.some((l) => l.startsWith('[ANEXO]')) && !registro.some((l) => l.startsWith('[CONSERVACION]')), '15f. Pedido con otros cambios: edición completa de siempre (sin anexo ni restauración)')

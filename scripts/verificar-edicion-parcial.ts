@@ -10,6 +10,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { type OpcionesPlan, aplicarEdicion, ensamblarEdicion, lineaAlcance, totalesDeMensaje, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
 import { conservacionExplicita, describirDocumento } from '../lib/chat/referenteDocumento'
+import { residualesDe } from '../lib/verificacion/reparacion'
 import { alcanceValido, conciliarDocumentoActivo, normalizarClasificacion, type ClasificacionNivel0 } from '../lib/clasificadorNivel0'
 import { aplicarParches, conservaFuera, huellaDe, validarParches } from '../lib/chat/parches'
 import { auditarReactivos, estructuraDe, evaluarPuntaje, reactivosDe, referenciasEstructurales, seccionDePuntaje, zonasDeReactivos } from '../lib/verificacion/reactivos'
@@ -30,8 +31,8 @@ const zonaSinNumero = (t: string, k: number) => zonasDeReactivos(t).filter((z) =
 // 1. Mapa estructural
 const materiales = readdirSync(D).sort()
 const mapas = materiales.map((f) => ({ f, t: F(f), m: mapaDelDocumento(F(f)) }))
-verificar(mapas.length === 47 && mapas.every(({ t, m }) => m.reactivos === estructuraDe(t).reactivos.length && m.unidades.every((u) => u.inicio >= 0 && u.fin <= t.length && u.inicio < u.fin) && new Set(m.unidades.map((u) => u.id)).size === m.unidades.length),
-  '1a. 47 materiales reales: identificadores únicos, rangos dentro del snapshot y los mismos reactivos que el lector estructural')
+verificar(mapas.length === 48 && mapas.every(({ t, m }) => m.reactivos === estructuraDe(t).reactivos.length && m.unidades.every((u) => u.inicio >= 0 && u.fin <= t.length && u.inicio < u.fin) && new Set(m.unidades.map((u) => u.id)).size === m.unidades.length),
+  '1a. 48 materiales reales: identificadores únicos, rangos dentro del snapshot y los mismos reactivos que el lector estructural')
 verificar(mapas.every(({ m }) => { const s = m.unidades.filter((u) => u.tipo === 'seccion'); return s.every((a, i) => i === 0 || a.inicio >= s[i - 1].fin) && m.unidades.filter((u) => u.tipo === 'reactivo').every((r) => r.padre && s.some((x) => x.id === r.padre && x.rol === 'reactivos')) }),
   '1b. Secciones en orden y sin traslapes; cada reactivo pertenece a una sección de reactivos')
 verificar(mapas.every(({ m }) => m.unidades.filter((u) => u.tipo === 'parrafo').every((p) => { const s = m.unidades.find((x) => x.id === p.padre)!; return p.inicio >= s.inicio && p.fin <= s.fin }))
@@ -371,6 +372,82 @@ verificar(pc.generar.length === 1 && gz.inicio === u5.inicio && gz.fin >= u6.fin
   && 'texto' in ensamblarEdicion(V2, pc, { [gz.unidad]: reformada }) && mot(ensamblarEdicion(V2, pc, { [gz.unidad]: conS5Alterado })) === 'criterios_de_escala'
   && zonasParaPrompt(V2, pc).zonas[0].indicacion.includes('En «📈 ESCALA DE DESEMPEÑO» aplica además la instrucción del maestro (reformular)'),
   '17b. Zonas combinadas: la zona final es la ya autorizada (nunca mayor); la petición libera SOLO la escala (sus descripciones pueden cambiar); la parte de puntaje conserva sus restricciones (alterarla se rechaza)')
+
+// 18. Corrección conversacional de defectos detectados (ronda 16, pruebas 6 y 7)
+const V6 = F('r16-t6-ampliado-r10-opciones-equivalentes-4.txt')
+const m6 = mapaDelDocumento(V6)
+const P7: AlcanceEdicion = { cambios: [{ operacion: 'corregir', objetivo: ['R10'], aspecto: 'opciones' }, { operacion: 'corregir', objetivo: ['R10'], aspecto: 'explicacion' }] }
+const p7 = plan(planificarEdicion(V6, P7, null, CONSERVA))!
+const z10 = m6.unidades.find((u) => u.id === 'R10')!.zonas!
+const R10Z = V6.slice(z10[0].inicio, z10[0].fin)
+const R10OK = R10Z.replace('d) 2/4', 'd) 2/5')
+const K10OK = 'PREGUNTA 10 — Respuesta correcta: b) 1/2\nPara simplificar 3/6 se divide numerador y denominador entre 3: 3÷3 = 1 y 6÷3 = 2, lo que da 1/2. Las opciones a) 1/3, c) 2/3 y d) 2/5 no representan la misma cantidad que 3/6.'
+const fr7 = (r: string, k: string) => ensamblarEdicion(V6, p7, { R10: r, 'R10.clave': k })
+const ok7 = fr7(R10OK, K10OK)
+const t18 = 'texto' in ok7 ? ok7.texto : ''
+verificar(m6.defectos.map((x) => `${x.reactivo}.${x.defecto}`).join() === '10.opciones_equivalentes' && p7.cambios.length === 1 && lineaAlcance(p7.cambios) === 'corregir:R10#opciones+explicacion' && p7.fusiones.join() === 'R10#explicacion→R10#opciones'
+  && p7.generar.map((g) => g.unidad).join() === 'R10,R10.clave' && JSON.stringify(p7.permitidos) === '{"10":["opciones","explicacion"]}' && JSON.stringify(p7.defectos) === '[{"numero":10,"solicitados":["opciones_equivalentes"],"previos":["opciones_equivalentes"]}]',
+  '18a. Prueba 7 real (corregir R10: opciones + explicación): UNA operación lógica con ese conjunto de aspectos; zonas de R10 y su clave; el defecto detectado de R10 queda como objetivo')
+const ind = zonasParaPrompt(V6, p7).zonas.find((z) => z.id === 'R10')!.indicacion
+verificar(ind.includes('opciones equivalentes (las opciones b) y d) representan el mismo valor') && ind.includes('conserva exactamente el enunciado, la respuesta correcta (su letra y el texto de esa opción)'),
+  '18b. La generación recibe el defecto descrito por la auditoría (b) y d) equivalentes) y lo que debe conservar (enunciado y respuesta b) 1/2)')
+verificar(!!t18 && !residualesDe(t18).length && Array.from({ length: 12 }, (_, i) => i + 1).filter((k) => k !== 10).every((k) => zonaSinNumero(t18, k) === zonaSinNumero(V6, k)) && ['S1', 'S2', 'S3', 'S5', 'S6'].every((id) => seccion(t18, id) === seccion(V6, id)) && residualesDe(V6).some((x) => x.reactivo === 10),
+  '18c. Corrección válida: el defecto de R10 desaparece; los otros once reactivos, encabezado, propósito, instrucciones, puntaje y escala idénticos; la versión anterior conserva su advertencia')
+verificar(mot(fr7(R10OK.replace('Una receta necesita', 'Una receta pide'), K10OK)) === 'contexto_modificado' && mot(fr7(R10OK, K10OK.replace('Respuesta correcta: b) 1/2', 'Respuesta correcta: d) 2/5'))) === 'claves'
+  && mot(fr7(R10OK.replace('b) 1/2', 'b) 2/4').replace('d) 2/5', 'd) 1/2'), K10OK.replace('b) 1/2', 'b) 2/4'))) === 'claves' && mot(fr7(R10Z, K10OK)) === 'defecto_persistente'
+  && mot(fr7(R10OK.replace('c) 2/3', 'c) 1/2'), K10OK)) === 'defecto_persistente',
+  '18d. Restricciones del conjunto: cambiar el enunciado, la letra correcta o el texto de la opción correcta se rechaza; si el defecto persiste (o se crea otro en R10) → documento vigente')
+const sinNumero = plan(planificarEdicion(V6, { cambios: [{ operacion: 'corregir', objetivo: ['R10'] }] }, null, CONSERVA))!
+verificar(sinNumero.generar.map((g) => `${g.unidad}`).join() === 'R10,R10.clave' && JSON.stringify(sinNumero.permitidos) === '{"10":["opciones","clave","explicacion"]}' && sinNumero.defectos.map((d) => d.numero).join() === '10'
+  && mapaCompacto(m6).includes('R10 «Una receta necesita 3/6 de') && mapaCompacto(m6).includes('⚠ opciones equivalentes') && mapaCompacto(m6).includes('⚠ = posible error detectado por la aplicación'),
+  '18e. «Corrige el error que detectaste» (corregir R10 sin aspecto): los aspectos salen del defecto comprobado (opciones, respuesta y explicación; enunciado conservado); el mapa de Nivel0 marca R10 con ⚠')
+const ERR = F('actividad-suma-fracciones-con-errores.txt')
+const mErr = mapaDelDocumento(ERR)
+verificar(mErr.defectos.map((x) => `${x.reactivo}.${x.defecto}`).join() === '2.multiples_correctas,5.clave_incorrecta,6.multiples_correctas'
+  && mensajeDeDecision(planificarEdicion(ERR, { cambios: [] }), mErr) === 'Detecté posibles errores en las preguntas 2, 5 y 6. ¿Cuál quieres que corrija, o las corrijo todas?',
+  '18f. Varios defectos y alcance ambiguo → aclaración breve que los nombra; sin generar')
+const todos = plan(planificarEdicion(ERR, { cambios: [{ operacion: 'corregir', objetivo: ['R2', 'R5', 'R6'] }] }))!
+const rTodos = aplicarEdicion(ERR, todos)
+const soloR5 = editar(ERR, { cambios: [{ operacion: 'corregir', objetivo: ['R5'] }] })
+const tR5 = textoDe(soloR5.r)!
+verificar(todos.defectos.map((d) => d.numero).join() === '2,5,6' && todos.corregidos.join() === '5' && todos.generar.length === 0 && [...new Set(todos.parches.map((p) => p.unidad))].join() === 'R2,R5,R6'
+  && 'texto' in rTodos && !rTodos.residuales.length && [1, 3, 4].every((k) => zonaSinNumero(rTodos.texto, k) === zonaSinNumero(ERR, k))
+  && !!tR5 && soloR5.p!.generar.length === 0 && 'residuales' in soloR5.r! && JSON.stringify(soloR5.r.residuales) === JSON.stringify([{ reactivo: 2, defecto: 'multiples_correctas' }, { reactivo: 6, defecto: 'multiples_correctas' }]),
+  '18g. Corregir todos: la clave de R5 (V3-A) y las opciones de R2 y R6 (V3-B programática) se corrigen SIN generación; ningún residual queda; R1, R3 y R4 intactos. Corregir solo R5: los residuales no relacionados (R2, R6) siguen en la versión nueva')
+verificar(amb16({ cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'corregir', objetivo: ['R4'], aspecto: 'opciones' }] }).startsWith('objetivos_superpuestos')
+  && planificarEdicion(V6, { cambios: [{ operacion: 'corregir', objetivo: ['R10'], aspectos: ['opciones', 'explicacion'] }, { operacion: 'mover', objetivo: ['R10'], destino: { antesDe: 'R9' } }] }).via === 'aclaracion',
+  '18h. Conflictos reales siguen rechazándose antes de generar (eliminar y corregir el mismo reactivo; mover y corregir)')
+
+// 19. Opciones protegidas, defectos sin categoría y validación proporcional
+const P7P: AlcanceEdicion = { cambios: [{ operacion: 'corregir', objetivo: ['R10'], aspectos: ['opciones', 'explicacion'], opciones_protegidas: ['a', 'c'] }] }
+const p7p = plan(planificarEdicion(V6, P7P, null, CONSERVA))!
+const conP = (r: string, k: string) => mot(ensamblarEdicion(V6, p7p, { R10: r, 'R10.clave': k }))
+verificar(JSON.stringify(p7p.protegidas) === '{"10":["a","c"]}' && conP(R10OK, K10OK) === 'ok' && conP(R10OK.replace('a) 1/3', 'a) 1/4'), K10OK) === 'opciones_protegidas'
+  && zonasParaPrompt(V6, p7p).zonas[0].indicacion.includes('Conserva exactamente las opciones a) y c)')
+  && JSON.stringify(normalizarAlcance([{ operacion: 'corregir', objetivo: ['R10'], aspecto: 'opciones', opciones_protegidas: ['a'] }, { operacion: 'corregir', objetivo: ['R10'], aspecto: 'explicacion', opciones_protegidas: ['c'] }], m6).cambios[0].opciones_protegidas) === '["a","c"]',
+  '19a. Opciones protegidas: conservar a) y c) se comprueba en la generación parcial (cambiar a) se rechaza); llegan al prompt; se unen al fusionar aspectos')
+verificar(amb16({ cambios: [] }) === 'sin_objetivo:' && (() => { const d = planificarEdicion(V6, { cambios: [{ operacion: 'corregir', objetivo: ['R10'], aspectos: ['opciones', 'explicacion'], opciones_protegidas: ['d'] }] }, null, SIN); const libre = planificarEdicion(V6, { cambios: [{ operacion: 'corregir', objetivo: ['R10'], opciones_protegidas: ['d'] }] }, null, SIN); return d.via === 'aclaracion' && d.motivo === 'restricciones_incompatibles' && libre.via === 'parches' })()
+  && (() => { const d = planificarEdicion(V6, { cambios: [{ operacion: 'corregir', objetivo: ['R10'], opciones_protegidas: ['e'] }] }, null, SIN); return d.via === 'aclaracion' && d.motivo === 'opcion_protegida_inexistente' })(),
+  '19b. Protecciones imposibles de cumplir (proteger d) sin autorizar la respuesta b), su equivalente) o una opción inexistente → aclaración ANTES de generar; si la respuesta sí está autorizada, se puede corregir')
+const pErrP = plan(planificarEdicion(ERR, { cambios: [{ operacion: 'corregir', objetivo: ['R2'] }] }))!
+const cambiadas = (() => { const t = aplicarParches(ERR, pErrP.parches); const a = estructuraDe(ERR).reactivos[1], b = estructuraDe(t).reactivos[1]; return [...a.opciones].filter(([l, o]) => b.opciones.get(l)?.texto !== o.texto).map(([l]) => l) })()
+const pErrP2 = plan(planificarEdicion(ERR, { cambios: [{ operacion: 'corregir', objetivo: ['R2'], opciones_protegidas: cambiadas } as never] }))
+verificar(pErrP.generar.length === 0 && cambiadas.length === 1 && (pErrP2 === null || (pErrP2.generar.some((g) => g.numero === 2) && !pErrP2.parches.some((p) => p.unidad === 'R2'))),
+  '19c. Reparación determinista que tocaría una opción protegida → no se aplica; la corrección pasa a generación (o aclaración), nunca altera la opción protegida')
+const DESCONOCIDO = V6.replace('a) 1/3\nb) 1/2', 'a) 1/0\nb) 1/2')
+verificar(mapaDelDocumento(DESCONOCIDO).defectos.some((x) => x.reactivo === 10 && x.defecto === 'denominador_cero')
+  && (() => { const d = planificarEdicion(DESCONOCIDO, { cambios: [{ operacion: 'corregir', objetivo: ['R10'] }] }, null, SIN); return d.via === 'aclaracion' && d.motivo === 'defecto_sin_alcance' && mensajeDeDecision(d, mapaDelDocumento(DESCONOCIDO))!.startsWith('Detecté un posible error en la pregunta 10, pero no puedo determinar con seguridad qué parte corregir.') })()
+  && plan(planificarEdicion(DESCONOCIDO, { cambios: [{ operacion: 'corregir', objetivo: ['R10'], aspecto: 'opciones' }] }, null, SIN))?.generar.map((g) => g.unidad).join() === 'R10,R10.clave',
+  '19d. Defecto sin categoría reconocida (denominador cero): sin aspectos explícitos → aclaración específica, nunca el reactivo completo; con aspectos explícitos, se respetan')
+// Un reactivo con dos defectos: opciones equivalentes (solicitado) y una operación incorrecta en la explicación (NO autorizada).
+const DOS = V6.replace('3÷3 = 1 y 6÷3 = 2', '3÷3 = 1 y 6÷3 = 3')
+const pDos = plan(planificarEdicion(DOS, { cambios: [{ operacion: 'corregir', objetivo: ['R10'], aspecto: 'opciones' }] }, null, SIN))!
+const zDos = mapaDelDocumento(DOS).unidades.find((u) => u.id === 'R10')!.zonas!
+const kDos = DOS.slice(zDos[1].inicio, zDos[1].fin)
+const conDos = (r: string) => { const x = ensamblarEdicion(DOS, pDos, Object.fromEntries(pDos.generar.map((g) => [g.unidad, g.unidad === 'R10' ? r : kDos]))) ; return 'texto' in x ? `ok:${x.residuales.filter((y) => y.reactivo === 10).map((y) => y.defecto).join('+')}` : x.motivo }
+verificar(mapaDelDocumento(DOS).defectos.filter((x) => x.reactivo === 10).map((x) => x.defecto).sort().join() === 'opciones_equivalentes,operacion_incorrecta' && JSON.stringify(pDos.defectos) === '[{"numero":10,"solicitados":["opciones_equivalentes"],"previos":["opciones_equivalentes","operacion_incorrecta"]}]'
+  && conDos(R10OK) === 'ok:operacion_incorrecta' && conDos(R10Z) === 'defecto_persistente' && conDos(R10OK.replace('c) 2/3', 'c) 2/5')) === 'defecto_persistente' && conDos(R10OK.replace('c) 2/3', 'c) 3/0')) === 'defecto_nuevo',
+  '19e. Validación proporcional: corregir solo las opciones de R10 resuelve el defecto solicitado aunque R10 conserve otro defecto previo NO autorizado (queda como residual); si el solicitado persiste (también como otra pareja equivalente) o aparece uno de otro tipo (denominador cero) → documento vigente')
 
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }

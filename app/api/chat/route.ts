@@ -209,6 +209,10 @@ const MENSAJE_ANEXO_NO_SEGURO = 'No pude agregar los reactivos sin arriesgar el 
 // pudo restaurar con seguridad: mismo trato (documento vigente intacto).
 // Edición parcial que no superó la validación: documento vigente intacto.
 const MENSAJE_PARCIAL_NO_SEGURA = 'No pude aplicar ese cambio sin arriesgar el resto del documento, así que lo dejé como estaba. Puedes pedírmelo de nuevo.'
+// Corrección de un defecto detectado que no quedó resuelta: no se crea una
+// versión que aparente corregirlo.
+const MENSAJE_DEFECTO_PERSISTENTE = 'No logré corregir ese error sin modificar otras partes del documento, así que lo dejé como estaba. Puedes indicarme con más detalle cómo corregirlo.'
+const mensajeDeRechazo = (motivo: string) => (motivo === 'defecto_persistente' || motivo === 'defecto_nuevo' ? MENSAJE_DEFECTO_PERSISTENTE : MENSAJE_PARCIAL_NO_SEGURA)
 const MENSAJE_CONSERVACION_NO_SEGURA = 'No pude aplicar el cambio sin modificar el contenido que pediste conservar, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.'
 const MENSAJE_REFERENTE_NO_VERIFICADO = 'No pude verificar ese documento en este momento, así que no lo modifiqué. Intenta de nuevo en unos segundos.'
 const MENSAJE_EDICION_SIN_DOCUMENTO = 'No encuentro el contenido de ese documento en esta conversación, así que no lo modifiqué ni generé un archivo con una versión anterior. Pégame el texto o pídeme generarlo de nuevo y aplico el cambio.'
@@ -2774,7 +2778,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         let parcialCaso3: { texto: string; residuales: Residual[] } | null = null
         if (parcialDelTurno && edicionDelReferente && referente) {
           const editado = await editarPorParches(quitarCitasAcervo(textoModelo).texto, { reparar: true })
-          if ('motivo' in editado) { diferirResidualesAlTurno([]); return MENSAJE_PARCIAL_NO_SEGURA }
+          if ('motivo' in editado) { diferirResidualesAlTurno([]); return mensajeDeRechazo(editado.motivo) }
           diferirResidualesAlTurno(editado.residuales)
           parcialCaso3 = editado
         }
@@ -3392,7 +3396,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
             diferirResidualesAlTurno(editado.residuales)
           } else {
             edicionDescartada = true
-            textoEntregado = MENSAJE_PARCIAL_NO_SEGURA
+            textoEntregado = mensajeDeRechazo(editado.motivo)
             diferirResidualesAlTurno([])
           }
           // Sin generación no se transmitió nada: el documento se entrega tal cual.
