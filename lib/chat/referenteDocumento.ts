@@ -32,6 +32,7 @@ import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } f
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
 import { esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
+import { aplicarParches } from './parches'
 
 export const FORMATOS_ENTREGA = ['word', 'pdf', 'powerpoint', 'excel'] as const
 export type FormatoEntregaReferente = (typeof FORMATOS_ENTREGA)[number]
@@ -502,7 +503,7 @@ export function ensamblarAnexo(documento: string, plan: PlanAnexo, partes: Parte
   const cambios: { inicio: number; fin: number; texto: string }[] = [{ inicio: plan.insercionReactivos, fin: plan.insercionReactivos, texto: `${sepReactivos}${partes.reactivos}` }]
   if (plan.claves && partes.claves) cambios.push({ inicio: plan.claves.insercion, fin: plan.claves.insercion, texto: `${plan.claves.separador}${partes.claves}` })
   if (plan.puntaje && partes.puntaje) cambios.push({ inicio: plan.puntaje.inicio, fin: plan.puntaje.fin, texto: partes.puntaje })
-  return cambios.sort((a, b) => b.inicio - a.inicio).reduce((t, c) => t.slice(0, c.inicio) + c.texto + t.slice(c.fin), documento)
+  return aplicarParches(documento, cambios)
 }
 
 // Validación del documento ensamblado; null si es seguro, si no el motivo.

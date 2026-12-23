@@ -92,7 +92,7 @@ export function aplicarConValidacion(texto: string, nuevo: string, resuelto: (t:
   return nuevos.length || !resuelto(nuevo) ? { texto, resultado: 'revertida' } : { texto: nuevo, resultado: 'aplicada' }
 }
 
-function corregirClave(texto: string, r: Reactivo): { nuevo: string | null; motivo: string } {
+export function corregirClave(texto: string, r: Reactivo): { nuevo: string | null; motivo: string } {
   const e = evaluarReactivo(r)
   if (!e.verificable || !e.problemas.includes('clave_incorrecta')) return { nuevo: null, motivo: 'no_aplica' }
   // La clave solo se reescribe con polaridad afirmativa: en negativa el
