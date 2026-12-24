@@ -517,11 +517,12 @@ const ORDEN_INTEGRIDAD: DefectoIntegridad[] = ['bloque_duplicado', 'opcion_autoc
 
 // Integridad estructural del material: cada defecto se repara por código si
 // es inequívoco (y se valida) o queda como residual explícito. Una pasada.
-export function repararIntegridad(texto: string, o: { opcionesEsperadas?: number | null; fase?: number | null } = {}): { texto: string; resultados: ResultadoIntegridad[] } {
+export function repararIntegridad(texto: string, o: { opcionesEsperadas?: number | null; fase?: number | null; protegidos?: number[] } = {}): { texto: string; resultados: ResultadoIntegridad[] } {
   let actual = texto
   const resultados: ResultadoIntegridad[] = []
   const repetidos = (t: string) => { const vistos = new Set<number>(); return new Set(reactivosDe(t).map((r) => r.numero).filter((n) => vistos.has(n) || !vistos.add(n))) }
-  const numeros = [...new Set(reactivosDe(actual).map((r) => r.numero))]
+  // Contenido protegido del docente: su estructura no se repara (queda como aviso).
+  const numeros = [...new Set(reactivosDe(actual).map((r) => r.numero))].filter((n) => !(o.protegidos ?? []).includes(n))
   // Estructura no confiable: los defectos se registran, nada se modifica.
   const confiable = estructuraDe(actual).confiable
   for (const numero of numeros) {

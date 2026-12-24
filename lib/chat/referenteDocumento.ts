@@ -27,7 +27,7 @@
 import { leerResiduales, type Residual } from '../verificacion/advertencia'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { formas, terminosDeConsulta } from '../acervo/recuperar'
-import { esDocumentoAcademicoReservado, esDocumentoFormal, LIMITE_CARACTERES_DOCUMENTO } from '../asistente/documentos'
+import { esDocumentoAcademicoReservado, esDocumentoFormal, LIMITE_CARACTERES_DOCUMENTO, marcaLiteral } from '../asistente/documentos'
 import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
@@ -573,7 +573,7 @@ export type ReactivoDelDocente = { enunciado: string; opciones: [string, string]
 // Ambigua: esa instrucción aparece dentro de una oración de la explicación
 // («…son 12, y actualiza el puntaje»).
 const VERBO_OPERATIVO = String.raw`(?:conserva|conservalas|conservalos|manten|mantenga|mantengan|respeta|agrega|anade|incluye|actualiza|corrige|elimina|quita|mueve|sustituye|reemplaza|cambia|ajusta|reformula|amplia|resume|renumera|ordena|genera|crea|elabora|haz|entrega|descarga|exporta|no\s+(?:modifiques|cambies|corrijas|toques|alteres|elimines))`
-const OBJETO_DOCUMENTO = String.raw`(?:preguntas?|reactivos?|puntajes?|puntos|escalas?|calificacion(?:es)?|explicaciones|opciones|claves?|documento|examen|cuestionario|actividad|archivo|pdf|word|seccion(?:es)?|numeracion|formato|total)`
+const OBJETO_DOCUMENTO = String.raw`(?:preguntas?|reactivos?|puntajes?|puntos|escalas?|calificacion(?:es)?|explicaciones|opciones|claves?|documento|examen|cuestionario|actividad|archivo|pdf|word|seccion(?:es)?|numeracion|formato|total|anteriores|demas|resto)`
 export function delimitarExplicacion(resto: string): { texto: string | null; ambigua: boolean } {
   const plano = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
   const n = plano(resto)
@@ -587,42 +587,90 @@ export function delimitarExplicacion(resto: string): { texto: string | null; amb
   if (incrustada) return { texto: null, ambigua: true }
   return { texto: texto || null, ambigua: false }
 }
+// Renglones del mensaje con sus ZONAS estructurales separadas: los rótulos
+// (respuesta, clave, solución, explicación) abren su propio renglón ANTES de
+// interpretar opciones; dentro de un renglón sin rótulo, una opción («a)»,
+// «(a)») solo empieza en secuencia ascendente (a, b, c…), así que la letra de
+// una respuesta («Respuesta correcta: a)») nunca se confunde con una opción.
+// Igual para texto continuo y multilínea.
+const ROTULO_RESPUESTA = String.raw`(?:respuesta(?:\s+correcta)?|clave|soluci[oó]n)\s*:`
+const ROTULO_EXPLICACION = String.raw`(?:explicaci[oó]n|justificaci[oó]n)\s*:`
+function renglonesDelMensaje(mensaje: string): string[] {
+  const t = mensaje.replace(/\r/g, '').replace(new RegExp(String.raw`[ \t]*(${ROTULO_RESPUESTA}|${ROTULO_EXPLICACION})`, 'gi'), '\n$1')
+  const salida: string[] = []
+  let esperada = 'a'
+  const pendientes = t.split('\n')
+  while (pendientes.length) {
+    const linea = pendientes.shift()!
+    // Respuesta rotulada seguida de OTRA pregunta en el mismo renglón (texto
+    // continuo): la respuesta termina en su letra y lo demás se vuelve a leer.
+    const resp = linea.trim().match(new RegExp(String.raw`^(${ROTULO_RESPUESTA}\s*(?:es\s+)?(?:(?:la|el)\s+)?(?:(?:inciso|opci[oó]n|letra)\s+)?\(?[a-h]\)?[.,;]?)\s+(.*)$`, 'i'))
+    if (resp && /^(?:¿|\(?[aA]\)\s)|\s\(?[aA]\)\s/.test(resp[2]) && /¿/.test(resp[2])) { salida.push(resp[1].trim()); esperada = 'a'; pendientes.unshift(resp[2]); continue }
+    if (new RegExp(`^\\s*(?:${ROTULO_RESPUESTA}|${ROTULO_EXPLICACION})`, 'i').test(linea)) { salida.push(linea.trim()); esperada = 'a'; continue }
+    let resto = linea
+    let corte: number | null = null
+    const partes: string[] = []
+    for (const m of linea.matchAll(/(^|\s)\(?([a-hA-H])\)\s+/g)) {
+      const letra = m[2].toLowerCase()
+      if (letra !== esperada && letra !== 'a') continue
+      const pos = m.index! + m[1].length
+      if (corte === null) partes.push(linea.slice(0, pos)); else partes.push(linea.slice(corte, pos))
+      corte = pos
+      esperada = String.fromCharCode(letra.charCodeAt(0) + 1)
+    }
+    if (corte !== null) { partes.push(linea.slice(corte)); resto = '' }
+    for (const x of corte !== null ? partes : [resto]) if (x.trim() || corte === null) salida.push(x.trim())
+    // Un renglón que no es opción ni está vacío termina la secuencia de opciones.
+    if (corte === null && linea.trim()) esperada = 'a'
+  }
+  return salida
+}
+// Letra de una respuesta rotulada: «a)», «a.», «(a)», «a», «inciso a», «la a», «letra a».
+const LETRA_RESPUESTA = new RegExp(String.raw`^${ROTULO_RESPUESTA}\s*(?:es\s+)?(?:(?:la|el)\s+)?(?:(?:inciso|opci[oó]n|letra)\s+)?\(?([a-h])\)?(?=$|[\s.,;:)])`, 'i')
 export function reactivosDelMensaje(mensaje: string): ReactivoDelDocente[] | null {
-  const t = mensaje.replace(/\r/g, '').replace(/\s+([a-hA-H])\)\s+/g, '\n$1) ').replace(/\s+(respuesta(?:\s+correcta)?\s*:)/gi, '\n$1').replace(/\s+((?:explicaci[oó]n|justificaci[oó]n)\s*:)/gi, '\n$1')
-  const lineas = t.split('\n')
+  const lineas = renglonesDelMensaje(mensaje)
+  const siguiente = (k: number) => { let x = k; while (x < lineas.length && !lineas[x].trim()) x++; return x }
   const salida: ReactivoDelDocente[] = []
   for (let i = 0; i < lineas.length; i++) {
-    if (!/^[aA]\)\s/.test(lineas[i])) continue
-    // Enunciado: la pregunta al final del renglón anterior (desde su «¿» o tras «:»).
-    const previo = lineas[i - 1] ?? ''
+    if (!/^\(?[aA]\)\s/.test(lineas[i])) continue
+    // Enunciado: la pregunta al final del renglón no vacío anterior (desde su «¿» o tras «:»).
+    let ip = i - 1
+    while (ip >= 0 && !lineas[ip].trim()) ip--
+    const previo = lineas[ip] ?? ''
     const desde = previo.lastIndexOf('¿') >= 0 ? previo.lastIndexOf('¿') : previo.lastIndexOf(':') + 1
     const enunciado = previo.slice(desde).trim()
     if (enunciado.length < 3) return null
     const opciones: [string, string][] = []
     let j = i
-    for (; j < lineas.length; j++) {
-      const m = lineas[j].match(/^([a-hA-H])\)\s+(.+)$/)
+    for (; j < lineas.length; j = siguiente(j + 1)) {
+      const m = lineas[j]?.match(/^\(?([a-hA-H])\)\s+(.+)$/)
       if (!m || m[1].toLowerCase() !== String.fromCharCode(97 + opciones.length)) break
       opciones.push([m[1].toLowerCase(), m[2].trim()])
     }
     if (opciones.length < 2) return null
-    let clave: string | null = null
-    const r = (lineas[j] ?? '').match(/^respuesta(?:\s+correcta)?\s*:\s*\(?([a-hA-H])\b/i)
-    if (r) clave = r[1].toLowerCase()
+    j = siguiente(j)
+    const r = (lineas[j] ?? '').match(LETRA_RESPUESTA)
+    const clave = r ? r[1].toLowerCase() : null
     // La última opción no puede llevar pegadas otras instrucciones («d) 1910. Incluye…»).
     const ultima = opciones[opciones.length - 1]
     if (!r && /[.;]\s+\S/.test(ultima[1])) return null
     ultima[1] = ultima[1].replace(/[.;]\s*$/, '').trim()
     if (clave && !opciones.some(([l]) => l === clave)) return null
-    const e = (lineas[r ? j + 1 : j] ?? '').match(/^(?:explicaci[oó]n|justificaci[oó]n)\s*:\s*(\S.*)$/i)
-    const delimitada = e ? delimitarExplicacion(e[1]) : null
+    // Explicación: su rótulo y los renglones que siguen, hasta un renglón en
+    // blanco u otro rótulo; el límite con las instrucciones lo decide delimitarExplicacion.
+    const je = r ? siguiente(j + 1) : j
+    const e = (lineas[je] ?? '').match(new RegExp(`^${ROTULO_EXPLICACION}\\s*(\\S[\\s\\S]*)$`, 'i'))
+    let fin = je
+    let cuerpo = e ? e[1] : ''
+    if (e) for (let k = je + 1; k < lineas.length && lineas[k].trim() && !new RegExp(`^(?:${ROTULO_RESPUESTA}|${ROTULO_EXPLICACION})`, 'i').test(lineas[k]) && !/^\(?[a-hA-H]\)\s/.test(lineas[k]); k++) { cuerpo += `\n${lineas[k]}`; fin = k }
+    const delimitada = e ? delimitarExplicacion(cuerpo) : null
     const explicacion = delimitada?.texto ?? null
     // Validación con el lector estructural compartido.
     const bloque = `1. ${enunciado}\n${opciones.map(([l, x]) => `${l}) ${x}`).join('\n')}`
     const leido = reactivosDe(bloque)
     if (leido.length !== 1 || leido[0].opciones.size !== opciones.length) return null
     salida.push({ enunciado, opciones, clave, explicacion, ...(delimitada?.ambigua ? { explicacionAmbigua: true } : {}) })
-    i = e ? j + 1 : j
+    i = e ? fin : r ? j : j - 1
   }
   return salida.length ? salida : null
 }
@@ -741,7 +789,7 @@ export function modificacionesDelMensaje(mensaje: string, documento: string, obj
     const explicito = entreComillas || /^[\d\s.,/×x*+\-−=÷()]+$/.test(crudo) || /^\(?[a-hA-H]\)?$/.test(crudo) || (!/^(?:una?|otr[oa]s?|algun[oa]?)\b/i.test(crudo) && crudo.split(/\s+/).length <= 2)
     if (!explicito) continue
     nuevo = crudo
-    const exacto = entreComillas || /\b(?:exactamente|tal\s+cual|textualmente|literalmente)\b/.test(n)
+    const exacto = entreComillas || marcaLiteral(o)
     // «la b», «el 15»: el artículo no es parte de un valor de una sola palabra.
     if (!entreComillas) nuevo = nuevo.replace(/^(?:la|el|los|las|un|una)\s+(?=\S+$)/i, '')
     // Destino: reactivo, opción y aspecto dichos en la PARTE descriptiva de la oración.

@@ -777,6 +777,32 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
         '28b. Compatibilidad: la identidad, su conversión explícita y la detección de documento formal no cambian; los encabezados históricos («📝 EXAMEN DE FRACCIONES») conservan exactamente su comportamiento; Copiar entrega el documento sin marcadores técnicos')
     }
 
+    // ---------- 29. Lector estructural único, autoridad por defecto y literalidad ----------
+    {
+      const { reactivosDelMensaje } = await import('../lib/chat/referenteDocumento')
+      const { marcaLiteral, autorizacionDeCorreccion, pideReproduccionLiteral } = await import('../lib/asistente/documentos')
+      const { corregirMaterial } = await import('../lib/verificacion/correccion')
+      const M24 = 'Agrega al final exactamente la siguiente pregunta:\n\n¿Cuánto es 3 × 4?\n\na) 12\nb) 14\nc) 12\nd) 16\n\nRespuesta correcta: a)\nExplicación: Multiplicar 3 por 4 da como resultado 12.\n\nConserva intactas las cinco preguntas anteriores, sus respuestas, explicaciones y el título. Mantén el valor de 2 puntos por pregunta y actualiza el puntaje total.'
+      const leer = (m: string) => JSON.stringify(reactivosDelMensaje(m)?.map((r) => [r.enunciado, r.opciones.map((o) => o[1]).join('|'), r.clave, r.explicacion]))
+      const esperado = JSON.stringify([['¿Cuánto es 3 × 4?', '12|14|12|16', 'a', 'Multiplicar 3 por 4 da como resultado 12.']])
+      const variantes = ['a)', 'a.', '(a)', 'inciso a', 'la a', 'a) 12'].every((x) => leer(M24.replace('Respuesta correcta: a)', `Respuesta correcta: ${x}`)) === esperado)
+      verificar(leer(M24) === esperado && variantes && leer('Agrega: ¿Cuánto es 3 × 4? a) 12 b) 14 c) 12 d) 16 Respuesta correcta: a) Explicación: Multiplicar 3 por 4 da como resultado 12. Conserva las anteriores.') === esperado
+        && leer('Agrega estas: ¿Cuánto es 2+2? a) 4 b) 5 Respuesta: a. ¿Cuánto es 3+3? a) 5 b) 6 Respuesta: b.') === JSON.stringify([['¿Cuánto es 2+2?', '4|5', 'a', null], ['¿Cuánto es 3+3?', '5|6', 'b', null]])
+        && leer('Agrega:\n¿Qué gas liberan las plantas?\n(a) Oxígeno\n(b) Nitrógeno\nClave: (a)\nExplicación: Las plantas liberan oxígeno.\nTambién lo hacen las algas.\n\nActualiza el puntaje.') === JSON.stringify([['¿Qué gas liberan las plantas?', 'Oxígeno|Nitrógeno', 'a', 'Las plantas liberan oxígeno.\nTambién lo hacen las algas.']]),
+        '29a. Lector estructural ÚNICO: los rótulos delimitan su zona antes de las opciones; «a)», «a.», «(a)», «inciso a», «la a» y «a) 12» son la RESPUESTA (no una opción); texto continuo, dos reactivos seguidos, opciones «(a)», rótulo «Clave:» y explicación de varios renglones')
+      verificar(marcaLiteral(M24) && pideReproduccionLiteral(M24) && marcaLiteral('Agrega la siguiente pregunta exactamente como está escrita, sin corregir su contenido:') && marcaLiteral('Inclúyela sin modificarla.')
+        && !marcaLiteral('Agrega al final la siguiente pregunta. Conserva exactamente las cinco preguntas anteriores.') && !marcaLiteral('Sin cambiar el resto del examen, agrega una pregunta.') && !marcaLiteral('Agrega esta pregunta al final.'),
+        '29b. UN detector de literalidad por oración: «exactamente la siguiente», «exactamente como está», «sin corregir», «sin modificarla»; no cuenta cuando la oración habla de OTRO contenido («conserva exactamente las anteriores», «sin cambiar el resto»)')
+      const a = autorizacionDeCorreccion
+      verificar(JSON.stringify(a(M24)) === '{"autorizada":false,"alcance":null}' && JSON.stringify(a('Agrega esta pregunta. Incluye su explicación, corrige cualquier defecto del nuevo reactivo, conserva intactas las seis preguntas anteriores.')) === '{"autorizada":true,"alcance":"zona"}'
+        && JSON.stringify(a('Agrega la pregunta y revisa y corrige todo el examen.')) === '{"autorizada":true,"alcance":"documento"}' && !a('Agrega la siguiente pregunta exactamente como está escrita, sin corregir su contenido.').autorizada && !a('No corrijas nada.').autorizada,
+        '29c. Autorización de CORREGIR explícita y con alcance (la zona dictada o todo el documento); sin ella, «sin corregir» o «no corrijas», el contenido del docente queda protegido por defecto')
+      const DUP = '📝 EXAMEN\n\n✏️ REACTIVOS\n1. ¿Cuánto es 2 + 2?\na) 4\nb) 5\nc) 6\nd) 7\n\n2. ¿Cuánto es 3 × 4?\na) 12\nb) 14\nc) 12\nd) 16\n\n🔑 CLAVE DE RESPUESTAS\n\n1. Respuesta: a\nDos más dos son cuatro.\n\n2. Respuesta: a\nTres por cuatro son doce.\n'
+      const libre = corregirMaterial(DUP), protegido = corregirMaterial(DUP, { protegidos: [2] })
+      verificar(libre.reparacion.reactivos.includes(2) && !protegido.reparacion.reactivos.includes(2) && protegido.texto === DUP,
+        '29d. Contenido protegido fuera del alcance de la corrección y la reparación desde el ORIGEN (no se repara para luego restaurarlo); sin protección, el mismo defecto sí se propone a reparar')
+    }
+
     // Catálogo persistido: la última migración acepta exactamente la lista cerrada del código.
     const { DEFECTOS_RESIDUALES } = await import('../lib/verificacion/advertencia')
     const sql = readFileSync('supabase/migrations/20261228000000_residuales_distractor_condicionado.sql', 'utf8')

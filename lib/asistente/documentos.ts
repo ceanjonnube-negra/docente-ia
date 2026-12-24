@@ -85,15 +85,39 @@ export function perfilDeMaterialSolicitado(mensaje: string): { tipos: ('evaluaci
   return { tipos, riesgo: 'alto' }
 }
 
+// ---------- Literalidad y autorización del docente (una sola lectura) ----------
+// La AUTORIDAD básica del docente no depende de estas frases: lo que escribe
+// queda protegido por defecto (ver consolidarMaterial). La LITERALIDAD solo
+// añade fidelidad exacta de escritura (puntuación, mayúsculas, acentos) y que
+// ni la revisión toque su contenido. Se lee por ORACIÓN: «exactamente»,
+// «tal cual», «textualmente», «literal», «al pie de la letra», «sin corregir /
+// modificar / cambiar / alterar»; una oración que habla de OTRO contenido
+// («conserva exactamente las anteriores», «sin cambiar el resto») no cuenta.
+const sinAcentos = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const oracionesDe = (t: string) => sinAcentos(t).split(/(?<=[.!?;:])\s+|\n+/).filter((x) => x.trim())
+const MARCA_LITERAL = /\b(?:tal cual|textualmente|literal(?:mente)?|al pie de la letra|exactamente|sin (?:corregir|cambiar|modificar|alterar)(?:la|lo|las|los|le|les)?)\b/
+const OTRO_CONTENIDO = /\b(?:anteriores|demas|existentes|resto|previas|previos|ya estaban)\b/
+export function marcaLiteral(texto: string): boolean {
+  return oracionesDe(texto).some((o) => MARCA_LITERAL.test(o) && !OTRO_CONTENIDO.test(o))
+}
 // ¿El docente dicta reactivos (con sus opciones) y pide reproducirlos tal cual?
-// Solo marcadores explícitos de literalidad («tal cual», «textualmente»,
-// «literal», «exactamente así», «sin cambiarla»); «conserva intactas las
-// preguntas anteriores» habla de OTRO contenido y no cuenta.
-const OPCIONES_DICTADAS = /(?:^|\s)a\)\s*\S[\s\S]*?(?:^|\s)b\)\s*\S/m
-const LITERAL = /\b(tal cual|textualmente|literal(?:mente)?|exactamente (?:como|asi|igual)|al pie de la letra|sin (?:cambiar|modificar)(?:la|lo|las|los)?\b(?! (?:las|los) (?:anteriores|demas|otras|otros)))/
+const OPCIONES_DICTADAS = /(?:^|\s)\(?a\)\s*\S[\s\S]*?(?:^|\s)\(?b\)\s*\S/m
 export function pideReproduccionLiteral(mensaje: string): boolean {
-  const n = mensaje.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-  return OPCIONES_DICTADAS.test(n) && LITERAL.test(n)
+  return OPCIONES_DICTADAS.test(sinAcentos(mensaje)) && marcaLiteral(mensaje)
+}
+// ¿El docente AUTORIZA corregir lo que proporcionó? Una oración afirmativa que
+// pide corregir, arreglar, mejorar o revisar contenido («corrige cualquier
+// defecto del nuevo reactivo», «revisa y corrige la pregunta», «si tiene
+// errores, corrígelos»), nunca «sin corregir» ni la conservación de otras
+// partes. alcance: 'documento' si la oración abarca todo el material; si no,
+// 'zona' (lo que el docente proporcionó en este turno).
+export type AutorizacionCorreccion = { autorizada: boolean; alcance: 'zona' | 'documento' | null }
+const VERBO_CORREGIR = /(?<!\b(?:sin|no|ni)\s)\b(?:corrig\w*|corrij\w*|arregl\w*|mejor(?:a|alo|ala|ar|en)\b|revis(?:a|alo|ala|ar|en)\b)/
+export function autorizacionDeCorreccion(mensaje: string): AutorizacionCorreccion {
+  const oraciones = oracionesDe(mensaje).filter((o) => VERBO_CORREGIR.test(o) && !(OTRO_CONTENIDO.test(o) && !/\b(?:defecto|error|problema)/.test(o)))
+  if (!oraciones.length) return { autorizada: false, alcance: null }
+  const documento = oraciones.some((o) => /\b(?:todo el (?:examen|documento|cuestionario|material)|todas las (?:preguntas|reactivos))\b/.test(o))
+  return { autorizada: true, alcance: documento ? 'documento' : 'zona' }
 }
 
 // Tipo de material que declara el título de un documento («📝 CUESTIONARIO»).
@@ -686,7 +710,7 @@ Los reactivos nuevos, numerados del ${desde} al ${hasta}, con el mismo formato, 
 ${o.modo === 'agrupada' ? `@@CLAVES_NUEVAS@@
 Las respuestas y explicaciones de los reactivos ${desde} al ${hasta}, con el mismo formato que las de la sección «${o.tituloClaves}», sin repetir ese título.
 ` : ''}${o.tituloPuntaje ? `@@PUNTAJE@@
-${o.tituloPuntaje.includes('» y «') ? `Las secciones «${o.tituloPuntaje}» COMPLETAS, en ese orden y con esos mismos títulos` : `La sección «${o.tituloPuntaje}» COMPLETA, empezando con ese mismo título`}, actualizada${o.tituloPuntaje.includes('» y «') ? 's' : ''} para ${hasta} reactivos (totales, conversiones y escalas recalculados con el mismo criterio y formato; no cambies los niveles ni sus descripciones).${o.puntajeCanonico ? `
+${o.tituloPuntaje.includes('» y «') ? `Las secciones «${o.tituloPuntaje}» COMPLETAS, en ese orden y con esos mismos títulos` : `La sección «${o.tituloPuntaje}» COMPLETA, empezando con ese mismo título`}, actualizada${o.tituloPuntaje.includes('» y «') ? 's' : ''} para ${hasta} reactivos (recalcula solo los totales, conversiones y escalas que YA existan, con el mismo criterio y formato; no agregues ni quites conceptos de evaluación que el maestro no pidió; no cambies los niveles ni sus descripciones).${o.puntajeCanonico ? `
 ${o.puntajeCanonico}` : ''}
 ` : ''}
 Los reactivos nuevos deben ser distintos de los existentes, adecuados al grado y cumplir la CALIDAD VERIFICABLE del sistema; si el maestro indicó su contenido, tema o materia, eso manda sobre el tema del documento (JERARQUÍA DE INSTRUCCIONES del sistema). Nunca modifiques, repitas ni renumeres los reactivos existentes.

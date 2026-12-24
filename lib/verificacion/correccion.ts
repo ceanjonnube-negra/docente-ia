@@ -250,7 +250,9 @@ function corregirMetadatos(texto: string, destino: ContextoEducativo | null): { 
 
 const HALLAZGOS_V3B: Partial<Record<Problema, TipoHallazgoV3B>> = { multiples_correctas: 'multiples_correctas', opciones_equivalentes: 'opciones_equivalentes', sin_opcion_correcta: 'sin_opcion_correcta', operacion_incorrecta: 'operacion_incorrecta', respuesta_inconsistente_con_operacion: 'operacion_incorrecta' }
 
-export function corregirMaterial(texto: string, opciones: { destino?: ContextoEducativo | null; solicitud?: SolicitudPuntaje | null } = {}): ResultadoCorreccionMaterial {
+// protegidos: reactivos con contenido del docente que no autorizó corregir: no
+// se corrigen ni se proponen a reparación (sus defectos quedan como avisos).
+export function corregirMaterial(texto: string, opciones: { destino?: ContextoEducativo | null; solicitud?: SolicitudPuntaje | null; protegidos?: number[] } = {}): ResultadoCorreccionMaterial {
   const correcciones: CorreccionDeterminista[] = []
   const pendientesExtra: HallazgoV3B[] = []
   let actual = texto
@@ -272,7 +274,7 @@ export function corregirMaterial(texto: string, opciones: { destino?: ContextoEd
   const estructura = estructuraDe(actual)
   if (!estructura.confiable) correcciones.push({ tipo: 'clave', reactivo: null, resultado: 'rechazada', motivo: `estructura_no_confiable:${estructura.motivo}` })
   // Una pasada por reactivo (las posiciones se recalculan tras cada cambio).
-  for (const numero of estructura.confiable ? reactivosDe(actual).map((r) => r.numero) : []) {
+  for (const numero of estructura.confiable ? reactivosDe(actual).map((r) => r.numero).filter((n) => !(opciones.protegidos ?? []).includes(n)) : []) {
     const r = reactivosDe(actual).find((x) => x.numero === numero)
     if (r) registrar('clave', numero, corregirClave(actual, r), sinProblema(numero, 'clave_incorrecta'))
     const r2 = reactivosDe(actual).find((x) => x.numero === numero)
@@ -290,7 +292,7 @@ export function corregirMaterial(texto: string, opciones: { destino?: ContextoEd
     ...(auditoria.material.some((m) => m.startsWith('escala_')) ? [{ tipo: 'escala_incoherente' as const, reactivo: null }] : []),
     ...(opciones.destino && compararContexto(actual, opciones.destino).discrepancias.includes('contenido_posiblemente_incompatible') ? [{ tipo: 'contenido_incompatible' as const, reactivo: null }] : []),
     ...(opciones.destino && compararContexto(actual, opciones.destino).discrepancias.includes('encabezado_incorrecto') ? [{ tipo: 'metadatos_incoherentes' as const, reactivo: null }] : []),
-  ].filter((h, i, todos) => todos.findIndex((x) => x.tipo === h.tipo && x.reactivo === h.reactivo) === i)
+  ].filter((h, i, todos) => todos.findIndex((x) => x.tipo === h.tipo && x.reactivo === h.reactivo) === i && (h.reactivo === null || !(opciones.protegidos ?? []).includes(h.reactivo)))
   const reactivos = [...new Set(hallazgos.map((h) => h.reactivo).filter((n): n is number => n !== null))]
   // Renglones cambiados (las correcciones nunca agregan ni quitan renglones).
   const a = texto.split('\n')

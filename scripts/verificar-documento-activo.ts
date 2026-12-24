@@ -944,6 +944,34 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
         && !!lit.mensaje?.texto?.startsWith('📝 EXAMEN · EVALUACIÓN del ciclo · 3°A\n')
         && combT.versionDe === 'msg-base' && combT.generaciones === 1 && tct.startsWith('📝 EXAMEN · Repaso del ciclo del agua\n') && tct.includes('10. ¿Cómo se llama el agua que corre sobre el suelo?') && tct.includes(B23.slice(B23.indexOf('\n'), B23.indexOf('📊 PUNTAJE')).trimEnd()),
         '17aj. TÍTULO propio: cambio determinista sin generación (el tipo EXAMEN se conserva: «📝 EXAMEN · …»); escritura literal exacta; combinado con una ampliación en UNA versión, lo demás byte a byte')
+      // ---------- Ronda 24 REAL: autoridad por defecto y modelo de puntaje conservado ----------
+      const B24 = readFileSync('scripts/fixtures/ediciones/r24-t1-viaje-gota-titulo.txt', 'utf8'), R24 = readFileSync('scripts/fixtures/ediciones/r24-t2-anexo-real-c7-escala.txt', 'utf8')
+      const M24 = 'Agrega al final exactamente la siguiente pregunta:\n\n¿Cuánto es 3 × 4?\n\na) 12\nb) 14\nc) 12\nd) 16\n\nRespuesta correcta: a)\nExplicación: Multiplicar 3 por 4 da como resultado 12.\n\nConserva intactas las cinco preguntas anteriores, sus respuestas, explicaciones y el título. Mantén el valor de 2 puntos por pregunta y actualiza el puntaje total.'
+      // Lo que escribió el generador real: c) 12, la explicación ampliada y una conversión sobre 10 no pedida.
+      const puntajeReal = R24.slice(R24.indexOf('📊 PUNTAJE'), R24.indexOf('🔑')).trim()
+      const gen24 = `@@REACTIVOS_NUEVOS@@\n___ 6. ¿Cuánto es 3 × 4?\n\na) 12\nb) 14\nc) 12\nd) 16\n@@CLAVES_NUEVAS@@\nPregunta 6 — Respuesta correcta: a) 12\nMultiplicar 3 por 4 da como resultado 12, ya que la multiplicación es una suma repetida: 3 + 3 + 3 + 3 = 12. Las opciones b), c) y d) no corresponden al resultado de esta operación.\n@@PUNTAJE@@\n${puntajeReal}`
+      const alc24 = { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1, total: 12 }] }
+      const caso24 = async (m: string) => { const x = await parcial(B24, gen24, m, alc24); return { x, t: x.mensaje?.texto ?? '', reg: [...registro], res: (x.mensaje?.residuales ?? []).map((y) => `${y.reactivo}:${y.defecto}`).sort().join() } }
+      const k1 = await caso24(M24)
+      const r6 = (t: string) => t.slice(t.indexOf('6. ¿Cuánto es 3 × 4?'), t.indexOf('6. ¿Cuánto es 3 × 4?') + 60)
+      const previas = B24.slice(0, B24.indexOf('📊 PUNTAJE')).trimEnd()
+      verificar(k1.x.versionDe === 'msg-base' && k1.x.generaciones === 1 && r6(k1.t).includes('a) 12\nb) 14\nc) 12\nd) 16') && k1.t.trimEnd().endsWith('Pregunta 6 — Respuesta correcta: a) 12\nMultiplicar 3 por 4 da como resultado 12.') && !k1.t.includes('suma repetida')
+        && k1.res === '6:multiples_correctas,6:opciones_equivalentes' && k1.t.includes('Total de reactivos: 6') && k1.t.includes('Puntaje máximo: 12 puntos') && !/sobre 10/i.test(k1.t)
+        && k1.t.startsWith(previas) && k1.t.startsWith('📝 EXAMEN · El viaje de una gota\n') && k1.reg.some((l) => l.startsWith('[DOCENTE] proteccion ruta=anexo protegidos=6 autorizacion=no literal=si')) && k1.reg.some((l) => l.startsWith('[ANEXO] puntaje determinista')),
+        '17ak. Ronda 24 REAL: c) 12 y la explicación EXACTA del docente («Respuesta correcta: a)» ya no se confunde con una opción); avisos de opciones iguales y dos respuestas correctas; total 12 por actualización determinista, SIN la conversión sobre 10 que inventó el generador; título, 5 reactivos previos e identidad intactos; una versión')
+      const k2 = await caso24(M24.replace('Agrega al final exactamente la siguiente pregunta:', 'Agrega al final la siguiente pregunta:'))
+      verificar(r6(k2.t).includes('c) 12') && k2.res === '6:multiples_correctas,6:opciones_equivalentes' && k2.reg.some((l) => l.startsWith('[DOCENTE] proteccion ruta=anexo protegidos=6 autorizacion=no literal=no')) && !k2.reg.some((l) => l.includes('r6.programatica')),
+        '17al. AUTORIDAD POR DEFECTO: sin «exactamente» ni «tal cual», el contenido dictado tampoco se repara (c) 12 y sus avisos), y la reparación ni siquiera se ejecuta sobre él')
+      const k3 = await caso24(M24.replace('Agrega al final exactamente la siguiente pregunta:', 'Agrega al final la siguiente pregunta y corrige cualquier defecto que tenga:'))
+      verificar(!r6(k3.t).includes('c) 12') && !k3.res.includes('6:') && k3.reg.some((l) => l.startsWith('[DOCENTE] proteccion ruta=anexo protegidos=- autorizacion=zona')),
+        '17am. Con AUTORIZACIÓN expresa de corregir lo dictado, la reparación existente sí corrige el defecto (y ya no hay aviso)')
+      // Ampliación con escala previa: se conserva y recalcula; si el generador la quita, rechazo seguro.
+      const fragSinTabla = frag.replace(/@@PUNTAJE@@[\s\S]*$/, '@@PUNTAJE@@\n📊 PUNTAJE\nCada reactivo vale 1.5 puntos.\nPuntaje bruto máximo: 15 puntos (10 × 1.5)')
+      const sinTabla = await parcial(B23, fragSinTabla, 'Agrega dos preguntas al final sobre el ciclo del agua.', { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] })
+      const regSinTabla = [...registro]
+      const conTabla = await parcial(B23, frag, 'Agrega dos preguntas al final sobre el ciclo del agua.', { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] })
+      verificar(!sinTabla.versionDe && regSinTabla.some((l) => l.startsWith('[ANEXO] puntaje_modelo_no_conservado conceptos=') && l.includes('formula') && l.includes('tabla')) && conTabla.versionDe === 'msg-base' && (conTabla.mensaje?.texto ?? '').includes('Calificación sobre 10: puntos obtenidos × 10 ÷ 15') && (conTabla.mensaje?.texto ?? '').includes('10 aciertos → 10.0'),
+        '17an. Ampliación CON escala previa: se conserva y se recalcula (sobre 10 con 15 puntos y su tabla); si la sección generada QUITA la escala o la tabla sin que se pidiera, rechazo seguro sin versión')
     }
     // Créditos agotados: mensaje profesional sin invitar a reintentar ni
     // exponer detalles; el diagnóstico queda en el registro; sin reintentos.

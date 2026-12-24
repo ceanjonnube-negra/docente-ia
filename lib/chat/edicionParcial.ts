@@ -879,7 +879,7 @@ function reparacionProgramatica(texto: string, numero: number, defectos: Defecto
 // como zona por generar (fase 2). Ponderaciones, penalizaciones, bonos o
 // referencias no interpretables: documento vigente.
 type ParcheDependencia = Parche & { unidad: string; dependencia: string }
-function dependenciasDePuntaje(texto: string, n: number, m: number): { parches: ParcheDependencia[]; valor: number | null; valorQ: Racional | null; generar: (Rango & { unidad: string }) | null } | { motivo: string } {
+export function dependenciasDePuntaje(texto: string, n: number, m: number): { parches: ParcheDependencia[]; valor: number | null; valorQ: Racional | null; generar: (Rango & { unidad: string }) | null } | { motivo: string } {
   const refs = referenciasEstructurales(texto)
   if (!refs) return { motivo: 'referencias_no_interpretables' }
   if (refs.dudosas.length) return { motivo: `cantidad_${refs.dudosas[0]}` }
@@ -921,9 +921,20 @@ function dependenciasDePuntaje(texto: string, n: number, m: number): { parches: 
       parches.push({ inicio: seccion.inicio + c.inicio, fin: seccion.inicio + c.inicio + c.texto.length, texto: cifraTotal, unidad: unidadSeccion, dependencia: 'total' })
       sinTotales = sinTotales.slice(0, c.inicio) + ' '.repeat(c.texto.length) + sinTotales.slice(c.inicio + c.texto.length)
     }
+    // Cantidad de reactivos rotulada en la sección («Total de reactivos: 5»,
+    // «Número de preguntas: 5», «Preguntas: 5»): dependencia determinista.
+    let cantidadesSeccion = 0
+    for (const mc of sinTotales.matchAll(/\b(?:(?:total|numero|cantidad)\s+de\s+)?(?:reactivos|preguntas|ejercicios|problemas)\s*:\s*(\d+)\b/g)) {
+      if (Number(mc[1]) !== n) return { motivo: 'cantidad_contradictoria' }
+      const inicioCifra = mc.index! + mc[0].lastIndexOf(mc[1])
+      parches.push({ inicio: seccion.inicio + inicioCifra, fin: seccion.inicio + inicioCifra + mc[1].length, texto: escribirCifra(mc[1], m), unidad: unidadSeccion, dependencia: 'cantidad' })
+      cantidadesSeccion++
+    }
     // Escala: transformación determinista inequívoca o zona por generar.
     const escala = lectura.rangos.length ? escalaTransformada(seccion.texto, lectura, valor, n, m) : { parches: [] as Parche[] }
-    const otrasCifras = lectura.denominadores.length > 0 || lectura.resto.some((x) => x === n || (totalQ !== null && iguales_(racionalDeLectura(x), totalQ)))
+    let pendientesCantidad = cantidadesSeccion
+    const restoSinCantidad = lectura.resto.filter((x) => !(x === n && pendientesCantidad-- > 0))
+    const otrasCifras = lectura.denominadores.length > 0 || restoSinCantidad.some((x) => x === n || (totalQ !== null && iguales_(racionalDeLectura(x), totalQ)))
     if ('generar' in escala || otrasCifras) generar = { inicio: seccion.inicio, fin: seccion.fin, unidad: unidadSeccion }
     else escala.parches.forEach((p) => parches.push({ inicio: seccion.inicio + p.inicio, fin: seccion.inicio + p.fin, texto: p.texto, unidad: unidadSeccion, dependencia: 'escala' }))
     if (generar) for (let i = parches.length - 1; i >= 0; i--) if (parches[i].unidad === unidadSeccion) parches.splice(i, 1)
