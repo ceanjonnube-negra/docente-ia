@@ -543,7 +543,7 @@ export function repararIntegridad(texto: string, o: { opcionesEsperadas?: number
 // semantica: 'diferida' si V4 revisará después de la entrega (su resultado
 // va en su propia línea [SEMANTICA]); la entrega nunca declara semántica
 // revisada, respaldada ni validada.
-export function nivelesDeValidacion(texto: string, semanticaPendiente: number, semantica: 'diferida' | null = null): string {
+export function nivelesDeValidacion(texto: string, semanticaPendiente: number, semantica: 'diferida' | 'revisada' | null = null): string {
   const reactivos = reactivosDe(texto)
   const estados = reactivos.map(evaluarReactivo)
   const estructura = reactivos.filter((r) => !integridadDe(r).length).length
@@ -572,7 +572,8 @@ export function residualesDe(texto: string, o: { opcionesEsperadas?: number | nu
     ...a.problemas.map((p) => (p.problema === 'opciones_duplicadas' ? { ...p, problema: 'opciones_equivalentes' as const } : p)).filter((p) => validos.has(p.problema) && p.numero >= 1 && p.numero <= 99).map((p) => ({ reactivo: p.numero, defecto: p.problema as Residual['defecto'] })),
     ...a.material.filter((m) => validos.has(m)).map((m) => ({ reactivo: null, defecto: m as Residual['defecto'] })),
     ...(o.textoMezclado ? palabrasMezcladas(texto).map((p) => { const n = reactivoEnPosicion(zonas, p.posicion); return { reactivo: n !== null && n >= 1 && n <= 99 ? n : null, defecto: 'texto_mezclado' as const } }) : []),
-    ...(o.semantica ?? []).filter((r) => r.defecto === 'afirmacion_dudosa'),
+    // Defectos que solo confirma una revisión semántica (nunca un marcador léxico).
+    ...(o.semantica ?? []).filter((r) => r.defecto === 'afirmacion_dudosa' || r.defecto === 'distractor_condicionado'),
   ]
   return lista.filter((r, i) => lista.findIndex((x) => x.reactivo === r.reactivo && x.defecto === r.defecto) === i).slice(0, MAXIMO_RESIDUALES)
 }
@@ -715,7 +716,7 @@ export function aceptarReparacion(antes: string, despues: string, numero: number
 
 type ClienteMensajes = { messages: { create: (p: never, o?: never) => Promise<unknown> } }
 
-export async function repararMaterial(cliente: ClienteMensajes, texto: string, reparacion: SolicitudReparacion, opciones: { destino?: ContextoEducativo | null; senal?: AbortSignal } = {}): Promise<ResultadoReparacion> {
+export async function repararMaterial(cliente: ClienteMensajes, texto: string, reparacion: SolicitudReparacion, opciones: { destino?: ContextoEducativo | null; senal?: AbortSignal; sinIA?: boolean } = {}): Promise<ResultadoReparacion> {
   const t0 = Date.now()
   const solicitados = reactivosParaReparar(texto, reparacion)
   const objetivos = (t: string) => auditarReactivos(t).problemas.filter((p) => OBJETIVOS.has(p.problema)).length
@@ -753,33 +754,20 @@ export async function repararMaterial(cliente: ClienteMensajes, texto: string, r
     return { ...base, texto: actual, cambio: actual !== texto, cambios, reactivos: orden, programaticas, enviadosIA: pendientes.length, residuales: objetivos(actual), estado: aplicadas === solicitados.length ? 'reparado' : aplicadas ? 'parcial' : 'sin_cambios', ms: Date.now() - t0, ...extra }
   }
   if (!pendientes.length) return cierre()
+  // Con la revisión semántica localizada activa, ESTA llamada no se hace: los
+  // pendientes siguen como defectos y los atiende la revisión (una sola llamada
+  // adicional por turno, nunca dos).
+  if (opciones.sinIA) { for (const p of pendientes) reactivos.push({ numero: p.numero, resultado: 'pendiente_ia', motivo: 'revision_semantica', via: 'ia' }); return cierre({ enviadosIA: 0 }) }
   const contenido = solicitudReparacion(pendientes, opciones.destino ?? null)
   const sinRespuesta = (motivo: string) => { for (const s of pendientes) reactivos.push({ numero: s.numero, resultado: 'sin_respuesta', motivo, via: 'ia' }) }
-  type Respuesta = { content?: { type: string; text?: string }[]; stop_reason?: string; usage?: { input_tokens?: number; output_tokens?: number } }
-  let respuesta: Respuesta
-  try {
-    respuesta = await cliente.messages.create({
-      model: MODELO_REPARACION,
-      max_tokens: LIMITES_REPARACION.tokensSalida,
-      system: instruccionesReparacion(),
-      output_config: { effort: LIMITES_REPARACION.esfuerzo, format: { type: 'json_schema', schema: ESQUEMA } },
-      messages: [{ role: 'user', content: contenido }],
-    } as never, { timeout: LIMITES_REPARACION.tiempoMs, maxRetries: 0, ...(opciones.senal ? { signal: opciones.senal } : {}) } as never) as Respuesta
-  } catch (e) {
-    const motivo = motivoErrorApi(e)
-    sinRespuesta(motivo)
-    // Sin uso reportado: la facturación de una llamada interrumpida es desconocida.
-    return cierre({ estado: programaticas ? 'parcial' : 'error', motivoError: motivo, llamadas: 1, caracteresSolicitud: contenido.length, costoUsd: null })
-  }
-  const uso = { entrada: respuesta.usage?.input_tokens ?? 0, salida: respuesta.usage?.output_tokens ?? 0 }
-  const costoUsd = respuesta.usage ? costoEstimadoUsd(MODELO_REPARACION, { entrada: uso.entrada, salida: uso.salida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) : null
-  const comun = { llamadas: 1, uso, caracteresSolicitud: contenido.length, costoUsd }
+  const r = await llamarModeloReparacion(cliente, { system: instruccionesReparacion(), contenido, esquema: ESQUEMA, esfuerzo: LIMITES_REPARACION.esfuerzo, tokensSalida: LIMITES_REPARACION.tokensSalida, tiempoMs: LIMITES_REPARACION.tiempoMs, senal: opciones.senal })
+  // Sin uso reportado: la facturación de una llamada interrumpida es desconocida.
+  if ('excepcion' in r) { sinRespuesta(r.excepcion); return cierre({ estado: programaticas ? 'parcial' : 'error', motivoError: r.excepcion, llamadas: 1, caracteresSolicitud: contenido.length, costoUsd: null }) }
+  const comun = { llamadas: 1, uso: r.uso, caracteresSolicitud: contenido.length, costoUsd: r.costoUsd }
   const fallo = (motivo: string) => { sinRespuesta(motivo); return cierre({ ...comun, estado: programaticas ? 'parcial' : 'error', motivoError: motivo }) }
-  if (respuesta.stop_reason === 'max_tokens') return fallo('truncado')
-  if (respuesta.stop_reason === 'refusal') return fallo('negativa')
-  let datos: { reparaciones?: unknown; no_reparables?: unknown } | undefined
-  try { datos = JSON.parse(respuesta.content?.find((b) => b.type === 'text')?.text ?? '') } catch { datos = undefined }
-  if (!datos || !Array.isArray(datos.reparaciones) || !Array.isArray(datos.no_reparables)) return fallo('json_invalido')
+  if ('fallo' in r) return fallo(r.fallo)
+  const datos = r.datos as { reparaciones?: unknown; no_reparables?: unknown }
+  if (!Array.isArray(datos.reparaciones) || !Array.isArray(datos.no_reparables)) return fallo('json_invalido')
   const propuestas = (datos.reparaciones as unknown[]).filter((p): p is Propuesta => !!p && typeof p === 'object' && Number.isInteger((p as Propuesta).reactivo) && Array.isArray((p as Propuesta).opciones) && (p as Propuesta).opciones.every((o) => o && typeof o.letra === 'string' && typeof o.texto === 'string') && typeof (p as Propuesta).clave === 'string' && typeof (p as Propuesta).procedimiento === 'string')
   const noReparables = new Set((datos.no_reparables as unknown[]).filter((n): n is number => Number.isInteger(n)))
   // Solo los reactivos SOLICITADOS (lo demás que devuelva el modelo se ignora),
@@ -796,6 +784,37 @@ export async function repararMaterial(cliente: ClienteMensajes, texto: string, r
     reactivos.push({ numero: s.numero, resultado: 'aplicada', motivo: 'validada', via: 'ia' })
   }
   return cierre(comun)
+}
+
+// La ÚNICA llamada de reparación con IA (programática fallida y revisión
+// semántica localizada): un modelo, salida JSON con esquema, sin reintentos,
+// con tiempo límite propio y la señal de cancelación del turno.
+type RespuestaModelo = { content?: { type: string; text?: string }[]; stop_reason?: string; usage?: { input_tokens?: number; output_tokens?: number } }
+export type LlamadaReparacion =
+  | { datos: Record<string, unknown>; uso: { entrada: number; salida: number }; costoUsd: number | null }
+  | { fallo: string; uso: { entrada: number; salida: number }; costoUsd: number | null }
+  | { excepcion: string; cancelada: boolean }
+export async function llamarModeloReparacion(cliente: ClienteMensajes, p: { system: string; contenido: string; esquema: unknown; esfuerzo: 'low' | 'medium'; tokensSalida: number; tiempoMs: number; senal?: AbortSignal }): Promise<LlamadaReparacion> {
+  let respuesta: RespuestaModelo
+  try {
+    respuesta = await cliente.messages.create({
+      model: MODELO_REPARACION,
+      max_tokens: p.tokensSalida,
+      system: p.system,
+      output_config: { effort: p.esfuerzo, format: { type: 'json_schema', schema: p.esquema } },
+      messages: [{ role: 'user', content: p.contenido }],
+    } as never, { timeout: p.tiempoMs, maxRetries: 0, ...(p.senal ? { signal: p.senal } : {}) } as never) as RespuestaModelo
+  } catch (e) {
+    return { excepcion: motivoErrorApi(e), cancelada: !!p.senal?.aborted }
+  }
+  const uso = { entrada: respuesta.usage?.input_tokens ?? 0, salida: respuesta.usage?.output_tokens ?? 0 }
+  const costoUsd = respuesta.usage ? costoEstimadoUsd(MODELO_REPARACION, { entrada: uso.entrada, salida: uso.salida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) : null
+  if (respuesta.stop_reason === 'max_tokens') return { fallo: 'truncado', uso, costoUsd }
+  if (respuesta.stop_reason === 'refusal') return { fallo: 'negativa', uso, costoUsd }
+  let datos: unknown
+  try { datos = JSON.parse(respuesta.content?.find((b) => b.type === 'text')?.text ?? '') } catch { datos = undefined }
+  if (!datos || typeof datos !== 'object' || Array.isArray(datos)) return { fallo: 'json_invalido', uso, costoUsd }
+  return { datos: datos as Record<string, unknown>, uso, costoUsd }
 }
 
 // Telemetría sin contenido.

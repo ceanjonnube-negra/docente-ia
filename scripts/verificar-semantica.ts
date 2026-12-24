@@ -73,8 +73,8 @@ function simulado(respuesta: unknown | (() => unknown)) {
     && ['2πr', 'Δt = 5 s', 'μm', 'Москва'].every((t) => !palabrasMezcladas(t).length),
     '3a. texto_mezclado determinista (fórmulas y palabras en otro alfabeto excluidas); el texto no se translitera')
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
-  verificar(/if \(\(correccionActiva\(\) \|\| reparacionActiva\(\)\) && o\.residuales !== false\) \{\s*try \{ residuales = residualesDe\(actual, \{ opcionesEsperadas: opcionesSolicitadas\(String\(mensaje \?\? ''\)\), textoMezclado: true \}\)/.test(ruta) && !/semantica: semantico|afirmacion_dudosa/.test(ruta),
-    '3b. En la ruta los residuales son solo deterministas (texto_mezclado ligado al control estructural); ninguno nace del juicio del modelo')
+  verificar(/if \(\(correccionActiva\(\) \|\| reparacionActiva\(\)\) && o\.residuales !== false\) \{\s*try \{ residuales = residualesDe\(actual, \{ opcionesEsperadas: opcionesSolicitadas\(String\(mensaje \?\? ''\)\), textoMezclado: true, semantica: revision\?\.residualesSemanticos \}\)/.test(ruta) && !/semantica: semantico|afirmacion_dudosa/.test(ruta),
+    '3b. En la ruta los residuales son deterministas, salvo los que la revisión semántica localizada confirma con justificación y quedan sin resolver (residualesSemanticos); V4 nunca los crea')
 
   // 4. V4 (configuración H) como capacidad: nunca modifica ni crea avisos
   const s7 = simulado(RESPUESTAS['H-r7-estados-6'])
@@ -143,8 +143,8 @@ function simulado(respuesta: unknown | (() => unknown)) {
   const o7 = await observar(puro, null, vacio)
   verificar(/alcance=completo/.test(o6.linea) && o7.llamadas.length === 0 && /motivo=cubierto_determinista/.test(o7.linea) && contenidoConceptualPendiente(`${puro}\nExplicación: Las fracciones siempre se suman sumando numeradores porque el denominador nunca cambia.`) && !seleccionarModelo(puro, { perfil: { tipos: ['operaciones_verificables'], riesgo: 'alto' } as never }).verificar,
     '6e. Si cambia el contexto canónico, la revisión es completa; cubierto por el cálculo: cero llamadas; con explicación conceptual sí se revisa')
-  verificar(/after\(async \(\) => \{\s*if \(!observacionDelTurno\) return\s*const linea = await observarVerificacion/.test(ruta) && /if \(observacionActiva\(\) \|\| semanticaActiva\(\)\) \{/.test(ruta) && !/verificarSemantico/.test(ruta),
-    '6c. La ruta no espera a V4: solo se programa en after(), después de la entrega')
+  verificar(/after\(async \(\) => \{\s*if \(!observacionDelTurno\) return\s*const linea = await observarVerificacion/.test(ruta) && /if \(observacionActiva\(\)\) \{/.test(ruta) && !/verificarSemantico/.test(ruta),
+    '6c. La ruta no espera a V4: solo se programa en after(), después de la entrega, y únicamente con su propia bandera')
 
   // 7. Continuidad de fuentes en ediciones
   verificar(contenidoConservado(T3R8, T4R8) && !contenidoConservado(T3R8, quitado) && !contenidoConservado(T3R8, otroGrado) && !contenidoConservado(T3R8, T4R8.replace(/^Tema:.*$/m, 'Tema: Otro tema')),
@@ -153,8 +153,8 @@ function simulado(respuesta: unknown | (() => unknown)) {
     && !contenidoConservado(T3R8.replace(/^Fase:.*\n/m, ''), T4R8.replace(/^Fase:.*\n/m, ''), CTX4),
     '7c. Texto idéntico NO basta: si el contexto canónico del turno cambió, o no se puede demostrar que coincide con el del documento, no se hereda')
   const heredada = leerFuentesConfirmadas([{ tipo: 'acervo', identidad: 'ref:sep:programa-sintetico-fase-4', autoridad: 'curricular', titulo: 'Programa sintético', url: 'https://www.gob.mx/sep', pagina: 12, ciclo: null, edicionAnterior: false, nota: null, consultadoEn: '2026-12-22T00:00:00Z', heredada: true }])
-  verificar(heredada.length === 1 && (heredada[0] as { heredada?: boolean }).heredada === true && /heredarFuentesDeEdicion\(referente\.texto, consolidadoEdicion\.texto, 'edicion'\)/.test(ruta) && ruta.includes("conversacionPropia() : null, referente, fuentesDelReferente)"),
-    '7b. La fuente heredada se distingue de la nueva y se lee de la fila canónica del servidor (RLS), nunca del cliente')
+  verificar(heredada.length === 1 && (heredada[0] as { heredada?: boolean }).heredada === true && /heredarFuentesDeEdicion\(referente\.texto, consolidadoEdicion\.texto, 'edicion'\)/.test(ruta) && ruta.includes("conversacionPropia() : null, referente, fuentesDelReferente, residualesDelReferente)"),
+    '7b. La fuente heredada (y los residuales vigentes) se leen de la fila canónica del servidor (RLS) en la misma lectura, nunca del cliente')
 
   // 8. Niveles de la entrega (sin semántica declarada)
   verificar(nivelesDeValidacion(T4R8, 0, 'diferida').endsWith('semantica_respaldada=0 semantica_validada=0 verificacion_semantica=diferida') && nivelesDeValidacion(T4R8, 0).endsWith('verificacion_semantica=no_aplica')

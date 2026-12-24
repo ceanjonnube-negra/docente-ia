@@ -11,7 +11,7 @@ import { tipoDelDocumento } from '../lib/asistente/confirmacionOperacion'
 import { advertenciaDeResiduales, leerResiduales } from '../lib/verificacion/advertencia'
 import { ajustarCitas, corregirMaterial } from '../lib/verificacion/correccion'
 import { auditarReactivos, evaluarReactivo, integridadDe, reactivosDe } from '../lib/verificacion/reactivos'
-import { APIConnectionTimeoutError, APIUserAbortError } from '@anthropic-ai/sdk'
+import { APIConnectionTimeoutError, APIError, APIUserAbortError } from '@anthropic-ai/sdk'
 import { costoEstimadoUsd, medirCliente, TelemetriaTurno } from '../lib/asistente/telemetriaUso'
 import { marcadorFuentesConfirmadas, marcadorResiduales, mensajeDeRespuesta } from '../lib/asistente/textoFinalChat'
 import { textoParaCopiar } from '../lib/asistente/copiarRespuesta'
@@ -159,6 +159,10 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
   const soloCodigo = (x: typeof rT) => problemas(x.r.texto).join() === 'r4.sin_opcion_correcta'
   verificar(rT.r.motivoError === 'timeout' && rT.r.costoUsd === null && soloCodigo(rT) && rI.r.motivoError === 'json_invalido' && soloCodigo(rI) && rM.r.motivoError === 'truncado' && soloCodigo(rM) && timeout.llamadas.length === 1,
     '5a. Timeout (tipo real de la SDK), salida inválida o truncada → se conservan las reparaciones programáticas, sin reintentos; costo del timeout DESCONOCIDO (no cero)')
+  const apiError = (status: number, message: string) => APIError.generate(status, { type: 'error', error: { type: 'invalid_request_error', message } }, message, new Headers())
+  verificar(motivoErrorApi(apiError(400, 'You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.')) === 'api:limite_uso' && motivoErrorApi(apiError(400, 'Your credit balance is too low')) === 'api:limite_uso' && motivoErrorApi(apiError(429, 'rate')) === 'api:limite_uso'
+    && motivoErrorApi(apiError(400, 'output_config.format: invalid schema')) === 'api:solicitud_incompatible' && motivoErrorApi(apiError(529, 'overloaded')) === 'api:529',
+    '7a2. Códigos seguros de error de la API: límite de uso o presupuesto (mensaje real del 23-dic), solicitud incompatible y estado HTTP para los demás; el mensaje nunca se registra')
   verificar(motivoErrorApi(new APIConnectionTimeoutError()) === 'timeout' && motivoErrorApi(new APIUserAbortError()) === 'cancelada' && motivoErrorApi(new Error('x')).startsWith('excepcion:'),
     '5b. Clasificación de timeout y cancelación por los tipos reales de error de la SDK (reparación y observación)')
   verificar(advertenciaMaterial(rT.r.texto) === 'Revisa antes de usar: el reactivo 4 no tiene ninguna opción correcta. Puedes pedirme que lo corrija.' && advertenciaMaterial(t1.r.texto) === null && advertenciaMaterial(T5) === null,
@@ -317,6 +321,156 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
     const pr = pendienteR.reactivos.find((x) => x.numero === 1)
     verificar(pr?.resultado === 'aplicada' && pr.semantica === 'pendiente' && /semantica_pendiente=1 semantica_respaldada=0 semantica_validada=0/.test(nivelesDeValidacion(pendienteR.texto, pendienteR.reactivos.filter((x) => x.semantica).length)),
       '19f. Reparación con dependencia semántica (valor sustituido como resultado intermedio): se aplica con revisión semántica PENDIENTE y nunca suma como validación semántica')
+    // ---------- 20. Revisión semántica localizada (cliente simulado, sin IA) ----------
+    const { revisionSemanticaLocalizada, incidenciasSemanticas, lineaRevisionSemantica, planificarEdicion } = await import('../lib/chat/edicionParcial')
+    type Llamada = { system: string; contenido: string; modelo: string; esfuerzo: string; maxTokens: number }
+    const simulado = (respuesta: unknown | ((c: Llamada) => unknown), o: { error?: unknown; esperaMs?: number } = {}) => {
+      const llamadas: Llamada[] = []
+      const cliente = { messages: { create: async (p: { system: string; model: string; max_tokens: number; output_config: { effort: string }; messages: { content: string }[] }, op?: { signal?: AbortSignal }) => {
+        const c = { system: p.system, contenido: p.messages[0].content, modelo: p.model, esfuerzo: p.output_config.effort, maxTokens: p.max_tokens }
+        llamadas.push(c)
+        if (o.esperaMs) await new Promise((fin, falla) => { const t = setTimeout(fin, o.esperaMs); op?.signal?.addEventListener('abort', () => { clearTimeout(t); falla(new APIUserAbortError()) }) })
+        if (o.error) throw o.error
+        const datos = typeof respuesta === 'function' ? (respuesta as (c: Llamada) => unknown)(c) : respuesta
+        return { content: [{ type: 'text', text: JSON.stringify(datos) }], stop_reason: 'end_turn', usage: { input_tokens: 4000, output_tokens: 1200 } }
+      } } }
+      return { cliente, llamadas }
+    }
+    const zonasDe = (t: string, n: number, aspectos: string[]) => { const d = planificarEdicion(t, { cambios: [{ operacion: 'corregir', objetivo: [`R${n}`], aspectos }] } as never, null, { porZonas: true }); return d.via === 'parches' ? Object.fromEntries(d.plan.generar.map((g) => [g.unidad, t.slice(g.inicio, g.fin)])) : {} as Record<string, string> }
+    const fuera = (t: string, ns: number[]) => { let x = t; for (const n of ns) for (const [, z] of Object.entries(zonasDe(t, n, ['enunciado', 'opciones', 'clave', 'explicacion']))) x = x.replace(z, '#'); return x }
+    // Base real: T1 de la ronda 19 tras la reparación determinista (R5 y R7 rechazadas → residual; R1 y R2 señales).
+    const BASE20 = r1.texto
+    const inc = incidenciasSemanticas(BASE20, r1)
+    const z5 = zonasDe(BASE20, 5, ['opciones', 'clave', 'explicacion']), z7 = zonasDe(BASE20, 7, ['opciones', 'clave', 'explicacion']), z2 = zonasDe(BASE20, 2, ['opciones', 'explicacion'])
+    const corr5 = { numero: 5, veredicto: 'corregir', motivo: 'opciones_equivalentes', zonas: [{ id: 'R5', contenido: z5.R5.replace('b) 4/6', 'b) 1/3') }, { id: 'R5.clave', contenido: z5['R5.clave'].replace('(3/4, 4/6, 2/3)', '(3/4, 1/3, 2/3)') }] }
+    const corr7 = { numero: 7, veredicto: 'corregir', motivo: 'opciones_equivalentes', zonas: [{ id: 'R7', contenido: z7.R7.replace('c) 3/6', 'c) 4/6') }, { id: 'R7.clave', contenido: z7['R7.clave'].replace('3/6 a 1/2', '4/6 a 2/3') }] }
+    const corr2 = { numero: 2, veredicto: 'corregir', motivo: 'condicion_irrelevante', zonas: [{ id: 'R2', contenido: z2.R2.replace(/d\) 4\/8 — pero solo si[^\n]*/, 'd) 1/4') }] }
+    const legit1 = { numero: 1, veredicto: 'legitimo', motivo: 'condicion_pertinente', zonas: [] }
+    const s1 = simulado({ reactivos: [corr5, corr7, corr2, legit1] })
+    const rv1 = await revisionSemanticaLocalizada(s1.cliente as never, BASE20, { reparacion: r1, destino: DESTINO, evidencia: 'Las fracciones equivalentes representan la misma cantidad.' })
+    const res = (rv: typeof rv1, n: number) => rv.reactivos.find((x) => x.numero === n)
+    console.info('   · ' + lineaRevisionSemantica(rv1, 'chat').replace(/ detalle=.*/, ''))
+    verificar(inc.map((x) => `${x.numero}:${x.motivo}`).join() === '5:defecto,7:defecto,1:senal,2:senal' && s1.llamadas.length === 1 && s1.llamadas[0].modelo === 'claude-haiku-5-5' && s1.llamadas[0].esfuerzo === 'medium' && s1.llamadas[0].maxTokens === 8000
+      && ['### Reactivo 5', '### Reactivo 7', '### Reactivo 1', '### Reactivo 2'].every((x) => s1.llamadas[0].contenido.includes(x)) && !s1.llamadas[0].contenido.includes('### Reactivo 3'),
+      '20a. Selección determinista priorizada (defectos comprobados → señales) y UNA sola llamada agrupada (Haiku 5.5, effort medium, 8 000 tokens con razonamiento) solo con los reactivos con incidencias')
+    verificar(res(rv1, 5)?.resultado === 'completa' && res(rv1, 7)?.resultado === 'completa' && res(rv1, 2)?.resultado === 'completa' && res(rv1, 1)?.resultado === 'descartada'
+      && !residualesDe(rv1.texto).length && fuera(rv1.texto, [2, 5, 7]) === fuera(BASE20, [2, 5, 7]) && rv1.texto.includes('(3/4, 1/3, 2/3)') && !rv1.texto.includes('4/8 — pero solo si')
+      && JSON.stringify(zonasDe(rv1.texto, 1, ['opciones', 'explicacion'])) === JSON.stringify(zonasDe(BASE20, 1, ['opciones', 'explicacion'])),
+      '20b. Corrección conjunta de opciones y explicación (R5, R7) y del distractor condicionado (R2): completas por validación determinista; R1 legítima sin cambios (descartada, no «validada»); todo lo demás byte a byte')
+    // Cero llamadas sin incidencias.
+    const s0 = simulado({ reactivos: [] })
+    const limpio = readFileSync('scripts/fixtures/materiales-reales/examen-sistema-solar.txt', 'utf8')
+    const rv0 = await revisionSemanticaLocalizada(s0.cliente as never, limpio, {})
+    verificar(!incidenciasSemanticas(limpio).length && rv0.estado === 'sin_incidencias' && !s0.llamadas.length && rv0.texto === limpio, '20c. Sin incidencias: cero llamadas y el material queda idéntico')
+    // Mejora parcial: corrige las opciones pero deja una operación incorrecta en la explicación.
+    const DOBLE = '📝 EXAMEN\n\n✏️ REACTIVOS\n1. ¿Cuál fracción es equivalente a 6/12?\n\na) 1/2\nb) 2/3\nc) 4/6\nd) 1/5\n\n🔑 CLAVE DE RESPUESTAS\n1. Respuesta: a\nAl dividir entre 6: 6 ÷ 6 = 1 y 12 ÷ 6 = 3, lo que da 1/2.\n'
+    const zD = zonasDe(DOBLE, 1, ['opciones', 'clave', 'explicacion'])
+    const sP = simulado({ reactivos: [{ numero: 1, veredicto: 'corregir', motivo: 'opciones_equivalentes', zonas: [{ id: 'R1', contenido: zD.R1.replace('c) 4/6', 'c) 3/4') }] }] })
+    const rvP = await revisionSemanticaLocalizada(sP.cliente as never, DOBLE, {})
+    const antesP = residualesDe(DOBLE).map((x) => x.defecto).sort().join(), despuesP = residualesDe(rvP.texto).map((x) => x.defecto).sort().join()
+    console.info(`   · doble defecto: antes=${antesP} después=${despuesP} resultado=${res(rvP, 1)?.resultado}:${res(rvP, 1)?.detalle}`)
+    verificar(res(rvP, 1)?.resultado === 'parcial' && rvP.texto.includes('c) 3/4') && despuesP.length > 0 && despuesP.split(',').length < antesP.split(',').length,
+      '20d. Mejora parcial segura: se acepta, pero el defecto que sigue (operación incorrecta en la explicación) conserva su residual; la declaración del modelo no lo borra')
+    const sF = simulado({ reactivos: [{ numero: 1, veredicto: 'corregir', motivo: 'explicacion_incorrecta', zonas: [{ id: 'R1', contenido: zD.R1.replace('c) 4/6', 'c) 3/4') }, { id: 'R1.clave', contenido: zD['R1.clave'].replace('12 ÷ 6 = 3', '12 ÷ 6 = 2') }] }] })
+    const rvF = await revisionSemanticaLocalizada(sF.cliente as never, DOBLE, {})
+    verificar(res(rvF, 1)?.resultado === 'completa' && !residualesDe(rvF.texto).length && rvF.texto.includes('12 ÷ 6 = 2') && rvF.texto.includes('1. Respuesta: a'),
+      '20d2. Explicación matemáticamente incorrecta con la clave correcta (6 ÷ 6 = 1 y 12 ÷ 6 = 3): corregida junto con las opciones → completa; la clave no cambia')
+    // Rechazos: zona no solicitada, enunciado tocado, defecto nuevo, opción inexistente, veredictos contradictorios.
+    const caso = async (r: unknown, base = BASE20, extra = {}) => { const sx = simulado({ reactivos: [r] }); return revisionSemanticaLocalizada(sx.cliente as never, base, { reparacion: r1, ...extra }) }
+    const zonaAjena = await caso({ ...corr5, zonas: [...corr5.zonas, { id: 'R9', contenido: 'x' }] })
+    const enunciado = await caso({ ...corr2, zonas: [{ id: 'R2', contenido: z2.R2.replace('Don Aurelio', 'Doña Rosa').replace(/d\) 4\/8 — pero solo si[^\n]*/, 'd) 1/4') }] })
+    const nuevaCorrecta = await caso({ ...corr5, zonas: [{ id: 'R5', contenido: z5.R5.replace('b) 4/6', 'b) 2/4') }] })
+    const inexistente = await caso({ ...corr5, zonas: [{ id: 'R5', contenido: z5.R5.replace('b) 4/6', 'b) 1/3') }, { id: 'R5.clave', contenido: z5['R5.clave'].replace('(3/4, 4/6, 2/3)', '(3/4, 1/3, 2/3); la opción e) tampoco') }] })
+    const contradictorio = await caso({ ...legit1, numero: 5, zonas: corr5.zonas })
+    const legitimoDefecto = await caso({ numero: 5, veredicto: 'legitimo', motivo: 'sin_defecto', zonas: [] })
+    const corregirSinDefecto = await caso({ ...corr5, motivo: 'sin_defecto' })
+    console.info(`   · rechazos: ${[zonaAjena, enunciado, nuevaCorrecta, inexistente, contradictorio, legitimoDefecto, corregirSinDefecto].map((x) => x.reactivos.filter((y) => y.resultado !== 'omitida' && (y.numero === 5 || y.numero === 2)).map((y) => `r${y.numero}:${y.resultado}:${y.detalle}`).join('|')).join(' · ')}`)
+    const sinCambio = (rv: typeof rv1) => rv.texto === BASE20
+    verificar(res(zonaAjena, 5)?.detalle === 'zona_no_autorizada' && res(enunciado, 2)?.resultado === 'rechazada' && res(nuevaCorrecta, 5)?.resultado === 'rechazada' && res(inexistente, 5)?.detalle === 'opcion_inexistente'
+      && res(contradictorio, 5)?.detalle === 'veredicto_contradictorio' && res(legitimoDefecto, 5)?.resultado === 'pendiente' && res(corregirSinDefecto, 5)?.detalle === 'veredicto_contradictorio'
+      && [zonaAjena, enunciado, nuevaCorrecta, inexistente, contradictorio, legitimoDefecto, corregirSinDefecto].every(sinCambio) && residualesDe(legitimoDefecto.texto).some((x) => x.reactivo === 5),
+      '20e. Rechazos seguros sin cambiar nada: zona no solicitada, enunciado no autorizado, nueva respuesta correcta, explicación con opción inexistente y veredictos contradictorios; «legítimo» nunca borra un defecto comprobado')
+    // Residual semántico: solo con justificación concreta y sin resolver.
+    const noRep = await caso({ numero: 2, veredicto: 'no_reparable', motivo: 'condicion_irrelevante', zonas: [] })
+    const legit2 = await caso({ numero: 2, veredicto: 'legitimo', motivo: 'condicion_pertinente', zonas: [] })
+    verificar(JSON.stringify(noRep.residualesSemanticos) === JSON.stringify([{ reactivo: 2, defecto: 'distractor_condicionado' }]) && residualesDe(noRep.texto, { semantica: noRep.residualesSemanticos }).some((x) => x.reactivo === 2 && x.defecto === 'distractor_condicionado')
+      && !legit2.residualesSemanticos.length && !residualesDe(legit2.texto, { semantica: legit2.residualesSemanticos }).some((x) => x.defecto === 'distractor_condicionado') && res(noRep, 2)?.confirmadoPorModelo === true,
+      '20f. distractor_condicionado como residual SOLO si la revisión lo justifica (condición irrelevante) y queda sin resolver; confirmado por el modelo, distinto de los deterministas')
+    // Alcance: solo la explicación autorizada (edición parcial) → no puede tocar opciones.
+    const soloExpl = await caso(corr5, BASE20, { permitidos: (n: number) => (n === 5 ? ['explicacion'] : []) })
+    verificar(res(soloExpl, 5)?.detalle === 'zona_no_autorizada' && soloExpl.texto === BASE20 && soloExpl.omitidos.alcance === 3,
+      '20g. Alcance del docente (permitidos ∩ incidencia): con solo la explicación autorizada, la propuesta de cambiar opciones se rechaza; los reactivos sin alcance se omiten (no se revisan)')
+    // Fallos: tiempo agotado → resultado determinista; cancelación real → se propaga.
+    const sT = simulado({}, { error: new APIConnectionTimeoutError() })
+    const rvT = await revisionSemanticaLocalizada(sT.cliente as never, BASE20, { reparacion: r1 })
+    const control = new AbortController()
+    const sC = simulado({}, { esperaMs: 2000 })
+    setTimeout(() => control.abort(), 20)
+    let cancelada = ''
+    try { await revisionSemanticaLocalizada(sC.cliente as never, BASE20, { reparacion: r1, senal: control.signal }) } catch (e) { cancelada = (e as Error).message }
+    const sJ = simulado('no es json')
+    const rvJ = await revisionSemanticaLocalizada(sJ.cliente as never, BASE20, { reparacion: r1 })
+    verificar(rvT.estado === 'error' && rvT.motivoError === 'timeout' && rvT.texto === BASE20 && rvT.omitidos.tiempo === 4 && rvT.costoUsd === null && cancelada === 'revision_cancelada'
+      && rvJ.estado === 'error' && rvJ.texto === BASE20 && rvJ.reactivos.every((x) => x.resultado === 'pendiente'),
+      '20h. Tiempo agotado o respuesta inválida: se entrega el resultado determinista (incidencias pendientes, no «revisadas»); cancelación real del turno: se propaga sin decidir la entrega')
+    // Presupuesto con la salida máxima y límites de reactivos y zonas.
+    const sB = simulado({ reactivos: [] }), sL = simulado({ reactivos: [] })
+    const rvB = await revisionSemanticaLocalizada(sB.cliente as never, BASE20, { reparacion: r1, limites: { presupuestoUsd: 0.001 } })
+    const rvL = await revisionSemanticaLocalizada(sL.cliente as never, BASE20, { reparacion: r1, limites: { reactivos: 1 } })
+    verificar(!sB.llamadas.length && rvB.estado === 'omitida' && rvB.omitidos.presupuesto === 4 && rvB.texto === BASE20 && sL.llamadas.length === 1 && rvL.seleccionados === 1 && rvL.omitidos.limite === 3 && sL.llamadas[0].contenido.includes('### Reactivo 5') && !sL.llamadas[0].contenido.includes('### Reactivo 7'),
+      '20i. Presupuesto calculado con la salida MÁXIMA (3 000 tokens ya superan US$0.001: ninguna llamada); límite de reactivos: se conserva el de mayor prioridad')
+    // Otras materias: ciencias (legítima), historia y español (corrección).
+    const MAT = (bloque: string) => `📝 EXAMEN\n\n✏️ REACTIVOS\n${bloque}\n`
+    const HIST = MAT('1. ¿En qué año inició la Independencia de México?\n\na) 1810\nb) 1821\nc) 1810, pero solo si se cuenta desde el Grito de Dolores\nd) 1910\n\nRespuesta: a')
+    const ESP = MAT('1. ¿La palabra «árbol» lleva tilde?\n\na) Sí, porque es grave y no termina en n, s o vocal\nb) No, nunca\nc) Sí, pero solo si está al inicio de la oración\nd) No, porque es aguda\n\nRespuesta: a')
+    const CIE = MAT('1. ¿Comieron la misma cantidad de pastel Ana y Luis?\n\na) No\nb) Sí, porque 2/4 y 1/2 son equivalentes\nc) Tal vez\nd) Sí, pero solo si los pasteles son del mismo tamaño\n\nRespuesta: b')
+    const zH = zonasDe(HIST, 1, ['opciones', 'explicacion']), zE = zonasDe(ESP, 1, ['opciones', 'explicacion'])
+    const sH = simulado({ reactivos: [{ numero: 1, veredicto: 'corregir', motivo: 'condicion_irrelevante', zonas: [{ id: 'R1', contenido: zH.R1.replace('c) 1810, pero solo si se cuenta desde el Grito de Dolores', 'c) 1857') }] }] })
+    const sE = simulado({ reactivos: [{ numero: 1, veredicto: 'corregir', motivo: 'condicion_irrelevante', zonas: [{ id: 'R1', contenido: zE.R1.replace('c) Sí, pero solo si está al inicio de la oración', 'c) Sí, porque es aguda') }] }] })
+    const sCi = simulado({ reactivos: [{ numero: 1, veredicto: 'legitimo', motivo: 'condicion_pertinente', zonas: [] }] })
+    const rvH = await revisionSemanticaLocalizada(sH.cliente as never, HIST, {}), rvE = await revisionSemanticaLocalizada(sE.cliente as never, ESP, {}), rvC = await revisionSemanticaLocalizada(sCi.cliente as never, CIE, {})
+    verificar(res(rvH, 1)?.resultado === 'completa' && rvH.texto.includes('c) 1857') && res(rvE, 1)?.resultado === 'completa' && res(rvC, 1)?.resultado === 'descartada' && rvC.texto === CIE
+      && [sH, sE, sCi].every((x) => x.llamadas.length === 1),
+      '20j. Transversal: historia (año condicionado) y español (respuesta polar condicionada) corregidos; condición pertinente (mismo entero) descartada sin cambios')
+
+    // ---------- 20n–20p. Presupuesto de razonamiento, mínima intervención y motivo consistente ----------
+    const { LIMITES_SEMANTICA, instruccionesRevisionSemantica } = await import('../lib/chat/edicionParcial')
+    const { LIMITES_REPARACION } = await import('../lib/verificacion/reparacion')
+    const sS = simulado({ reactivos: [] })
+    const rvS = await revisionSemanticaLocalizada(sS.cliente as never, BASE20, { reparacion: r1, limites: { tokensSalida: 4_300 } })
+    const costoMax = (0.1 * Math.ceil(((instruccionesRevisionSemantica().length + 12_000) / 3) * 1.3) + 0.5 * LIMITES_SEMANTICA.tokensSalida) / 1e6
+    verificar(LIMITES_SEMANTICA.tokensSalida === 8000 && LIMITES_SEMANTICA.tiempoMs === 20_000 && LIMITES_SEMANTICA.esfuerzo === 'medium' && LIMITES_REPARACION.tokensSalida === 3000 && costoMax < LIMITES_SEMANTICA.presupuestoUsd
+      && rvS.omitidos.limite > 0 && rvS.reactivos.some((x) => x.detalle === 'limite:salida') && rvS.seleccionados >= 1 && sS.llamadas.length === 1,
+      '20n. Salida de 8 000 tokens solo en la revisión (la reparación antigua sigue en 3 000), 20 s y effort medium; la admisión reserva el razonamiento y omite por «salida» lo que no cabe; con 12 000 caracteres de entrada el máximo sigue < US$0.01')
+    const instr = instruccionesRevisionSemantica()
+    verificar(/NO es por sí misma un defecto/.test(instr) && /duda razonable, conserva el contenido/.test(instr) && /no lo cambies solo por contener una condición, compartir un valor con la respuesta o repetirla en parte/.test(instr) && /permite adivinar la respuesta sin comprender el contenido/.test(instr) && /Una condición legítima se conserva/.test(instr)
+      && /«opciones_equivalentes» solo si dos o más opciones valen lo mismo/.test(instr) && /«ambiguedad» o «requiere_enunciado»/.test(instr) && !/fracci|parcela|olla|naranja/i.test(instr),
+      '20o. Instrucciones transversales de mínima intervención: la señal no es defecto, la duda conserva, un distractor condicionado puede ser legítimo, motivos del catálogo; sin referencias a los fixtures')
+    const etiquetaMal = await caso({ ...corr2, motivo: 'opciones_equivalentes' })
+    const etiquetaBien = await caso(corr2)
+    verificar(res(etiquetaMal, 2)?.detalle === 'motivo_incompatible' && etiquetaMal.texto === BASE20 && res(etiquetaBien, 2)?.resultado === 'completa',
+      '20p. Una opción condicionada clasificada como «opciones_equivalentes» sin valores iguales comprobados se rechaza (motivo incompatible); con «condicion_irrelevante» la misma corrección se acepta')
+
+    // ---------- 20k–20m. Propagación, tipo de validación y máximo de una llamada ----------
+    const { residualesDeEdicion } = await import('../lib/chat/edicionParcial')
+    const T2b = R19T2
+    const finalR16 = T2b.replace(/d\) Sí, pero solo si la olla[^\n]*/, 'd) No, porque la olla es grande.')
+    const mezclado = residualesDeEdicion(T2b, finalR16, { reactivos: null },
+      [{ reactivo: 5, defecto: 'opciones_equivalentes' }],
+      [{ reactivo: 2, defecto: 'distractor_condicionado' }, { reactivo: 16, defecto: 'distractor_condicionado' }, { reactivo: 3, defecto: 'opciones_equivalentes' }, { reactivo: null, defecto: 'afirmacion_dudosa' }],
+      [{ reactivo: 17, defecto: 'distractor_condicionado' }, { reactivo: 2, defecto: 'distractor_condicionado' }])
+    const renumerado = residualesDeEdicion(T2b, T2b, { reactivos: { mapeo: Array.from({ length: 20 }, (_, i) => [i + 1, i === 1 ? 3 : i === 2 ? 2 : i + 1]), antes: 20, despues: 20 } } as never, [], [{ reactivo: 2, defecto: 'distractor_condicionado' }, { reactivo: 20, defecto: 'distractor_condicionado' }], [])
+    verificar(JSON.stringify(mezclado) === JSON.stringify([{ reactivo: 5, defecto: 'opciones_equivalentes' }, { reactivo: 2, defecto: 'distractor_condicionado' }, { reactivo: null, defecto: 'afirmacion_dudosa' }, { reactivo: 17, defecto: 'distractor_condicionado' }])
+      && JSON.stringify(renumerado) === JSON.stringify([{ reactivo: 20, defecto: 'distractor_condicionado' }]),
+      '20k. Residuales de una edición: deterministas del final (un determinista anterior ya resuelto NO se hereda); semánticos anteriores solo si su contenido sigue igual (R2 sí; R16 cuyas opciones cambiaron, no), con su número final (renumeración: R2→R3 con otras opciones → fuera); nuevos de la revisión; sin duplicados')
+    verificar(res(rv1, 5)?.validacion === 'determinista' && res(rv1, 7)?.validacion === 'determinista' && res(rv1, 2)?.validacion === 'modelo' && res(rv1, 1)?.validacion === undefined && /validacion=determinista:2,modelo:1/.test(lineaRevisionSemantica(rv1, 'chat')),
+      '20l. Una señal que desaparece del detector léxico NO es una corrección comprobada: R2 queda «modelo»; R5 y R7 «determinista» (sus defectos desaparecieron según los validadores); R1 descartada sin validación')
+    const sI = simulado({ reparaciones: [] })
+    const cI = corregirMaterial(T2R5)
+    const rI = await repararMaterial(sI.cliente as never, cI.texto, cI.reparacion, { sinIA: true })
+    verificar(!sI.llamadas.length && rI.enviadosIA === 0 && rI.reactivos.some((x) => x.resultado === 'pendiente_ia' && x.motivo === 'revision_semantica') && residualesDe(rI.texto).length > 0,
+      '20m. Con la revisión activa, la etapa antigua de reparación con IA no se ejecuta (sus reactivos quedan como defectos para la revisión): máximo una llamada adicional por turno')
+
     // Catálogo persistido: la última migración acepta exactamente la lista cerrada del código.
     const { DEFECTOS_RESIDUALES } = await import('../lib/verificacion/advertencia')
     const sql = readFileSync('supabase/migrations/20261228000000_residuales_distractor_condicionado.sql', 'utf8')

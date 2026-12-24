@@ -69,6 +69,13 @@ let contenidoCanonico: Record<string, unknown> = {}
 // V3-B: respuesta simulada de la llamada de reparación (cuerpo JSON o estado HTTP).
 let reparacionRuta: { reparaciones: unknown[]; no_reparables?: number[] } | number | null = null
 let llamadasReparacion: string[] = []
+// Revisión semántica localizada simulada: recibe las zonas del prompt (id → contenido actual) y devuelve el JSON.
+let revisionRuta: ((zonas: Record<string, string>, contenido: string) => unknown) | null = null
+let llamadasRevision: string[] = []
+// Cancelación simulada: la petición del cliente se aborta durante la revisión.
+let senalEnvio: AbortSignal | undefined
+let alRevisar: (() => void) | null = null
+const zonasDelPrompt = (contenido: string) => Object.fromEntries([...contenido.matchAll(/#### Zona (\S+)\n(?:Contexto \(solo lectura\):\n[\s\S]*?\n)?Contenido actual:\n([\s\S]*?)(?=\n\n#### Zona |\n\n### Reactivo |$)/g)].map((m) => [m[1], m[2]]))
 let retrasoReparacion = 0
 // V4: respuesta simulada de la revisión semántica (JSON o estado HTTP).
 let semanticaRuta: unknown = null
@@ -88,6 +95,14 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       llamadasSemantica.push(String(cuerpo.messages[0].content))
       if (typeof semanticaRuta === 'number' || !semanticaRuta) return json({ type: 'error', error: { type: 'api_error', message: 'falla simulada' } }, typeof semanticaRuta === 'number' ? semanticaRuta : 500)
       return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify(semanticaRuta) }], stop_reason: 'end_turn', usage: { input_tokens: 6400, output_tokens: 1900 } })
+    }
+    if (!cuerpo.stream && String(cuerpo.system ?? '').includes('Revisión semántica localizada')) {
+      const contenido = String(cuerpo.messages[0].content)
+      llamadasRevision.push(contenido)
+      alRevisar?.()
+      if ((init as { signal?: AbortSignal } | undefined)?.signal?.aborted) throw new DOMException('This operation was aborted', 'AbortError')
+      if (!revisionRuta) return json({ type: 'error', error: { type: 'api_error', message: 'falla simulada' } }, 500)
+      return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: JSON.stringify(revisionRuta(zonasDelPrompt(contenido), contenido)) }], stop_reason: 'end_turn', usage: { input_tokens: 4000, output_tokens: 1200 } })
     }
     if (!cuerpo.stream && String(cuerpo.system ?? '').includes('Reparas reactivos')) {
       llamadasReparacion.push(String(cuerpo.messages[0].content))
@@ -136,7 +151,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
 
   async function enviar(mensaje: string, extra: Record<string, unknown> = {}) {
     llamadas = []; registro = []; rpcs = []
-    const r = await chat.POST(new Request('http://localhost/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+    const r = await chat.POST(new Request('http://localhost/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, ...(senalEnvio ? { signal: senalEnvio } : {}), body: JSON.stringify({
       historial: [{ role: 'user', content: 'Hazme un examen de la consumación de la Independencia' }, { role: 'assistant', content: EXAMEN }],
       accessToken: 'valido', userId: USUARIO, conversacionId: CONV, mensaje, documentoReferente: { id: 'msg-examen', texto: EXAMEN }, ...extra,
     }) }) as never)
@@ -999,6 +1014,93 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     verificar(lineaN0(regInferido).includes('perfil=evaluacion_con_claves+operaciones_verificables:alto perfil_origen=inferido')
       && lineaN0(regModelo).includes('perfil=conceptual:medio perfil_origen=modelo') && lineaN0(regNada).includes('perfil=- perfil_origen=-'),
       '17f. [NIVEL0] registra el perfil y su origen: inferido si Nivel0 lo omite en un pedido de material; el del modelo nunca se sustituye; sin material no se infiere')
+    // ---------- Revisión semántica localizada en la ruta (CORRECCION_SEMANTICA, cliente simulado) ----------
+    process.env.CORRECCION_SEMANTICA = '1'
+    // Anexo real de la ronda 18: R13 (b) 2/4 = c) 1/2) se corrige en la MISMA entrega; R1–R12 intactos.
+    llamadasRevision = []; llamadasSemantica = []
+    revisionRuta = (zonas) => ({ reactivos: [{ numero: 13, veredicto: 'corregir', motivo: 'opciones_equivalentes', zonas: [
+      { id: 'R13', contenido: zonas.R13.replace('b) 2/4', 'b) 2/3') },
+      { id: 'R13.clave', contenido: zonas['R13.clave'].replace('La opción b) 2/4 también equivale a 1/2, pero al simplificar 3/6 entre su propio factor común el resultado directo es 1/2.', 'La opción b) 2/3 es mayor que la mitad.') },
+    ] }] })
+    canonico = V8; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 3 }] } })]; generado = fragmento18
+    const anexoRev = await enviar('Agrega tres preguntas nuevas al final del examen', { historial: [], documentoReferente: { id: 'msg-base', texto: V8 } })
+    const regAnexoRev = [...registro]
+    const esperadoRev = V9.replace('b) 2/4', 'b) 2/3').replace('La opción b) 2/4 también equivale a 1/2, pero al simplificar 3/6 entre su propio factor común el resultado directo es 1/2.', 'La opción b) 2/3 es mayor que la mitad.')
+    const mAnexo = mensajeDeRespuesta(anexoRev.texto)
+    verificar(mAnexo?.texto === esperadoRev && esperadoRev !== V9 && !mAnexo?.residuales && anexoRev.versionDe === 'msg-base' && llamadasRevision.length === 1 && !llamadasSemantica.length
+      && llamadasRevision[0].includes('### Reactivo 13') && !/### Reactivo (?:[1-9]|1[0-2])\n/.test(llamadasRevision[0])
+      && regAnexoRev.some((l) => l.startsWith('[REPARACION] ruta=anexo via=semantica estado=revisada seleccionados=1') && l.includes('completas=1'))
+      && regAnexoRev.some((l) => l.startsWith('[CALIDAD] ruta=anexo') && l.includes('revision=seleccionados:1') && l.includes('completas:1') && l.includes('residuales=-') && l.includes('semantica=revisada')),
+      '17g. Anexo real (ronda 18) con revisión: R13 corregido en la MISMA entrega (una versión, sin residual), una sola llamada solo con lo nuevo; R1–R12 y todo lo demás byte a byte; V4 fuera del flujo')
+    // Sin incidencias: cero llamadas.
+    llamadasRevision = []
+    canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general' })]; generado = F('examen-sistema-solar.txt')
+    await enviar('Elabora un examen de opción múltiple del sistema solar para sexto grado', { historial: [] })
+    const sinInc = [...registro]
+    verificar(!llamadasRevision.length && !sinInc.some((l) => l.includes('via=semantica')) && sinInc.some((l) => l.startsWith('[CALIDAD]') && l.includes('semantica=no_verificada')),
+      '17h. Material generado sin incidencias con la revisión activa: cero llamadas adicionales y semántica «no_verificada» (nunca «revisada» sin revisión)')
+    // Edición parcial de SOLO la explicación de R16 (señal en sus opciones): la revisión solo puede tocar R16.clave.
+    const T2r19 = readFileSync('scripts/fixtures/ediciones/r19-t2-anexo-20-reparado.txt', 'utf8')
+    const { planificarEdicion: pe } = await import('../lib/chat/edicionParcial')
+    const d16 = pe(T2r19, { cambios: [{ operacion: 'corregir', objetivo: ['R16'], aspectos: ['explicacion'] }] } as never) as { plan: { generar: { unidad: string; inicio: number; fin: number }[] } }
+    const g16 = d16.plan.generar[0]
+    const expl16 = T2r19.slice(g16.inicio, g16.fin).replace('por lo que la vecina tiene razón.', 'por lo que la vecina tiene razón: la mitad de la olla.')
+    llamadasRevision = []
+    revisionRuta = (zonas) => ({ reactivos: [{ numero: 16, veredicto: 'corregir', motivo: 'condicion_irrelevante', zonas: Object.keys(zonas).includes('R16') ? [{ id: 'R16', contenido: zonas.R16.replace(/d\) Sí, pero solo si[^\n]*/, 'd) No, porque la olla es grande.') }] : [{ id: 'R16', contenido: 'x' }] }] })
+    canonico = T2r19; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'corregir', objetivo: ['R16'], aspecto: 'explicacion' }] } })]
+    generado = `@@ZONA:R16.clave@@\n${expl16}`
+    const parcialRev = await enviar('Corrige únicamente la explicación de la pregunta 16', { historial: [], documentoReferente: { id: 'msg-base', texto: T2r19 } })
+    const regParcialRev = [...registro]
+    const mParcial = mensajeDeRespuesta(parcialRev.texto)
+    verificar(g16.unidad === 'R16.clave' && mParcial?.texto === T2r19.slice(0, g16.inicio) + expl16 + T2r19.slice(g16.fin) && parcialRev.versionDe === 'msg-base' && llamadasRevision.length === 1
+      && llamadasRevision[0].includes('Zonas que puedes cambiar: R16.clave (aspectos: explicacion)') && !llamadasRevision[0].includes('#### Zona R16\n')
+      && regParcialRev.some((l) => l.includes('via=semantica') && l.includes('r16.senal.rechazada.zona_no_autorizada')),
+      '17i. Edición parcial de solo la explicación: la revisión recibe únicamente R16.clave (alcance del docente ∩ incidencia); su propuesta de cambiar opciones se rechaza; el resultado es exactamente la edición pedida, una versión')
+    // Residual semántico PERSISTIDO en edición parcial + residuales anteriores (vigentes y resueltos).
+    llamadasRevision = []
+    revisionRuta = () => ({ reactivos: [{ numero: 16, veredicto: 'no_reparable', motivo: 'condicion_irrelevante', zonas: [] }] })
+    canonico = T2r19; contenidoCanonico = { fuentesConfirmadas: [FUENTE], residuales: [{ reactivo: 2, defecto: 'distractor_condicionado' }, { reactivo: 17, defecto: 'opciones_equivalentes' }] }; llamadasReparacion = []; reparacionRuta = null
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'corregir', objetivo: ['R16'], aspecto: 'explicacion' }] } })]
+    generado = `@@ZONA:R16.clave@@\n${expl16}`
+    const persistido = await enviar('Corrige únicamente la explicación de la pregunta 16', { historial: [], documentoReferente: { id: 'msg-base', texto: T2r19 } })
+    const mPersistido = mensajeDeRespuesta(persistido.texto)
+    verificar(mPersistido?.texto === T2r19.slice(0, g16.inicio) + expl16 + T2r19.slice(g16.fin) && persistido.versionDe === 'msg-base' && llamadasRevision.length === 1
+      && JSON.stringify(mPersistido?.residuales) === JSON.stringify([{ reactivo: 2, defecto: 'distractor_condicionado' }, { reactivo: 16, defecto: 'distractor_condicionado' }]),
+      '17j. Edición parcial: el residual que la revisión confirma (R16, condición irrelevante fuera del alcance autorizado) llega al resultado canónico; el semántico anterior vigente (R2) se conserva; el determinista anterior ya inexistente (R17) desaparece; opciones de R16 intactas')
+    // Cancelación real durante la revisión: sin entrega, sin versión, sin reintento.
+    const controlador = new AbortController()
+    senalEnvio = controlador.signal; alRevisar = () => controlador.abort()
+    llamadasRevision = []
+    revisionRuta = () => ({ reactivos: [] })
+    canonico = V8; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 3 }] } })]; generado = fragmento18
+    let cancelado: { texto?: string; error?: string } = {}
+    try { const c = await enviar('Agrega tres preguntas nuevas al final del examen', { historial: [], documentoReferente: { id: 'msg-base', texto: V8 } }); cancelado = { texto: c.texto } } catch (e) { cancelado = { error: (e as Error).name } }
+    const regCancelado = [...registro]
+    senalEnvio = undefined; alRevisar = null
+    verificar(llamadasRevision.length === 1 && llamadas.filter((c) => c.stream).length === 1 && regCancelado.some((l) => l.startsWith('[CANCELACION][chat] solicitada'))
+      && !(cancelado.texto ?? '').includes('PREGUNTA 13') && !extraerVersionDe(cancelado.texto ?? '').versionDe && !regCancelado.some((l) => l.startsWith('[ANEXO] ensamblado')) && !regCancelado.some((l) => l.includes('via=semantica estado=error')),
+      '17k. Cancelación real del turno durante la revisión: el contrato de cancelación se respeta (sin documento entregado, sin versión, sin ensamblado definitivo y sin reintento); no se confunde con un fallo de la revisión')
+    // Fallo de la revisión (error del servicio): se entrega el resultado determinista, con su residual.
+    llamadasRevision = []; revisionRuta = null
+    canonico = V8; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 3 }] } })]; generado = fragmento18
+    const fallaRev = await enviar('Agrega tres preguntas nuevas al final del examen', { historial: [], documentoReferente: { id: 'msg-base', texto: V8 } })
+    const mFalla = mensajeDeRespuesta(fallaRev.texto)
+    verificar(mFalla?.texto === V9 && JSON.stringify(mFalla?.residuales) === JSON.stringify([{ reactivo: 13, defecto: 'opciones_equivalentes' }]) && fallaRev.versionDe === 'msg-base' && llamadasRevision.length === 1
+      && registro.some((l) => l.includes('via=semantica estado=error') && l.includes('pendientes=1')) && registro.some((l) => l.startsWith('[CALIDAD]') && l.includes('semantica=no_verificada')),
+      '17l. Fallo de la revisión: se entrega el resultado determinista (v9 con el residual de R13), una versión, una llamada; la incidencia queda pendiente, no «revisada»')
+    // Máximo una llamada adicional: la etapa antigua de IA no corre junto a la revisión.
+    llamadasRevision = []; llamadasReparacion = []
+    revisionRuta = () => ({ reactivos: [] })
+    canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
+    generado = T2R5; reparacionRuta = { reparaciones: [REP_R4] }
+    await enviar('Ahora hazme un cuestionario de seis preguntas para 6°', { documentoReferente: undefined })
+    verificar(!llamadasReparacion.length && llamadasRevision.length === 1 && registro.some((l) => l.includes('r4.ia.pendiente_ia.revision_semantica')),
+      '17m. Con la revisión activa, el caso que antes llamaba a la reparación antigua (ronda 5, R4) hace UNA sola llamada: la de la revisión')
+    revisionRuta = null; delete process.env.CORRECCION_SEMANTICA
     // Alcance: anexo y edición completa reciben el documento UNA vez (en la
     // instrucción); la conversación general conserva su historial tal cual.
     const veces = (t: string, sub: string) => t.split(sub).length - 1
@@ -1024,7 +1126,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   }
 
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
-  verificar(/Una sola observación por material \(V4 o la anterior, nunca ambas\)/.test(ruta) && /if \(\(observacionActiva\(\) \|\| semanticaActiva\(\)\) && !observacionDelTurno\)/.test(ruta), '14g. Una sola observación por material (V4 la sustituye; nunca ambas)')
+  verificar(/Una sola observación por material \(V4 o la anterior, nunca ambas\)/.test(ruta) && /if \(observacionActiva\(\) && !observacionDelTurno\)/.test(ruta) && !/\(observacionActiva\(\) \|\| semanticaActiva\(\)\)/.test(ruta), '14g. Una sola observación por material, solo con su propia bandera: CORRECCION_SEMANTICA ya no activa V4 (es el interruptor de la revisión localizada; nunca ambas)')
   verificar(/generaContenidoEducativo\(\{ intencion: clasificacion\.intencion_principal/.test(ruta) && /observacionDelTurno = \{ texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo/.test(ruta) && !/if \(!evidenciaAcervo\) return\n/.test(ruta),
     '5d. La observación del verificador se programa en toda generación educativa (con o sin evidencia), no solo cuando hubo acervo')
   verificar(/perfil: perfilContenidoDelTurno/.test(ruta) && /perfilContenidoDelTurno = clasificacion\.perfil_contenido/.test(ruta), '5e. El perfil del contenido llega a la observación desde la misma clasificación')

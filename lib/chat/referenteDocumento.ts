@@ -24,6 +24,7 @@
 // inexistente o el vínculo no se pudo leer) y 'error' (la lectura falló:
 // sesión, RLS, red).
 
+import { leerResiduales, type Residual } from '../verificacion/advertencia'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { formas, terminosDeConsulta } from '../acervo/recuperar'
 import { esDocumentoAcademicoReservado, esDocumentoFormal, LIMITE_CARACTERES_DOCUMENTO } from '../asistente/documentos'
@@ -116,7 +117,7 @@ function documentoDeFila(fila: { rol?: string; texto?: string | null; contenido?
 // fuentes: si se da, recibe las fuentes del acervo guardadas con la fila
 // canónica de un referente válido (misma lectura, RLS; nunca las del cliente),
 // para la continuidad de fuentes en ediciones.
-export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteAcervo[]): Promise<EstadoReferente> {
+export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteAcervo[], residuales?: Residual[]): Promise<EstadoReferente> {
   if (!conversacionSolicitada) return 'sin_conversacion'
   if (!conversacionPropia) return 'conversacion_no_verificada'
   try {
@@ -126,6 +127,8 @@ export async function validarReferente(sb: SupabaseClient, conversacionSolicitad
     const documento = documentoDeFila(data as { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null })
     if (documento === null || normal(documento) !== normal(referente.texto)) return 'invalido'
     fuentes?.push(...leerFuentesConfirmadas((data as { contenido?: { fuentesConfirmadas?: unknown } | null }).contenido?.fuentesConfirmadas ?? []).filter((f): f is FuenteAcervo => f.tipo === 'acervo'))
+    // Residuales persistidos del documento vigente (misma lectura).
+    residuales?.push(...leerResiduales((data as { contenido?: { residuales?: unknown } | null }).contenido?.residuales ?? []))
     return 'valido'
   } catch {
     return 'error'

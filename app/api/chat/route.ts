@@ -68,7 +68,7 @@ import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedo
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
 import { archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
-import { ensamblarEdicion, lineaAlcance, lineaEdicion, mapaDelDocumento, totalDeAmpliacion, totalesDeMensaje, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
+import { ensamblarEdicion, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type ResultadoRevisionSemantica, totalDeAmpliacion, totalesDeMensaje, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
@@ -692,8 +692,10 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // RLS), en paralelo.
   // Fuentes del acervo de la fila canónica del referente (misma lectura).
   const fuentesDelReferente: FuenteAcervo[] = []
+  // Residuales persistidos del documento vigente (misma lectura de validarReferente).
+  const residualesDelReferente: Residual[] = []
   const estadoReferentePromise = referente && supabaseUser
-    ? (async () => validarReferente(supabaseUser, conversacionIdSolicitada, conversacionIdSolicitada ? await conversacionPropia() : null, referente, fuentesDelReferente))()
+    ? (async () => validarReferente(supabaseUser, conversacionIdSolicitada, conversacionIdSolicitada ? await conversacionPropia() : null, referente, fuentesDelReferente, residualesDelReferente))()
     : Promise.resolve(null)
   // Edición del referente decidida por Nivel0: id del documento del que la
   // respuesta es versión ([[VERSION_DE]] al terminar bien).
@@ -1168,7 +1170,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // observación anterior: una sola llamada, después de la entrega, que nunca
   // modifica el mensaje, el documento, la versión, las fuentes ni los residuales.
   let observacionDelTurno: SolicitudObservacion | null = null
-  if (observacionActiva() || semanticaActiva()) {
+  if (observacionActiva()) {
     try {
       after(async () => {
         if (!observacionDelTurno) return
@@ -1189,7 +1191,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // conserva el texto del paso anterior.
   // residuales: false → no calcula ni difiere los residuales (los del documento
   // completo los calcula quien ensambla; p. ej. el anexo).
-  const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion' | 'anexo' | 'parcial', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void; residuales?: boolean }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; residuales: Residual[] }> => {
+  const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion' | 'anexo' | 'parcial', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void; residuales?: boolean; permitidos?: (numero: number) => Aspecto[] | null }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; residuales: Residual[] ; residualesSemanticos?: Residual[] }> => {
     const original = texto
     if (!contextoEducativoDelTurno) return { texto, cambio: false, cambios: [], residuales: [] }
     let actual = conIdentidadMaterial(texto, o.tipo)
@@ -1200,6 +1202,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     const t0Integridad = Date.now()
     let integridad: ReturnType<typeof repararIntegridad>['resultados'] = []
     let semanticaPendiente = 0
+    let resultadoReparacion: Awaited<ReturnType<typeof repararMaterial>> | null = null
+    let revision: ResultadoRevisionSemantica | null = null
     if (correccionActiva() || reparacionActiva()) {
       try {
         const r = repararIntegridad(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), fase: contextoEducativoDelTurno.fase })
@@ -1226,9 +1230,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         o.antesDeReparar?.()
         const latido = o.latir ? setInterval(o.latir, 5_000) : null
         try {
-          const r = await repararMaterial(medirCliente(client, telemetriaUso, 'herramienta'), actual, reparacion, { destino: contextoEducativoDelTurno, senal: cancelacion.señal })
+          // Con la revisión semántica activa, la etapa antigua de IA no se ejecuta (máximo una llamada adicional).
+          const r = await repararMaterial(medirCliente(client, telemetriaUso, 'herramienta'), actual, reparacion, { destino: contextoEducativoDelTurno, senal: cancelacion.señal, sinIA: semanticaActiva() && ruta !== 'edicion' })
           if (r.reactivos.length) console.log(lineaReparacion(r, ruta))
           actual = r.texto
+          resultadoReparacion = r
           semanticaPendiente = r.reactivos.filter((x) => x.semantica).length
         } catch (e) {
           console.error(`[REPARACION] sin reparación (${(e as Error).name}); se entrega el texto de V3-A`)
@@ -1237,16 +1243,38 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         }
       }
     }
+    // Revisión semántica localizada (CORRECCION_SEMANTICA): UNA llamada como
+    // máximo, solo con incidencias (defectos sin reparar, dependencias
+    // pendientes o señales), sobre las zonas que su alcance permite. Una edición
+    // completa no se revisa aquí (su alcance lo protege la conservación). Un
+    // fallo de la revisión entrega el resultado determinista; una cancelación
+    // real del turno sigue el contrato de cancelación.
+    if (semanticaActiva() && o.reparar && ruta !== 'edicion') {
+      cancelacion.verificar('revision_semantica')
+      const latido = o.latir ? setInterval(o.latir, 5_000) : null
+      try {
+        revision = await revisionSemanticaLocalizada(medirCliente(client, telemetriaUso, 'herramienta'), actual, { reparacion: resultadoReparacion, destino: contextoEducativoDelTurno, evidencia: evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : '', permitidos: o.permitidos, senal: cancelacion.señal })
+        if (revision.estado !== 'sin_incidencias') console.log(lineaRevisionSemantica(revision, ruta))
+        actual = revision.texto
+        // Las dependencias revisadas (corregidas o descartadas) dejan de estar pendientes.
+        semanticaPendiente = Math.max(0, semanticaPendiente - revision.reactivos.filter((x) => x.motivo === 'dependencia' && (x.resultado === 'completa' || x.resultado === 'parcial' || x.resultado === 'descartada')).length)
+      } catch (e) {
+        if (cancelacion.cancelada) cancelacion.verificar('revision_semantica')
+        console.error(`[REPARACION] via=semantica sin revisión (${(e as Error).name}); se entrega el resultado determinista`)
+        revision = null
+      } finally {
+        if (latido) clearInterval(latido)
+      }
+    }
     // Revalidación final y niveles (estructura, cálculo, semántica pendiente).
-    // La revisión semántica (V4) ya no bloquea: corre después de la entrega.
-    if (integridad.length || semanticaPendiente) { try { console.log(lineaIntegridad(integridad, ruta, nivelesDeValidacion(actual, semanticaPendiente, semanticaActiva() ? 'diferida' : null), msIntegridad)) } catch { /* solo registro */ } }
+    if (integridad.length || semanticaPendiente) { try { console.log(lineaIntegridad(integridad, ruta, nivelesDeValidacion(actual, semanticaPendiente, revision?.estado === 'revisada' ? 'revisada' : null), msIntegridad)) } catch { /* solo registro */ } }
     // Residuales del material DEFINITIVO (única fuente de la advertencia): se
     // guardan con el mensaje del turno y viajan en [[RESIDUALES]].
     let residuales: Residual[] = []
     // Solo defectos DETERMINISTAS (estructura, cálculo, igualdades explícitas,
     // alfabetos mezclados): ningún aviso nace solo del juicio de un modelo.
     if ((correccionActiva() || reparacionActiva()) && o.residuales !== false) {
-      try { residuales = residualesDe(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true }) } catch { residuales = [] }
+      try { residuales = residualesDe(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true, semantica: revision?.residualesSemanticos }) } catch { residuales = [] }
       diferirResidualesAlTurno(residuales)
     }
     // Calidad verificable (sin contenido): defectos del catálogo por criterio
@@ -1264,12 +1292,14 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         const clave = (r: { reactivo: number | null; defecto: string }) => `${r.reactivo}:${r.defecto}`
         const reparados = generacion.filter((r) => !entrega.some((x) => clave(x) === clave(r))).length
         const senales = senalesSemanticas(actual).length
-        console.log(`[CALIDAD] ruta=${ruta} criterios=${HUELLA_CRITERIOS} reactivos=${reactivos} comprobados=${conteoPorCriterio(generacion)} reparados=${reparados} pendientes=reparacion:${semanticaPendiente},senales:${senales} residuales=${conteoPorCriterio(entrega)} defectos=${generacion.length}->${entrega.length} semantica=${semanticaActiva() ? 'diferida' : 'no_verificada'}`)
+        const rv = (res: string) => revision?.reactivos.filter((x) => x.resultado === res).length ?? 0
+        const revisionTxt = revision && revision.estado !== 'sin_incidencias' ? ` revision=seleccionados:${revision.seleccionados},descartadas:${rv('descartada')},confirmados_modelo:${revision.reactivos.filter((x) => x.confirmadoPorModelo).length},completas:${rv('completa')},parciales:${rv('parcial')},rechazadas:${rv('rechazada')},pendientes:${rv('pendiente')},omitidas:${rv('omitida')}` : ''
+        console.log(`[CALIDAD] ruta=${ruta} criterios=${HUELLA_CRITERIOS} reactivos=${reactivos} comprobados=${conteoPorCriterio(generacion)} reparados=${reparados} pendientes=reparacion:${semanticaPendiente},senales:${senales} residuales=${conteoPorCriterio(entrega)} defectos=${generacion.length}->${entrega.length}${revisionTxt} semantica=${revision?.estado === 'revisada' ? 'revisada' : 'no_verificada'}`)
       }
     } catch { /* solo registro */ }
     // Cambios por renglón (también si una reparación quitó renglones), para
     // revalidar las citas sobre el texto definitivo.
-    return { texto: actual, cambio: actual !== original, cambios: cambiosPorRenglon(original, actual), residuales }
+    return { texto: actual, cambio: actual !== original, cambios: cambiosPorRenglon(original, actual), residuales, residualesSemanticos: revision?.residualesSemanticos ?? [] }
   }
   // Ampliación por anexo: integridad, V3-A y V3-B SOLO sobre lo nuevo (los
   // reactivos conservados no se corrigen ni se reparan); ensamblado en el
@@ -1317,6 +1347,9 @@ ${partes.claves}` : partes.reactivos
     // secundarios que solo se ven contra la sección anterior.
     let residuales: Residual[] = []
     try { residuales = residualesDe(texto, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true }) } catch { residuales = [] }
+    // + semánticos anteriores vigentes (los reactivos anteriores no cambian) y
+    // los que la revisión confirmó en los nuevos (ya con su número final).
+    residuales = residualesDeEdicion(documento, texto, { reactivos: null }, residuales, residualesDelReferente, consolidado.residualesSemanticos ?? [])
     residuales = leerResiduales([...residuales, ...(evaluacion?.problemas ?? []).map((defecto) => ({ reactivo: null, defecto }))])
     diferirResidualesAlTurno(residuales)
     // Telemetría solo numérica: límites interpretados, normalización, residuales y decisión.
@@ -1335,22 +1368,27 @@ ${partes.claves}` : partes.reactivos
     const documento = referente!.texto
     const t0 = Date.now()
     let fragmentos: Record<string, string> = {}
+    let semanticos: Residual[] = []
     if (plan.generar.length) {
       const separados = separarZonas(generado, plan)
       if ('motivo' in separados) { console.log(`[EDICION] rechazado zonas=${plan.generar.map((g) => g.unidad).join(',')} motivo=${separados.motivo} salida=${usoDelTurno.salida} ms=${Date.now() - t0}`); return separados }
       const consolidados = await consolidarReactivosGenerados(documento, plan, separados.fragmentos, o)
       if ('motivo' in consolidados) return consolidados
       fragmentos = consolidados.fragmentos
+      semanticos = consolidados.residualesSemanticos ?? []
     }
     const r = ensamblarEdicion(documento, plan, fragmentos)
-    console.log(`[EDICION] ${'texto' in r ? 'ensamblado' : 'rechazado'} zonas=${plan.generar.map((g) => g.unidad).join(',') || '-'} parches=${'texto' in r ? r.parches.length : '-'} residuales=${'texto' in r ? r.residuales.map((x) => `${x.reactivo ?? 'm'}.${x.defecto}`).join(',') || '-' : '-'}${'motivo' in r ? ` motivo=${r.motivo}${r.detalle ? ` ${r.detalle}` : ''}` : ''} salida=${usoDelTurno.salida} ms=${Date.now() - t0}`)
-    return 'texto' in r ? { texto: r.texto, residuales: r.residuales } : r
+    // Residuales canónicos del resultado: deterministas del documento final +
+    // semánticos anteriores vigentes + los confirmados en este turno.
+    const finales = 'texto' in r ? residualesDeEdicion(documento, r.texto, plan, r.residuales, residualesDelReferente, semanticos) : []
+    console.log(`[EDICION] ${'texto' in r ? 'ensamblado' : 'rechazado'} zonas=${plan.generar.map((g) => g.unidad).join(',') || '-'} parches=${'texto' in r ? r.parches.length : '-'} residuales=${'texto' in r ? finales.map((x) => `${x.reactivo ?? 'm'}.${x.defecto}`).join(',') || '-' : '-'}${'motivo' in r ? ` motivo=${r.motivo}${r.detalle ? ` ${r.detalle}` : ''}` : ''} salida=${usoDelTurno.salida} ms=${Date.now() - t0}`)
+    return 'texto' in r ? { texto: r.texto, residuales: finales } : r
   }
   // V3-A/V3-B sobre los reactivos GENERADOS únicamente: cada reactivo se
   // arma con sus zonas nuevas (y, en modo agrupado, su clave bajo el título
   // de claves), se consolida como un material aparte y se vuelve a separar
   // por zonas. Los reactivos ajenos nunca pasan por la corrección.
-  const consolidarReactivosGenerados = async (documento: string, plan: PlanEdicion, fragmentos: Record<string, string>, o: { reparar: boolean; latir?: () => void }): Promise<{ fragmentos: Record<string, string> } | { motivo: string }> => {
+  const consolidarReactivosGenerados = async (documento: string, plan: PlanEdicion, fragmentos: Record<string, string>, o: { reparar: boolean; latir?: () => void }): Promise<{ fragmentos: Record<string, string>; residualesSemanticos?: Residual[] } | { motivo: string }> => {
     const zonas = plan.generar.filter((g) => g.numero !== undefined)
     if (!zonas.length) return { fragmentos }
     const mapa = mapaDelDocumento(documento)
@@ -1365,8 +1403,23 @@ ${partes.claves}` : partes.reactivos
     const titulo = agrupada ? documento.slice(mapa.unidades.find((u) => u.tipo === 'seccion' && u.rol === 'claves')?.inicio ?? 0).split('\n')[0].trim() : ''
     if (agrupada && !titulo) return { motivo: 'consolidacion' }
     const material = `${completas.map((zs) => zs[0].trim()).join('\n\n')}${agrupada ? `\n\n${titulo}\n\n${completas.map((zs) => (zs[1] ?? '').trim()).join('\n\n')}` : ''}`
-    const consolidado = await consolidarMaterial(material, 'parcial', { tipo: null, reparar: o.reparar, latir: o.latir, residuales: false })
-    if (!consolidado.cambio) return { fragmentos }
+    // Alcance de la revisión semántica por reactivo: lo que autorizó el docente
+    // (plan.permitidos) ∩ las zonas que se generan; nunca lo que se conserva.
+    const permitidos = (n: number): Aspecto[] | null => {
+      const propias = zonas.filter((g) => g.numero === n)
+      if (!propias.length) return []
+      const base: Aspecto[] | null = n in plan.permitidos ? plan.permitidos[n] : plan.corregidos.includes(n) ? ['clave'] : null
+      const porZonas = new Set<Aspecto>()
+      if (propias.some((g) => g.unidad === `R${n}`)) { porZonas.add('enunciado'); porZonas.add('opciones'); if (!agrupada) { porZonas.add('clave'); porZonas.add('explicacion') } }
+      if (propias.some((g) => g.unidad === `R${n}.clave`)) { porZonas.add('clave'); porZonas.add('explicacion') }
+      return [...porZonas].filter((a) => !base || base.includes(a))
+    }
+    const consolidado = await consolidarMaterial(material, 'parcial', { tipo: null, reparar: o.reparar, latir: o.latir, residuales: false, permitidos })
+    // Residuales que la revisión confirmó en el submaterial, con su número FINAL
+    // (el de la zona generada; si no, el de la renumeración del plan).
+    const aFinal = (n: number) => (zonas.some((g) => g.numero === n) ? n : plan.reactivos?.mapeo.find(([a]) => a === n)?.[1] ?? n)
+    const residualesSemanticos = (consolidado.residualesSemanticos ?? []).map((r) => ({ ...r, reactivo: r.reactivo === null ? null : aFinal(r.reactivo) }))
+    if (!consolidado.cambio) return { fragmentos, residualesSemanticos }
     // Re-separación por número: cada zona generada toma su texto consolidado.
     const zc = zonasDeReactivos(consolidado.texto)
     const nuevos: Record<string, string> = { ...fragmentos }
@@ -1385,7 +1438,7 @@ ${partes.claves}` : partes.reactivos
         nuevos[g.unidad] = nuevo.slice(previo.trim().length).trim()
       } else nuevos[g.unidad] = nuevo
     }
-    return { fragmentos: nuevos }
+    return { fragmentos: nuevos, residualesSemanticos }
   }
   // Renglones que cambió la corrección: las citas que los respaldaban se
   // vuelven a validar sobre el texto definitivo (validación determinista).
@@ -1435,7 +1488,7 @@ ${partes.claves}` : partes.reactivos
       try { console.log(lineaPrecision(metricasPrecision(analizarRiesgo(texto, citas, aceptadas)), { ruta, evidencia: evidenciaAcervo.piezas.length })) } catch { /* observación: nunca afecta el turno */ }
     }
     // Una sola observación por material (V4 o la anterior, nunca ambas).
-    if ((observacionActiva() || semanticaActiva()) && !observacionDelTurno) observacionDelTurno = { texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo, perfil: perfilContenidoDelTurno, citas, aceptadas, turno: identidadTurno ? { turnoId: identidadTurno.turnoId, ejecucionId: identidadTurno.ejecucionId } : null, anterior }
+    if (observacionActiva() && !observacionDelTurno) observacionDelTurno = { texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo, perfil: perfilContenidoDelTurno, citas, aceptadas, turno: identidadTurno ? { turnoId: identidadTurno.turnoId, ejecucionId: identidadTurno.ejecucionId } : null, anterior }
   }
   // Presentación de la evidencia canónica en que se basa una respuesta del
   // modelo (continuidad u orientación): se emite al cierre, tras las fuentes.

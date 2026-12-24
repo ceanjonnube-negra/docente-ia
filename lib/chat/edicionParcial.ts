@@ -23,8 +23,12 @@ import { aplicarParches, conservaFuera, huellaDe, validarParches, type Parche, t
 import { cifraDe, coherenciaDelMaterial, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, type Reactivo } from '../verificacion/reactivos'
 import { corregirClave, reescribirClave } from '../verificacion/correccion'
 import { criterioDeDefecto } from '../verificacion/criterios'
-import { aceptarReparacion, repararReactivoProgramatico, residualesDe, type DefectoReparable } from '../verificacion/reparacion'
-import type { Residual } from '../verificacion/advertencia'
+import { aceptarReparacion, dependenciaDeSustitucion, llamarModeloReparacion, MODELO_REPARACION, repararReactivoProgramatico, residualesDe, type DefectoReparable, type ResultadoReparacion } from '../verificacion/reparacion'
+import { explicacionNombraOtraLetra } from '../verificacion/correccion'
+import { distractoresCondicionados, reactivosDe, senalesSemanticas } from '../verificacion/reactivos'
+import { costoEstimadoUsd } from '../asistente/telemetriaUso'
+import type { ContextoEducativo } from '../acervo/evidencia'
+import { MAXIMO_RESIDUALES, type Residual } from '../verificacion/advertencia'
 
 // ---------- Mapa del documento ----------
 
@@ -141,6 +145,9 @@ export type ParcheEdicion = Parche & { origen: 'solicitado' | 'dependencia'; uni
 export type ZonaPorGenerar = Rango & { unidad: string; operacion: Operacion; aspecto: Aspecto | null; aspectos?: Aspecto[] | null; motivo: 'solicitada' | 'dependencia'; numero?: number; contexto?: Rango; solicitadas?: (Rango & { operacion: Operacion })[] }
 export type PlanEdicion = {
   huella: string
+  // Revisión semántica sobre un material parcial (reactivos generados con su
+  // número del documento): se conserva su numeración, no se exige 1..n.
+  numeracionLibre?: boolean
   cambios: CambioSolicitado[]
   parches: ParcheEdicion[]
   generar: ZonaPorGenerar[]
@@ -429,7 +436,9 @@ function totalIncompatible(texto: string, cambios: CambioSolicitado[], n: number
 
 // opciones: señales del pedido calculadas por el servidor (sin IA):
 // conservación explícita y totales que el lector encuentra en el mensaje.
-export type OpcionesPlan = { conservacionExplicita?: boolean; totalesMensaje?: number[] }
+// porZonas: la revisión semántica (la reparación determinista ya se intentó):
+// siempre zonas por generar, sin los atajos deterministas de corrección.
+export type OpcionesPlan = { conservacionExplicita?: boolean; totalesMensaje?: number[]; porZonas?: boolean }
 export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huellaEsperada: string | null = null, opciones: OpcionesPlan = {}): DecisionEdicion {
   const mapa = mapaDelDocumento(texto)
   const aclarar = (motivo: string, objetivos: string[] = []): DecisionEdicion => ({ via: 'aclaracion', motivo, objetivos })
@@ -477,7 +486,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
       if (o.tipo !== d.tipo || (o.tipo !== 'reactivo' && o.tipo !== 'parrafo') || o.id === d.id) return aclarar('destino_no_aplicable', [o.id, d.id])
     }
   }
-  if (objetivos.some((u) => u.tipo === 'reactivo' || u.tipo === 'clave' || u.rol === 'reactivos') && !mapa.confiable) return vigente(`estructura_no_confiable:${mapa.motivo ?? '-'}`)
+  if (objetivos.some((u) => u.tipo === 'reactivo' || u.tipo === 'clave' || u.rol === 'reactivos') && !mapa.confiable && !(opciones.porZonas && mapa.motivo === 'numeracion')) return vigente(`estructura_no_confiable:${mapa.motivo ?? '-'}`)
 
   // Rúbricas: criterios, niveles y escala dependen entre sí (fase 3); eliminar
   // o mover partes cambiaría su total sin poder comprobarlo.
@@ -600,7 +609,9 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
         if (protegidasK.some((l) => !r.opciones.has(l))) return aclarar('opcion_protegida_inexistente', [`R${k}`])
         if (protegidasK.length) protegidas.set(k, protegidasK)
         // Solicitados: defectos cuyo aspecto principal está autorizado.
-        const solicitados = defectosK.filter((d) => { const a = aspectoPrincipal(d); return !!a && conjunto.includes(a) })
+        // (Revisión semántica: la completitud la decide su propia clasificación,
+        // que admite mejoras parciales; aquí solo se exige que no haya defectos nuevos.)
+        const solicitados = opciones.porZonas ? [] : defectosK.filter((d) => { const a = aspectoPrincipal(d); return !!a && conjunto.includes(a) })
         if (defectosK.length) defectosObjetivo.set(k, { solicitados, previos: defectosK })
         // Restricciones incompatibles con el defecto: todas las opciones
         // equivalentes están protegidas (o son la respuesta que no se puede cambiar).
@@ -612,10 +623,10 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
         }
         const respetaProtegidas = (candidato: Parche[]) => { if (!protegidasK.length) return true; const t = aplicarParches(texto, candidato); const rn = estructuraDe(t).reactivos.find((x) => x.numero === k); return !!rn && protegidasK.every((l) => rn.opciones.get(l)?.texto.trim() === r.opciones.get(l)!.texto.trim()) }
         const soloRespuesta = conjunto.every((x) => x === 'clave' || x === 'explicacion') && conjunto.includes('clave')
-        const propios = soloRespuesta ? clavesCorregidas(texto, r) : null
+        const propios = soloRespuesta && !opciones.porZonas ? clavesCorregidas(texto, r) : null
         if (propios) { propios.forEach((p) => parches.push({ ...p, origen: 'solicitado', unidad: id })); corregidos.push(k); permitidos.set(k, ['clave']); continue }
         const reparables = solicitados.filter((d): d is DefectoReparable => ['multiples_correctas', 'opciones_equivalentes', 'sin_opcion_correcta'].includes(d))
-        const programatica = reparables.length && conjunto.includes('opciones') ? reparacionProgramatica(texto, k, reparables) : null
+        const programatica = reparables.length && conjunto.includes('opciones') && !opciones.porZonas ? reparacionProgramatica(texto, k, reparables) : null
         if (programatica && respetaProtegidas(programatica)) { programatica.forEach((p) => parches.push({ ...p, origen: 'solicitado', unidad: id })); permitidos.set(k, conjunto); continue }
         const m = porGenerar(porId.get(`R${k}`)!, c, conjunto)
         if (m) return vigente(m)
@@ -754,7 +765,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   for (const [k, a] of permitidos) permitidosFinales[final(k)] = a
   const protegidasFinales: Record<number, string[]> = {}
   for (const [k, l] of protegidas) protegidasFinales[final(k)] = l
-  return { via: 'parches', plan: { huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales } }
+  return { via: 'parches', plan: { ...(opciones.porZonas && mapa.motivo === 'numeracion' ? { numeracionLibre: true } : {}), huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales } }
 }
 
 // Zona de reactivo con su número de cabecera cambiado (null si no se puede
@@ -973,7 +984,7 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
     if (estructuraDe(f).reactivos.length > estructuraDe(original.slice(g.inicio, g.fin)).reactivos.length) return 'zona_con_reactivos'
   }
   if (n || ef.reactivos.length) {
-    if (!ef.confiable || ef.reactivos.length !== m || ef.reactivos.some((r, i) => r.numero !== i + 1)) return 'estructura'
+    if (!ef.confiable || ef.reactivos.length !== m || (plan.numeracionLibre ? ef.reactivos.some((r, i) => r.numero !== ea.reactivos[i]?.numero) : ef.reactivos.some((r, i) => r.numero !== i + 1))) return 'estructura'
     // Reactivos ajenos al alcance: idénticos salvo su número de cabecera.
     const objetivo = new Set([...zonasReactivo.map((g) => g.numero!), ...plan.corregidos, ...Object.keys(plan.permitidos).map(Number)])
     const mapeo = plan.reactivos?.mapeo ?? ea.reactivos.map((r) => [r.numero, r.numero] as [number, number])
@@ -1241,4 +1252,298 @@ export function lineaEdicion(d: DecisionEdicion): string {
   if (d.via !== 'parches') return `[EDICION] via=${d.via}${'motivo' in d ? ` motivo=${d.motivo}` : ''}${d.via === 'aclaracion' && d.objetivos.length ? ` objetivos=${d.objetivos.join(',')}` : ''}`
   const p = d.plan
   return `[EDICION] via=parches cambios=${p.cambios.map((c) => `${c.operacion}:${c.objetivo.join('+')}`).join(',')}${p.fusiones.length ? ` fusionados=${p.fusiones.join(',')}` : ''}${p.mencionadas.length ? ` dependencias_mencionadas=${p.mencionadas.join(',')}` : ''}${p.defectos.length ? ` defectos=${p.defectos.map((d) => `${d.numero}:${d.solicitados.join('+') || '-'}`).join(',')}` : ''} parches=${p.parches.length} generar=${p.generar.map((g) => g.unidad).join(',') || '-'} dependencias=${p.dependencias.join('+') || '-'} reactivos=${p.reactivos ? `${p.reactivos.antes}->${p.reactivos.despues}` : '-'}`
+}
+
+
+// ---------- Revisión semántica localizada (CORRECCION_SEMANTICA) ----------
+//
+// Última etapa del motor único de calidad, después de la validación
+// determinista y la reparación programática. UNA llamada como máximo (la
+// misma de la reparación: llamarModeloReparacion) y solo si hay incidencias:
+// defectos comprobados sin reparar, dependencias semánticas pendientes o
+// señales semánticas. Cada reactivo se planifica como una edición parcial
+// (corregir:Rn con los aspectos que su incidencia requiere, intersecados con
+// el alcance autorizado), el modelo devuelve un veredicto y, si corrige, el
+// contenido de esas zonas; cada corrección se ensambla y se valida sola con
+// los controles deterministas. Un defecto comprobado solo desaparece si la
+// validación determinista lo confirma; un veredicto «legitimo» descarta una
+// señal sin afirmar exactitud.
+
+// tokensSalida incluye el razonamiento adaptativo (con effort medium, Haiku 5.5
+// razonó 1 600–2 600 tokens en la evaluación real): reservaRazonamiento se
+// descuenta antes de admitir reactivos por el tamaño estimado de su respuesta.
+export const LIMITES_SEMANTICA = { tiempoMs: 20_000, tokensSalida: 8_000, reservaRazonamiento: 4_000, esfuerzo: 'medium' as const, reactivos: 12, zonas: 24, presupuestoUsd: 0.01, evidencia: 1_500 }
+export type MotivoSeleccion = 'defecto' | 'dependencia' | 'senal'
+const PRIORIDAD: Record<MotivoSeleccion, number> = { defecto: 0, dependencia: 1, senal: 2 }
+type Incidencia = { numero: number; motivo: MotivoSeleccion; defectos: string[]; senales: { letra: string; tipo: string }[]; dependencia: boolean }
+// validacion: qué respalda una corrección aceptada. «determinista»: los
+// defectos comprobados desaparecieron según los validadores; «modelo»: solo
+// el criterio del modelo (señales o dependencias: que una señal léxica ya no
+// aparezca NO es una corrección comprobada).
+export type ResultadoRevisionReactivo = { numero: number; motivo: MotivoSeleccion; resultado: 'completa' | 'parcial' | 'descartada' | 'rechazada' | 'pendiente' | 'omitida'; detalle: string; confirmadoPorModelo?: boolean; validacion?: 'determinista' | 'modelo' }
+export type ResultadoRevisionSemantica = {
+  texto: string
+  estado: 'sin_incidencias' | 'revisada' | 'omitida' | 'error'
+  motivoError?: string
+  seleccionados: number
+  omitidos: { presupuesto: number; alcance: number; limite: number; tiempo: number }
+  reactivos: ResultadoRevisionReactivo[]
+  // Defectos que la revisión confirmó con justificación y siguen sin resolver.
+  residualesSemanticos: Residual[]
+  llamadas: number
+  uso: { entrada: number; salida: number }
+  costoUsd: number | null
+  ms: number
+}
+
+// Selección determinista (sin IA) por reactivo, con su prioridad.
+export function incidenciasSemanticas(texto: string, reparacion: Pick<ResultadoReparacion, 'reactivos'> | null = null): Incidencia[] {
+  const porNumero = new Map<number, Incidencia>()
+  const de = (n: number, motivo: MotivoSeleccion) => {
+    const x = porNumero.get(n) ?? { numero: n, motivo, defectos: [], senales: [], dependencia: false }
+    if (PRIORIDAD[motivo] < PRIORIDAD[x.motivo]) x.motivo = motivo
+    porNumero.set(n, x)
+    return x
+  }
+  for (const r of residualesDe(texto)) if (r.reactivo !== null && aspectosDeDefectos([r.defecto])) de(r.reactivo, 'defecto').defectos.push(r.defecto)
+  for (const x of reparacion?.reactivos ?? []) if (x.resultado === 'aplicada' && x.semantica === 'pendiente') de(x.numero, 'dependencia').dependencia = true
+  const reactivos = reactivosDe(texto)
+  for (const sl of senalesSemanticas(texto)) {
+    const r = reactivos.find((y) => y.numero === sl.reactivo)
+    for (const d of r ? distractoresDe(r) : []) if (!de(sl.reactivo, 'senal').senales.some((z) => z.letra === d.letra)) de(sl.reactivo, 'senal').senales.push(d)
+  }
+  return [...porNumero.values()].sort((a, b) => PRIORIDAD[a.motivo] - PRIORIDAD[b.motivo] || a.numero - b.numero)
+}
+const distractoresDe = (r: Reactivo) => distractoresCondicionados(r)
+
+// Aspectos que requiere cada incidencia (catálogo → aspectos).
+function aspectosDeIncidencia(x: Incidencia): Aspecto[] | null {
+  const a = new Set<Aspecto>()
+  if (x.defectos.length) { const d = aspectosDeDefectos(x.defectos); if (!d) return null; d.forEach((y) => a.add(y)) }
+  if (x.dependencia) a.add('explicacion')
+  if (x.senales.length) { a.add('opciones'); a.add('explicacion') }
+  return TODOS_ASPECTOS.filter((y) => a.has(y))
+}
+
+const ESQUEMA_REVISION = {
+  type: 'object',
+  properties: {
+    reactivos: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          numero: { type: 'integer' },
+          veredicto: { type: 'string', enum: ['corregir', 'legitimo', 'no_reparable'] },
+          motivo: { type: 'string', enum: ['condicion_irrelevante', 'condicion_pertinente', 'opciones_equivalentes', 'explicacion_desactualizada', 'explicacion_incorrecta', 'contradiccion', 'respuesta_incorrecta', 'sin_defecto', 'requiere_enunciado', 'ambiguedad'] },
+          zonas: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, contenido: { type: 'string' } }, required: ['id', 'contenido'], additionalProperties: false } },
+        },
+        required: ['numero', 'veredicto', 'motivo', 'zonas'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['reactivos'],
+  additionalProperties: false,
+}
+// Motivos que confirman un defecto (justificación concreta del modelo).
+const MOTIVOS_DEFECTO = new Set(['condicion_irrelevante', 'opciones_equivalentes', 'explicacion_desactualizada', 'explicacion_incorrecta', 'contradiccion', 'respuesta_incorrecta'])
+
+export function instruccionesRevisionSemantica(): string {
+  return [
+    'Revisión semántica localizada: revisas reactivos de materiales educativos de educación básica en México (cualquier campo formativo, asignatura y nivel). Recibes SOLO los reactivos con una incidencia detectada por el sistema y, de cada uno, solo las zonas que puedes cambiar.',
+    'Mínima intervención. Una incidencia o señal NO es por sí misma un defecto: es un aviso para que revises. Analiza el significado completo del enunciado, las opciones con sus condiciones, la clave y la explicación. Interviene SOLO si hay un defecto concreto que afecta la exactitud, la coherencia, la unicidad de la respuesta correcta o el propósito pedagógico. Si tienes una duda razonable, conserva el contenido (veredicto «legitimo»).',
+    'Evalúa cada distractor por su significado completo, su plausibilidad, su pertinencia pedagógica y su relación con el propósito del reactivo: no lo cambies solo por contener una condición, compartir un valor con la respuesta o repetirla en parte. Una condición legítima se conserva. Una condición artificial justifica corregir cuando, leído completo, el distractor también resulta correcto, introduce ambigüedad, permite adivinar la respuesta sin comprender el contenido o deteriora claramente la calidad del reactivo.',
+    'Motivo (exactamente uno): «opciones_equivalentes» solo si dos o más opciones valen lo mismo; «condicion_irrelevante» si una condición ajena convierte en defectuoso un distractor; «condicion_pertinente» si la condición lo vuelve legítimamente incorrecto; «explicacion_incorrecta» si la explicación tiene un error de contenido u operación; «explicacion_desactualizada» si cita opciones o valores que ya no existen; «contradiccion» si pregunta, opciones, clave y explicación no concuerdan; «respuesta_incorrecta» si la clave no es la respuesta correcta; «sin_defecto» si no hay defecto; «ambiguedad» o «requiere_enunciado» si no se puede corregir con seguridad en las zonas que recibes (veredicto «no_reparable»).',
+    'Si corriges (veredicto «corregir»), cambia lo mínimo y escribe el contenido COMPLETO de cada zona que cambies, con el mismo formato, numeración y nivel; omite las zonas que no cambian. Debe quedar exactamente una opción correcta; ningún distractor vale lo mismo que otro ni que la respuesta; la explicación demuestra la respuesta con operaciones correctas, solo menciona opciones que existen y nunca descarta como incorrecta una opción válida.',
+    'Conserva el propósito, el tema, la dificultad y el contexto curricular. No escribas claves de fuentes ni comentarios. Responde únicamente con el JSON del esquema.',
+  ].join('\n')
+}
+
+// Validación propia de una corrección (además de ensamblarEdicion): ningún
+// defecto nuevo en el material, explicación coherente con las opciones
+// vigentes y una sola respuesta correcta cuando es calculable.
+const claveResidual = (r: Residual) => `${r.reactivo}:${r.defecto}`
+function rechazoDeRevision(antes: string, despues: string, numero: number): string | null {
+  const previos = new Set(residualesDe(antes, { textoMezclado: true }).map(claveResidual))
+  if (residualesDe(despues, { textoMezclado: true }).some((r) => !previos.has(claveResidual(r)))) return 'defecto_nuevo'
+  if (dependenciaDeSustitucion(antes, despues, numero) === 'obsoleta') return 'explicacion_desactualizada'
+  const d = reactivosDe(despues).find((x) => x.numero === numero)
+  if (!d) return 'estructura'
+  const ed = evaluarReactivo(d)
+  if (ed.verificable && (ed.correctas.length !== 1 || (d.claves.some((c) => c.letra) && ed.letraClave !== ed.correctas[0]))) return 'clave_no_unica'
+  if (ed.letraClave && explicacionNombraOtraLetra(despues, d, ed.letraClave)) return 'explicacion_contradictoria'
+  // La explicación solo menciona opciones que existen.
+  const renglonesOpcion = new Set((d.apariciones ?? [...d.opciones.values()]).map((o) => o.inicio))
+  for (const z of zonasDeReactivos(despues).filter((x) => x.numero === numero)) {
+    let pos = z.inicio
+    for (const linea of despues.slice(z.inicio, z.fin).split('\n')) {
+      const esOpcion = renglonesOpcion.has(pos) || pos === d.inicio
+      pos += linea.length + 1
+      if (esOpcion) continue
+      for (const m of linea.matchAll(/(?<![\p{L}\d])([a-hA-H])\)/gu)) if (!d.opciones.has(m[1].toLowerCase()) && !d.opciones.has(m[1])) return 'opcion_inexistente'
+    }
+  }
+  return null
+}
+
+type ClienteRevision = Parameters<typeof llamarModeloReparacion>[0]
+export async function revisionSemanticaLocalizada(cliente: ClienteRevision, texto: string, o: {
+  reparacion?: Pick<ResultadoReparacion, 'reactivos'> | null
+  destino?: ContextoEducativo | null
+  evidencia?: string
+  // Alcance autorizado por reactivo (edición parcial): null = sin restricción.
+  permitidos?: (numero: number) => Aspecto[] | null
+  senal?: AbortSignal
+  limites?: Partial<typeof LIMITES_SEMANTICA>
+} = {}): Promise<ResultadoRevisionSemantica> {
+  const t0 = Date.now()
+  const L = { ...LIMITES_SEMANTICA, ...o.limites }
+  const base: ResultadoRevisionSemantica = { texto, estado: 'sin_incidencias', seleccionados: 0, omitidos: { presupuesto: 0, alcance: 0, limite: 0, tiempo: 0 }, reactivos: [], residualesSemanticos: [], llamadas: 0, uso: { entrada: 0, salida: 0 }, costoUsd: 0, ms: 0 }
+  const incidencias = incidenciasSemanticas(texto, o.reparacion ?? null)
+  if (!incidencias.length) return { ...base, ms: Date.now() - t0 }
+  const omitir = (x: Incidencia, por: keyof ResultadoRevisionSemantica['omitidos'], causa = '') => { base.omitidos[por]++; base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado: 'omitida', detalle: causa ? `${por}:${causa}` : por }) }
+  // Planes por reactivo: aspectos de la incidencia ∩ alcance autorizado.
+  type Seleccion = { x: Incidencia; aspectos: Aspecto[]; ids: string[] }
+  const seleccion: Seleccion[] = []
+  let zonas = 0
+  let salidaEstimada = 0
+  for (const x of incidencias) {
+    const propios = aspectosDeIncidencia(x)
+    const autorizados = o.permitidos ? o.permitidos(x.numero) : null
+    const aspectos = (propios ?? []).filter((a) => !autorizados || autorizados.includes(a))
+    const d = aspectos.length ? planificarEdicion(texto, { cambios: [{ operacion: 'corregir', objetivo: [`R${x.numero}`], aspectos }] } as AlcanceEdicion, null, { porZonas: true }) : null
+    if (!d || d.via !== 'parches' || !d.plan.generar.length) { omitir(x, 'alcance', !aspectos.length ? 'sin_aspectos' : !d ? 'sin_plan' : d.via !== 'parches' ? `${d.via}${'motivo' in d ? `.${d.motivo}` : ''}` : 'sin_zonas'); continue }
+    if (seleccion.length >= L.reactivos || zonas + d.plan.generar.length > L.zonas) { omitir(x, 'limite'); continue }
+    // Respuesta estimada (conservadora: contenido de sus zonas reescrito + estructura) dentro de la salida que deja el razonamiento.
+    const salidaReactivo = Math.ceil((d.plan.generar.reduce((t, g) => t + g.fin - g.inicio, 0) / 3) * 1.3) + 60
+    if (salidaEstimada + salidaReactivo > L.tokensSalida - L.reservaRazonamiento) { omitir(x, 'limite', 'salida'); continue }
+    salidaEstimada += salidaReactivo
+    zonas += d.plan.generar.length
+    seleccion.push({ x, aspectos, ids: d.plan.generar.map((g) => g.unidad) })
+  }
+  const describir = (x: Incidencia, r: Reactivo | undefined) => [
+    ...x.defectos.map((d) => `- Defecto comprobado: ${nombreDefecto(d)}.${criterioDeDefecto(d) ? ` Criterio: ${criterioDeDefecto(d)!.texto}` : ''}`),
+    ...(x.dependencia ? ['- Se sustituyeron opciones de este reactivo: la explicación puede depender de valores o textos que ya no existen.'] : []),
+    ...x.senales.map((sl) => `- Señal: la opción ${sl.letra}) ${sl.tipo === 'valor_correcto' ? 'repite el valor de la respuesta correcta' : 'repite la respuesta correcta'} con una condición añadida («${r?.opciones.get(sl.letra)?.texto.trim() ?? ''}»). Es solo un aviso: decide si, leída completa, la opción es un distractor legítimo o un defecto.`),
+  ].join('\n')
+  const solicitud = (sel: Seleccion[]) => {
+    const reactivos = reactivosDe(texto)
+    const partes = sel.map(({ x, aspectos }) => {
+      const d = planificarEdicion(texto, { cambios: [{ operacion: 'corregir', objetivo: [`R${x.numero}`], aspectos }] } as AlcanceEdicion, null, { porZonas: true })
+      const zs = d.via === 'parches' ? zonasParaPrompt(texto, d.plan).zonas : []
+      return `### Reactivo ${x.numero}\nIncidencias:\n${describir(x, reactivos.find((r) => r.numero === x.numero))}\nZonas que puedes cambiar: ${zs.map((z) => z.id).join(', ')} (aspectos: ${aspectos.join(', ')}).\n${zs.map((z) => `#### Zona ${z.id}\n${z.contexto ? `Contexto (solo lectura):\n${z.contexto}\n` : ''}Contenido actual:\n${z.actual}`).join('\n\n')}`
+    })
+    const destino = o.destino ? `Nivel: ${o.destino.nivel ?? '-'} · grado: ${o.destino.grado ?? '-'} · fase: ${o.destino.fase ?? '-'}` : ''
+    const evidencia = o.evidencia ? `Evidencia verificada del turno (referencia, no la cites):\n${o.evidencia.slice(0, L.evidencia)}` : ''
+    return [destino, evidencia, ...partes].filter(Boolean).join('\n\n')
+  }
+  const system = instruccionesRevisionSemantica()
+  // Presupuesto con la salida MÁXIMA permitida (no solo la entrada estimada).
+  // Conservador: el tokenizador de Haiku 5.5 cuenta ~30 % más tokens; la salida
+  // máxima incluye el razonamiento adaptativo.
+  const costoMaximo = (contenido: string) => costoEstimadoUsd(MODELO_REPARACION, { entrada: Math.ceil(((system.length + contenido.length) / 3) * 1.3), salida: L.tokensSalida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) ?? Infinity
+  let contenido = solicitud(seleccion)
+  while (seleccion.length && costoMaximo(contenido) > L.presupuestoUsd) { const fuera = seleccion.pop()!; omitir(fuera.x, 'presupuesto'); contenido = solicitud(seleccion) }
+  base.seleccionados = seleccion.length
+  if (!seleccion.length) return { ...base, estado: 'omitida', ms: Date.now() - t0 }
+  const r = await llamarModeloReparacion(cliente, { system, contenido, esquema: ESQUEMA_REVISION, esfuerzo: L.esfuerzo, tokensSalida: L.tokensSalida, tiempoMs: L.tiempoMs, senal: o.senal })
+  const pendientes = (detalle: string) => { for (const { x } of seleccion) base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado: 'pendiente', detalle }) }
+  // Cancelación real del turno: no se decide aquí (la ruta aplica su contrato).
+  if ('excepcion' in r) {
+    if (r.cancelada) throw new Error('revision_cancelada')
+    if (/timeout|tiempo/i.test(r.excepcion)) base.omitidos.tiempo += seleccion.length
+    pendientes(r.excepcion)
+    return { ...base, estado: 'error', motivoError: r.excepcion, llamadas: 1, costoUsd: null, ms: Date.now() - t0 }
+  }
+  const comun = { llamadas: 1, uso: r.uso, costoUsd: r.costoUsd }
+  if ('fallo' in r) { pendientes(r.fallo); return { ...base, ...comun, estado: 'error', motivoError: r.fallo, ms: Date.now() - t0 } }
+  const lista = Array.isArray(r.datos.reactivos) ? (r.datos.reactivos as Record<string, unknown>[]) : null
+  if (!lista) { pendientes('json_invalido'); return { ...base, ...comun, estado: 'error', motivoError: 'json_invalido', ms: Date.now() - t0 } }
+  let actual = texto
+  for (const { x, aspectos, ids } of seleccion) {
+    const anotar = (resultado: ResultadoRevisionReactivo['resultado'], detalle: string, confirmado = false) => base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado, detalle, ...(confirmado ? { confirmadoPorModelo: true } : {}) })
+    const propias = lista.filter((y) => y && y.numero === x.numero)
+    if (propias.length !== 1) { anotar('pendiente', propias.length ? 'respuesta_duplicada' : 'sin_respuesta'); continue }
+    const p = propias[0]
+    const veredicto = p.veredicto, motivo = typeof p.motivo === 'string' ? p.motivo : ''
+    const zonasModelo = Array.isArray(p.zonas) ? (p.zonas as { id?: unknown; contenido?: unknown }[]) : []
+    const confirma = MOTIVOS_DEFECTO.has(motivo)
+    // Señal de distractor que el modelo justifica como defecto y queda sin resolver.
+    const residualModelo = () => { if (x.senales.length && motivo === 'condicion_irrelevante') base.residualesSemanticos.push({ reactivo: x.numero, defecto: 'distractor_condicionado' }) }
+    if (veredicto === 'legitimo') {
+      if (zonasModelo.length || confirma) { anotar('rechazada', 'veredicto_contradictorio'); continue }
+      // Un defecto comprobado no se descarta por un veredicto del modelo.
+      anotar(x.defectos.length ? 'pendiente' : 'descartada', x.defectos.length ? 'veredicto_contradictorio' : motivo || 'legitimo')
+      continue
+    }
+    if (veredicto === 'no_reparable') { if (zonasModelo.length) { anotar('rechazada', 'veredicto_contradictorio'); continue } residualModelo(); anotar('pendiente', 'no_reparable', confirma); continue }
+    if (veredicto !== 'corregir' || !zonasModelo.length || !confirma) { anotar('rechazada', 'veredicto_contradictorio'); continue }
+    // «opciones_equivalentes» exige que el sistema haya comprobado valores iguales: una opción
+    // condicionada no se clasifica así (motivo inconsistente → no se aplica).
+    if (motivo === 'opciones_equivalentes' && !x.defectos.some((dd) => dd === 'opciones_equivalentes' || dd === 'multiples_correctas')) { anotar('rechazada', 'motivo_incompatible', true); continue }
+    // Zonas: solo las solicitadas, sin duplicados; el modelo no amplía permisos.
+    const vistos = new Set<string>()
+    if (zonasModelo.some((z) => typeof z.id !== 'string' || typeof z.contenido !== 'string' || !ids.includes(z.id) || vistos.has(z.id) || !vistos.add(z.id))) { residualModelo(); anotar('rechazada', 'zona_no_autorizada', true); continue }
+    const d = planificarEdicion(actual, { cambios: [{ operacion: 'corregir', objetivo: [`R${x.numero}`], aspectos }] } as AlcanceEdicion, null, { porZonas: true })
+    if (d.via !== 'parches') { anotar('rechazada', 'plan'); continue }
+    const fragmentos = Object.fromEntries(d.plan.generar.map((g) => [g.unidad, (zonasModelo.find((z) => z.id === g.unidad)?.contenido as string | undefined) ?? actual.slice(g.inicio, g.fin)]))
+    const ensamblado = ensamblarEdicion(actual, d.plan, fragmentos)
+    if ('motivo' in ensamblado) { residualModelo(); anotar('rechazada', ensamblado.detalle ? `${ensamblado.motivo}:${ensamblado.detalle.match(/regla=(\S+)/)?.[1] ?? ''}` : ensamblado.motivo, true); continue }
+    const rechazo = rechazoDeRevision(actual, ensamblado.texto, x.numero)
+    if (rechazo) { residualModelo(); anotar('rechazada', rechazo, true); continue }
+    // Completa / parcial / sin mejora, por la validación DETERMINISTA.
+    const propiosDe = (t: string) => residualesDe(t).filter((y) => y.reactivo === x.numero).map((y) => y.defecto as string)
+    const antesD = propiosDe(actual), despuesD = propiosDe(ensamblado.texto)
+    const senalesAntes = senalesSemanticas(actual).filter((y) => y.reactivo === x.numero).length
+    const senalesDespues = senalesSemanticas(ensamblado.texto).filter((y) => y.reactivo === x.numero).length
+    const mejoraDefectos = antesD.length ? despuesD.length < antesD.length : null
+    const mejoraSenales = x.senales.length ? senalesDespues < senalesAntes : null
+    if (mejoraDefectos === false || (mejoraDefectos === null && mejoraSenales === false)) { residualModelo(); anotar('rechazada', 'sin_mejora', true); continue }
+    actual = ensamblado.texto
+    const completa = (antesD.length ? !despuesD.length : true) && (x.senales.length ? !senalesDespues : true)
+    anotar(completa ? 'completa' : 'parcial', motivo, true)
+    base.reactivos[base.reactivos.length - 1].validacion = antesD.length && despuesD.length < antesD.length ? 'determinista' : 'modelo'
+  }
+  return { ...base, ...comun, texto: actual, estado: 'revisada', ms: Date.now() - t0 }
+}
+
+// Telemetría sin contenido (misma etiqueta [REPARACION]).
+export function lineaRevisionSemantica(r: ResultadoRevisionSemantica, ruta: string): string {
+  const cuenta = (res: ResultadoRevisionReactivo['resultado']) => r.reactivos.filter((x) => x.resultado === res).length
+  const revisadas = r.reactivos.filter((x) => x.resultado !== 'omitida' && !(x.resultado === 'pendiente' && r.estado === 'error')).length
+  const confirmados = r.reactivos.filter((x) => x.confirmadoPorModelo).length
+  const deterministas = r.reactivos.filter((x) => x.motivo === 'defecto').length
+  const detalle = r.reactivos.map((x) => `r${x.numero}.${x.motivo}.${x.resultado}.${x.detalle}`).join(';') || '-'
+  return `[REPARACION] ruta=${ruta} via=semantica estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} seleccionados=${r.seleccionados} omitidos=presupuesto:${r.omitidos.presupuesto},alcance:${r.omitidos.alcance},limite:${r.omitidos.limite},tiempo:${r.omitidos.tiempo} revisadas=${revisadas} descartadas=${cuenta('descartada')} confirmados=determinista:${deterministas},modelo:${confirmados} completas=${cuenta('completa')} parciales=${cuenta('parcial')} validacion=determinista:${r.reactivos.filter((x) => x.validacion === 'determinista').length},modelo:${r.reactivos.filter((x) => x.validacion === 'modelo').length} rechazadas=${cuenta('rechazada')} pendientes=${cuenta('pendiente')} residuales_semanticos=${r.residualesSemanticos.length} llamadas=${r.llamadas} entrada=${r.uso.entrada} salida=${r.uso.salida} costo_usd=${r.costoUsd === null ? 'desconocido' : r.costoUsd.toFixed(5)} ms=${r.ms} detalle=${detalle}`
+}
+
+
+// Residuales del resultado de una edición parcial (ensamblado canónico):
+// - deterministas: los del documento FINAL (los resueltos desaparecen, los
+//   vigentes siguen; ya los calcula ensamblarEdicion);
+// - semánticos anteriores (persistidos en el documento vigente): siguen solo
+//   si el contenido del que dependen no cambió (distractor_condicionado: las
+//   opciones; afirmacion_dudosa: el reactivo entero), con su número final;
+//   nunca se recalculan ni se reconfirman;
+// - semánticos nuevos: los que la revisión de ESTE turno confirmó y siguen
+//   sin resolver, ya con su número final.
+// Sin duplicados y acotados al máximo de la lista.
+const SEMANTICOS = new Set(['distractor_condicionado', 'afirmacion_dudosa'])
+export function residualesDeEdicion(original: string, final: string, plan: Pick<PlanEdicion, 'reactivos'>, deterministas: Residual[], previos: Residual[], nuevos: Residual[]): Residual[] {
+  const destino = (a: number) => plan.reactivos ? plan.reactivos.mapeo.find(([x]) => x === a)?.[1] ?? null : a
+  const ro = reactivosDe(original), rf = reactivosDe(final)
+  const opciones = (r: Reactivo | undefined) => (r ? [...r.opciones].map(([l, o]) => `${l})${o.texto.trim()}`).join('\n') : null)
+  const zona = (t: string, n: number) => zonasDeReactivos(t).filter((z) => z.numero === n).map((z) => t.slice(z.inicio, z.fin).replace(new RegExp(`^(\\s*\\D{0,12}?)${n}\\b`), '$1#').trimEnd()).join('\n')
+  const vigentes = previos.filter((r) => SEMANTICOS.has(r.defecto)).flatMap((r): Residual[] => {
+    if (r.reactivo === null) return [r]
+    const b = destino(r.reactivo)
+    if (b === null) return []
+    const a = ro.find((x) => x.numero === r.reactivo), f = rf.find((x) => x.numero === b)
+    if (!a || !f) return []
+    const igual = r.defecto === 'distractor_condicionado' ? opciones(a) === opciones(f) : zona(original, r.reactivo) === zona(final, b)
+    return igual ? [{ reactivo: b, defecto: r.defecto }] : []
+  })
+  const lista = [...deterministas, ...vigentes, ...nuevos]
+  return lista.filter((r, i) => lista.findIndex((x) => x.reactivo === r.reactivo && x.defecto === r.defecto) === i).slice(0, MAXIMO_RESIDUALES)
 }

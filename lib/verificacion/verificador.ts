@@ -306,10 +306,19 @@ const requiereEvidencia = (m: MotivoRechazo | null) => m === 'dato_sin_evidencia
 
 // Motivo de una llamada fallida según los tipos reales de error de la SDK
 // (sus clases no fijan «name»: se distinguen por instanceof).
+// Códigos seguros (nunca el mensaje): límite de uso o presupuesto de la
+// cuenta, solicitud incompatible (400 restante), timeout, cancelación y, para
+// los demás, el estado HTTP. El truncamiento se distingue por stop_reason.
+const LIMITE_DE_USO = /usage limit|spend(?:ing)? limit|credit balance|billing|quota/i
 export function motivoErrorApi(e: unknown): string {
   if (e instanceof APIConnectionTimeoutError) return 'timeout'
   if (e instanceof APIUserAbortError) return 'cancelada'
-  if (e instanceof APIError) return e.status ? `api:${e.status}` : 'conexion'
+  if (e instanceof APIError) {
+    const mensaje = (e.error as { error?: { message?: unknown } } | undefined)?.error?.message
+    if (e.status === 429 || ((e.status === 400 || e.status === 402 || e.status === 403) && typeof mensaje === 'string' && LIMITE_DE_USO.test(mensaje))) return 'api:limite_uso'
+    if (e.status === 400) return 'api:solicitud_incompatible'
+    return e.status ? `api:${e.status}` : 'conexion'
+  }
   return `excepcion:${String((e as Error)?.name ?? 'desconocida').slice(0, 30)}`
 }
 // Una llamada sin «usage» (interrumpida, sin respuesta o con error) no se
