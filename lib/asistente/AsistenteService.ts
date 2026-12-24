@@ -472,6 +472,11 @@ class AsistenteServiceImpl {
   // se cierra cuando el docente vuelve a hablar/escribir. Así una sola
   // intervención del asistente nunca se parte en varias burbujas.
   private turnoAbierto: string | null = null
+  // requestId del turno DURADERO en curso (su único escritor canónico es el
+  // servidor): la burbuja de su respuesta nace con esa identidad (pendiente) y
+  // nunca se sube como una respuesta independiente. Se limpia al cerrarse el
+  // turno, al cambiar de vista y en todo envío sin turno duradero.
+  private turnoEnVuelo: string | null = null
 
   // Último documento formal (planeación, rúbrica, resumen, etc.) que el
   // asistente generó — permite que "agrégale...", "corrige...",
@@ -830,6 +835,8 @@ class AsistenteServiceImpl {
     this.archivoReutilizadoId = null
     this.accionNavegacionPendiente = null
     this.turnoAbierto = null
+    // (Un turno duradero de la vista anterior lo recupera su conversación.)
+    this.turnoEnVuelo = null
     this.editandoDocumentoId = null
     this.documentoFinalizandoId = null
     this.textoDocumentoFinalizando = null
@@ -1965,13 +1972,16 @@ class AsistenteServiceImpl {
         // aunque internamente hayan sido varios ciclos de respuesta
         // (ej. una herramienta seguida de la respuesta hablada) — así una
         // sola intervención nunca se ve partida en varios mensajes.
+        // (Una respuesta de otra conversación no llega aquí: esRespuestaDeOtraVista.)
+        const enVuelo = this.turnoEnVuelo
         const ultimo = this.mensajes[this.mensajes.length - 1]
         if (ultimo && ultimo.rol === 'asistente' && ultimo.id === this.turnoAbierto) {
           ultimo.texto = evento.texto
           this.mensajes = [...this.mensajes.slice(0, -1), ultimo]
         } else {
           this.turnoAbierto = nuevoId()
-          this.mensajes = [...this.mensajes, { id: this.turnoAbierto, rol: 'asistente', texto: evento.texto, creadoEn: marcaTiempo() }]
+          // Identidad desde el nacimiento: pendiente del mensaje canónico del servidor.
+          this.mensajes = [...this.mensajes, { id: this.turnoAbierto, rol: 'asistente', texto: evento.texto, creadoEn: marcaTiempo(), ...(enVuelo ? { turnoServidor: { requestId: enVuelo, estado: 'pendiente' as const } } : {}) }]
         }
         // Burbuja parcial de la solicitud de voz vigente (la única que se
         // quitaría si esa solicitud se cancela).
@@ -2003,6 +2013,9 @@ class AsistenteServiceImpl {
         // confirmación de guardado, dejar la respuesta pendiente y
         // consultarla (nunca darla por guardada).
         if (evento.turno) this.confirmarTurno(evento.turno)
+        // Final SIN estado de turno: incertidumbre (no prueba que el servidor no
+        // la guardó). La respuesta sigue pendiente y se consulta su turno.
+        else this.cerrarTurnoEnVuelo()
 
         // Igual que arriba: si aún no aparece la burbuja del docente,
         // solo se marca que ya está lista para volcarse en cuanto llegue.
@@ -2207,6 +2220,7 @@ class AsistenteServiceImpl {
         break
       }
       case 'error': {
+        this.cerrarTurnoEnVuelo()
         // Error del Chat (no del motor de voz) de la solicitud de voz vigente.
         const errorDeSolicitudVoz = this.modoVoz && !!this.solicitudVoz && !this.solicitudVoz.cancelada && !this.solicitudVoz.completa && evento.mensaje !== MENSAJE_VOZ_PERDIDA && evento.mensaje !== MENSAJE_ERROR_VOZ
         // Error del Chat (no del motor de voz): la solicitud terminó.
@@ -2552,6 +2566,7 @@ class AsistenteServiceImpl {
     // Turno duradero (texto escrito, sin imágenes): identidad persistente
     // guardada ANTES de enviar.
     const turno = canal !== 'voz' && !adjunto ? this.identidadDeTurno(mensajeDocente) : undefined
+    if (!turno) this.turnoEnVuelo = null
     this.mensajes = [...this.mensajes, mensajeDocente]
     this.turnoAbierto = null
     this.notificar()
@@ -3431,6 +3446,7 @@ class AsistenteServiceImpl {
     const mensajeDocente = this.mensajeDocente(textoVisible, adjunto)
     // Una edición pedida por voz no es turno duradero (va por /api/chat/voz).
     const turno = !adjunto && !formatoEntrega && !this.origenVozVigente() ? this.identidadDeTurno(mensajeDocente, true) : undefined
+    if (!turno) this.turnoEnVuelo = null
     this.mensajes = [...this.mensajes, mensajeDocente]
     // Append-only: la respuesta de una edición de contenido es un turno
     // NUEVO, nunca continuación de un turnoAbierto residual de antes.
@@ -3594,6 +3610,7 @@ class AsistenteServiceImpl {
   // requestId de su primer intento).
   private identidadDeTurno(mensaje: MensajeConversacion, edicion = false): TurnoSolicitud {
     mensaje.turno = { requestId: mensaje.id, intento: 1, ...(edicion ? { edicion: true as const } : {}) }
+    this.turnoEnVuelo = mensaje.id
     return { requestId: mensaje.id, mensajeUsuarioLocalId: mensaje.id }
   }
 
@@ -3622,14 +3639,33 @@ class AsistenteServiceImpl {
     }
   }
 
-  private confirmarTurno(turno: MarcaTurno | { estado: 'sin_confirmar'; requestId: string }) {
-    const indice = this.turnoAbierto ? this.mensajes.findIndex((m) => m.id === this.turnoAbierto) : -1
+  private confirmarTurno(turno: MarcaTurno | { estado: 'sin_confirmar'; requestId: string } | { estado: 'no_duradero'; requestId: string }) {
+    if (this.turnoEnVuelo === turno.requestId) this.turnoEnVuelo = null
+    // La respuesta de ESTE turno, por su identidad (no solo turnoAbierto): la
+    // burbuja marcada con su requestId o la abierta si aún no tiene otra
+    // identidad. Nunca la de otro turno ni la de otra conversación (el mensaje
+    // del docente de este turno tiene que estar aquí).
+    const delDocente = this.mensajes.some((m) => m.rol === 'usuario' && m.turno?.requestId === turno.requestId)
+    const porIdentidad = this.mensajes.findIndex((m) => m.rol === 'asistente' && m.turnoServidor?.requestId === turno.requestId)
+    const abierta = this.turnoAbierto ? this.mensajes.findIndex((m) => m.id === this.turnoAbierto && m.rol === 'asistente' && (!m.turnoServidor || m.turnoServidor.requestId === turno.requestId)) : -1
+    const indice = !delDocente ? -1 : porIdentidad !== -1 ? porIdentidad : abierta
     const respuesta = indice === -1 ? undefined : this.mensajes[indice]
+    // Solicitud confirmada como NO duradera por el motor (la envió sin el
+    // protocolo de turnos: el servidor no creó turno ni mensaje): el cliente es
+    // su único escritor.
+    if (turno.estado === 'no_duradero') {
+      if (respuesta && respuesta.turnoServidor?.estado === 'pendiente') this.liberarRespuestaSinMensaje(respuesta)
+      return
+    }
     if (turno.estado === 'completado') {
-      // Completado sin mensaje del servidor (respuesta con archivos u otros
-      // marcadores que solo el cliente procesa): el cliente guarda su copia,
-      // la única que existe.
-      if (!turno.mensajeAsistenteId || !respuesta) return
+      // Completado EXPLÍCITO sin mensaje del servidor (respuesta con archivos u
+      // otros marcadores que solo el cliente procesa): el cliente guarda su
+      // copia, la única que existe (se libera la marca de pendiente).
+      if (!turno.mensajeAsistenteId) {
+        if (respuesta) this.liberarRespuestaSinMensaje(respuesta)
+        return
+      }
+      if (!respuesta) return
       const separador = turno.mensajeAsistenteId.indexOf(':')
       const conversacionRemota = turno.mensajeAsistenteId.slice(0, separador)
       const idCanonico = turno.mensajeAsistenteId.slice(separador + 1)
@@ -3663,6 +3699,28 @@ class AsistenteServiceImpl {
     this.programarRecuperacion(turno.requestId)
   }
 
+  // Turno duradero que terminó sin confirmación (error o interrupción): su
+  // burbuja ya nació pendiente y no se libera; se consulta el turno (lo que el
+  // servidor haya guardado) con la recuperación de siempre.
+  private cerrarTurnoEnVuelo() {
+    const enVuelo = this.turnoEnVuelo
+    this.turnoEnVuelo = null
+    if (enVuelo && this.mensajes.some((m) => m.rol === 'asistente' && m.turnoServidor?.estado === 'pendiente' && m.turnoServidor.requestId === enVuelo)) this.programarRecuperacion(enVuelo)
+  }
+
+  // Evidencia EXPLÍCITA de que no existe ni existirá un mensaje canónico del
+  // servidor (completado sin mensaje, solicitud no duradera, o la consulta
+  // autenticada no encuentra el turno, que se crea antes de transmitir nada): la
+  // respuesta local es la única copia y deja de estar pendiente, así la copia
+  // remota de siempre la guarda. Nunca por falta de confirmación, un final sin
+  // estado, un tiempo de espera o una desconexión (esas la dejan pendiente y se
+  // consulta el turno).
+  private liberarRespuestaSinMensaje(respuesta: MensajeConversacion) {
+    const libre: MensajeConversacion = { ...respuesta }
+    delete libre.turnoServidor
+    this.mensajes = this.mensajes.map((m) => (m === respuesta ? libre : m))
+  }
+
   // La respuesta adoptada, ya con sus tarjetas, queda registrada como
   // sincronizada: el cliente no reescribe la fila que creó el servidor.
   private registrarAdopcion() {
@@ -3692,6 +3750,7 @@ class AsistenteServiceImpl {
 
   // Estado del turno que no trajo respuesta por el stream.
   private atenderEstadoDeTurno(estado: Extract<EventoMotor, { tipo: 'turno' }>['estado'], requestId: string) {
+    if (this.turnoEnVuelo === requestId) this.turnoEnVuelo = null
     this.generando = false
     const parcial = this.turnoAbierto ? this.mensajes.find((m) => m.id === this.turnoAbierto) : undefined
     if (parcial?.rol === 'asistente') this.mensajes = this.mensajes.map((m) => (m === parcial ? { ...m, turnoServidor: { requestId, estado: 'pendiente' as const } } : m))
@@ -3816,9 +3875,14 @@ class AsistenteServiceImpl {
     if (this.recuperaciones.get(requestId) !== r) return
     if (r.conversacion !== this.conversacionActivaId) return this.terminarRecuperacion(requestId)
     if (turno === 'no_encontrado') {
-      // El servidor nunca recibió este envío: se ofrece enviarlo.
+      // El servidor nunca recibió este envío como turno (el turno se crea antes
+      // de transmitir): sin respuesta, se ofrece enviarlo; con una respuesta
+      // pendiente de este requestId, esta vino sin el protocolo de turnos y su
+      // único escritor es el cliente.
       this.terminarRecuperacion(requestId)
-      this.ofrecerReintento(requestId, 'no_enviado')
+      const respuesta = this.mensajes.find((m) => m.rol === 'asistente' && m.turnoServidor?.estado === 'pendiente' && m.turnoServidor.requestId === requestId)
+      if (respuesta) this.liberarRespuestaSinMensaje(respuesta)
+      else this.ofrecerReintento(requestId, 'no_enviado')
       return
     }
     if (!turno || turno.estado === 'queued' || turno.estado === 'generating') {
@@ -3853,6 +3917,9 @@ class AsistenteServiceImpl {
       const residuales = extraerResiduales(turno.texto_crudo ?? '').residuales
       if (residuales?.length && idLocal) this.residualesRecuperados.set(idLocal, { conversacion: r.conversacion, residuales })
       await this.traerMensajeCanonico(r.conversacion, turno.mensaje_asistente_id)
+    } else {
+      const respuesta = this.mensajes.find((m) => m.rol === 'asistente' && m.turnoServidor?.estado === 'pendiente' && m.turnoServidor.requestId === requestId)
+      if (respuesta) this.liberarRespuestaSinMensaje(respuesta)
     }
     this.terminarRecuperacion(requestId)
   }
@@ -3861,13 +3928,24 @@ class AsistenteServiceImpl {
     try {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session?.access_token) return null
+      // Consultada con la sesión de OTRO docente (cambio de cuenta en curso): no
+      // es evidencia sobre este turno.
+      const consultadoPor = session.user?.id
+      if (!consultadoPor || consultadoPor !== propietarioLocal()) return null
       const res = await fetch('/api/chat/turno', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ accessToken: session.access_token, requestId }),
         signal: AbortSignal.timeout(LIMITE_CONSULTA_TURNO_MS),
       })
-      if (res.status === 404) return 'no_encontrado'
+      // «No existe» solo con la respuesta exacta de la ruta (consulta autenticada
+      // y resuelta: { turno: null }); cualquier otro 404 (p. ej. de la
+      // plataforma) es incertidumbre. La sesión, la base o el formato fallidos
+      // responden 401/503/400 y tampoco cuentan.
+      if (res.status === 404) {
+        const cuerpo = await res.json().catch(() => undefined) as { turno?: unknown } | undefined
+        return cuerpo && typeof cuerpo === 'object' && 'turno' in cuerpo && cuerpo.turno === null ? 'no_encontrado' : null
+      }
       if (!res.ok) return null
       return ((await res.json()) as { turno?: TurnoConsultado }).turno ?? null
     } catch {
@@ -3918,6 +3996,7 @@ class AsistenteServiceImpl {
     this.mensajes = [...this.mensajes.slice(0, indice), actualizado, ...this.mensajes.slice(indice + 1)].filter((m) => m.turnoServidor?.requestId !== anterior)
     this.turnoAbierto = null
     const turno: TurnoSolicitud = { requestId: actualizado.turno!.requestId, mensajeUsuarioLocalId: docente.id, ...(ligado ? { reintentoDe: anterior } : {}) }
+    this.turnoEnVuelo = turno.requestId
     try {
       await this.asegurarMotor()
       // El modelo ve la conversación de ANTES de ese mensaje (igual que al enviarlo).
@@ -3953,6 +4032,7 @@ class AsistenteServiceImpl {
 
   interrumpir() {
     this.motor?.interrumpir()
+    this.cerrarTurnoEnVuelo()
   }
 }
 

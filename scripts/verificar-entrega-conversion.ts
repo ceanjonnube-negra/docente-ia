@@ -168,16 +168,29 @@ async function main() {
   let generados = 0
   const derivadosServidor = new Map<string, ReturnType<typeof archivo>>()
   // Cómo responde el «servidor» a la siguiente entrega.
-  let responder: (fin: { tipo: string; documentoTexto: string; referenteId: string }) => void = () => {}
+  let responder: (fin: { tipo: string; documentoTexto: string; referenteId: string; local: string | null; turno?: { requestId: string } }) => void | Promise<void> = () => {}
   const formatoDe = (t: string) => (/\bpdf\b/i.test(t) ? 'pdf' : /power\s*point|pptx|presentaci/i.test(t) ? 'powerpoint' : 'word')
-  const exito = (n: number) => (fin: { tipo: string; documentoTexto: string; referenteId: string }) => {
+  // Servidor con el contrato de PRODUCCIÓN para un turno duradero (completar_turno_chat):
+  // guarda el mensaje canónico «conv:turno-<id>» (texto, tarjetas y el vínculo
+  // documental que validó con el referente, en la MISMA inserción) y confirma su
+  // identidad en el final; el cliente adopta ese id y nunca escribe otra copia.
+  let turnosDelServidor = 0
+  const confirmacionDelServidor = async (local: string | null, turno: { requestId: string } | undefined, texto: string, tarjetas: Record<string, unknown> = {}) => {
+    if (!turno || !local) return {}
+    const remoto = await p.idRemotoDe(DOCENTE_A, local)
+    const turnoId = `sim-${++turnosDelServidor}`
+    tablas.mensajes_chat.push(p.mensajeAFilaRemota(remoto, DOCENTE_A, { id: `turno-${turnoId}`, rol: 'asistente', texto, creadoEn: Date.now(), ...tarjetas } as never) as unknown as Fila)
+    return { turno: { estado: 'completado' as const, requestId: turno.requestId, turnoId, mensajeAsistenteId: `${remoto}:turno-${turnoId}` }, ...(typeof tarjetas.versionDe === 'string' ? { versionDe: tarjetas.versionDe } : {}) }
+  }
+  const exito = (n: number) => async (fin: { tipo: string; documentoTexto: string; referenteId: string; local: string | null; turno?: { requestId: string } }) => {
     const ext = fin.tipo === 'word' ? 'docx' : fin.tipo === 'powerpoint' ? 'pptx' : fin.tipo
     const clave = `${fin.referenteId}:${fin.tipo}`
     const a = derivadosServidor.get(clave) ?? (generados++, archivo(fin.tipo, ext, `archivo-${fin.tipo}-${n}`))
     derivadosServidor.set(clave, a)
     const texto = confirmacionFinalOperacion({ resultado: 'entrega', formato: fin.tipo, documento: tipoDelDocumento(fin.documentoTexto) })
+    const confirmacion = await confirmacionDelServidor(fin.local, fin.turno, texto, { archivo: a, archivos: [a], documentoOrigenId: fin.referenteId })
     chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto })
-    chat.manejarEventoMotor({ tipo: 'respuesta-final', texto, archivo: a, archivos: [a], derivadoDe: fin.referenteId })
+    chat.manejarEventoMotor({ tipo: 'respuesta-final', texto, archivo: a, archivos: [a], derivadoDe: fin.referenteId, ...confirmacion })
   }
   let historialEnviado: { rol: string; texto: string }[] = []
   const motor = {
@@ -186,12 +199,12 @@ async function main() {
     establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
     // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
-    enviarTexto: async (texto: string, _adjunto: unknown, _fin?: unknown, _ed?: unknown, _adj?: unknown, _canal?: unknown, _turn?: unknown, _dbg?: unknown, _formato?: unknown, _turno?: unknown, referente?: { id: string; texto: string }) => {
+    enviarTexto: async (texto: string, _adjunto: unknown, _fin?: unknown, _ed?: unknown, _adj?: unknown, _canal?: unknown, _turn?: unknown, _dbg?: unknown, _formato?: unknown, turno?: { requestId: string }, referente?: { id: string; texto: string }) => {
       if (!referente) return
       const fin = { tipo: formatoDe(texto), documentoTexto: referente.texto, referenteId: referente.id }
       solicitudes.push(fin)
       chat.manejarEventoMotor({ tipo: 'pensando' })
-      responder(fin)
+      await responder({ ...fin, local: chat.conversacionActivaId, turno })
     },
   }
   interno.motorTexto = motor
@@ -280,7 +293,12 @@ async function main() {
   chat.guardarInmediatamente()
   await esperar(2300) // copia remota de la etapa 1 (2 s de espera)
   const subidas = escrituras.filter((e) => e.tabla === 'mensajes_chat').flatMap((e) => e.ids ?? [])
-  verificar([pdf[0].id, word[0].id].every((id) => subidas.includes(`${X}:${id}`)) && !subidas.includes(`${X}:${caso3.id}`), '6a. Las respuestas con archivo se suben a Supabase; el mensaje original (descargado) no se reescribe')
+  // Contrato real: el servidor guarda cada entrega (turno duradero) como su mensaje
+  // canónico, con su archivo; el cliente adopta ese id y no sube otra copia.
+  const enSupabase = (id: string) => tablas.mensajes_chat.filter((f) => f.id === `${X}:${id}`)
+  const entregasDelCliente = tablas.mensajes_chat.filter((f) => String(f.conversacion_id) === X && f.rol === 'asistente' && !String(f.id).includes(':turno-') && !!(f.contenido as { archivo?: unknown } | null)?.archivo && (f.contenido as { documentoOrigenId?: unknown } | null)?.documentoOrigenId)
+  verificar([pdf[0].id, word[0].id].every((id) => id.startsWith('turno-') && enSupabase(id).length === 1 && !!(enSupabase(id)[0].contenido as { archivo?: unknown } | null)?.archivo) && entregasDelCliente.length === 0 && !subidas.includes(`${X}:${caso3.id}`),
+    '6a. Las respuestas con archivo quedan en Supabase (una vez, como mensaje canónico del servidor, con su archivo; sin copia del cliente); el mensaje original (descargado) no se reescribe')
   almacen = DISPOSITIVO_A
   const r6 = await p.sincronizarConversacionRemota(DOCENTE_A, 'conv-a')
   const enA = p.cargarConversacionPorId('conv-a')!

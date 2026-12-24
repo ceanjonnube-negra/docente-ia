@@ -173,6 +173,8 @@ async function main() {
   let pendiente: (() => void) | null = null
   const motorB = {
     establecerHistorial: () => {},
+    establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
     enviarTexto: async (_texto: string, _adj: unknown, fin?: { tipo: string }) => {
       // Respuesta del "servidor" retenida hasta que la prueba la suelte.

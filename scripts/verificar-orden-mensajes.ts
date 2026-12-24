@@ -196,6 +196,8 @@ msg-1794873450793-1-1i63636t asistente 1794873450793`.split('\n').map((l) => { c
   const llamadas: unknown[] = []
   const motor = {
     establecerHistorial: () => {},
+    establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
     enviarTexto: async (texto: string, _a: unknown, finalizar?: unknown) => {
       llamadas.push(texto)

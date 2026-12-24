@@ -457,7 +457,7 @@ export class MotorTextoClaude implements MotorConversacional {
       const { texto: sinPropuesta, propuestaLista } = this.procesarMarcadorDePropuestaLista(sinPerfil)
       const respuestaLimpia = textoFinal ?? sinPropuesta
       emitir({ tipo: 'respuesta-parcial', texto: respuestaLimpia })
-      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(fuentesConfirmadas ? { fuentesConfirmadas } : {}), ...(residuales ? { residuales } : {}), ...(presentaciones ? { presentaciones } : {}), ...(versionDe ? { versionDe } : {}), ...(derivadoDe ? { derivadoDe } : {}), ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : {}) })
+      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(fuentesConfirmadas ? { fuentesConfirmadas } : {}), ...(residuales ? { residuales } : {}), ...(presentaciones ? { presentaciones } : {}), ...(versionDe ? { versionDe } : {}), ...(derivadoDe ? { derivadoDe } : {}), ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : turno ? { turno: { estado: 'no_duradero' as const, requestId: turno.requestId } } : {}) })
 
       // Solo los documentos van al historial de documentos (primero por los
       // metadatos de entrega del servidor); las respuestas conversacionales

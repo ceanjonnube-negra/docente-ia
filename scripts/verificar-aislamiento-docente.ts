@@ -157,11 +157,19 @@ async function main() {
   let respuestaRetenida: (() => void) | null = null
   const motor = {
     establecerHistorial: () => {},
+    establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
-    enviarTexto: async (_t: string, _a: unknown, finalizar?: unknown) => {
+    // Cola de persistencia DEL CLIENTE: como el motor real cuando envía sin el
+    // protocolo de turnos, la solicitud se declara explícitamente NO duradera
+    // (el servidor no crea turno ni mensaje; el cliente es su único escritor).
+    // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
+    enviarTexto: async (_t: string, _a: unknown, finalizar?: unknown, ...resto: unknown[]) => {
       if (finalizar || !respuesta) return
       const r = respuesta
-      const responder = () => { chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: r.texto }); chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: r.texto }) }
+      const turno = resto[6] as { requestId: string } | undefined
+      const estado = turno ? { turno: { estado: 'no_duradero' as const, requestId: turno.requestId } } : {}
+      const responder = () => { chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: r.texto }); chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: r.texto, ...estado }) }
       if (retenerRespuesta) respuestaRetenida = responder
       else responder()
     },

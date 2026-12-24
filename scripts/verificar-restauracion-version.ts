@@ -142,6 +142,8 @@ async function main() {
   let archivosGenerados = 0
   const motor = {
     establecerHistorial: (m: { rol: string; texto: string }[]) => { historialEnviado = m },
+    establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
     enviarTexto: async (_texto: string, _adj: unknown, fin?: { tipo: string; documentoTexto: string }, edicion?: boolean) => {
       llamadas.push({ finalizar: fin, edicion })

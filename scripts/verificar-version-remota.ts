@@ -167,6 +167,8 @@ async function main() {
   let generados = 0
   const motor = {
     establecerHistorial: () => {},
+    establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
     enviarTexto: async (texto: string, _adj: unknown, fin?: { tipo: string; documentoTexto: string }) => {
       llamadas.push({ texto, finalizar: fin })

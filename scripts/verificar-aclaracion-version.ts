@@ -142,6 +142,8 @@ async function main() {
   const llamadas: unknown[] = []
   const motor = {
     establecerHistorial: () => {},
+    establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
     enviarTexto: async (...args: unknown[]) => {
       llamadas.push(args)

@@ -155,14 +155,33 @@ async function main() {
   const interno = chat as unknown as Record<string, unknown>
   let respuesta: { texto: string } | null = null
   const llamadas: { texto: string; finalizar?: { tipo: string; documentoTexto: string }; edicion?: boolean }[] = []
+  // Servidor con el contrato de PRODUCCIÓN para un turno duradero (completar_turno_chat):
+  // guarda el mensaje canónico «conv:turno-<id>» (texto, tarjetas y el vínculo
+  // documental que validó con el referente, en la MISMA inserción) y confirma su
+  // identidad en el final; el cliente adopta ese id y nunca escribe otra copia.
+  let turnosDelServidor = 0
+  const confirmacionDelServidor = async (local: string | null, turno: { requestId: string } | undefined, texto: string, tarjetas: Record<string, unknown> = {}) => {
+    if (!turno || !local) return {}
+    const remoto = await p.idRemotoDe(DOCENTE_A, local)
+    const turnoId = `sim-${++turnosDelServidor}`
+    tablas.mensajes_chat.push(p.mensajeAFilaRemota(remoto, DOCENTE_A, { id: `turno-${turnoId}`, rol: 'asistente', texto, creadoEn: Date.now(), ...tarjetas } as never) as unknown as Fila)
+    return { turno: { estado: 'completado' as const, requestId: turno.requestId, turnoId, mensajeAsistenteId: `${remoto}:turno-${turnoId}` }, ...(typeof tarjetas.versionDe === 'string' ? { versionDe: tarjetas.versionDe } : {}) }
+  }
   const motor = {
     establecerHistorial: () => {},
+    establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
-    enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string; documentoTexto: string }, edicion?: boolean) => {
+    // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
+    enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string; documentoTexto: string }, edicion?: boolean, ...resto: unknown[]) => {
       llamadas.push({ texto, finalizar, edicion })
       if (finalizar || !respuesta) return
-      chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: respuesta.texto })
-      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: respuesta.texto })
+      const r = respuesta
+      // Edición del referente: el servidor la vincula como versión ([[VERSION_DE]]).
+      const referente = resto[6] as { id: string } | undefined
+      const confirmacion = await confirmacionDelServidor(chat.conversacionActivaId, resto[5] as { requestId: string } | undefined, r.texto, referente ? { versionDe: referente.id } : {})
+      chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: r.texto })
+      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: r.texto, ...confirmacion })
     },
   }
   interno.motorTexto = motor
@@ -240,6 +259,11 @@ async function main() {
   verificar(lecturasIndice() === 0 && editoCon('EXAMEN DE FRACCIONES') && ex2.versionDe === A.examen.id, '2b. Conversación larga, edición implícita o del mismo documento activo: sin leer el índice')
 
   // ---- 3. Más de 80 mensajes: versión restaurada fuera de la ventana ----
+  // Contrato real: el servidor guarda el mensaje canónico con su versionDe; la
+  // raíz que calcula el cliente llega a ESA fila con la copia remota de siempre.
+  // Como en uso real, esa copia termina antes del pedido siguiente.
+  chat.guardarInmediatamente()
+  await esperar(2300)
   const r3 = await pedir('Cambia la fecha del citatorio', { texto: CITATORIO(3, 'A REUNIÓN') })
   verificar(r3.resultado === 'enviado' && editoCon('Fecha: 1 de mayo') && !llamadas[0].texto.includes('Fecha: 2 de mayo') && docente().documentoDestinoId === 'c-v1' && ultimo().versionDe === 'c-v1' && ultimo().documentoRaizId === 'c-v1',
     '3a. Citatorio solo en Supabase, con su V1 restaurada: sin confirmación, edita la V1 (no la V2), registra el destino y vincula la versión')

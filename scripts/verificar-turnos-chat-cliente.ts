@@ -140,6 +140,7 @@ async function main() {
   const turnos = new Map<string, TurnoSim>()
   const servidor = { retrasoConsultaMs: 0, modo: 'normal' as Modo, completaEnMs: 0, generaciones: 0, llamadasChat: [] as Record<string, unknown>[], consultas: [] as { requestId: string; t: number }[], usuarioGuardadoAntes: [] as boolean[] }
   let secuencia = 0
+  let fallaConsulta: null | 'plataforma404' | '401' | '503' | 'red' = null
   const encoder = new TextEncoder()
   const RESPUESTA = (n: number) => `Respuesta número ${n} del asistente.`
   function materializar(t: TurnoSim): void {
@@ -180,6 +181,11 @@ async function main() {
     if (url === '/api/chat/turno') {
       const requestId = String(cuerpo.requestId)
       servidor.consultas.push({ requestId, t: Date.now() })
+      // Fallas de la consulta que NO prueban que el turno no exista.
+      if (fallaConsulta === 'plataforma404') return new Response('<html>404: NOT_FOUND</html>', { status: 404, headers: { 'Content-Type': 'text/html' } })
+      if (fallaConsulta === '401') return json({ error: 'Sesión inválida o expirada.' }, 401)
+      if (fallaConsulta === '503') return json({ error: 'No pude consultar la respuesta en este momento.' }, 503)
+      if (fallaConsulta === 'red') throw new TypeError('Failed to fetch')
       if (servidor.retrasoConsultaMs) await esperar(servidor.retrasoConsultaMs)
       const t = turnos.get(requestId)
       if (!t) return json({ turno: null }, 404)
@@ -187,6 +193,10 @@ async function main() {
     }
     if (url !== '/api/chat') throw new Error(`fetch inesperado: ${url}`)
     servidor.llamadasChat.push(cuerpo)
+    if (cuerpo.protocoloTurno !== 1) {
+      servidor.generaciones++
+      return new Response(flujo([`Respuesta sin turno ${servidor.generaciones}.`], 'cerrar'), { status: 200 })
+    }
     const requestId = String(cuerpo.requestId)
     if (servidor.modo === 'sin_llegar') throw new TypeError('Failed to fetch')
     servidor.usuarioGuardadoAntes.push(tablas.mensajes_chat.some((f) => f.id === cuerpo.mensajeUsuarioId && (f.contenido as { turno?: { requestId: string } })?.turno?.requestId === requestId))
@@ -595,6 +605,234 @@ async function main() {
     interno.solicitudVoz = null
     interno.estadoMotor = 'inactivo'
     interno.estadoEscucha = null
+  }
+
+  // ============================================================
+  // 14. Un solo escritor canónico por turno duradero (duplicado de la ronda 24)
+  // ============================================================
+  {
+    const llamar = (nombre: string, ...a: unknown[]) => (interno[nombre] as (...x: unknown[]) => unknown).call(chat, ...a)
+    const delCliente = (conv: string) => filasAsistente(conv).filter((f) => !String(f.id).includes(':turno-'))
+    // 14a. Identidad desde el nacimiento y ninguna copia del cliente durante el streaming.
+    chat.nuevaConversacion()
+    servidor.modo = 'colgado'
+    servidor.completaEnMs = 900
+    const envio = chat.enviarMensaje('Explícame el ciclo del agua')
+    await hasta(() => asistentes().length === 1)
+    const burbuja = asistentes()[0]
+    const usuarioA = ultimoUsuario()
+    const convA = await p.idRemotoDe(DOCENTE, chat.conversacionActivaId!)
+    chat.guardarInmediatamente()
+    const localA = p.cargarConversacionPorId(chat.conversacionActivaId!)
+    verificar(burbuja.turnoServidor?.estado === 'pendiente' && burbuja.turnoServidor.requestId === usuarioA.id && localA!.mensajes.some((m) => m.rol === 'asistente' && m.turnoServidor?.estado === 'pendiente'),
+      '14a. La burbuja nace con la identidad de su turno (requestId, pendiente) antes de cualquier persistencia, también en la copia local')
+    await envio
+    await hasta(() => asistentes().some((m) => m.id.startsWith('turno-sim-')), 6000)
+    chat.guardarInmediatamente()
+    await esperar(2400)
+    verificar(asistentes().length === 1 && asistentes()[0].requestId === usuarioA.id && filasAsistente(convA).length === 1 && delCliente(convA).length === 0,
+      '14a2. Conversación NUEVA, confirmación tardía: una sola respuesta canónica; el cliente nunca subió su copia con id local (causa de la ronda 24)')
+
+    // 14b–d. Adopción por identidad (eventos directos del motor).
+    const preparar = (requestId: string, texto: string) => {
+      const u: Mensaje = { id: requestId, rol: 'usuario', texto: 'Pregunta', creadoEn: Date.now(), turno: { requestId, intento: 1 } }
+      chat.mensajes = [...chat.mensajes, u]
+      interno.turnoEnVuelo = requestId
+      interno.turnoAbierto = null
+      llamar('marcarSolicitud')
+      llamar('manejarEventoMotor', { tipo: 'respuesta-parcial', texto })
+      interno.generando = false
+    }
+    chat.nuevaConversacion()
+    const convB = await p.idRemotoDe(DOCENTE, chat.conversacionActivaId!)
+    preparar('msg-r1', 'Primera respuesta')
+    interno.turnoAbierto = null
+    llamar('confirmarTurno', { estado: 'completado', requestId: 'msg-r1', turnoId: 't1', mensajeAsistenteId: `${convB}:turno-t1` })
+    verificar(asistentes().length === 1 && asistentes()[0].id === 'turno-t1' && asistentes()[0].turnoServidor?.estado === 'guardado' && asistentes()[0].requestId === 'msg-r1',
+      '14b. Confirmación SIN turnoAbierto: la respuesta se adopta por su identidad (requestId) con el id canónico')
+    llamar('confirmarTurno', { estado: 'completado', requestId: 'msg-r1', turnoId: 't1', mensajeAsistenteId: `${convB}:turno-t1` })
+    llamar('confirmarTurno', { estado: 'completado', requestId: 'msg-r1', turnoId: 't1', mensajeAsistenteId: `${convB}:turno-t1` })
+    verificar(asistentes().length === 1 && asistentes()[0].id === 'turno-t1' && asistentes()[0].texto === 'Primera respuesta', '14c. Confirmación REPETIDA del mismo turno: idempotente (una sola respuesta, mismo id)')
+    preparar('msg-r2', 'Segunda respuesta')
+    interno.turnoAbierto = 'turno-t1'
+    llamar('confirmarTurno', { estado: 'completado', requestId: 'msg-r2', turnoId: 't2', mensajeAsistenteId: `${convB}:turno-t2` })
+    const ajeno = { ...asistentes()[1] }
+    interno.turnoAbierto = ajeno.id
+    llamar('confirmarTurno', { estado: 'completado', requestId: 'msg-de-otra-conversacion', turnoId: 't9', mensajeAsistenteId: `otra:turno-t9` })
+    const [r1, r2] = asistentes()
+    verificar(asistentes().length === 2 && r1.id === 'turno-t1' && r1.texto === 'Primera respuesta' && r1.requestId === 'msg-r1' && r2.id === 'turno-t2' && r2.texto === 'Segunda respuesta' && r2.requestId === 'msg-r2',
+      '14d. Dos turnos distintos: cada respuesta adopta SOLO su mensaje canónico; un turno cuyo mensaje del docente no está en esta conversación no adopta nada (ni la burbuja abierta)')
+
+    // 14e. Cambio de conversación durante el streaming y recuperación al volver (desde la copia local, como una recarga).
+    chat.nuevaConversacion()
+    servidor.modo = 'colgado'
+    servidor.completaEnMs = 700
+    const envioE = chat.enviarMensaje('Hazme un resumen del texto')
+    await hasta(() => asistentes().length === 1)
+    const localE = chat.conversacionActivaId!
+    const convE = await p.idRemotoDe(DOCENTE, localE)
+    chat.guardarInmediatamente()
+    chat.nuevaConversacion()
+    await envioE
+    await esperar(2600)
+    const visibleLimpia = asistentes().length === 0
+    const guardadaPendiente = p.cargarConversacionPorId(localE)!.mensajes.filter((m) => m.rol === 'asistente')
+    chat.abrirConversacion(localE)
+    await hasta(() => asistentes().some((m) => m.id.startsWith('turno-sim-')), 6000)
+    await esperar(300)
+    chat.guardarInmediatamente()
+    await esperar(2400)
+    verificar(visibleLimpia && guardadaPendiente.length === 1 && guardadaPendiente[0].turnoServidor?.estado === 'pendiente' && delCliente(convE).length === 0,
+      '14e. Cambio de conversación durante el streaming: la respuesta no aparece en la otra conversación y su burbuja queda pendiente en la copia local, sin subirse')
+    verificar(asistentes().length === 1 && asistentes()[0].id.startsWith('turno-sim-') && filasAsistente(convE).length === 1,
+      '14e2. Al reabrirla (recarga desde la copia local) la recuperación adopta el mensaje canónico: una sola respuesta, local y remota')
+
+    // 14f. Desconexión antes de la confirmación: nada se sube mientras se recupera.
+    const x = await nueva('corte', 'Dame tres ideas para la clase', 900)
+    const convF = await x.conv()
+    chat.guardarInmediatamente()
+    await esperar(2400)
+    const subidaDuranteCorte = delCliente(convF).length
+    await hasta(() => asistentes().some((m) => m.id.startsWith('turno-sim-')), 6000)
+    await esperar(300)
+    chat.guardarInmediatamente()
+    await esperar(2400)
+    verificar(subidaDuranteCorte === 0 && asistentes().length === 1 && filasAsistente(convF).length === 1 && delCliente(convF).length === 0,
+      '14f. Desconexión antes de la confirmación: la burbuja sigue pendiente (no se sube) y la recuperación deja una sola respuesta canónica')
+
+    // 14g. Completado EXPLÍCITO sin mensaje del servidor: la copia del cliente es la única (por evento y por recuperación).
+    chat.nuevaConversacion()
+    const convG = await p.idRemotoDe(DOCENTE, chat.conversacionActivaId!)
+    preparar('msg-g1', 'Respuesta que solo el cliente guarda')
+    llamar('confirmarTurno', { estado: 'sin_confirmar', requestId: 'msg-g1' })
+    const sinConfirmar = asistentes()[0].turnoServidor?.estado
+    llamar('confirmarTurno', { estado: 'completado', requestId: 'msg-g1', turnoId: 'tg', mensajeAsistenteId: null })
+    preparar('msg-g2', 'Otra respuesta sin mensaje del servidor')
+    llamar('atenderEstadoDeTurno', 'pendiente', 'msg-g2')
+    turnos.set('msg-g2', { estado: 'completed', crudo: '', mensajeId: null, cuerpo: {} })
+    await hasta(() => !asistentes()[1]?.turnoServidor)
+    chat.guardarInmediatamente()
+    await esperar(2400)
+    verificar(sinConfirmar === 'pendiente' && asistentes().length === 2 && asistentes().every((m) => !m.turnoServidor) && delCliente(convG).length === 2 && filasAsistente(convG).length === 2,
+      '14g. Completado explícito sin mensaje (evento final o recuperación): se libera la protección y la copia del cliente se guarda una vez; la falta de confirmación NO la libera')
+
+    // 14g2. Final SIN estado de turno, pero el servidor SÍ guardó el mensaje canónico: incertidumbre → pendiente y recuperación.
+    chat.nuevaConversacion()
+    const convG3 = await p.idRemotoDe(DOCENTE, chat.conversacionActivaId!)
+    preparar('msg-g3', RESPUESTA(900))
+    const tG3: TurnoSim = { estado: 'generating', crudo: RESPUESTA(900), mensajeId: null, cuerpo: { conversacionId: convG3, requestId: 'msg-g3' } }
+    turnos.set('msg-g3', tG3)
+    materializar(tG3)
+    interno.generando = true
+    llamar('manejarEventoMotor', { tipo: 'respuesta-final', texto: RESPUESTA(900) })
+    const pendienteG3 = asistentes()[0]?.turnoServidor?.estado
+    chat.guardarInmediatamente()
+    await esperar(2400)
+    const subidaG3 = delCliente(convG3).length
+    await hasta(() => asistentes().some((m) => m.id.startsWith('turno-sim-')), 6000)
+    await esperar(300)
+    chat.guardarInmediatamente()
+    await esperar(2400)
+    verificar(pendienteG3 === 'pendiente' && subidaG3 === 0 && asistentes().length === 1 && asistentes()[0].requestId === 'msg-g3' && filasAsistente(convG3).length === 1 && delCliente(convG3).length === 0,
+      '14g2. El servidor guardó el mensaje canónico pero el final llegó SIN estado de turno: la respuesta sigue pendiente (no se sube), la recuperación adopta la canónica; un solo escritor')
+    // 14g3. Solicitud confirmada como NO duradera por el motor.
+    chat.nuevaConversacion()
+    const convG4 = await p.idRemotoDe(DOCENTE, chat.conversacionActivaId!)
+    preparar('msg-g4', 'Respuesta de una solicitud enviada sin protocolo de turnos')
+    interno.generando = true
+    llamar('manejarEventoMotor', { tipo: 'respuesta-final', texto: 'Respuesta de una solicitud enviada sin protocolo de turnos', turno: { estado: 'no_duradero', requestId: 'msg-g4' } })
+    chat.guardarInmediatamente()
+    await esperar(2400)
+    verificar(asistentes().length === 1 && !asistentes()[0].turnoServidor && interno.turnoEnVuelo === null && delCliente(convG4).length === 1 && filasAsistente(convG4).length === 1,
+      '14g3. Solicitud confirmada como NO duradera (el motor la envió sin protocolo): se libera la marca y la respuesta se guarda una vez')
+    // 14g4. Final SIN estado y el servidor no tiene ese turno (404 autenticado): la respuesta vino sin protocolo → única copia del cliente.
+    chat.nuevaConversacion()
+    const convG5 = await p.idRemotoDe(DOCENTE, chat.conversacionActivaId!)
+    preparar('msg-g5', 'Respuesta cuyo turno el servidor nunca registró')
+    interno.generando = true
+    llamar('manejarEventoMotor', { tipo: 'respuesta-final', texto: 'Respuesta cuyo turno el servidor nunca registró' })
+    await hasta(() => !asistentes()[0]?.turnoServidor)
+    chat.guardarInmediatamente()
+    await esperar(2400)
+    verificar(asistentes().length === 1 && !asistentes()[0].turnoServidor && delCliente(convG5).length === 1 && filasAsistente(convG5).length === 1 && ultimoUsuario().turno?.reintento === undefined,
+      '14g4. Final sin estado y la consulta autenticada no encuentra el turno (se crea antes de transmitir): la respuesta se guarda una vez, sin «Reintentar»')
+
+    // 14g5. Un 404 solo libera con evidencia suficiente: cualquier otra falla conserva la protección.
+    const casos = ['plataforma404', '401', '503', 'red', 'otro_docente'] as const
+    const resultados: string[] = []
+    for (const caso of casos) {
+      chat.nuevaConversacion()
+      const convK = await p.idRemotoDe(DOCENTE, chat.conversacionActivaId!)
+      const rid = `msg-k-${caso}`
+      preparar(rid, `Respuesta incierta (${caso})`)
+      if (caso === 'otro_docente') p.establecerPropietarioLocal('docente-otro')
+      else fallaConsulta = caso
+      const consultasAntes = servidor.consultas.filter((c) => c.requestId === rid).length
+      interno.generando = true
+      llamar('manejarEventoMotor', { tipo: 'respuesta-final', texto: `Respuesta incierta (${caso})` })
+      await esperar(700)
+      const consultadas = servidor.consultas.filter((c) => c.requestId === rid).length - consultasAntes
+      const pendiente = asistentes()[0]?.turnoServidor?.estado === 'pendiente' && !ultimoUsuario().turno?.reintento
+      if (caso === 'otro_docente') p.establecerPropietarioLocal(DOCENTE)
+      fallaConsulta = null
+      chat.guardarInmediatamente()
+      await esperar(2400)
+      resultados.push(`${caso}:${pendiente && delCliente(convK).length === 0 && (caso === 'otro_docente' ? consultadas === 0 : consultadas >= 1) ? 'ok' : 'mal'}`)
+      // Al desaparecer la falla, la recuperación de siempre resuelve con la evidencia real (404 de la ruta).
+      await hasta(() => !asistentes()[0]?.turnoServidor, 6000)
+    }
+    verificar(resultados.every((r) => r.endsWith(':ok')),
+      `14g5. Solo el «no encontrado» exacto de la ruta libera: un 404 de la plataforma, una sesión inválida (401), una base no disponible (503), una falla de red o la sesión de otro docente conservan la respuesta pendiente, sin subirla ni ofrecer «Reintentar» (${resultados.join(' ')})`)
+
+    // 14h. Interrupción manual y voz: una identidad vieja no se hereda.
+    chat.nuevaConversacion()
+    preparar('msg-h1', 'Respuesta interrumpida')
+    llamar('interrumpir')
+    const trasInterrupcion = interno.turnoEnVuelo
+    interno.turnoAbierto = null
+    chat.mensajes = [...chat.mensajes, { id: 'voz-1', rol: 'usuario', texto: 'Hola por voz', creadoEn: Date.now() }]
+    llamar('marcarSolicitud')
+    llamar('manejarEventoMotor', { tipo: 'respuesta-parcial', texto: 'Respuesta de voz' })
+    interno.generando = false
+    const deVoz = asistentes()[asistentes().length - 1]
+    verificar(trasInterrupcion === null && asistentes()[0].turnoServidor?.estado === 'pendiente' && deVoz.texto === 'Respuesta de voz' && !deVoz.turnoServidor,
+      '14h. Interrupción: la respuesta interrumpida queda pendiente (se consulta su turno) y una respuesta posterior sin turno duradero (voz) nace sin identidad ajena')
+    interno.turnoEnVuelo = 'msg-viejo'
+    chat.nuevaConversacion()
+    verificar(interno.turnoEnVuelo === null, '14h2. Cambiar de conversación cierra el turno en vuelo de la vista anterior')
+
+    // 14j. Envío REAL con adjunto después de un turno duradero interrumpido.
+    chat.nuevaConversacion()
+    servidor.modo = 'colgado'
+    servidor.completaEnMs = 60_000
+    const envioJ = chat.enviarMensaje('Explícame la fotosíntesis')
+    await hasta(() => asistentes().length === 1)
+    const interrumpida = asistentes()[0]
+    llamar('interrumpir')
+    await envioJ
+    interno.generando = false
+    const convJ = await p.idRemotoDe(DOCENTE, chat.conversacionActivaId!)
+    const llamadasJ = servidor.llamadasChat.length
+    const resultadoJ = await (chat.enviarMensaje as unknown as (t: string, a: unknown) => Promise<string>).call(chat, '¿Qué ves en esta imagen?', { base64: 'aGVsbG8=', tipo: 'image/png', nombreArchivo: 'foto.png' })
+    await hasta(() => asistentes().some((m) => m.texto.startsWith('Respuesta sin turno')))
+    const conImagen = asistentes().find((m) => m.texto.startsWith('Respuesta sin turno'))!
+    const docenteJ = ultimoUsuario()
+    chat.guardarInmediatamente()
+    await esperar(2400)
+    const cuerpoJ = servidor.llamadasChat[llamadasJ]
+    const filasImagen = filasAsistente(convJ).filter((f) => String(f.texto).startsWith('Respuesta sin turno'))
+    verificar(resultadoJ === 'enviado' && interrumpida.turnoServidor?.estado === 'pendiente' && cuerpoJ?.protocoloTurno !== 1 && !cuerpoJ?.requestId && !docenteJ.turno,
+      '14j. Adjunto tras una interrupción: se envía sin protocolo de turnos y su mensaje no hereda el requestId del turno interrumpido (que sigue pendiente)')
+    verificar(!conImagen.turnoServidor && !conImagen.requestId && filasImagen.length === 1 && delCliente(convJ).filter((f) => String(f.texto).startsWith('Respuesta sin turno')).length === 1,
+      '14j2. …su respuesta legítima nace sin turnoServidor ni requestId ajenos y se guarda UNA vez (el cliente es su único escritor)')
+
+    // 14i. Duplicados históricos: se conservan tal cual (ni se ocultan ni se borran).
+    const u = { id: 'msg-h', rol: 'usuario' as const, texto: 'x', creadoEn: 1, turno: { requestId: 'msg-h', intento: 1 } }
+    const historicoLocal = { id: 'msg-local', rol: 'asistente' as const, texto: 'misma', creadoEn: 2 }
+    const historicoCanon = { id: 'turno-h', rol: 'asistente' as const, texto: 'misma', creadoEn: 3, requestId: 'msg-h' }
+    const conservados = p.sinRespuestasPendientesResueltas([u, historicoLocal, historicoCanon])
+    verificar(conservados.length === 3 && p.turnosPorRecuperar([u, historicoLocal, historicoCanon]).length === 0 && !escrituras.some((e) => e.op === 'delete' && e.tabla === 'mensajes_chat'),
+      '14i. Duplicados históricos (copia local sin identidad + canónica): se conservan, no se re-consultan y nada se borra de mensajes_chat')
   }
 
   // ============================================================

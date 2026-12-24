@@ -164,9 +164,17 @@ async function main() {
   let pendienteIA: (() => void) | null = null
   const motor = {
     establecerHistorial: () => {},
+    establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
-    enviarTexto: async () => {
-      const responder = () => { chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: 'Respuesta' }); chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: 'Respuesta' }) }
+    // Cola de persistencia DEL CLIENTE: como el motor real cuando envía sin el
+    // protocolo de turnos, la solicitud se declara explícitamente NO duradera
+    // (el servidor no crea turno ni mensaje; el cliente es su único escritor).
+    // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
+    enviarTexto: async (...a: unknown[]) => {
+      const turno = a[9] as { requestId: string } | undefined
+      const estado = turno ? { turno: { estado: 'no_duradero' as const, requestId: turno.requestId } } : {}
+      const responder = () => { chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: 'Respuesta' }); chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: 'Respuesta', ...estado }) }
       if (retener) pendienteIA = responder
       else responder()
     },
