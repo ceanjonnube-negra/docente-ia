@@ -30,7 +30,8 @@ import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
 import { reactivosDe, senalesSemanticas, solicitudDePuntaje, zonasDeReactivos } from '@/lib/verificacion/reactivos'
-import { huellaDe } from '@/lib/chat/parches'
+import { conTituloDeMaterial, encabezadoDeMaterial } from '@/lib/asistente/encabezadoMaterial'
+import { aplicarParches as aplicarParchesTexto, huellaDe, validarParches as validarParchesTexto } from '@/lib/chat/parches'
 import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial, corregirPuntaje, lineaCorreccion } from '@/lib/verificacion/correccion'
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
 import { cambiosPorRenglon, LIMITES_REPARACION, lineaIntegridad, lineaReparacion, nivelesDeValidacion, opcionesSolicitadas, repararIntegridad, repararMaterial, reparacionActiva, residualesDe } from '@/lib/verificacion/reparacion'
@@ -66,9 +67,9 @@ import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
-import { archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
+import { archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesPresentes, contieneValor, type ValorPorVerificar, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
-import { ensamblarEdicion, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
+import { ensamblarEdicion, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
@@ -214,8 +215,12 @@ const MENSAJE_PARCIAL_NO_SEGURA = 'No pude aplicar ese cambio sin arriesgar el r
 // Corrección de un defecto detectado que no quedó resuelta: no se crea una
 // versión que aparente corregirlo.
 const MENSAJE_DEFECTO_PERSISTENTE = 'No logré corregir ese error sin modificar otras partes del documento, así que lo dejé como estaba. Puedes indicarme con más detalle cómo corregirlo.'
-const mensajeDeRechazo = (motivo: string) => (motivo === 'defecto_persistente' || motivo === 'defecto_nuevo' ? MENSAJE_DEFECTO_PERSISTENTE : motivo === 'contenido_docente_no_aplicable' ? MENSAJE_CONTENIDO_DOCENTE_NO_APLICADO : MENSAJE_PARCIAL_NO_SEGURA)
+const mensajeDeRechazo = (motivo: string) => (motivo === 'defecto_persistente' || motivo === 'defecto_nuevo' ? MENSAJE_DEFECTO_PERSISTENTE : motivo === 'modificacion_no_presente' ? MENSAJE_MODIFICACION_NO_APLICADA : motivo === 'contenido_docente_no_aplicable' ? MENSAJE_CONTENIDO_DOCENTE_NO_APLICADO : MENSAJE_PARCIAL_NO_SEGURA)
 // Contenido escrito por el docente que no se pudo incorporar con seguridad.
+// Modificación explícita cuyo destino o valor no es inequívoco.
+const MENSAJE_MODIFICACION_AMBIGUA = 'No pude identificar con seguridad qué parte quieres cambiar o cuál es el valor nuevo, así que no modifiqué el documento. Dime la pregunta y la parte exacta (la opción, la respuesta correcta, el enunciado o la explicación) y el valor que debe quedar.'
+// Modificación explícita que no quedó en el resultado.
+const MENSAJE_MODIFICACION_NO_APLICADA = 'No pude aplicar con seguridad el cambio que indicaste tal como lo pediste, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.'
 const MENSAJE_CONTENIDO_DOCENTE_NO_APLICADO = 'No pude incorporar con seguridad el reactivo que escribiste tal como lo diste, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.'
 const MENSAJE_CONTENIDO_DOCENTE_NO_INCLUIDO = 'No te entrego el material porque no pude incluir con seguridad el reactivo que escribiste tal como lo diste. No generé otro en su lugar; puedes pedírmelo de nuevo.'
 // Pedido que requiere contenido de una versión ANTERIOR: no se reconstruye
@@ -708,6 +713,12 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   let anexoDelTurno: { plan: PlanAnexo; cantidad: number } | null = null
   // Edición PARCIAL por parches (lib/chat/edicionParcial.ts): plan del turno.
   let parcialDelTurno: PlanEdicion | null = null
+  // Modificaciones EXPLÍCITAS del docente de este turno (valores de su mensaje).
+  let modificacionesDelTurno: ModificacionDocente[] = []
+  // Documento base de un anexo combinado con modificaciones explícitas.
+  let documentoBaseDelTurno: string | null = null
+  // Valores explícitos con destino descriptivo: se verifican en el resultado.
+  let valoresPorVerificar: ValorPorVerificar[] = []
   // El pedido necesita contenido HISTÓRICO: lo detectan los mismos detectores
   // deterministas del cliente (detectarSolicitudVersion: «la versión
   // anterior», «como estaba», «deshaz el cambio»; referenciaDocumento →
@@ -1209,7 +1220,19 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     // número va cada uno (o 'buscar' por su enunciado en un material nuevo).
     const aplicacion = o.docente && reactivosDelDocente ? aplicarContenidoDelDocente(texto, reactivosDelDocente, o.docente) : null
     if (aplicacion) console.log(`[DOCENTE] ruta=${ruta} reactivos=${reactivosDelDocente!.length} aplicados=${aplicacion.aplicados.join(',') || '-'} incompatibles=${aplicacion.incompatibles.join(',') || '-'} sin_aplicar=${aplicacion.sinAplicar} literal=${literalDelTurno ? 'si' : 'no'}`)
-    const conDocente = aplicacion?.texto ?? texto
+    let conDocente = aplicacion?.texto ?? texto
+    // Título propio del material vigente («📝 EXAMEN · …»): una edición que no
+    // pidió cambiarlo lo conserva aunque el generador reescriba el encabezado.
+    const tituloVigente = ruta === 'edicion' && referente ? encabezadoDeMaterial(referente.texto)?.titulo ?? null : null
+    const pidioTitulo = modificacionesDelTurno.some((x) => x.destino === 'titulo') || valoresPorVerificar.length > 0
+    if (tituloVigente && !pidioTitulo && encabezadoDeMaterial(conDocente) && encabezadoDeMaterial(conDocente)!.titulo !== tituloVigente) { conDocente = conTituloDeMaterial(conDocente, tituloVigente); console.log(`[DOCUMENTO] titulo_propio conservado ruta=${ruta}`) }
+    // Material NUEVO con título pedido desde el primer mensaje («…y titúlalo
+    // “El viaje de una gota”»): el mismo lector, sobre el encabezado canónico del
+    // material generado; el título se escribe tal cual y el tipo se conserva.
+    const lecturaCreacion = (ruta === 'chat' || ruta === 'documento') && encabezadoDeMaterial(conDocente) ? modificacionesDelMensaje(String(mensaje ?? ''), conDocente, {}) : null
+    const tituloCreacion = lecturaCreacion && 'modificaciones' in lecturaCreacion ? lecturaCreacion.modificaciones.find((x) => x.destino === 'titulo') : undefined
+    const tituloPedido = ruta === 'edicion' ? modificacionesDelTurno.find((x) => x.destino === 'titulo') : tituloCreacion
+    if (tituloPedido && encabezadoDeMaterial(conDocente)) { conDocente = conTituloDeMaterial(conDocente, encabezadoDeMaterial(tituloPedido.parche.texto)?.titulo ?? null); console.log(`[DOCUMENTO] titulo_propio aplicado ruta=${ruta}`) }
     const docenteSinAplicar = aplicacion?.sinAplicar ?? 0
     if (!contextoEducativoDelTurno) return { texto: conDocente, cambio: conDocente !== original, cambios: cambiosPorRenglon(original, conDocente), residuales: [], docenteSinAplicar }
     // Literal: los reactivos del docente aplicados no se corrigen, no se reparan
@@ -1357,9 +1380,28 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // documento canónico; validación (cantidad, numeración, conservación exacta,
   // claves, explicaciones); puntaje coherente; residuales del documento
   // COMPLETO revalidados con el analizador vigente (nunca heredados).
+  // Ampliación + modificaciones EXPLÍCITAS en la misma petición («agrega dos
+  // preguntas y cambia la opción c de la 3 por 15»): las modificaciones se
+  // aplican como parches deterministas sobre el documento vigente (base del
+  // anexo, con su plan recalculado) y el anexo solo genera lo nuevo: una
+  // operación, una consolidación, una versión. Lo que no se pueda resolver por
+  // fragmentos (destino descriptivo) no se combina en silencio.
+  const combinarConAnexo = (texto: string, plan: NonNullable<ReturnType<typeof diagnosticoDeAnexo>['plan']>): { base: string; plan: typeof plan } | { respuesta: Response } => {
+    const l = modificacionesDelMensaje(String(mensaje ?? ''), texto, {})
+    if (!l) return { base: texto, plan }
+    if ('ambigua' in l) { console.log(`[DOCENTE] ruta=anexo modificaciones rechazadas=1 motivo=${l.ambigua}`); return { respuesta: respuestaTexto(MENSAJE_MODIFICACION_AMBIGUA) } }
+    const parches = l.modificaciones.map((x) => x.parche)
+    const base = l.verificar.length || validarParchesTexto(texto, parches) ? null : aplicarParchesTexto(texto, parches)
+    const nuevoPlan = base ? diagnosticoDeAnexo(base).plan : null
+    if (!base || !nuevoPlan || nuevoPlan.existentes !== plan.existentes || nuevoPlan.modo !== plan.modo) { console.log(`[DOCENTE] ruta=anexo modificaciones solicitadas=${l.modificaciones.length + l.verificar.length} rechazadas=${l.modificaciones.length + l.verificar.length} motivo=${l.verificar.length ? 'destino_descriptivo' : 'base'}`); return { respuesta: respuestaTexto(MENSAJE_MODIFICACION_NO_APLICADA) } }
+    modificacionesDelTurno = l.modificaciones
+    documentoBaseDelTurno = base
+    console.log(`[DOCENTE] ruta=anexo modificaciones solicitadas=${l.modificaciones.length} destinos=${l.modificaciones.map((x) => x.destino).join(',')} combinada=si`)
+    return { base, plan: nuevoPlan }
+  }
   const ampliarPorAnexo = async (generado: string, o: { reparar: boolean; latir?: () => void }): Promise<{ texto: string; cambios: { antes: string; despues: string }[]; residuales: Residual[] } | { motivo: string }> => {
     const { plan, cantidad } = anexoDelTurno!
-    const documento = referente!.texto
+    const documento = documentoBaseDelTurno ?? referente!.texto
     const t0 = Date.now()
     // Fragmento canónico o, si no, su normalización inequívoca (claves intercaladas
     // trasladadas a la sección de claves). Si tampoco: la causa exacta (sin contenido).
@@ -1388,6 +1430,12 @@ ${partes.claves}` : partes.reactivos
     // explicaciones, estructura): rechazo seguro, documento vigente intacto.
     const motivo = validarAnexo(documento, texto, plan, cantidad)
     if (motivo) return { motivo }
+    // Modificaciones explícitas combinadas: siguen en su destino del resultado.
+    if (modificacionesDelTurno.length) {
+      const presentes = modificacionesPresentes(texto, modificacionesDelTurno)
+      console.log(`[DOCENTE] ruta=anexo modificaciones solicitadas=${modificacionesDelTurno.length} aplicadas=${presentes.filter(Boolean).length} rechazadas=${presentes.filter((x) => !x).length}`)
+      if (presentes.some((x) => !x)) return { motivo: 'modificacion_no_presente' }
+    }
     // Defectos SECUNDARIOS del puntaje y la escala (únicas secciones que el
     // docente autorizó modificar): resolución determinista con evidencia
     // suficiente (total = reactivos × valor; escala de examen desde 0 si el
@@ -1438,7 +1486,13 @@ ${partes.claves}` : partes.reactivos
       fragmentos = consolidados.fragmentos
       semanticos = consolidados.residualesSemanticos ?? []
     }
-    const r = ensamblarEdicion(documento, plan, fragmentos)
+    const ensamblado = ensamblarEdicion(documento, plan, fragmentos)
+    // Las modificaciones explícitas del docente quedaron en su destino (si no:
+    // rechazo transparente, sin versión; nunca otro valor en su lugar).
+    const presentes = 'texto' in ensamblado && modificacionesDelTurno.length ? modificacionesPresentes(ensamblado.texto, modificacionesDelTurno) : []
+    if (modificacionesDelTurno.length || valoresPorVerificar.length) console.log(`[DOCENTE] modificaciones solicitadas=${modificacionesDelTurno.length} verificar=${valoresPorVerificar.length} ausentes=${'texto' in ensamblado ? valoresPorVerificar.filter((v) => !contieneValor(ensamblado.texto, v)).length : '-'} aplicadas=${presentes.filter(Boolean).length} rechazadas=${modificacionesDelTurno.length - presentes.filter(Boolean).length} reparaciones_automaticas=${plan.parches.filter((p) => !modificacionesDelTurno.some((x) => x.parche.inicio === p.inicio && x.parche.fin === p.fin)).length}`)
+    const ausente = 'texto' in ensamblado && valoresPorVerificar.some((v) => !contieneValor(ensamblado.texto, v))
+    const r: typeof ensamblado = presentes.some((x) => !x) || ausente ? { motivo: 'modificacion_no_presente' } : ensamblado
     // Residuales canónicos del resultado: deterministas del documento final +
     // semánticos anteriores vigentes + los confirmados en este turno.
     const finales = 'texto' in r ? residualesDeEdicion(documento, r.texto, plan, r.residuales, residualesDelReferente, semanticos) : []
@@ -1874,8 +1928,10 @@ ${partes.claves}` : partes.reactivos
           // antes de confirmar la ampliación: contradicción → documento vigente.
           const contradiccion = totalDeAmpliacion(referente.texto, pedidoAnexo.cantidad, clasificacion.alcance_edicion?.cambios ?? [], solicitudPuntajeDelTurno, String(mensaje ?? ''))
           if (contradiccion) { console.log(lineaEdicion(contradiccion)); return respuestaTexto(mensajeDeDecision(contradiccion, mapaDelDocumento(referente.texto)) ?? MENSAJE_ANEXO_NO_SEGURO) }
-          anexoDelTurno = { plan: planAnexo, cantidad: pedidoAnexo.cantidad }
-          mensajeConDocumento = construirPromptAnexo(referente.texto, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: pedidoAnexo.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, puntajeCanonico: planAnexo.puntaje ? lineaPuntajeDeAmpliacion(referente.texto, pedidoAnexo.cantidad, clasificacion.alcance_edicion?.cambios ?? [], solicitudPuntajeDelTurno, String(mensaje ?? '')) : null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })
+          const combinada = combinarConAnexo(referente.texto, planAnexo)
+          if ('respuesta' in combinada) return combinada.respuesta
+          anexoDelTurno = { plan: combinada.plan, cantidad: pedidoAnexo.cantidad }
+          mensajeConDocumento = construirPromptAnexo(combinada.base, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: pedidoAnexo.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, puntajeCanonico: planAnexo.puntaje ? lineaPuntajeDeAmpliacion(referente.texto, pedidoAnexo.cantidad, clasificacion.alcance_edicion?.cambios ?? [], solicitudPuntajeDelTurno, String(mensaje ?? '')) : null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })
           console.log(`[ANEXO] plan modo=${planAnexo.modo} existentes=${planAnexo.existentes} solicitados=${pedidoAnexo.cantidad} puntaje=${planAnexo.puntaje ? 'si' : 'no'} referencias_total=${planAnexo.referencias.filter((r) => r.tipo === 'total').length} referencias_cantidad=${planAnexo.referencias.filter((r) => r.tipo === 'cantidad').length}`)
         }
         // Edición PARCIAL (alcance de Nivel0 con identificadores del mapa):
@@ -1892,13 +1948,37 @@ ${partes.claves}` : partes.reactivos
           // Alcance recibido (solo operaciones e identificadores validados).
           console.log(`[NIVEL0] alcance=${clasificacion.alcance_edicion ? lineaAlcance(clasificacion.alcance_edicion.cambios) : 'omitido'}${clasificacion.alcance_edicion?.referencia_version_anterior ? ' version_anterior=si' : ''}`)
           if (clasificacion.alcance_edicion?.referencia_version_anterior) versionAnteriorDelTurno = conservarVersionesDelTurno = true
-          const decision: ReturnType<typeof planificarEdicion> = clasificacion.alcance_edicion ? planificarEdicion(referente.texto, clasificacion.alcance_edicion, null, { conservacionExplicita: conservacionExplicita(String(mensaje ?? '')), solicitudPuntaje: solicitudPuntajeDelTurno, mensaje: String(mensaje ?? '') }) : { via: 'aclaracion', motivo: 'alcance_omitido', objetivos: [] }
+          // Modificaciones EXPLÍCITAS del docente (valores respaldados por su
+          // mensaje): prevalecen sobre cualquier reparación automática; Nivel0
+          // solo corrobora el destino. Ambigüedad real → aclaración indispensable.
+          const reactivosNivel0 = [...new Set((clasificacion.alcance_edicion?.cambios ?? []).flatMap((c) => c.objetivo).map((id) => Number(id.match(/^R(\d+)/)?.[1])).filter((x) => Number.isInteger(x)))]
+          const lecturaMods = modificacionesDelMensaje(String(mensaje ?? ''), referente.texto, { reactivo: reactivosNivel0.length === 1 ? reactivosNivel0[0] : null })
+          if (lecturaMods && 'ambigua' in lecturaMods) { console.log(`[DOCENTE] modificaciones solicitadas=1 aplicadas=0 rechazadas=1 motivo=${lecturaMods.ambigua}`); return respuestaTexto(MENSAJE_MODIFICACION_AMBIGUA) }
+          modificacionesDelTurno = lecturaMods?.modificaciones ?? []
+          valoresPorVerificar = lecturaMods?.verificar ?? []
+          const unidadesMods = new Set(modificacionesDelTurno.map((x) => x.unidad))
+          const otrosCambios = (clasificacion.alcance_edicion?.cambios ?? []).filter((c) => !c.objetivo.some((id) => unidadesMods.has(id.replace(/\.clave$/, ''))))
+          // Un cambio GLOBAL de Nivel0 junto a modificaciones explícitas: si es la misma
+          // corrección (corregir / sustituir / actualizar) mandan las del docente; si es
+          // otra transformación del documento, no se combinan en silencio.
+          const agregarGlobal = otrosCambios.find((c) => c.objetivo.includes('documento') && c.operacion === 'agregar' && !!c.cantidad)
+          // Otra transformación GLOBAL (reformular el documento, …): va por la edición
+          // completa de siempre, que aplica el título pedido y VERIFICA las demás
+          // modificaciones explícitas en el resultado (nunca se descartan en silencio).
+          const globalCompleta = !agregarGlobal && otrosCambios.some((c) => c.objetivo.includes('documento') && !['corregir', 'sustituir', 'actualizar'].includes(c.operacion))
+          // Con «agregar»: el planificador decide la ampliación y las modificaciones viajan con ella.
+          if (agregarGlobal && modificacionesDelTurno.length) modificacionesDelTurno = []
+          const alcanceDelTurno = !clasificacion.alcance_edicion || globalCompleta ? clasificacion.alcance_edicion : agregarGlobal && lecturaMods && !('ambigua' in lecturaMods) ? { ...clasificacion.alcance_edicion, cambios: [agregarGlobal] } : modificacionesDelTurno.length ? { ...(clasificacion.alcance_edicion ?? {}), cambios: [...[...unidadesMods].map((u) => { const as = [...new Set(modificacionesDelTurno.filter((x) => x.unidad === u).map((x) => x.aspecto).filter((x): x is Aspecto => x !== 'texto'))]; return { operacion: 'corregir' as const, objetivo: [u], ...(/^R\d+$/.test(u) && as.length ? { aspectos: as } : {}) } }), ...otrosCambios.filter((c) => !c.objetivo.includes('documento'))] } : clasificacion.alcance_edicion
+          if (modificacionesDelTurno.length) console.log(`[DOCENTE] modificaciones solicitadas=${modificacionesDelTurno.length} destinos=${modificacionesDelTurno.map((x) => x.destino).join(',')} otros_cambios=${otrosCambios.filter((c) => !c.objetivo.includes('documento')).length}`)
+          const decision: ReturnType<typeof planificarEdicion> = alcanceDelTurno ? planificarEdicion(referente.texto, alcanceDelTurno, null, { conservacionExplicita: conservacionExplicita(String(mensaje ?? '')), solicitudPuntaje: solicitudPuntajeDelTurno, mensaje: String(mensaje ?? ''), modificaciones: modificacionesDelTurno }) : { via: 'aclaracion', motivo: 'alcance_omitido', objetivos: [] }
           console.log(lineaEdicion(decision))
           const aviso = mensajeDeDecision(decision, mapaDelDocumento(referente.texto))
           if (aviso) return respuestaTexto(aviso)
           if (decision.via === 'anexo' && planAnexo) {
-            anexoDelTurno = { plan: planAnexo, cantidad: decision.cantidad }
-            mensajeConDocumento = construirPromptAnexo(referente.texto, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: decision.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, puntajeCanonico: planAnexo.puntaje ? lineaPuntajeDeAmpliacion(referente.texto, decision.cantidad, clasificacion.alcance_edicion?.cambios ?? [], solicitudPuntajeDelTurno, String(mensaje ?? '')) : null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })
+            const combinada = combinarConAnexo(referente.texto, planAnexo)
+            if ('respuesta' in combinada) return combinada.respuesta
+            anexoDelTurno = { plan: combinada.plan, cantidad: decision.cantidad }
+            mensajeConDocumento = construirPromptAnexo(combinada.base, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: decision.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, puntajeCanonico: planAnexo.puntaje ? lineaPuntajeDeAmpliacion(referente.texto, decision.cantidad, clasificacion.alcance_edicion?.cambios ?? [], solicitudPuntajeDelTurno, String(mensaje ?? '')) : null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })
             console.log(`[ANEXO] plan modo=${planAnexo.modo} existentes=${planAnexo.existentes} solicitados=${decision.cantidad} puntaje=${planAnexo.puntaje ? 'si' : 'no'} referencias_total=${planAnexo.referencias.filter((r) => r.tipo === 'total').length} referencias_cantidad=${planAnexo.referencias.filter((r) => r.tipo === 'cantidad').length} origen=alcance`)
           }
           // Una edición parcial que tendría que GENERAR contenido de una
@@ -3628,7 +3708,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           } else {
             edicionDescartada = true
             // El contenido del docente que no se pudo incorporar se dice tal cual (transparente).
-            textoEntregado = ampliado.motivo === 'contenido_docente_no_aplicable' ? MENSAJE_CONTENIDO_DOCENTE_NO_APLICADO : MENSAJE_ANEXO_NO_SEGURO
+            textoEntregado = ampliado.motivo === 'contenido_docente_no_aplicable' ? MENSAJE_CONTENIDO_DOCENTE_NO_APLICADO : ampliado.motivo === 'modificacion_no_presente' ? MENSAJE_MODIFICACION_NO_APLICADA : MENSAJE_ANEXO_NO_SEGURO
             diferirResidualesAlTurno([])
             console.log(`[ANEXO] rechazado motivo=${ampliado.motivo} existentes=${anexoDelTurno.plan.existentes} solicitados=${anexoDelTurno.cantidad} salida=${usoDelTurno.salida}`)
           }
@@ -3643,10 +3723,14 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // conversión explícita («conviértelo en examen»).
           const consolidadoEdicion = editado === null ? null : await consolidarMaterial(editado, 'edicion', { tipo: tipoMaterialExplicito(String(mensaje ?? ''), { modificacion: true }) ?? tipoMaterialDelTexto(referente.texto), reparar: retenido, latir: latirRetenido })
           const definitivo = consolidadoEdicion === null ? null : protegerConservacion(consolidadoEdicion.texto, 'edicion', 'consolidado')
-          if (consolidadoEdicion === null || definitivo === null) {
+          // Un valor explícito del docente que no quedó en el resultado: nunca se
+          // entrega otro en su lugar (rechazo transparente, sin versión).
+          const valorAusente = definitivo !== null && (valoresPorVerificar.some((v) => !contieneValor(definitivo, v)) || (modificacionesDelTurno.length > 0 && modificacionesPresentes(definitivo, modificacionesDelTurno).some((x) => !x)))
+          if (valoresPorVerificar.length) console.log(`[DOCENTE] valores_por_verificar=${valoresPorVerificar.length} presentes=${definitivo === null ? 0 : valoresPorVerificar.filter((v) => contieneValor(definitivo, v)).length} ruta=edicion`)
+          if (consolidadoEdicion === null || definitivo === null || valorAusente) {
             // Sin conservación garantizable: documento vigente intacto.
             edicionDescartada = true
-            textoEntregado = MENSAJE_CONSERVACION_NO_SEGURA
+            textoEntregado = valorAusente ? MENSAJE_MODIFICACION_NO_APLICADA : MENSAJE_CONSERVACION_NO_SEGURA
             diferirResidualesAlTurno([])
             if (retenido) { definitivoEmitido = true; controller.enqueue(encoder.encode(textoEntregado)) }
             else controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(textoEntregado, 'utf-8').toString('base64')}]]`))

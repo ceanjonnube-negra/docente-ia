@@ -1,3 +1,5 @@
+import { encabezadoDeMaterial, lineaVisibleDeEncabezado } from '../asistente/encabezadoMaterial'
+
 // lib/documentGen/parseContenido.ts
 //
 // Interpreta el texto plano estructurado que ya produce el system prompt
@@ -44,9 +46,12 @@ export function analizarContenido(texto: string): LineaDocumento[] {
     // cuento o fábula generado por el modelo— no venga en mayúsculas.
     const esTitulo = esPrimeraLinea || (linea === linea.toUpperCase() && linea.length > 3) || PATRON_SECCION_MIXTA.test(linea)
     const esBullet = /^-\s+/.test(linea)
+    // Encabezado de material con título propio («📝 EXAMEN · …»): se presenta
+    // el título (el tipo lo identifica la tarjeta); sin él, la línea de siempre.
+    const presentada = esPrimeraLinea ? lineaVisibleDeEncabezado(linea) : linea
     esPrimeraLinea = false
     if (esTitulo) {
-      resultado.push({ tipo: tituloUsado ? 'seccion' : 'titulo', texto: linea })
+      resultado.push({ tipo: tituloUsado ? 'seccion' : 'titulo', texto: presentada })
       tituloUsado = true
     } else if (esBullet) {
       resultado.push({ tipo: 'bullet', texto: linea.replace(/^-\s+/, '') })
@@ -96,5 +101,11 @@ export function extraerFilasTabulares(texto: string): string[][] | null {
 
 export function extraerTitulo(texto: string): string {
   const primera = texto.split('\n').map(l => l.trim()).find(Boolean) || 'Documento'
-  return primera.replace(/^(📋|📊|📝|📨|📄|📖)\s*/, '')
+  return lineaVisibleDeEncabezado(primera).replace(/^(📋|📊|📝|📨|📄|📖)\s*/, '')
+}
+// Etiqueta de la vista previa: el TIPO cuando el material tiene título propio
+// («Vista previa · EXAMEN»); si no, el título de siempre.
+export function etiquetaDeVistaPrevia(texto: string): string {
+  const e = encabezadoDeMaterial(texto)
+  return e?.titulo ? e.tipo : extraerTitulo(texto)
 }

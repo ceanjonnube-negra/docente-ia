@@ -139,6 +139,11 @@ export type CambioSolicitado = { operacion: Operacion; objetivo: string[]; aspec
 export type AlcanceEdicion = { cambios: CambioSolicitado[]; referencia_version_anterior?: boolean }
 
 export type ParcheEdicion = Parche & { origen: 'solicitado' | 'dependencia'; unidad: string }
+// Modificación EXPLÍCITA del docente sobre un fragmento (palabra, cifra,
+// opción, clave, enunciado, explicación o cualquier texto del documento):
+// su unidad del mapa, el aspecto que toca, el parche exacto con el valor
+// que pidió y un destino estructural para la telemetría (sin contenido).
+export type ModificacionDocente = { unidad: string; reactivo: number | null; aspecto: Aspecto | 'texto'; parche: Parche; destino: string }
 // contexto: rango de SOLO LECTURA que la generación necesita (enunciado y
 // opciones al corregir una clave o una explicación).
 // solicitadas: partes de una zona de DEPENDENCIA que el docente pidió
@@ -174,6 +179,8 @@ export type PlanEdicion = {
   defectos: { numero: number; solicitados: string[]; previos: string[] }[]
   // Opciones que el docente protegió (número FINAL → letras).
   protegidas: Record<number, string[]>
+  // Reactivos con modificaciones explícitas del docente (número FINAL).
+  delDocente?: number[]
 }
 export type DecisionEdicion =
   | { via: 'completa' }
@@ -478,7 +485,7 @@ export function puntajeDeMaterialNuevo(mensaje: string, solicitud: SolicitudPunt
 // conservación explícita y totales que el lector encuentra en el mensaje.
 // porZonas: la revisión semántica (la reparación determinista ya se intentó):
 // siempre zonas por generar, sin los atajos deterministas de corrección.
-export type OpcionesPlan = { conservacionExplicita?: boolean; solicitudPuntaje?: SolicitudPuntaje | null; mensaje?: string; porZonas?: boolean }
+export type OpcionesPlan = { conservacionExplicita?: boolean; solicitudPuntaje?: SolicitudPuntaje | null; mensaje?: string; porZonas?: boolean; modificaciones?: ModificacionDocente[] }
 export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huellaEsperada: string | null = null, opciones: OpcionesPlan = {}): DecisionEdicion {
   const mapa = mapaDelDocumento(texto)
   const aclarar = (motivo: string, objetivos: string[] = []): DecisionEdicion => ({ via: 'aclaracion', motivo, objetivos })
@@ -589,9 +596,24 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
     return null
   }
 
+  const delDocente: number[] = []
   for (const c of cambios) {
     for (const id of c.objetivo) {
       const u = porId.get(id)!
+      // Modificación EXPLÍCITA del docente sobre esta unidad: su valor exacto
+      // como parche determinista. Prevalece sobre cualquier reparación o
+      // generación (no se ejecutan sobre ella); los defectos que deje quedan
+      // como residuales visibles del resultado final, nunca como rechazo.
+      const propias = (opciones.modificaciones ?? []).filter((x) => x.unidad === id)
+      if (propias.length) {
+        propias.forEach((x) => parches.push({ ...x.parche, origen: 'solicitado', unidad: id }))
+        if (u.tipo === 'reactivo' && u.numero) {
+          const aspectos = propias.map((x) => x.aspecto).filter((x): x is Aspecto => x !== 'texto')
+          permitidos.set(u.numero, [...new Set([...(permitidos.get(u.numero) ?? []), ...aspectos])])
+          delDocente.push(u.numero)
+        }
+        continue
+      }
       if (c.operacion === 'eliminar') {
         if (u.tipo === 'reactivo') eliminar.add(u.numero!)
         else if (u.tipo === 'clave') return vigente('dependencia_no_eliminable')
@@ -807,7 +829,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   for (const [k, a] of permitidos) permitidosFinales[final(k)] = a
   const protegidasFinales: Record<number, string[]> = {}
   for (const [k, l] of protegidas) protegidasFinales[final(k)] = l
-  return { via: 'parches', plan: { ...(opciones.porZonas && mapa.motivo === 'numeracion' ? { numeracionLibre: true } : {}), huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, valorQ, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales } }
+  return { via: 'parches', plan: { ...(opciones.porZonas && mapa.motivo === 'numeracion' ? { numeracionLibre: true } : {}), huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, valorQ, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales, ...(delDocente.length ? { delDocente: delDocente.map(final) } : {}) } }
 }
 
 // Zona de reactivo con su número de cabecera cambiado (null si no se puede

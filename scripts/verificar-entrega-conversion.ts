@@ -8,6 +8,13 @@
 // respuesta tardía tras cambiar de conversación, y sincronización del
 // archivo nuevo entre dos dispositivos.
 //
+// Contrato vigente: el documento activo genérico viaja al SERVIDOR como
+// referente (su contenido real); el servidor decide entregar o convertir,
+// genera el archivo o reutiliza el que ya existe para esa versión y formato, y
+// responde con su confirmación, el archivo y [[DERIVADO_DE:id]]. El cliente lo
+// guarda como ENTREGA del documento (documentoOrigenId), nunca como versión ni
+// como documento nuevo.
+//
 // Dos "dispositivos" = dos localStorage distintos con la misma cuenta.
 // Sin red, sin credenciales, sin IA (el servidor se simula con los
 // eventos del motor). Se ejecuta con
@@ -154,21 +161,34 @@ async function main() {
     sincronizadaEn: Map<string, number>; abrirConversacion(id: string): void; enviarMensaje(texto: string): Promise<string>; guardarInmediatamente(): void; manejarEventoMotor(e: unknown): void
   }
   const interno = chat as unknown as Record<string, unknown>
-  const solicitudes: { tipo: string; documentoTexto: string }[] = []
-  // Cómo responde el "servidor" a la siguiente conversión.
-  let responder: (fin: { tipo: string; documentoTexto: string }) => void = () => {}
-  const exito = (n: number) => (fin: { tipo: string }) => {
-    const ext = fin.tipo === 'word' ? 'docx' : fin.tipo
-    const a = archivo(fin.tipo, ext, `archivo-${fin.tipo}-${n}`)
-    chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: 'Documento generado correctamente.' })
-    chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: 'Documento generado correctamente.', archivo: a, archivos: [a] })
+  const { confirmacionFinalOperacion, tipoDelDocumento } = await import('../lib/asistente/confirmacionOperacion')
+  // Lo que recibe el «servidor»: el formato pedido y el contenido REAL del referente.
+  const solicitudes: { tipo: string; documentoTexto: string; referenteId: string }[] = []
+  // Archivos que el «servidor» generó (los reutilizados no cuentan).
+  let generados = 0
+  const derivadosServidor = new Map<string, ReturnType<typeof archivo>>()
+  // Cómo responde el «servidor» a la siguiente entrega.
+  let responder: (fin: { tipo: string; documentoTexto: string; referenteId: string }) => void = () => {}
+  const formatoDe = (t: string) => (/\bpdf\b/i.test(t) ? 'pdf' : /power\s*point|pptx|presentaci/i.test(t) ? 'powerpoint' : 'word')
+  const exito = (n: number) => (fin: { tipo: string; documentoTexto: string; referenteId: string }) => {
+    const ext = fin.tipo === 'word' ? 'docx' : fin.tipo === 'powerpoint' ? 'pptx' : fin.tipo
+    const clave = `${fin.referenteId}:${fin.tipo}`
+    const a = derivadosServidor.get(clave) ?? (generados++, archivo(fin.tipo, ext, `archivo-${fin.tipo}-${n}`))
+    derivadosServidor.set(clave, a)
+    const texto = confirmacionFinalOperacion({ resultado: 'entrega', formato: fin.tipo, documento: tipoDelDocumento(fin.documentoTexto) })
+    chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto })
+    chat.manejarEventoMotor({ tipo: 'respuesta-final', texto, archivo: a, archivos: [a], derivadoDe: fin.referenteId })
   }
   let historialEnviado: { rol: string; texto: string }[] = []
   const motor = {
     establecerHistorial: (mensajes: { rol: string; texto: string }[]) => { historialEnviado = mensajes },
+    establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
-    enviarTexto: async (_texto: string, _adjunto: unknown, fin?: { tipo: string; documentoTexto: string }) => {
-      if (!fin) return
+    // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
+    enviarTexto: async (texto: string, _adjunto: unknown, _fin?: unknown, _ed?: unknown, _adj?: unknown, _canal?: unknown, _turn?: unknown, _dbg?: unknown, _formato?: unknown, _turno?: unknown, referente?: { id: string; texto: string }) => {
+      if (!referente) return
+      const fin = { tipo: formatoDe(texto), documentoTexto: referente.texto, referenteId: referente.id }
       solicitudes.push(fin)
       chat.manejarEventoMotor({ tipo: 'pensando' })
       responder(fin)
@@ -179,7 +199,9 @@ async function main() {
   interno.asegurarMotor = async () => {}
   interno.asegurarMotorTexto = async () => motor
   const original = () => JSON.stringify(chat.mensajes.find((x) => x.id === caso3.id))
-  const entregas = (tipo: string) => chat.mensajes.filter((x) => x.rol === 'asistente' && x.texto === LISTO && (x.archivo as { tipo?: string } | undefined)?.tipo === tipo)
+  // Entregas del documento: respuestas con archivo DERIVADO (documentoOrigenId), nunca versiones.
+  const entregas = (tipo: string) => chat.mensajes.filter((x) => x.rol === 'asistente' && !!x.documentoOrigenId && (x.archivo as { tipo?: string } | undefined)?.tipo === tipo)
+  const esEntrega = (x: Mensaje) => x.rol === 'asistente' && !!x.documentoOrigenId && !!x.archivo
 
   chat.abrirConversacion(X)
   await esperar()
@@ -190,10 +212,10 @@ async function main() {
   responder = exito(1)
   const resultado1 = await chat.enviarMensaje('Conviértelo a PDF')
   const pdf = entregas('pdf')
-  verificar(resultado1 === 'enviado' && solicitudes.length === 1 && solicitudes[0].tipo === 'pdf' && solicitudes[0].documentoTexto === AVISO, '1a. La conversión se pide con el contenido real del documento')
+  verificar(resultado1 === 'enviado' && solicitudes.length === 1 && solicitudes[0].tipo === 'pdf' && solicitudes[0].documentoTexto === AVISO && solicitudes[0].referenteId === caso3.id, '1a. La conversión se pide al servidor con el contenido real del documento (referente)')
   verificar(pdf.length === 1 && chat.mensajes[chat.mensajes.length - 1].id === pdf[0].id && (pdf[0].archivo as { archivoId?: string }).archivoId === 'archivo-pdf-1' && (pdf[0].archivos as unknown[] | undefined)?.length === 1, '1b. El archivo llega en una respuesta NUEVA del asistente, al final, con su archivo y archivoId')
   verificar(original() === caso3EnB, '1c. El mensaje original del documento queda idéntico (texto, contenido, archivo e identidad)')
-  verificar(chat.archivoReutilizadoId === pdf[0].id, '1d. La respuesta nueva se resalta (mismo aviso visual que un archivo reutilizado)')
+  verificar(pdf[0].documentoOrigenId === caso3.id && pdf[0].versionDe === undefined && pdf[0].documentoRaizId === undefined, '1d. La entrega queda como archivo DERIVADO del documento (documentoOrigenId) y nunca como versión: el cliente no inventa vínculos')
   verificar(chat.documentoActivo?.id === caso3.id && chat.documentoActivo?.texto === AVISO && chat.documentoActivo?.archivosGenerados?.pdf?.url === URL('AVISO.pdf') && chat.documentoActivo?.ultimoFormatoGenerado === 'pdf', '1e. El documento activo sigue siendo el original, con el PDF en la caché de esa versión')
   verificar(p.contenidoDocumentoDe(pdf[0] as never) === null && p.documentoVigente(chat.mensajes as never)?.id === caso3.id, '1f. La respuesta nueva no es un documento: el vigente sigue siendo el original (P1)')
 
@@ -205,20 +227,26 @@ async function main() {
   verificar(solicitudes.length === 2 && solicitudes[1].tipo === 'word' && word.length === 1 && chat.mensajes[chat.mensajes.length - 1].id === word[0].id && original() === caso3EnB, '2a. Conversión al mismo formato (Word): respuesta nueva y visible; la tarjeta original no cambia')
   const antes2 = chat.mensajes.length
   await chat.enviarMensaje('Dámelo en Word otra vez')
-  verificar(solicitudes.length === 2 && chat.mensajes.length === antes2 + 2 && chat.mensajes[chat.mensajes.length - 1].texto === LISTO && original() === caso3EnB, '2b. Con el Word ya en la caché de esta versión: se reutiliza (sin pedirlo otra vez) y también responde con un mensaje nuevo')
+  const word2 = entregas('word')
+  verificar(solicitudes.length === 3 && generados === 2 && chat.mensajes.length === antes2 + 2 && word2.length === 2 && (word2[1].archivo as { archivoId?: string }).archivoId === (word[0].archivo as { archivoId?: string }).archivoId && original() === caso3EnB, '2b. Con el Word ya generado para esta versión: el servidor lo reutiliza (mismo archivo, sin generar otro) y responde con un mensaje nuevo')
 
   // ---- 3. Reintento automático: un solo mensaje ----
+  // (El reintento de red vive en el transporte del motor; aquí: un fallo del
+  // servidor no deja entrega ni versión, y el pedido siguiente entrega UNA vez.)
   let intento = 0
+  derivadosServidor.clear()
   responder = (fin) => {
     intento++
     if (intento === 1) { chat.manejarEventoMotor({ tipo: 'error', mensaje: 'Fallo simulado' }); return }
     exito(3)(fin)
   }
-  chat.documentoActivo = { ...chat.documentoActivo!, archivosGenerados: {} }
   const antes3 = entregas('pdf').length
   await chat.enviarMensaje('Ahora en PDF')
   await esperar()
-  verificar(intento === 2 && entregas('pdf').length === antes3 + 1 && original() === caso3EnB, '3a. Falla el primer intento y el reintento automático entrega un solo mensaje nuevo')
+  const trasFallo = entregas('pdf').length
+  await chat.enviarMensaje('Ahora en PDF')
+  await esperar()
+  verificar(intento === 2 && trasFallo === antes3 && entregas('pdf').length === antes3 + 1 && original() === caso3EnB && !chat.mensajes.some((x) => x.versionDe), '3a. Un fallo del servidor no deja entrega ni versión; el pedido siguiente entrega un solo mensaje nuevo')
 
   // ---- 4. Documento formal de siempre ----
   const FORMAL = '📝 EXAMEN DE FRACCIONES\n\nPregunta 1. Texto ficticio.'
@@ -229,7 +257,7 @@ async function main() {
   responder = exito(4)
   const formalAntes = JSON.stringify(formal)
   await chat.enviarMensaje('Pásalo a Word')
-  verificar(JSON.stringify(chat.mensajes.find((x) => x.id === formal.id)) === formalAntes && chat.mensajes[chat.mensajes.length - 1].texto === LISTO && chat.documentoActivo?.id === formal.id && !!chat.documentoActivo?.archivosGenerados?.word, '4a. Documento formal: el original no cambia (ni texto ni archivo) y el Word llega en un mensaje nuevo')
+  verificar(JSON.stringify(chat.mensajes.find((x) => x.id === formal.id)) === formalAntes && esEntrega(chat.mensajes[chat.mensajes.length - 1]) && chat.mensajes[chat.mensajes.length - 1].documentoOrigenId === formal.id && chat.documentoActivo?.id === formal.id && !!chat.documentoActivo?.archivosGenerados?.word, '4a. Documento formal: el original no cambia (ni texto ni archivo) y el Word llega en un mensaje nuevo, derivado de él')
 
   // ---- 5. Respuesta tardía tras cambiar de conversación ----
   let pendiente: (() => void) | null = null
@@ -244,7 +272,7 @@ async function main() {
   // la otra conversación (comportamiento previo a esta corrección, igual
   // que con cualquier respuesta tardía); aquí solo se comprueba la entrega.
   void otraAntes
-  verificar(!chat.mensajes.some((x) => x.texto === LISTO), '5a. Respuesta tardía tras cambiar de conversación: la entrega de la conversión no aparece en la otra conversación')
+  verificar(!chat.mensajes.some((x) => esEntrega(x)), '5a. Respuesta tardía tras cambiar de conversación: la entrega de la conversión no aparece en la otra conversación')
   chat.abrirConversacion(X)
   await esperar()
 
@@ -264,14 +292,14 @@ async function main() {
   // ---- 7. Presentación: solo la tarjeta (el texto técnico no se muestra) ----
   const { textoParaCopiar } = await import('../lib/asistente/copiarRespuesta')
   const { AVISO_ARCHIVO_LISTO } = await import('../lib/asistente/documentos')
-  verificar(AVISO_ARCHIVO_LISTO === LISTO && pdf[0].texto === AVISO_ARCHIVO_LISTO && textoParaCopiar(pdf[0] as never) === null && textoParaCopiar(word[0] as never) === null, '7a. La entrega no ofrece "Copiar" (no tiene texto visible)')
+  verificar(AVISO_ARCHIVO_LISTO === LISTO && textoParaCopiar(pdf[0] as never) === null && textoParaCopiar(word[0] as never) === null, '7a. La entrega no ofrece "Copiar" (su texto es la confirmación del archivo)')
   ;(interno.sincronizarHistorialTexto as () => void).call(chat)
-  const entregasEnHistorial = historialEnviado.filter((x) => x.texto === LISTO)
+  const entregasEnHistorial = historialEnviado.filter((x) => x.texto === pdf[0].texto || x.texto === word[0].texto)
   verificar(entregasEnHistorial.length > 0 && historialEnviado.every((x) => x.texto.trim().length > 0), '7b. En el historial para la IA la entrega conserva su texto técnico: ningún turno va vacío')
   const { readFileSync } = await import('node:fs')
   const panel = readFileSync('components/Asistente/AsistentePanel.tsx', 'utf8')
   const ramaArchivo = panel.slice(panel.indexOf("{esDoc || (m.rol === 'asistente' && (m.archivo?.url || (m.archivo && esArchivoAcademico(m.archivo)))) ? ("), panel.indexOf('<TarjetaDescarga'))
-  verificar(/\{!esDoc && m\.texto && !esAvisoTecnicoDeArchivo\(m\.texto\) && \(/.test(ramaArchivo) && (panel.match(/esAvisoTecnicoDeArchivo\(/g) ?? []).length === 1 && (panel.match(/<TarjetaDescarga\b/g) ?? []).length === 1, '7c. Panel: el aviso técnico solo se oculta dentro de la rama de mensajes con archivo; la tarjeta y sus acciones son las de siempre')
+  verificar(/\{!esDoc && m\.texto && !esAvisoTecnicoDeArchivo\(m\.texto\) && \(/.test(ramaArchivo) && (panel.match(/esAvisoTecnicoDeArchivo\(/g) ?? []).length === 2 && panel.includes('{(esDoc || !m.texto || esAvisoTecnicoDeArchivo(m.texto)) && (\n                    <div className="w-full px-1">\n                      <FuentesVerificadas') && (panel.match(/<TarjetaDescarga\b/g) ?? []).length === 1, '7c. Panel: el aviso técnico solo se oculta dentro de la rama de mensajes con archivo (su único otro uso es la condición complementaria que muestra las fuentes fuera de la tarjeta, 1f3069f); la tarjeta y sus acciones son las de siempre')
 
   // ---- 7d-7f. Generación directa (CASO 3): "Documento generado correctamente." ----
   const { esAvisoTecnicoDeArchivo, AVISO_ARCHIVO_GENERADO, MENSAJE_ARCHIVO_SIN_SESION } = await import('../lib/asistente/documentos')

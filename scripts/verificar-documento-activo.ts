@@ -416,8 +416,20 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   generado = `${SUMA_ERR}\n\n7. ¿Cuánto es 1/5 + 2/5?\na) 3/5\nb) 3/10`
   r = await enviar('Agrégale un ejercicio más y cambia el título por «Práctica»', { historial: [{ role: 'user', content: 'Hazme ejercicios' }, { role: 'assistant', content: SUMA_ERR }], documentoReferente: { id: 'msg-suma', texto: SUMA_ERR } })
   const editadoFinal = mensajeDeRespuesta(r.texto)?.texto ?? ''
-  verificar(editadoFinal.includes('5 — b) 9/12') && !r.texto.includes('5 — c) 7/12') && r.versionDe === 'msg-suma' && (r.texto.match(/\[\[VERSION_DE:/g) ?? []).length === 1 && registro.some((l) => l.startsWith('[CORRECCION] ruta=edicion aplicadas=1')),
+  verificar(editadoFinal.startsWith('📝 ACTIVIDAD · Práctica\n') && editadoFinal.includes('5 — b) 9/12') && !r.texto.includes('5 — c) 7/12') && r.versionDe === 'msg-suma' && (r.texto.match(/\[\[VERSION_DE:/g) ?? []).length === 1 && registro.some((l) => l.startsWith('[CORRECCION] ruta=edicion aplicadas=1')),
     '12c. Edición completa (pedido con otros cambios): la corrección queda DENTRO de la misma versión (una sola versión, texto final corregido)')
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' } })]
+  generado = `${SUMA_ERR}\n\n7. ¿Cuánto es 1/5 + 2/5?\na) 3/5\nb) 3/10`
+  r = await enviar('Agrégale un ejercicio más y cambia el propósito por «Repasar sumas de fracciones»', { historial: [{ role: 'user', content: 'Hazme ejercicios' }, { role: 'assistant', content: SUMA_ERR }], documentoReferente: { id: 'msg-suma', texto: SUMA_ERR } })
+  verificar(!r.versionDe && mensajeDeRespuesta(r.texto)?.texto === 'No pude aplicar con seguridad el cambio que indicaste tal como lo pediste, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.' && registro.some((l) => l.startsWith('[DOCENTE] valores_por_verificar=1 presentes=0 ruta=edicion')),
+    '12d. Valor EXPLÍCITO con destino descriptivo («el propósito por «…»»): lo interpreta la generación existente, pero si el resultado no lo contiene no se entrega otro en su lugar (rechazo transparente, sin versión)')
+  const SUMA_TIT = SUMA_ERR.replace('📝 ACTIVIDAD', '📝 ACTIVIDAD · Práctica de sumas')
+  canonico = SUMA_TIT
+  nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: { tipos: ['operaciones_verificables', 'evaluacion_con_claves'], riesgo: 'alto' } })]
+  generado = `${SUMA_ERR}\n\nNota: revisa tus resultados antes de entregar.`
+  r = await enviar('Agrega al final una nota breve para que revisen sus resultados', { historial: [{ role: 'user', content: 'Hazme ejercicios' }, { role: 'assistant', content: SUMA_TIT }], documentoReferente: { id: 'msg-suma', texto: SUMA_TIT } })
+  verificar(r.versionDe === 'msg-suma' && (mensajeDeRespuesta(r.texto)?.texto ?? '').startsWith('📝 ACTIVIDAD · Práctica de sumas\n') && registro.some((l) => l.startsWith('[DOCUMENTO] titulo_propio conservado ruta=edicion')),
+    '12e. El título propio se CONSERVA en una edición posterior que no pidió cambiarlo, aunque el generador reescriba el encabezado sin él')
   canonico = ''
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['conceptual'], riesgo: 'medio' } })]
   generado = 'La fotosíntesis transforma la luz en energía química.'
@@ -873,6 +885,66 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       && viaNivel0.generaciones === 1 && !viaNivel0.texto.startsWith('Pediste un total')
       && x.generaciones === 1 && x.mensajeGenerado.includes('@@REACTIVOS_NUEVOS@@') && x.mensajeGenerado.includes('PUNTAJE CANÓNICO: 15 reactivos × 1 punto = 15 puntos (puntaje bruto máximo).'),
       '16r. Ampliación por la regla con prioridad: un total pedido en el MENSAJE (20 con 15 preguntas de 1 punto heredadas) conserva el documento y pide aclaración, sin generar ni versionar; un «total» que solo escribió Nivel0 y no aparece en el mensaje no decide; uno compatible (15) sigue por el anexo con el puntaje canónico en la instrucción')
+    // ---------- Autoridad del docente en modificaciones explícitas (ronda 23 real) ----------
+    {
+      const B23 = readFileSync('scripts/fixtures/ediciones/r23-t2-anexo-literal-3x4.txt', 'utf8')
+      const M23 = 'Corrige únicamente la opción c) de la pregunta 8 para que sea 15 en lugar de 12. Conserva intactos el enunciado, las demás opciones, la respuesta correcta, la explicación, las siete preguntas anteriores y todo el resto del examen.'
+      const R8op = { cambios: [{ operacion: 'corregir', objetivo: ['R8'], aspectos: ['opciones'] }] }
+      const t3 = await parcial(B23, 'NO DEBE USARSE', M23, R8op)
+      const reg3 = [...registro]
+      verificar(t3.versionDe === 'msg-base' && t3.generaciones === 0 && t3.mensaje?.texto === B23.replace('c) 12\nd) 16', 'c) 15\nd) 16') && !t3.mensaje?.residuales
+        && reg3.some((l) => l.startsWith('[DOCENTE] modificaciones solicitadas=1 destinos=r8.opcion.c')) && reg3.some((l) => l.startsWith('[DOCENTE] modificaciones solicitadas=1 verificar=0 ausentes=0 aplicadas=1 rechazadas=0 reparaciones_automaticas=0')),
+        '17aa. T3 REAL (ronda 23): «que sea 15 en lugar de 12» → exactamente c) 15; el resto byte a byte; los dos residuales de R8 desaparecen; sin generación ni reparación automática; telemetría sin contenido')
+      const clave = await parcial(B23, 'NO DEBE USARSE', 'Haz que la respuesta correcta de la pregunta 8 sea b.', { cambios: [{ operacion: 'corregir', objetivo: ['R8'], aspectos: ['clave'] }] })
+      const tClave = clave.mensaje?.texto ?? ''
+      verificar(clave.versionDe === 'msg-base' && clave.generaciones === 0 && tClave === B23.replace('8. Respuesta correcta: a) 12', '8. Respuesta correcta: b) 14') && (clave.mensaje?.residuales ?? []).some((x) => x.reactivo === 8),
+        '17ab. Cambio explícito de la CLAVE (b): se aplica tal cual aunque deje un defecto comprobado; el aviso del reactivo 8 queda visible; nada más cambia')
+      const cifra = await parcial(B23, 'NO DEBE USARSE', 'En la pregunta 8, cambia «3 × 4» por «3 × 5».', { cambios: [{ operacion: 'corregir', objetivo: ['R8'], aspectos: ['enunciado'] }] })
+      const expl = await parcial(B23, 'NO DEBE USARSE', 'Sustituye la explicación de la pregunta 8 por: «Tres grupos de cuatro elementos son doce.»', { cambios: [{ operacion: 'corregir', objetivo: ['R8'], aspectos: ['explicacion'] }] })
+      verificar(cifra.generaciones === 0 && cifra.mensaje?.texto === B23.replace('8. ¿Cuánto es 3 × 4?', '8. ¿Cuánto es 3 × 5?') && (cifra.mensaje?.residuales ?? []).some((x) => x.reactivo === 8)
+        && expl.generaciones === 0 && expl.mensaje?.texto === B23.replace('Multiplicar 3 por 4 da como resultado 12.', 'Tres grupos de cuatro elementos son doce.'),
+        '17ac. Cifra dentro del ENUNCIADO («3 × 4» → «3 × 5», con su aviso de defecto) y sustitución de la EXPLICACIÓN: deterministas, exactas y sin generación')
+      const igual = await parcial(B23, 'NO DEBE USARSE', 'Cambia la opción c) de la pregunta 8 por 12.', R8op)
+      verificar(igual.generaciones === 0 && !igual.versionDe && igual.mensaje?.texto === 'El documento ya incluía eso, así que lo dejé igual.' && !igual.texto.includes('c) 7'),
+        '17ad. Un valor explícito igual al vigente («la c) debe ser 12») queda PROTEGIDO: la reparación automática no elige otro valor; sin cambios, sin versión nueva y lo dice')
+      const amb = await parcial(B23, 'NO DEBE USARSE', 'Cambia 12 por 15.', R8op)
+      const amb2 = await parcial(B23, 'NO DEBE USARSE', 'Cambia la opción z) de la pregunta 8 para que sea 15.', R8op)
+      verificar([amb, amb2].every((x) => !x.versionDe && x.generaciones === 0 && x.texto.startsWith('No pude identificar con seguridad qué parte quieres cambiar o cuál es el valor nuevo')),
+        '17ae. Destino o valor no inequívocos («cambia 12 por 15» con varios 12; una opción inexistente): aclaración indispensable, sin versión ni generación')
+      const abierta = await parcial(B23, 'NO DEBE USARSE', 'Corrige la opción c de la pregunta 8.', R8op)
+      const regA = [...registro]
+      verificar(abierta.versionDe === 'msg-base' && !(abierta.mensaje?.texto ?? '').includes('c) 12\nd) 16') && !regA.some((l) => l.startsWith('[DOCENTE] modificaciones')) && !abierta.mensaje?.residuales,
+        '17af. Corrección ABIERTA (sin valor impuesto): el docente delega la decisión; la reparación existente resuelve el defecto como siempre')
+      // Instrucciones COMBINADAS: ampliación + modificación explícita → una operación, una versión.
+      const puntaje10 = `📊 PUNTAJE\nCada reactivo vale 1.5 puntos.\nPuntaje bruto máximo: 15 puntos (10 × 1.5)\nCalificación sobre 10: puntos obtenidos × 10 ÷ 15\n\nTabla de conversión orientativa:\n${Array.from({ length: 11 }, (_, i) => 10 - i).map((a) => `${a} ${a === 1 ? 'acierto' : 'aciertos'} → ${a}.0`).join('\n')}`
+      const frag = `@@REACTIVOS_NUEVOS@@\n9. ¿Qué forma el vapor de agua al enfriarse en el cielo?\n\na) Nubes\nb) Piedras\nc) Arena\nd) Hojas\n\n10. ¿Cómo se llama el agua que corre sobre el suelo?\n\na) Evaporación\nb) Escorrentía\nc) Fusión\nd) Sublimación\n@@CLAVES_NUEVAS@@\n9. Respuesta correcta: a) Nubes\nEl vapor se enfría y se condensa en gotitas que forman las nubes.\n\n10. Respuesta correcta: b) Escorrentía\nEl agua que corre sobre la superficie hacia ríos y lagos se llama escorrentía.\n@@PUNTAJE@@\n${puntaje10}`
+      const Mc = 'Agrega dos preguntas al final y cambia la opción d de la pregunta 3 por «Solo como rocío».'
+      const comb = await parcial(B23, frag, Mc, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] })
+      const regC = [...registro]
+      const tc = comb.mensaje?.texto ?? ''
+      const esperadoBase = B23.replace('d) Solo como granizo', 'd) Solo como rocío')
+      verificar(comb.versionDe === 'msg-base' && comb.generaciones === 1 && tc.includes('d) Solo como rocío') && !tc.includes('d) Solo como granizo') && tc.includes('10. ¿Cómo se llama el agua que corre sobre el suelo?')
+        && tc.startsWith(esperadoBase.slice(0, esperadoBase.indexOf('📊 PUNTAJE')).trimEnd()) && tc.includes(esperadoBase.slice(esperadoBase.indexOf('🔑'), esperadoBase.length).trimEnd())
+        && (comb.mensaje?.residuales ?? []).map((x) => `${x.reactivo}:${x.defecto}`).sort().join() === '8:multiples_correctas,8:opciones_equivalentes'
+        && regC.some((l) => l.includes('[DOCENTE] ruta=anexo modificaciones solicitadas=1 destinos=r3.opcion.d combinada=si')) && regC.some((l) => l.startsWith('[DOCENTE] ruta=anexo modificaciones solicitadas=1 aplicadas=1 rechazadas=0')),
+        '17ag. Instrucción COMBINADA («agrega dos preguntas y cambia la opción d de la 3»): la modificación se aplica como parche sobre la base del anexo, que solo genera lo nuevo; una generación, una consolidación, una versión; lo demás byte a byte; residuales del resultado final')
+      const combMal = await parcial(B23, frag, 'Agrega dos preguntas al final y cambia el propósito por «Repasar el ciclo del agua».', { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] })
+      verificar(!combMal.versionDe && combMal.generaciones === 0 && combMal.texto.startsWith('No pude aplicar con seguridad el cambio que indicaste tal como lo pediste'),
+        '17ah. Combinada con una parte que no puede ejecutarse por fragmentos (destino descriptivo): no se entrega una operación incompleta; documento anterior intacto, sin versión ni generación')
+      const multi = await parcial(B23, 'NO DEBE USARSE', 'Cambia «12» por «15» en todas las opciones de la pregunta 8.', R8op)
+      const tm = multi.mensaje?.texto ?? ''
+      verificar(multi.versionDe === 'msg-base' && multi.generaciones === 0 && tm === B23.replace('a) 12\nb) 14\nc) 12', 'a) 15\nb) 14\nc) 15').replace('8. Respuesta correcta: a) 12', '8. Respuesta correcta: a) 15'),
+        '17ai. Sustitución MÚLTIPLE pedida («en todas las opciones de la pregunta 8»): las dos opciones y el texto citado en la clave; explicación, enunciado y lo demás intactos; sin generación')
+      // Título propio: determinista, literal, combinable con una ampliación.
+      const tit = await parcial(B23, 'NO DEBE USARSE', 'Cambia el título por «Evaluación del ciclo del agua».', { cambios: [{ operacion: 'sustituir', objetivo: ['S1'] }] })
+      const lit = await parcial(B23, 'NO DEBE USARSE', 'Cambia el título por «EVALUACIÓN del ciclo · 3°A».', { cambios: [{ operacion: 'sustituir', objetivo: ['S1'] }] })
+      const combT = await parcial(B23, frag, 'Agrega dos preguntas al final y cambia el título por «Repaso del ciclo del agua».', { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] })
+      const tct = combT.mensaje?.texto ?? ''
+      verificar(tit.versionDe === 'msg-base' && tit.generaciones === 0 && tit.mensaje?.texto === B23.replace(/^📝 EXAMEN/, '📝 EXAMEN · Evaluación del ciclo del agua')
+        && !!lit.mensaje?.texto?.startsWith('📝 EXAMEN · EVALUACIÓN del ciclo · 3°A\n')
+        && combT.versionDe === 'msg-base' && combT.generaciones === 1 && tct.startsWith('📝 EXAMEN · Repaso del ciclo del agua\n') && tct.includes('10. ¿Cómo se llama el agua que corre sobre el suelo?') && tct.includes(B23.slice(B23.indexOf('\n'), B23.indexOf('📊 PUNTAJE')).trimEnd()),
+        '17aj. TÍTULO propio: cambio determinista sin generación (el tipo EXAMEN se conserva: «📝 EXAMEN · …»); escritura literal exacta; combinado con una ampliación en UNA versión, lo demás byte a byte')
+    }
     // Créditos agotados: mensaje profesional sin invitar a reintentar ni
     // exponer detalles; el diagnóstico queda en el registro; sin reintentos.
     canonico = R14; nivel0 = ['SIN_CREDITOS']; generado = ''
@@ -1300,6 +1372,13 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       verificar(!!gx.texto && cuerpoX.includes('PUNTAJE CANÓNICO: 8 reactivos × 1.5 puntos = 12 puntos (puntaje bruto máximo). Calificación sobre 4: puntos obtenidos × 4 ÷ 12')
         && llamadas.filter((c) => c.stream).length === 0 && (mensajeDeRespuesta(gxc.texto)?.texto ?? gxc.texto).startsWith('Pediste un total de 20 puntos y que cada pregunta valga 2 puntos'),
         '17x. Material NUEVO: el generador recibe desde el principio el puntaje canónico de la solicitud (8 × 1.5 = 12 brutos, calificación sobre 4 como cifra distinta); valor y total explícitos incompatibles → aviso antes de generar, sin llamadas')
+      // Título pedido desde la CREACIÓN: determinista, literal y con el tipo canónico.
+      const crear = async (m: string) => { nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves'], riesgo: 'alto' } })]; generado = NUEVO5; llamadas.length = 0; const g = await enviar(m, { historial: [] }); return { t: mensajeDeRespuesta(g.texto)?.texto ?? '', gen: llamadas.filter((c) => c.stream).length } }
+      const c1 = await crear('Crea un examen de 3 preguntas sobre la fotosíntesis y titúlalo “El viaje de una gota”')
+      const c2 = await crear('Elabora un examen de 3 preguntas sobre la fotosíntesis titulado «ÁGUA y vida · 4°B»')
+      const c3 = await crear('Elabora un examen de 3 preguntas sobre la fotosíntesis')
+      verificar(c1.t.startsWith('📝 EXAMEN · El viaje de una gota\n') && c1.gen === 1 && c2.t.startsWith('📝 EXAMEN · ÁGUA y vida · 4°B\n') && c3.t.startsWith('📝 EXAMEN\n') && c1.t.slice(c1.t.indexOf('\n')) === c3.t.slice(c3.t.indexOf('\n')),
+        '17y2. Material NUEVO con título pedido desde el primer mensaje: se aplica de forma determinista en el encabezado canónico («📝 EXAMEN · …»), con su escritura literal exacta y sin otra llamada; sin título pedido, el encabezado de siempre; el resto idéntico')
     }
     revisionRuta = null; delete process.env.CORRECCION_SEMANTICA
     // Alcance: anexo y edición completa reciben el documento UNA vez (en la

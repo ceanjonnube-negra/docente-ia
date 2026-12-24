@@ -26,7 +26,7 @@ import { AsistenteService, ELIMINAR_CONVERSACION_DISPONIBLE, TEXTO_REINTENTO_TUR
 import { esAvisoTecnicoDeArchivo, esDocumentoFormal } from '@/lib/asistente/documentos'
 import { advertenciaDeResiduales } from '@/lib/verificacion/advertencia'
 import { copiarAlPortapapeles, copiarTextoDiferido, textoParaCopiar } from '@/lib/asistente/copiarRespuesta'
-import { analizarContenido, extraerTitulo } from '@/lib/documentGen/parseContenido'
+import { analizarContenido, etiquetaDeVistaPrevia } from '@/lib/documentGen/parseContenido'
 import { formatearFecha, obtenerFechaHora, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
 import { clasificarTipoDocumento } from '@/lib/documentGen/extraerTextoDocumento'
 import { comprimirImagen, comprimirImagenes, verificarPresupuestoAdjuntos, MAXIMO_IMAGENES_POR_MENSAJE } from '@/lib/asistente/comprimirImagen'
@@ -613,7 +613,7 @@ function BotonCopiar({ texto }: { texto: string }) {
 
 function VistaPreviaDocumento({ texto, escribiendo, generandoArchivo, resaltado = false }: { texto: string; escribiendo: boolean; generandoArchivo: boolean; resaltado?: boolean }) {
   const lineas = analizarContenido(texto)
-  const titulo = extraerTitulo(texto)
+  const titulo = etiquetaDeVistaPrevia(texto)
   const etapaGeneracion = useEtapaGeneracion(generandoArchivo)
   return (
     <div className={`w-full max-w-sm bg-white rounded-2xl shadow-md border rounded-bl-sm overflow-hidden transition-shadow ${resaltado ? 'border-purple-300 ring-2 ring-purple-300' : 'border-gray-200'}`}>
@@ -1288,7 +1288,7 @@ export default function AsistentePanel() {
                   )}
                   <div className={
                     m.rol === 'usuario'
-                      ? 'rounded-2xl px-4 py-3 text-sm leading-relaxed bg-gradient-to-r from-purple-600 to-blue-500 text-white rounded-br-sm'
+                      ? 'rounded-2xl px-4 py-3 text-sm leading-relaxed bg-gradient-to-r from-purple-600 to-blue-500 text-white rounded-br-sm whitespace-pre-wrap'
                       : 'rounded-2xl px-4 py-3 text-sm leading-relaxed bg-white text-gray-800 shadow-sm rounded-bl-sm'
                   }>
                     {m.rol === 'asistente' ? (

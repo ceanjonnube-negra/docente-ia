@@ -34,7 +34,8 @@ import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidenci
 import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
 import { iguales, racionalDeLectura, escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 import { aplicarParches } from './parches'
-import { mapaCompacto, mapaDelDocumento } from './edicionParcial'
+import { encabezadoDeMaterial, renglonDeEncabezado } from '../asistente/encabezadoMaterial'
+import { mapaCompacto, mapaDelDocumento, type Aspecto, type ModificacionDocente } from './edicionParcial'
 
 export const FORMATOS_ENTREGA = ['word', 'pdf', 'powerpoint', 'excel'] as const
 export type FormatoEntregaReferente = (typeof FORMATOS_ENTREGA)[number]
@@ -659,6 +660,257 @@ export function lineaDeClaveConFormato(documento: string, numero: number, letra:
   const conTexto = !!textoPlantilla && plantilla.slice(posLetra).includes(textoPlantilla)
   const resto = plantilla.slice(posLetra + 1)
   return plantilla.slice(0, posLetra).replace(new RegExp(`\\b${primero.numero}\\b`), String(numero)) + letra + (conTexto ? resto.replace(textoPlantilla, textoOpcion) : resto)
+}
+
+// ---------- Modificaciones EXPLÍCITAS del docente sobre fragmentos ----------
+// La autoridad del docente no se limita a reactivos completos: «corrige la
+// opción c) de la pregunta 8 para que sea 15», «cambia 12 por 15», «que la
+// respuesta correcta sea b», «la explicación diga: …», «cambia «evaporación»
+// por «vaporización»». Se lee la ORACIÓN que pide modificar (verbo afirmativo;
+// «sin corregir…» o «no cambies…» no cuentan), su valor NUEVO (respaldado por
+// el mensaje: entre comillas, tras «sea / diga / quede / por / con / :»), su
+// valor ANTERIOR si lo da («en lugar de», «en vez de», «cambia X por…») y su
+// destino estructural (reactivo, opción, clave, enunciado, explicación o un
+// fragmento único del documento), resuelto con el lector compartido.
+// null: no hay valores explícitos (corrección abierta: decide la IA, como
+// siempre). ambigua: hay un valor explícito pero su destino o su valor no son
+// inequívocos (se pide la aclaración indispensable). Nivel0 solo corrobora el
+// destino (objetivo); nunca aporta el valor.
+const SIN_ACENTO = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const escaparRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const sinComillas = (t: string) => t.trim().replace(/^[«"“'‘]\s*/, '').replace(/\s*[»"”'’]$/, '').trim()
+// Ocurrencias de un literal con límites de palabra o cifra.
+const ocurrencias = (texto: string, literal: string, desde = 0, hasta = texto.length): number[] => {
+  const re = new RegExp(`(?<![\\p{L}\\d])${escaparRe(literal)}(?![\\p{L}\\d]|[.,]\\d)`, 'gu')
+  const t = texto.slice(desde, hasta)
+  return [...t.matchAll(re)].map((m) => desde + m.index!)
+}
+// verificar: valores EXPLÍCITOS cuyo destino es descriptivo («cambia el título
+// por «Práctica»»): los resuelve la generación existente y el servidor comprueba
+// que el valor quedó en el resultado.
+// exacto: el docente pidió un texto exacto (entre comillas o «exactamente»,
+// «tal cual», «textualmente»): se verifica sin normalizar su escritura.
+export type ValorPorVerificar = { valor: string; exacto: boolean }
+export type LecturaModificaciones = { modificaciones: ModificacionDocente[]; verificar: ValorPorVerificar[] } | { ambigua: string } | null
+export function modificacionesDelMensaje(mensaje: string, documento: string, objetivo: { reactivo?: number | null } = {}): LecturaModificaciones {
+  const oraciones = mensaje.replace(/\r/g, '').split(/(?<=[.!?;])\s+(?=[A-ZÁÉÍÓÚÑ¿¡«"“])|\n+/).map((x) => x.trim()).filter(Boolean)
+  const VERBO = /(?<!\b(?:sin|no)\s+)\b(?:corrig\w*|corrij\w*|cambi\w*|sustitu\w*|reemplaz\w*|modific\w*|haz\s+que)\b/i
+  const salida: ModificacionDocente[] = []
+  const verificar: ValorPorVerificar[] = []
+  const reactivos = reactivosDe(documento)
+  const mapa = mapaDelDocumento(documento)
+  const encabezadoDoc = encabezadoDeMaterial(documento)
+  for (const o of oraciones) {
+    const n = SIN_ACENTO(o)
+    // Título del material: «cambia el título por…», «titula el examen «…»», «ponle de título «…»».
+    const pideTitulo = !!encabezadoDoc && /\b(?:titulo|titul(?:alo|ala|ado|ada|ar)|nombre del (?:examen|cuestionario|actividad|documento|material))\b/.test(n)
+    if (!VERBO.test(o) && !(pideTitulo && /\b(?:titul\w*|pon(?:le|er)?)\b/.test(n))) continue
+    // El puntaje y la escala tienen su propia lectura canónica (solicitudDePuntaje).
+    if (/\b(?:puntaje|puntos|calificacion|escala)\b/.test(n)) continue
+    // Valor nuevo y anterior.
+    let nuevo: string | null = null, anterior: string | null = null, cuerpo = o
+    const porX = o.match(/\b(?:cambi\w*|sustitu\w*|reemplaz\w*)\s+(.+?)\s+(?:por|con)\s+(.+?)\s*[.;]?\s*$/i) ?? o.match(/\b(?:cambi\w*)\s+(.+?)\s+a\s+(.+?)\s*[.;]?\s*$/i)
+    const seaX = o.match(/\b(?:sea|diga|quede(?:\s+como|\s+en)?)\s*:?\s+(.+?)(?:\s+(?:en\s+lugar\s+de|en\s+vez\s+de|y\s+no)\s+(.+?))?\s*[.;]?\s*$/i)
+    const dosPuntos = o.match(/\b(?:explicaci[oó]n|justificaci[oó]n|enunciado)\b[^:]*:\s*(.+?)\s*$/i)
+    if (seaX) { nuevo = seaX[1]; anterior = seaX[2] ?? null; cuerpo = o.slice(0, seaX.index) }
+    else if (porX) { nuevo = porX[2]; anterior = porX[1]; cuerpo = porX[1] }
+    else if (dosPuntos && VERBO.test(o.slice(0, dosPuntos.index))) { nuevo = dosPuntos[1]; cuerpo = o.slice(0, dosPuntos.index! + dosPuntos[0].indexOf(':')) }
+    if (!nuevo && pideTitulo) nuevo = o.match(/[«"“][^»"”]+[»"”]/)?.[0] ?? null
+    if (!nuevo) continue
+    // Valor entre comillas: termina en su comilla de cierre; lo que sigue («en
+    // todas las opciones de la pregunta 8») describe el alcance, no el valor.
+    const citado = nuevo.trim().match(/^[«"“]([^»"”]*)[»"”]\s*(.*)$/)
+    let alcanceTras = ''
+    if (citado) { nuevo = `«${citado[1]}»`; alcanceTras = citado[2] }
+    // Título: el valor pedido (entre comillas o tras el marcador) se escribe tal
+    // cual en el encabezado, conservando el tipo canónico («📝 EXAMEN · …»).
+    if (pideTitulo && encabezadoDoc) {
+      const citadoEnOracion = o.match(/[«"“]([^»"”]+)[»"”]/)?.[1]
+      const titulo = (citado ? citado[1] : citadoEnOracion ?? sinComillas(nuevo.replace(/[.;]\s*$/, ''))).trim()
+      if (!titulo || titulo.length > 160) return { ambigua: 'titulo' }
+      salida.push({ unidad: unidadQueContiene(mapa, encabezadoDoc.inicio, encabezadoDoc.fin), reactivo: null, aspecto: 'texto', parche: { inicio: encabezadoDoc.inicio, fin: encabezadoDoc.fin, texto: renglonDeEncabezado(encabezadoDoc, titulo) }, destino: 'titulo' })
+      continue
+    }
+    // Paráfrasis («que diga que…», «sea más claro»): interpretación semántica → flujo abierto.
+    const entreComillas = /^[«"“]/.test(nuevo.trim())
+    if (!entreComillas && /^(?:que|m[aá]s|menos|mejor|correct[oa])\b/i.test(nuevo.trim())) continue
+    // Valor EXPLÍCITO: entre comillas, una cifra u operación, una letra o una o
+    // dos palabras; un valor descriptivo («una sobre fracciones») es una
+    // petición abierta (decide la generación, como siempre).
+    const crudo = sinComillas(nuevo.replace(/[.;]\s*$/, ''))
+    const explicito = entreComillas || /^[\d\s.,/×x*+\-−=÷()]+$/.test(crudo) || /^\(?[a-hA-H]\)?$/.test(crudo) || (!/^(?:una?|otr[oa]s?|algun[oa]?)\b/i.test(crudo) && crudo.split(/\s+/).length <= 2)
+    if (!explicito) continue
+    nuevo = crudo
+    const exacto = entreComillas || /\b(?:exactamente|tal\s+cual|textualmente|literalmente)\b/.test(n)
+    // «la b», «el 15»: el artículo no es parte de un valor de una sola palabra.
+    if (!entreComillas) nuevo = nuevo.replace(/^(?:la|el|los|las|un|una)\s+(?=\S+$)/i, '')
+    // Destino: reactivo, opción y aspecto dichos en la PARTE descriptiva de la oración.
+    const nc = SIN_ACENTO(`${cuerpo} ${alcanceTras}`)
+    const numero = Number(nc.match(/\b(?:pregunta|reactivo|ejercicio|problema)\s+(?:numero\s+)?(\d+)\b/)?.[1] ?? n.match(/\b(?:pregunta|reactivo|ejercicio|problema)\s+(?:numero\s+)?(\d+)\b/)?.[1] ?? NaN)
+    const mencionOpcion = nc.match(/\b(?:opcion|inciso)\s+\(?([a-z])\)?(?![\p{L}])/u)
+    const letra = mencionOpcion?.[1] ?? null
+    if (mencionOpcion && !/^[a-h]$/.test(mencionOpcion[1])) return { ambigua: 'opcion_inexistente' }
+    const aspecto: ModificacionDocente['aspecto'] = /\b(?:respuesta\s+correcta|clave)\b/.test(nc) ? 'clave' : letra ? 'opciones' : /\b(?:explicacion|justificacion)\b/.test(nc) ? 'explicacion' : /\benunciado\b/.test(nc) ? 'enunciado' : 'texto'
+    // Anterior literal: lo que queda al quitar los descriptores del destino.
+    let anteriorLiteral = false
+    if (anterior !== null) {
+      anteriorLiteral = /^[«"“]/.test(anterior.trim()) || /^[\d\s.,/×x*+\-−=÷()]+$/.test(anterior.trim())
+      const literal = /^[«"“]/.test(anterior.trim()) ? sinComillas(anterior) : anterior
+        .replace(/\s*(?:(?:de|en|del)\s+(?:la\s+|el\s+)?)?(?:pregunta|reactivo|ejercicio|problema)\s+(?:n[uú]mero\s+)?\d+\s*$/i, '')
+        .replace(/^(?:(?:la|el|los|las)\s+)?(?:(?:opci[oó]n|inciso)\s+\(?[a-h]\)?|respuesta\s+correcta|clave|explicaci[oó]n|justificaci[oó]n|enunciado|palabra|cifra|n[uú]mero|frase|texto|valor)?\s*/i, '')
+        .replace(/^(?:(?:de|en|del)\s+(?:la\s+|el\s+)?)?(?:pregunta|reactivo|ejercicio|problema)\s+(?:n[uú]mero\s+)?\d+\s*/i, '').trim()
+      anterior = literal ? sinComillas(literal) : null
+    }
+    if (!nuevo || nuevo.length > 600) return { ambigua: 'valor' }
+    const k = Number.isInteger(numero) ? numero : objetivo.reactivo ?? null
+    const r = k !== null ? reactivos.find((x) => x.numero === k) : undefined
+    if (k !== null && !r) return { ambigua: 'reactivo_inexistente' }
+    const destino = (d: string) => (r ? `r${r.numero}.${d}` : d)
+    // (Un valor igual al vigente también se registra: queda PROTEGIDO de
+    // cualquier reparación automática.)
+    const empuje = (aspectoFinal: ModificacionDocente['aspecto'], inicio: number, fin: number, texto: string, d: string) => {
+      salida.push({ unidad: r ? `R${r.numero}` : unidadQueContiene(mapa, inicio, fin), reactivo: r?.numero ?? null, aspecto: aspectoFinal, parche: { inicio, fin, texto }, destino: destino(d) })
+    }
+    if (aspecto === 'opciones' && r) {
+      const ap = r.apariciones?.find((x) => x.letra === letra)
+      if (!ap) return { ambigua: 'opcion_inexistente' }
+      const ini = documento.indexOf(ap.texto, ap.inicio)
+      if (ini < 0 || ini > ap.fin) return { ambigua: 'opcion' }
+      if (anterior !== null && SIN_ACENTO(anterior) !== SIN_ACENTO(ap.texto.trim())) {
+        const dentro = ocurrencias(documento, anterior, ini, ini + ap.texto.length)
+        if (dentro.length !== 1) return { ambigua: 'valor_anterior' }
+        empuje('opciones', dentro[0], dentro[0] + anterior.length, nuevo, `opcion.${letra}`)
+      } else empuje('opciones', ini, ini + ap.texto.trimEnd().length, nuevo, `opcion.${letra}`)
+      continue
+    }
+    if (aspecto === 'clave' && r) {
+      const l = nuevo.match(/^\(?([a-hA-H])\)?(?:\s|$|[.)])/)?.[1]?.toLowerCase() ?? (nuevo.length === 1 ? nuevo.toLowerCase() : null)
+      if (!l || !r.opciones.has(l)) return { ambigua: 'clave' }
+      const claves = r.claves.filter((c) => c.letra)
+      if (!claves.length) return { ambigua: 'clave' }
+      for (const c of claves) {
+        const renglon = documento.slice(c.inicio, c.fin)
+        const pos = renglon.search(new RegExp(`(?<=[\\s(*:—–-]|^)${c.letra}(?=\\s*[).:—–-]|\\s*$)`))
+        if (pos < 0) return { ambigua: 'clave' }
+        const textoViejo = r.opciones.get(c.letra!)?.texto.trim() ?? ''
+        const resto = renglon.slice(pos + 1)
+        const linea = renglon.slice(0, pos) + l + (textoViejo && resto.includes(textoViejo) ? resto.replace(textoViejo, r.opciones.get(l)!.texto.trim()) : resto)
+        empuje('clave', c.inicio, c.fin, linea, 'clave')
+      }
+      continue
+    }
+    if (aspecto === 'explicacion' && r) {
+      const rango = rangoDeExplicacion(documento, r.numero)
+      if (!rango || !rango.texto.trim()) return { ambigua: 'explicacion' }
+      if (anterior !== null) {
+        const dentro = ocurrencias(documento, anterior, rango.inicio, rango.fin)
+        if (dentro.length !== 1) return { ambigua: 'valor_anterior' }
+        empuje('explicacion', dentro[0], dentro[0] + anterior.length, nuevo, 'explicacion')
+      } else empuje('explicacion', rango.inicio + rango.rotulo.length, rango.fin, nuevo, 'explicacion')
+      continue
+    }
+    if (aspecto === 'enunciado' && r) {
+      const fin = Math.min(...[...r.opciones.values()].map((x) => x.inicio), r.fin)
+      if (anterior !== null) {
+        const dentro = ocurrencias(documento, anterior, r.inicio, fin)
+        if (dentro.length !== 1) return { ambigua: 'valor_anterior' }
+        empuje('enunciado', dentro[0], dentro[0] + anterior.length, nuevo, 'enunciado')
+      } else if (entreComillas) {
+        const ini = documento.indexOf(r.enunciado.split('\n')[0].trim(), r.inicio)
+        if (ini < 0) return { ambigua: 'enunciado' }
+        empuje('enunciado', ini, ini + r.enunciado.trim().length, nuevo, 'enunciado')
+      } else return { ambigua: 'enunciado' }
+      continue
+    }
+    // Fragmento (palabra, cifra o frase). Sin anterior literal, el destino es
+    // DESCRIPTIVO («el título», «la pregunta 7»): lo resuelve la generación
+    // existente y se verifica el valor.
+    if (anterior === null) { verificar.push({ valor: nuevo, exacto }); continue }
+    // Alcance: el reactivo dicho o todos; nunca los metadatos del encabezado
+    // ni la sección de puntaje (tiene su propia lectura canónica). La oración
+    // puede acotarlo a enunciados, opciones, respuestas o explicaciones.
+    const zonasReactivos = zonasDeReactivos(documento)
+    const puntaje = seccionDePuntaje(documento)
+    const encabezado = (pos: number) => { const ini = documento.lastIndexOf('\n', pos - 1) + 1; return ini === 0 || /^\s*(?:fase|campo formativo|tema|grado|grupo|fecha|nombre|escuela|docente|asignatura|materia|ciclo escolar)\s*:/i.test(documento.slice(ini, ini + 40)) }
+    const aspectoEn = (pos: number): { numero: number | null; aspecto: ModificacionDocente['aspecto'] } => {
+      const z = zonasReactivos.find((x) => pos >= x.inicio && pos < x.fin)
+      const rz = z ? reactivos.find((x) => x.numero === z.numero) : undefined
+      if (!rz) return { numero: null, aspecto: 'texto' }
+      const enOpcion = rz.apariciones?.find((x) => pos >= x.inicio && pos < x.fin)
+      const enClave = rz.claves.find((c) => pos >= c.inicio && pos < c.fin)
+      const enEnunciado = pos >= rz.inicio && pos < Math.min(...[...rz.opciones.values()].map((x) => x.inicio), rz.fin)
+      return { numero: rz.numero, aspecto: enOpcion ? 'opciones' : enClave ? 'clave' : enEnunciado ? 'enunciado' : 'explicacion' }
+    }
+    const acotados = [/\b(?:enunciados|preguntas)\b/.test(nc) && !Number.isInteger(numero) ? 'enunciado' : null, /\bopciones\b/.test(nc) ? 'opciones' : null, /\bexplicaciones\b/.test(nc) ? 'explicacion' : null, /\b(?:claves|respuestas)\b/.test(nc) ? 'clave' : null].filter((x): x is Aspecto => !!x)
+    const zonas = r ? zonasReactivos.filter((z) => z.numero === r.numero) : [{ inicio: 0, fin: documento.length }]
+    const todas = zonas.flatMap((z) => ocurrencias(documento, anterior!, z.inicio, z.fin)).filter((pos) => !encabezado(pos) && !(puntaje && pos >= puntaje.inicio && pos < puntaje.fin)).filter((pos) => !acotados.length || acotados.includes(aspectoEn(pos).aspecto as Aspecto))
+    if (!todas.length && !anteriorLiteral) { verificar.push({ valor: nuevo, exacto }); continue }
+    // Varias apariciones: solo si el docente pidió expresamente todas.
+    const pidioTodas = /\b(?:todas\s+las\s+(?:veces|apariciones)|cada\s+vez\s+que\s+aparezca|en\s+todo\s+el\s+(?:examen|documento|cuestionario|material|texto)|en\s+todas\s+(?:las\s+)?(?:preguntas|opciones|explicaciones|respuestas|partes)|en\s+todos\s+los\s+(?:enunciados|reactivos))\b/.test(n)
+    if (!todas.length) return { ambigua: 'valor_no_encontrado' }
+    if (todas.length > 1 && !pidioTodas) return { ambigua: 'valor_repetido' }
+    for (const pos of todas) {
+      const { numero: kz, aspecto: az } = aspectoEn(pos)
+      salida.push({ unidad: kz !== null ? `R${kz}` : unidadQueContiene(mapa, pos, pos + anterior.length), reactivo: kz, aspecto: az, parche: { inicio: pos, fin: pos + anterior.length, texto: nuevo }, destino: kz !== null ? `r${kz}.${az}` : 'texto' })
+    }
+  }
+  // Dependencia directa: si cambió el texto de la opción CORRECTA y su renglón de
+  // clave lo cita («Respuesta correcta: a) 12»), ese texto citado sigue a la
+  // opción (misma letra; el resto de la clave intacto).
+  for (const k of [...new Set(salida.filter((x) => x.aspecto === 'opciones' && x.reactivo !== null).map((x) => x.reactivo!))]) {
+    const r = reactivos.find((x) => x.numero === k)
+    const letraClave = r?.claves.find((c) => c.letra)?.letra
+    const ap = letraClave ? r?.apariciones?.find((x) => x.letra === letraClave) : undefined
+    if (!r || !ap) continue
+    const ini = documento.indexOf(ap.texto, ap.inicio), viejo = ap.texto.trim()
+    const dentro = salida.filter((x) => x.reactivo === k && x.parche.inicio >= ini && x.parche.fin <= ini + viejo.length).sort((a, b) => b.parche.inicio - a.parche.inicio)
+    if (ini < 0 || !dentro.length) continue
+    const nuevo = dentro.reduce((t, x) => t.slice(0, x.parche.inicio - ini) + x.parche.texto + t.slice(x.parche.fin - ini), viejo)
+    for (const c of r.claves.filter((y) => y.letra === letraClave)) {
+      if (salida.some((x) => x.parche.inicio < c.fin && x.parche.fin > c.inicio)) continue
+      const pos = documento.slice(c.inicio, c.fin).indexOf(viejo)
+      if (pos >= 0) salida.push({ unidad: `R${k}`, reactivo: k, aspecto: 'clave', parche: { inicio: c.inicio + pos, fin: c.inicio + pos + viejo.length, texto: nuevo }, destino: `r${k}.clave.dependiente` })
+    }
+  }
+  return salida.length || verificar.length ? { modificaciones: salida, verificar } : null
+}
+// ¿Un valor explícito quedó en el texto? (sin distinguir mayúsculas ni acentos)
+// Exacto (texto literal pedido): sin ninguna normalización de su escritura.
+export const contieneValor = (texto: string, v: ValorPorVerificar): boolean => (v.exacto ? texto.includes(v.valor.trim()) : SIN_ACENTO(texto).includes(SIN_ACENTO(v.valor.trim())))
+// ¿Cada modificación del docente quedó en su destino del documento final?
+// (opción por su letra, clave por su letra, lo demás por su texto en la unidad.)
+export function modificacionesPresentes(final: string, mods: ModificacionDocente[]): boolean[] {
+  const rs = reactivosDe(final)
+  return mods.map((x) => {
+    const r = x.reactivo !== null ? rs.find((y) => y.numero === x.reactivo) : undefined
+    const opcion = x.destino.match(/\.opcion\.([a-h])$/)?.[1]
+    if (opcion) return r?.opciones.get(opcion)?.texto.trim() === x.parche.texto.trim()
+    if (x.destino === 'titulo') return encabezadoDeMaterial(final)?.titulo === encabezadoDeMaterial(x.parche.texto)?.titulo
+    if (x.destino.endsWith('.clave')) { const l = x.parche.texto.match(/(?<=[\s(*:—–-]|^)([a-h])(?=\s*[).:—–-]|\s*$)/)?.[1]; return !!r && !!l && r.claves.some((c) => c.letra === l) }
+    const zonas = r ? zonasDeReactivos(final).filter((z) => z.numero === r.numero) : [{ inicio: 0, fin: final.length }]
+    return zonas.some((z) => final.slice(z.inicio, z.fin).includes(x.parche.texto.trim()))
+  })
+}
+// Unidad más interna del mapa que contiene un rango (párrafo, sección o reactivo).
+function unidadQueContiene(mapa: ReturnType<typeof mapaDelDocumento>, inicio: number, fin: number): string {
+  const contienen = mapa.unidades.filter((u) => (u.zonas ?? [u]).some((z) => z.inicio <= inicio && fin <= z.fin))
+  return contienen.sort((a, b) => (a.fin - a.inicio) - (b.fin - b.inicio))[0]?.id ?? 'documento'
+}
+// Párrafo de la explicación de un reactivo: tras el renglón de su clave hasta
+// el siguiente reactivo, clave o línea en blanco; con su rótulo («Explicación:»).
+export function rangoDeExplicacion(documento: string, numero: number): { inicio: number; fin: number; texto: string; rotulo: string } | null {
+  const todos = reactivosDe(documento)
+  const c = todos.find((x) => x.numero === numero)?.claves.find((x) => x.letra)
+  if (!c) return null
+  const finLinea = documento.indexOf('\n', c.inicio) < 0 ? documento.length : documento.indexOf('\n', c.inicio)
+  const siguientes = todos.flatMap((x) => [x.inicio, ...x.claves.map((k) => k.inicio)]).filter((p) => p > finLinea)
+  const parrafo = documento.indexOf('\n\n', finLinea)
+  const fin = Math.min(...siguientes, parrafo < 0 ? documento.length : parrafo, documento.length)
+  const inicio = finLinea + 1
+  if (inicio >= fin) return null
+  const texto = documento.slice(inicio, fin).replace(/\s+$/, '')
+  const rotulo = texto.match(/^\s*((?:explicaci[oó]n|justificaci[oó]n)\s*:\s*)/i)?.[1] ?? ''
+  return { inicio, fin: inicio + texto.length, texto, rotulo }
 }
 
 // ---------- Aplicación COMÚN del contenido del docente ----------

@@ -731,6 +731,52 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
         '26c. Campo de varias líneas: los saltos de línea se envían tal cual; Enter envía en computadora; Mayús+Enter, la composición de acentos, la pantalla táctil y la voz nunca envían por Enter')
     }
 
+    // ---------- 27. Modificaciones explícitas del docente (lector) ----------
+    {
+      const { modificacionesDelMensaje } = await import('../lib/chat/referenteDocumento')
+      const B23 = readFileSync('scripts/fixtures/ediciones/r23-t2-anexo-literal-3x4.txt', 'utf8')
+      const leer = (m: string, o = {}) => { const r = modificacionesDelMensaje(m, B23, o); return r && 'modificaciones' in r ? r.modificaciones.map((x) => `${x.destino}:${B23.slice(x.parche.inicio, x.parche.fin)}→${x.parche.texto}`).join('|') : r && 'ambigua' in r ? `ambigua:${r.ambigua}` : null }
+      verificar(leer('Corrige únicamente la opción c) de la pregunta 8 para que sea 15 en lugar de 12. Conserva intactos el enunciado, las demás opciones y la respuesta correcta.') === 'r8.opcion.c:12→15'
+        && leer('Cambia la respuesta correcta de la pregunta 8 a la b.') === 'r8.clave:8. Respuesta correcta: a) 12→8. Respuesta correcta: b) 14'
+        && leer('Cambia la opción c por 15.', { reactivo: 8 }) === 'r8.opcion.c:12→15'
+        && leer('En la pregunta 8, cambia «3 × 4» por «3 × 5».') === 'r8.enunciado:3 × 4→3 × 5'
+        && leer('Cambia «Multiplicar» por «Al multiplicar».') === 'r8.explicacion:Multiplicar→Al multiplicar'
+        && leer('Cambia 12 por 15.') === 'ambigua:valor_repetido' && leer('Cambia «xyz» por «abc».') === 'ambigua:valor_no_encontrado'
+        && leer('Corrige la opción c de la pregunta 8.') === null && leer('Corrige la pregunta 8 para que sea más clara.') === null && leer('Haz que la explicación diga que son tres grupos de cuatro.', { reactivo: 8 }) === null
+        && leer('Agrega la siguiente pregunta exactamente como está escrita, sin corregir su contenido: ¿Cuánto es 2 × 2? a) 4 b) 5') === null && leer('Deja el puntaje total en 12 puntos y cambia la escala a 20.') === null,
+        '27a. Modificaciones explícitas leídas del MENSAJE con el lector compartido: opción, clave, cifra del enunciado, fragmento de la explicación (con Nivel0 solo como destino corroborado); valores repetidos o inexistentes → ambiguos; correcciones abiertas, paráfrasis, «sin corregir» y el puntaje (lectura propia) → flujo existente')
+      const { contieneValor } = await import('../lib/chat/referenteDocumento')
+      const varias = modificacionesDelMensaje('Cambia «12» por «15» en todas las opciones de la pregunta 8.', B23)
+      const todo = modificacionesDelMensaje('Cambia «Solo» por «Únicamente» en todo el examen.', B23)
+      const correcta = modificacionesDelMensaje('Cambia la opción c de la pregunta 3 por «Como lluvia, nieve, granizo o aguanieve».', B23)
+      const destinos = (x: typeof varias) => (x && 'modificaciones' in x ? x.modificaciones.map((m) => m.destino).sort().join() : JSON.stringify(x))
+      verificar(destinos(varias) === 'r8.clave.dependiente,r8.opciones,r8.opciones' && leer('Cambia «12» por «15» en las opciones de la pregunta 8.') === 'ambigua:valor_repetido'
+        && !!todo && 'modificaciones' in todo && todo.modificaciones.length > 2 && todo.modificaciones.every((m) => B23.slice(m.parche.inicio, m.parche.fin) === 'Solo' && m.parche.inicio > B23.indexOf('\n\n') && m.parche.inicio < B23.indexOf('📊 PUNTAJE'))
+        && destinos(correcta) === 'r3.clave.dependiente,r3.opcion.c' && !!correcta && 'modificaciones' in correcta && correcta.modificaciones.some((m) => m.destino === 'r3.clave.dependiente' && m.parche.texto === 'Como lluvia, nieve, granizo o aguanieve')
+        && contieneValor('📝 PRÁCTICA', { valor: 'Práctica', exacto: false }) && !contieneValor('📝 PRÁCTICA', { valor: 'Práctica', exacto: true }) && contieneValor('Título: Práctica', { valor: 'Práctica', exacto: true }),
+        '27b. Sustituciones MÚLTIPLES solo si el docente pide todas (y dentro del alcance que dice: «en todas las opciones de la pregunta 8»; nunca encabezado ni puntaje); sin «todas», varias apariciones → aclaración; el texto de la opción correcta citado en su clave la sigue; la verificación literal no normaliza mayúsculas ni acentos')
+    }
+
+    // ---------- 28. Título propio de los materiales ----------
+    {
+      const { encabezadoDeMaterial, conTituloDeMaterial } = await import('../lib/asistente/encabezadoMaterial')
+      const { analizarContenido, extraerTitulo, etiquetaDeVistaPrevia } = await import('../lib/documentGen/parseContenido')
+      const { tipoMaterialDelTexto, conIdentidadMaterial, esDocumentoFormal } = await import('../lib/asistente/documentos')
+      const { textoParaCopiar } = await import('../lib/asistente/copiarRespuesta')
+      const T = '📝 EXAMEN\nFase: Fase 4\n\n✏️ REACTIVOS\n1. ¿Qué es la evaporación?\na) Paso de líquido a gas\nb) Paso de gas a líquido'
+      const P = conTituloDeMaterial(T, 'Evaluación del ciclo del agua')
+      const tipos = (['EXAMEN', 'CUESTIONARIO', 'ACTIVIDAD'] as const).every((tp) => { const x = conTituloDeMaterial(T.replace('EXAMEN', tp), 'Mi título'); return tipoMaterialDelTexto(x) === tp && encabezadoDeMaterial(x)?.titulo === 'Mi título' && extraerTitulo(x) === 'Mi título' && etiquetaDeVistaPrevia(x) === tp })
+      verificar(P.startsWith('📝 EXAMEN · Evaluación del ciclo del agua\n') && encabezadoDeMaterial(T)?.titulo === null && extraerTitulo(T) === 'EXAMEN' && etiquetaDeVistaPrevia(T) === 'EXAMEN' && analizarContenido(T)[0].texto === '📝 EXAMEN'
+        && extraerTitulo(P) === 'Evaluación del ciclo del agua' && etiquetaDeVistaPrevia(P) === 'EXAMEN' && analizarContenido(P)[0].texto === '📝 Evaluación del ciclo del agua' && analizarContenido(P)[0].tipo === 'titulo' && tipos,
+        '28a. Encabezado tradicional intacto (título «EXAMEN»); con título propio: el tipo canónico sigue en el encabezado y la presentación (tarjeta y exportaciones, mismo procesamiento común) muestra el título; vale para examen, cuestionario y actividad')
+      const historico = '📝 EXAMEN DE FRACCIONES\nFase: Fase 4\n\n✏️ REACTIVOS\n1. ¿Cuánto es 1/2 + 1/2?\na) 1\nb) 2'
+      const copia = textoParaCopiar({ rol: 'asistente', texto: P } as never)
+      verificar(tipoMaterialDelTexto(P) === 'EXAMEN' && conIdentidadMaterial(P, 'CUESTIONARIO').startsWith('📝 CUESTIONARIO · Evaluación del ciclo del agua\n') && esDocumentoFormal(P) === esDocumentoFormal(T)
+        && encabezadoDeMaterial(historico) === null && tipoMaterialDelTexto(historico) === 'EXAMEN' && extraerTitulo(historico) === 'EXAMEN DE FRACCIONES' && conTituloDeMaterial(historico, 'X') === historico
+        && copia === P && !/\[\[|@@/.test(copia ?? ''),
+        '28b. Compatibilidad: la identidad, su conversión explícita y la detección de documento formal no cambian; los encabezados históricos («📝 EXAMEN DE FRACCIONES») conservan exactamente su comportamiento; Copiar entrega el documento sin marcadores técnicos')
+    }
+
     // Catálogo persistido: la última migración acepta exactamente la lista cerrada del código.
     const { DEFECTOS_RESIDUALES } = await import('../lib/verificacion/advertencia')
     const sql = readFileSync('supabase/migrations/20261228000000_residuales_distractor_condicionado.sql', 'utf8')

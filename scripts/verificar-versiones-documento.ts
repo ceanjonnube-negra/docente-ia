@@ -8,6 +8,12 @@
 // se vinculan; los históricos sin campos siguen válidos y no se tocan.
 // Persistencia, sincronización entre dispositivos y reapertura.
 //
+// Contrato vigente: el SERVIDOR es la única autoridad del versionado. Una
+// edición terminada en versión llega con [[VERSION_DE:id]] (evento.versionDe,
+// el documento referente que envió el cliente); un documento nuevo, una
+// aclaración o una conversión llegan sin él. El cliente solo vincula lo que el
+// servidor estableció y nunca infiere un vínculo por su cuenta.
+//
 // Sin red, sin credenciales, sin IA (el servidor se simula con los
 // eventos del motor). Se ejecuta con
 // `npx tsx scripts/verificar-versiones-documento.ts`.
@@ -137,9 +143,11 @@ async function main() {
   }
   const interno = chat as unknown as Record<string, unknown>
   // Respuesta del "servidor" a la siguiente solicitud.
-  let respuesta: { texto: string; archivo?: { tipo: string; nombre: string; url: string }; contenidoOriginal?: string } | null = null
+  let respuesta: { texto: string; archivo?: { tipo: string; nombre: string; url: string }; contenidoOriginal?: string; versionDe?: string; derivadoDe?: string } | null = null
   const motor = {
     establecerHistorial: () => {},
+    establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
     enviarTexto: async (_texto: string, _adj: unknown, fin?: { tipo: string }) => {
       if (fin) {
@@ -151,7 +159,7 @@ async function main() {
       if (!respuesta) return // (voz: la respuesta llega después por eventos)
       const r = respuesta
       chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: r.texto })
-      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: r.texto, ...(r.archivo ? { archivo: r.archivo, archivos: [r.archivo] } : {}), ...(r.contenidoOriginal ? { contenidoOriginal: r.contenidoOriginal } : {}) })
+      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: r.texto, ...(r.archivo ? { archivo: r.archivo, archivos: [r.archivo] } : {}), ...(r.contenidoOriginal ? { contenidoOriginal: r.contenidoOriginal } : {}), ...(r.versionDe ? { versionDe: r.versionDe } : {}), ...(r.derivadoDe ? { derivadoDe: r.derivadoDe } : {}) })
     },
   }
   interno.motorTexto = motor
@@ -166,6 +174,12 @@ async function main() {
     return ultimo()
   }
   const copia = (id: string) => JSON.stringify(chat.mensajes.find((x) => x.id === id))
+  // Edición que el servidor terminó en versión: su respuesta trae el
+  // documento referente (el activo que envió el cliente) como VERSION_DE.
+  const editar = (texto: string, r: NonNullable<typeof respuesta>) => pedir(texto, { ...r, versionDe: chat.documentoActivo?.id })
+  // Entrega o conversión del documento referente decidida por el servidor:
+  // el archivo llega con [[DERIVADO_DE:id]] (nunca una versión).
+  const convertir = (texto: string, tipo: string) => pedir(texto, { texto: 'Documento generado correctamente.', archivo: { tipo, nombre: `AVISO.${tipo}`, url: URL(`AVISO.${tipo}`) }, derivadoDe: chat.documentoActivo?.id })
 
   chat.nuevaConversacion()
   const convA = chat.conversacionActivaId!
@@ -174,36 +188,45 @@ async function main() {
   const d0 = await pedir('Haz un aviso de excursión', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 0) })
   verificar(chat.documentoActivo?.id === d0.id && d0.versionDe === undefined && d0.documentoRaizId === undefined && p.documentoRaizDe(d0 as never) === d0.id, '1a. Documento original: sin vínculos; es su propia raíz')
   const d0Antes = copia(d0.id)
-  const d1 = await pedir('Agrégale una conclusión', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 1) })
+  const d1 = await editar('Agrégale una conclusión', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 1) })
   verificar(d1.id !== d0.id && d1.versionDe === d0.id && d1.documentoRaizId === d0.id && chat.documentoActivo?.id === d1.id, '1b. Primera edición: versión nueva vinculada al original (versionDe y raíz)')
   const d1Antes = copia(d1.id)
-  const d2 = await pedir('Hazlo más formal', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 2) })
+  const d2 = await editar('Hazlo más formal', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 2) })
   verificar(d2.versionDe === d1.id && d2.documentoRaizId === d0.id && p.documentoRaizDe(d2 as never) === d0.id, '1c. Segunda edición: apunta a la versión inmediata anterior y conserva la raíz')
   verificar(copia(d0.id) === d0Antes && copia(d1.id) === d1Antes, '1d. Append-only: las versiones anteriores no se modifican')
 
   // ---- 2. Cambio de título entre versiones ----
-  const d3 = await pedir('Cámbiale el título a Salida al museo', { texto: AVISO('SALIDA AL MUSEO', 3) })
+  const d3 = await editar('Cámbiale el título a Salida al museo', { texto: AVISO('SALIDA AL MUSEO', 3) })
   verificar(d3.versionDe === d2.id && d3.documentoRaizId === d0.id, '2a. Con otro título sigue siendo el mismo documento (misma raíz)')
 
   // ---- 3. Conversión de una versión sin crear otra ----
-  const e1 = await pedir('Pásalo a PDF')
+  const e1 = await convertir('Pásalo a PDF', 'pdf')
   verificar(e1.documentoOrigenId === d3.id && e1.versionDe === undefined && e1.documentoRaizId === undefined && p.contenidoDocumentoDe(e1 as never) === null && chat.documentoActivo?.id === d3.id, '3a. La entrega guarda la versión exacta convertida y no es una versión nueva')
-  const e2 = await pedir('Dámelo en PDF otra vez')
+  const e2 = await convertir('Dámelo en PDF otra vez', 'pdf')
   verificar(e2.id !== e1.id && e2.documentoOrigenId === d3.id && chat.documentoActivo?.id === d3.id, '3b. Al reutilizar el archivo ya generado, la entrega también guarda su versión')
 
   // ---- 4. Editar y entregar (CASO 3 vía edición) ----
   const contenido4 = AVISO('SALIDA AL MUSEO', 4)
-  const d4 = await pedir('Agrega una conclusión y pásalo a Word', { texto: 'Documento generado correctamente.', archivo: { tipo: 'word', nombre: 'AVISO.docx', url: URL('AVISO4.docx') }, contenidoOriginal: contenido4 })
+  const d4 = await editar('Agrega una conclusión y pásalo a Word', { texto: 'Documento generado correctamente.', archivo: { tipo: 'word', nombre: 'AVISO.docx', url: URL('AVISO4.docx') }, contenidoOriginal: contenido4 })
   verificar(d4.contenidoDocumento === contenido4 && d4.versionDe === d3.id && d4.documentoRaizId === d0.id && chat.documentoActivo?.id === d4.id, '4a. Editar y entregar: la versión CASO 3 queda vinculada igual')
 
   // ---- 5. Una edición que no devuelve un documento no se vincula ----
   const aclaracion = await pedir('Cambia la fecha', { texto: '¿A qué fecha quieres cambiarla?' })
   verificar(aclaracion.versionDe === undefined && aclaracion.documentoRaizId === undefined && chat.documentoActivo?.id === d4.id, '5a. Una aclaración (no un documento) no se vincula y el activo no cambia')
 
+  // ---- 5b. El cliente nunca infiere un vínculo que el servidor no estableció ----
+  const activo5 = chat.documentoActivo?.id
+  const sinIndicacion = await pedir('Agrégale una nota al final', { texto: AVISO('SALIDA AL MUSEO', 7) })
+  verificar(sinIndicacion.versionDe === undefined && sinIndicacion.documentoRaizId === undefined && p.documentoRaizDe(sinIndicacion as never) === sinIndicacion.id && copia(activo5!) !== undefined,
+    '5b. Respuesta documental SIN indicación de versionado del servidor (aunque el pedido parezca una edición): no se inventa ningún vínculo')
+  const ajeno = await pedir('Agrégale otra nota', { texto: AVISO('SALIDA AL MUSEO', 8), versionDe: d0.id })
+  verificar(ajeno.versionDe === undefined && ajeno.documentoRaizId === undefined,
+    '5c. Una indicación de versión que no corresponde al documento activo se ignora (solo se vincula al referente vigente)')
+
   // ---- 6. Dos documentos distintos con el mismo título ----
   const otro0 = await pedir('Hazme otro aviso de excursión para segundo grado', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 0) })
   verificar(otro0.versionDe === undefined && otro0.documentoRaizId === undefined && p.documentoRaizDe(otro0 as never) !== p.documentoRaizDe(d0 as never), '6a. Documento nuevo con el mismo título que otro: identidad propia, sin vínculo')
-  const otro1 = await pedir('Agrégale una conclusión', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 1) })
+  const otro1 = await editar('Agrégale una conclusión', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 1) })
   verificar(otro1.versionDe === otro0.id && otro1.documentoRaizId === otro0.id && otro1.documentoRaizId !== d0.id, '6b. Su edición se vincula a SU documento, no al otro del mismo título')
 
   // ---- 7. Persistencia, sincronización y reapertura ----
@@ -225,7 +248,7 @@ async function main() {
   verificar(deB(d1.id)?.versionDe === d0.id && deB(d3.id)?.documentoRaizId === d0.id && deB(e1.id)?.documentoOrigenId === d3.id && deB(otro1.id)?.documentoRaizId === otro0.id && deB(d0.id)?.versionDe === undefined, '7c. En el otro dispositivo (descarga) llegan los mismos vínculos; el original sigue sin campos')
   // Una versión nueva hecha en A llega a B por la sincronización (fase 1).
   almacen = DISPOSITIVO_A
-  const otro2 = await pedir('Hazlo más breve', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 2) })
+  const otro2 = await editar('Hazlo más breve', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 2) })
   chat.guardarInmediatamente()
   await esperar(2300)
   almacen = DISPOSITIVO_B
@@ -236,13 +259,14 @@ async function main() {
   // ---- 9. Voz: la respuesta final espera a la burbuja del docente (finalPendiente) ----
   almacen = DISPOSITIVO_A
   const contar = (origen: string) => chat.mensajes.filter((x) => x.versionDe === origen).length
-  const editarPorVoz = async (orden: string, texto: string) => {
+  const editarPorVoz = async (orden: string, texto: string, esVersion = true) => {
+    const referente = chat.documentoActivo?.id
     respuesta = null
     chat.sincronizadaEn.set(convA, Date.now())
     await chat.enviarMensaje(orden) // edición en curso (el motor responde por eventos)
     chat.manejarEventoMotor({ tipo: 'inicio-turno-usuario' })
     chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto })
-    chat.manejarEventoMotor({ tipo: 'respuesta-final', texto }) // queda pendiente
+    chat.manejarEventoMotor({ tipo: 'respuesta-final', texto, ...(esVersion && referente ? { versionDe: referente } : {}) }) // queda pendiente
     chat.manejarEventoMotor({ tipo: 'mensaje-usuario', texto: orden }) // llega la transcripción y se vuelca
     return ultimo()
   }
@@ -252,12 +276,12 @@ async function main() {
   verificar(v1.versionDe === origenVoz && v1.documentoRaizId === raizVoz && chat.documentoActivo?.id === v1.id && interno.editandoDocumentoId === null, '9a. Edición por voz (finalPendiente): versión vinculada como en texto y estado de edición limpio')
   const v2 = await editarPorVoz('Hazlo más breve', AVISO('AVISO DE EXCURSIÓN ESCOLAR', 4))
   verificar(v2.versionDe === v1.id && v2.documentoRaizId === raizVoz, '9b. Dos ediciones por voz consecutivas conservan la misma raíz')
-  const charla = await editarPorVoz('Cambia la fecha', '¿A qué fecha quieres cambiarla?')
+  const charla = await editarPorVoz('Cambia la fecha', '¿A qué fecha quieres cambiarla?', false)
   verificar(charla.versionDe === undefined && charla.documentoRaizId === undefined && chat.documentoActivo?.id === v2.id && interno.editandoDocumentoId === null, '9c. Respuesta conversacional por voz: sin vínculos y el documento activo no cambia')
   // Finalización repetida: no crea otra versión ni reescribe el vínculo.
   const antes9 = chat.mensajes.length
   chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: '¿A qué fecha quieres cambiarla?' })
-  const w1 = await pedir('Agrégale una despedida', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 5) })
+  const w1 = await editar('Agrégale una despedida', { texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 5) })
   const antesRepetido = chat.mensajes.length
   chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 5) })
   chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: AVISO('AVISO DE EXCURSIÓN ESCOLAR', 5) })
