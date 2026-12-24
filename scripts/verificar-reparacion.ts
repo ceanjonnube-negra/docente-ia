@@ -471,6 +471,68 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
     verificar(!sI.llamadas.length && rI.enviadosIA === 0 && rI.reactivos.some((x) => x.resultado === 'pendiente_ia' && x.motivo === 'revision_semantica') && residualesDe(rI.texto).length > 0,
       '20m. Con la revisión activa, la etapa antigua de reparación con IA no se ejecuta (sus reactivos quedan como defectos para la revisión): máximo una llamada adicional por turno')
 
+    // ---------- 21. Puntaje canónico exacto (ronda 20, T1 real) ----------
+    const { escribirRacional, productoRacional, racionalDeCifra, valorPuntajeRacional, totalSolicitado, lecturaPuntaje, seccionDePuntaje, coherenciaDelMaterial } = await import('../lib/verificacion/reactivos')
+    const { corregirPuntaje } = await import('../lib/verificacion/correccion')
+    const T1P = readFileSync('scripts/fixtures/ediciones/r20-t1-estados-agua-puntaje-flotante.txt', 'utf8')
+    const GEN = T1P.replace('9,600000000000001', '10')
+    const v16 = racionalDeCifra('1.6')!, v15 = racionalDeCifra('1,5')!
+    const implicito = valorPuntajeRacional({ total: '10', reactivos: 6 })!
+    verificar(JSON.stringify(v16) === '[8,5]' && escribirRacional(productoRacional(v16, 6)) === '9.6' && escribirRacional(productoRacional(v15, 3), ',') === '4,5' && JSON.stringify(implicito) === '[5,3]' && escribirRacional(productoRacional(implicito, 7)) === null
+      && escribirRacional(productoRacional(implicito, 6)) === '10' && escribirRacional(productoRacional(racionalDeCifra('0.125')!, 9)) === '1.125' && escribirRacional(racionalDeCifra('0.1234567')!) === '0.1234567',
+      '21a. Racionales construidos desde las cifras ESCRITAS (1.6 = 8/5; implícito 10 ÷ 6 = 5/3), sin Number intermedio: 6 × 8/5 = 9.6 exacto, coma del documento, 5/3 × 7 sin escritura finita → no se escribe; la representación decimal no tiene tope arbitrario')
+    const pGen = corregirPuntaje(GEN, reactivosDe(GEN)), pPers = corregirPuntaje(T1P, reactivosDe(T1P))
+    const incoh = (t: string) => coherenciaDelMaterial(t, reactivosDe(t).length).incoherencias.includes('puntaje_incoherente')
+    verificar(pGen.nuevo === null && pGen.motivo === 'direccion_ambigua' && incoh(GEN) && residualesDe(GEN).some((x) => x.defecto === 'puntaje_incoherente') && incoh(T1P) && corregirMaterial(GEN).texto === GEN && pPers.nuevo === null,
+      '21b. T1 real: «vale 1.6 · total 10 · 6 correctos = 10» ya no se «corrige» a 9,600000000000001; la dirección es ambigua (1.6 ≈ 10/6 y una equivalencia confirma 10): se conserva y queda el residual visible; el texto persistido también se detecta como incoherente')
+    const sencillo = (valor: string, total: string, n = 6) => `📝 EXAMEN\n\n✏️ REACTIVOS\n${Array.from({ length: n }, (_, i) => `${i + 1}. ¿Cuánto es ${i + 1} + 1?\n\na) ${i + 2}\nb) ${i + 3}\nc) ${i + 4}\nd) ${i + 5}`).join('\n\n')}\n\n📊 PUNTAJE\nCada pregunta vale ${valor} puntos.\nTotal: ${total} puntos.\n\n🔑 CLAVE DE RESPUESTAS\n\n${Array.from({ length: n }, (_, i) => `${i + 1}. Respuesta: a`).join('\n')}\n`
+    const entero = corregirPuntaje(sencillo('2', '10'), reactivosDe(sencillo('2', '10')))
+    const coma = corregirPuntaje(sencillo('1,5', '10', 3), reactivosDe(sencillo('1,5', '10', 3)))
+    const pedido = corregirPuntaje(sencillo('2', '10'), reactivosDe(sencillo('2', '10')), { totalSolicitado: totalSolicitado('Elabora un examen de 6 preguntas con calificación sobre 10') })
+    verificar(!!entero.nuevo?.includes('Total: 12 puntos') && !!coma.nuevo?.includes('Total: 4,5 puntos') && pedido.nuevo === null && pedido.motivo === 'escala_solicitada' && totalSolicitado('un examen de 6 preguntas') === null && totalSolicitado('que valga 20 puntos') === 20,
+      '21c. Corrección segura que sí aplica: valor entero (2 × 6 → 12) y decimal con coma (1,5 × 3 → 4,5); una escala pedida por el docente («sobre 10») nunca se altera en silencio')
+    const eqSeccion = (t: string) => lecturaPuntaje(seccionDePuntaje(t)!.texto).equivalencias
+    const conEq = (eq: string) => sencillo('1', '6').replace('Total: 6 puntos.', `Total: 6 puntos (${eq}).`)
+    verificar(JSON.stringify(eqSeccion(T1P)) === JSON.stringify([{ reactivos: 6, puntos: 10 }]) && !incoh(conEq('3 aciertos = 3 puntos')) && incoh(conEq('3 aciertos = 5 puntos')) && !incoh(sencillo('1', '6').replace('¿Cuánto es 1 + 1?', '¿Cuánto es 1 + 1? (2 aciertos = 2 puntos)')),
+      '21d. Equivalencias del puntaje leídas en su sección («6 reactivos correctos = 10 puntos», «3 aciertos = 3 puntos»): coherentes o incoherentes con el valor; una igualdad dentro de un reactivo no se confunde')
+
+    // ---------- 22. Precisión técnica y conceptual + contenido dictado (ronda 20) ----------
+    {
+      const { restaurarReactivos } = await import('../lib/chat/edicionParcial')
+      const { pideReproduccionLiteral, reactivosDictados } = await import('../lib/asistente/documentos')
+      const AGUA = readFileSync('scripts/fixtures/ediciones/r20-t1-estados-agua-puntaje-flotante.txt', 'utf8').replace('Cada pregunta vale 1.6 puntos.\nTotal: 9,600000000000001 puntos (6 reactivos correctos = 10 puntos).', 'Cada pregunta vale 1 punto.\nTotal: 6 puntos.')
+      const conPrecision = incidenciasSemanticas(AGUA, null, { precision: true }).map((x) => `${x.numero}:${x.motivo}`)
+      const sinPrecision = incidenciasSemanticas(AGUA, null)
+      verificar(conPrecision.includes('3:precision') && conPrecision.includes('6:precision') && !sinPrecision.length && incidenciasSemanticas(readFileSync('scripts/fixtures/materiales-reales/actividad-resta-fracciones.txt', 'utf8'), null, { precision: true }).length === 0,
+        '22a. Examen real de los estados del agua: R3 (definición «es el proceso por el cual…») y R6 (condición necesaria) entran como CANDIDATURAS de precisión con un perfil factual/conceptual; sin ese perfil, nada; un material de cálculo sin afirmaciones de riesgo, nada')
+      const zA3 = zonasDe(AGUA, 3, ['enunciado', 'opciones', 'clave', 'explicacion'])
+      const sA = simulado({ reactivos: [
+        { numero: 3, veredicto: 'corregir', motivo: 'imprecision_conceptual', zonas: [{ id: 'R3', contenido: zA3.R3.replace('al calentarse?', 'lentamente a cualquier temperatura, sin hervir?') }] },
+        { numero: 6, veredicto: 'legitimo', motivo: 'sin_defecto', zonas: [] },
+      ] })
+      const rvA = await revisionSemanticaLocalizada(sA.cliente as never, AGUA, { precision: true })
+      const lineaA = lineaRevisionSemantica(rvA, 'chat')
+      verificar(sA.llamadas.length === 1 && res(rvA, 3)?.resultado === 'completa' && res(rvA, 3)?.validacion === 'modelo' && res(rvA, 6)?.resultado === 'descartada' && rvA.texto.includes('sin hervir?')
+        && /Revisión de precisión \(candidatura, NO un defecto\)/.test(sA.llamadas[0].contenido) && /r3\.precision\.completa/.test(lineaA) && /r6\.precision\.descartada/.test(lineaA) && /validacion=determinista:0,modelo:1/.test(lineaA),
+        '22b. Precisión: una llamada; la corrección conceptual de R3 se acepta como revisión del MODELO (no «verificada»); R6 legítima se descarta; la telemetría distingue corrección, descarte y su origen')
+      const sM = simulado({ reactivos: [] })
+      await revisionSemanticaLocalizada(sM.cliente as never, BASE20, { reparacion: r1, precision: true })
+      const orden = [...sM.llamadas[0].contenido.matchAll(/### Reactivo (\d+)/g)].map((m) => Number(m[1]))
+      verificar(sM.llamadas.length === 1 && orden.slice(0, 2).join() === '5,7' && orden.length >= 4,
+        '22c. Varias incidencias (defectos, precisión y señales): UNA sola llamada compartida, con los defectos comprobados primero')
+      const T2D = 'Agrega una pregunta más al final, tal cual: ¿Cuál es el planeta más cercano al Sol? a) Mercurio b) Venus c) Mercurio d) Marte. Respuesta correcta: a.'
+      verificar(pideReproduccionLiteral(T2D) && !pideReproduccionLiteral('Agrega una pregunta: ¿Cuál es el planeta más cercano al Sol? a) Mercurio b) Venus c) Tierra d) Marte. Conserva intactas las seis preguntas anteriores.') && !pideReproduccionLiteral('Repite el examen tal cual')
+        && JSON.stringify(reactivosDictados(T2D, [{ numero: 7, enunciado: '¿Cuál es el planeta más cercano al Sol?' }, { numero: 3, enunciado: '¿Qué es la evaporación del agua líquida?' }])) === '[7]',
+        '22d. Política de dictado: «tal cual» con reactivos dictados = literal; «conserva intactas las anteriores» habla de otro contenido y no cuenta; se identifica qué reactivo dictó el docente')
+      const tocado = AGUA.replace('a) Condensación', 'a) Fusión')
+      verificar(restaurarReactivos(AGUA, tocado, [3]) === AGUA && restaurarReactivos(AGUA, tocado, [2]) === tocado,
+        '22e. Un reactivo dictado literal que una corrección tocó vuelve exactamente a su texto; los demás conservan sus correcciones')
+      const sL = simulado({ reactivos: [] })
+      const rvL = await revisionSemanticaLocalizada(sL.cliente as never, AGUA, { precision: true, permitidos: () => [] })
+      verificar(!sL.llamadas.length && rvL.omitidos.alcance === 2 && rvL.reactivos.every((x) => x.resultado === 'omitida') && /revisadas=0/.test(lineaRevisionSemantica(rvL, 'anexo')),
+        '22f. Sin alcance (contenido conservado): no se revisa ni se llama; las candidaturas quedan como omitidas por alcance, nunca como verificadas')
+    }
+
     // Catálogo persistido: la última migración acepta exactamente la lista cerrada del código.
     const { DEFECTOS_RESIDUALES } = await import('../lib/verificacion/advertencia')
     const sql = readFileSync('supabase/migrations/20261228000000_residuales_distractor_condicionado.sql', 'utf8')

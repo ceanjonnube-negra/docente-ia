@@ -32,7 +32,7 @@ import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
-import { esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
+import { escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, valorDeRacional, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 import { aplicarParches } from './parches'
 import { mapaCompacto, mapaDelDocumento } from './edicionParcial'
 
@@ -314,8 +314,10 @@ export type PlanAnexo = {
   // de reactivos. El servidor las actualiza (total = valor × reactivos
   // finales; cantidad = reactivos finales) con la misma forma escrita.
   referencias: { tipo: 'total' | 'cantidad'; inicio: number; fin: number; valor: number }[]
-  // Valor canónico por reactivo (null si el documento no lo declara).
+  // Valor canónico por reactivo (null si el documento no lo declara) y su
+  // racional exacto desde la cifra escrita.
   valor: number | null
+  valorQ?: Racional | null
 }
 export const SEPARADORES_ANEXO = { reactivos: '@@REACTIVOS_NUEVOS@@', claves: '@@CLAVES_NUEVAS@@', puntaje: '@@PUNTAJE@@' } as const
 
@@ -361,6 +363,7 @@ export function diagnosticoDeAnexo(texto: string): { plan: PlanAnexo | null; mot
   const valores = [...refs.valores.map((v) => v.valor), ...(lecturaSeccion?.valor !== null && lecturaSeccion ? [lecturaSeccion.valor] : [])]
   if (new Set(valores).size > 1) return sin('valor_contradictorio')
   const valor = valores[0] ?? null
+  const valorQ = refs.valores.length ? racionalDeCifra(texto.slice(refs.valores[0].inicio, refs.valores[0].fin)) : lecturaSeccion?.valorTexto ? racionalDeCifra(lecturaSeccion.valorTexto) : null
   if (refs.totales.length) {
     const totalCanonico = valor !== null ? valor * rs.length : null
     if (totalCanonico === null) return sin('valor_no_comprobable')
@@ -390,6 +393,7 @@ export function diagnosticoDeAnexo(texto: string): { plan: PlanAnexo | null; mot
     puntaje: puntaje ? { titulo: puntaje.titulos.join('» y «'), inicio: puntaje.inicio, fin: finConContenido(renglones, puntaje.inicio, puntaje.fin) } : null,
     referencias: [...refs.totales.map((x) => ({ tipo: 'total' as const, ...x })), ...refs.cantidades.map((x) => ({ tipo: 'cantidad' as const, ...x }))].sort((a, b) => a.inicio - b.inicio),
     valor,
+    valorQ,
   } }
 }
 
@@ -405,12 +409,17 @@ export function actualizarReferenciasDelAnexo(texto: string, plan: PlanAnexo, re
   if (!leidas || leidas.dudosas.length || leidas.otras || leidas.condicionado) return { motivo: 'referencias' }
   const enTexto = [...leidas.totales.map((x) => ({ tipo: 'total' as const, ...x })), ...leidas.cantidades.map((x) => ({ tipo: 'cantidad' as const, ...x }))].sort((a, b) => a.inicio - b.inicio)
   if (enTexto.length !== plan.referencias.length || enTexto.some((x, i) => x.tipo !== plan.referencias[i].tipo || x.valor !== plan.referencias[i].valor)) return { motivo: 'referencias' }
-  const total = plan.valor !== null ? plan.valor * reactivos : null
+  const total = plan.valorQ ? productoRacional(plan.valorQ, reactivos) : null
   if (enTexto.some((x) => x.tipo === 'total') && total === null) return { motivo: 'referencias' }
+  const separador = separadorDecimal(texto)
   let nuevo = texto
-  for (const r of [...enTexto].reverse()) nuevo = nuevo.slice(0, r.inicio) + escribirCifra(texto.slice(r.inicio, r.fin), r.tipo === 'total' ? total! : reactivos) + nuevo.slice(r.fin)
+  for (const r of [...enTexto].reverse()) {
+    const cifra = r.tipo === 'total' ? escribirTotalRacional(texto.slice(r.inicio, r.fin), total!, separador) : escribirCifra(texto.slice(r.inicio, r.fin), reactivos)
+    if (cifra === null) return { motivo: 'total_no_exacto' }
+    nuevo = nuevo.slice(0, r.inicio) + cifra + nuevo.slice(r.fin)
+  }
   const finales = referenciasEstructurales(nuevo)
-  if (!finales || finales.dudosas.length || finales.otras || finales.cantidades.length + finales.totales.length !== enTexto.length || finales.cantidades.some((c) => c.valor !== reactivos) || finales.totales.some((x) => Math.abs(x.valor - total!) > 1e-9)) return { motivo: 'referencias' }
+  if (!finales || finales.dudosas.length || finales.otras || finales.cantidades.length + finales.totales.length !== enTexto.length || finales.cantidades.some((c) => c.valor !== reactivos) || finales.totales.some((x) => Math.abs(x.valor - valorDeRacional(total!)) > 1e-9)) return { motivo: 'referencias' }
   return { texto: nuevo, actualizadas: enTexto.length }
 }
 
@@ -521,6 +530,74 @@ export function separarAnexo(generado: string, plan: PlanAnexo): PartesAnexo | n
   const claves = parte('claves')
   if (!reactivos || (plan.modo === 'agrupada') !== !!claves) return null
   return { reactivos, claves, puntaje: plan.puntaje ? parte('puntaje') : null }
+}
+
+// Causa exacta (sin contenido) de un fragmento que separarAnexo no acepta.
+export type CausaFormatoAnexo = 'sin_separadores' | 'orden' | 'separador_repetido' | 'sin_reactivos' | 'sin_claves' | 'claves_inesperadas'
+export function causaFormatoAnexo(generado: string, plan: PlanAnexo): CausaFormatoAnexo | null {
+  const marcas = Object.entries(SEPARADORES_ANEXO).map(([k, v]) => ({ k, i: generado.indexOf(v), v })).filter((m) => m.i >= 0).sort((a, b) => a.i - b.i)
+  if (!marcas.length) return 'sin_separadores'
+  if (marcas.some((m) => generado.indexOf(m.v, m.i + 1) >= 0)) return 'separador_repetido'
+  if (marcas[0].k !== 'reactivos') return 'orden'
+  const siguiente = marcas[1]?.i ?? generado.length
+  if (!generado.slice(marcas[0].i + marcas[0].v.length, siguiente).trim()) return 'sin_reactivos'
+  const conClaves = marcas.some((m) => m.k === 'claves')
+  if (plan.modo === 'agrupada' && !conClaves) return 'sin_claves'
+  if (plan.modo !== 'agrupada' && conClaves) return 'claves_inesperadas'
+  return null
+}
+
+// Normalización INEQUÍVOCA de un fragmento con las claves intercaladas cuando
+// el documento las agrupa: cada reactivo nuevo trae exactamente una respuesta
+// con letra de sus opciones, y se traslada (con su explicación) a una entrada
+// de claves con el formato real de la primera clave del documento. Si algo no
+// es inequívoco: null (el documento anterior se conserva). Las validaciones
+// del anexo (cantidad, numeración, conservación, claves, explicaciones) se
+// aplican después igual que siempre.
+export function normalizarAnexo(generado: string, plan: PlanAnexo, documento: string): PartesAnexo | null {
+  if (plan.modo !== 'agrupada' || !plan.claves || causaFormatoAnexo(generado, plan) !== 'sin_claves') return null
+  const ir = generado.indexOf(SEPARADORES_ANEXO.reactivos) + SEPARADORES_ANEXO.reactivos.length
+  const ip = generado.indexOf(SEPARADORES_ANEXO.puntaje)
+  const bloque = generado.slice(ir, ip >= 0 && ip > ir ? ip : generado.length).trim()
+  const puntaje = plan.puntaje && ip > ir ? generado.slice(ip + SEPARADORES_ANEXO.puntaje.length).trim() || null : null
+  const nuevos = reactivosDe(bloque)
+  if (!nuevos.length || nuevos.some((r, i) => r.numero !== plan.existentes + i + 1)) return null
+  // Plantilla: la primera clave agrupada del documento (su renglón real).
+  const primero = reactivosDe(documento)[0]
+  const k = primero?.claves.find((c) => c.seccion === 'clave' && c.letra)
+  if (!primero || !k) return null
+  const finRenglon = documento.indexOf('\n', k.inicio)
+  const plantilla = documento.slice(k.inicio, finRenglon < 0 ? documento.length : finRenglon).trimEnd()
+  const textoOpcion = primero.opciones.get(k.letra!)?.texto.trim() ?? ''
+  const posLetra = plantilla.search(new RegExp(`(?<=[\\s(*:—–-])${k.letra}(?=\\s*[).:—–-]|\\s*$)`))
+  if (posLetra < 0) return null
+  const conTexto = !!textoOpcion && plantilla.slice(posLetra).includes(textoOpcion)
+  const zonas = zonasDeReactivos(bloque)
+  const entradas: string[] = []
+  const recortes: { inicio: number; fin: number }[] = []
+  for (const r of nuevos) {
+    if (r.claves.some((c) => c.seccion === 'clave')) return null
+    const inline = r.claves.filter((c) => c.seccion === 'respuesta')
+    if (inline.length !== 1 || !inline[0].letra || !r.opciones.has(inline[0].letra)) return null
+    const c = inline[0]
+    const z = zonas.filter((x) => x.numero === r.numero)
+    if (z.length !== 1 || c.inicio < z[0].inicio || c.inicio > z[0].fin) return null
+    const finClave = bloque.indexOf('\n', c.inicio)
+    const explicacion = finClave < 0 || finClave > z[0].fin ? '' : bloque.slice(finClave + 1, z[0].fin).trim()
+    // Renglón de la clave con el número y la letra nuevos (y el texto de su opción si la plantilla lo lleva).
+    let linea = plantilla.slice(0, posLetra).replace(new RegExp(`\\b${primero.numero}\\b`), String(r.numero)) + inline[0].letra
+    const resto = plantilla.slice(posLetra + 1)
+    linea += conTexto ? resto.replace(textoOpcion, r.opciones.get(inline[0].letra)!.texto.trim()) : resto
+    if (linea.includes(String(primero.numero)) && primero.numero !== r.numero && !plantilla.slice(0, posLetra).match(new RegExp(`\\b${primero.numero}\\b`))) return null
+    entradas.push(explicacion ? `${linea}\n${explicacion}` : linea)
+    recortes.push({ inicio: c.inicio, fin: z[0].fin })
+  }
+  const reactivos = recortes.sort((a, b) => b.inicio - a.inicio).reduce((t, x) => t.slice(0, x.inicio).trimEnd() + t.slice(x.fin), bloque).trim()
+  // Separación entre entradas: la misma que entre las dos primeras claves del documento (o un renglón vacío).
+  const claves = reactivosDe(documento).flatMap((x) => x.claves.filter((c) => c.seccion === 'clave'))
+  const sep = claves.length > 1 && /\n\s*\n/.test(documento.slice(claves[0].fin, claves[1].inicio)) ? '\n\n' : claves.length > 1 ? '\n' : '\n\n'
+  if (reactivosDe(reactivos).length !== nuevos.length) return null
+  return { reactivos, claves: entradas.join(sep), puntaje }
 }
 
 // Ensamblado puro: inserta lo nuevo en el documento canónico (de la posición

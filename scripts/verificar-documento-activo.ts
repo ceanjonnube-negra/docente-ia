@@ -1101,6 +1101,42 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     verificar(!llamadasReparacion.length && llamadasRevision.length === 1 && registro.some((l) => l.includes('r4.ia.pendiente_ia.revision_semantica')),
       '17m. Con la revisión activa, el caso que antes llamaba a la reparación antigua (ronda 5, R4) hace UNA sola llamada: la de la revisión')
     revisionRuta = null; delete process.env.CORRECCION_SEMANTICA
+    // ---------- Anexo con clave intercalada (ronda 20): normalización inequívoca en la ruta ----------
+    const T20 = readFileSync('scripts/fixtures/ediciones/r20-t1-estados-agua-puntaje-flotante.txt', 'utf8').replace('Cada pregunta vale 1.6 puntos.\nTotal: 9,600000000000001 puntos (6 reactivos correctos = 10 puntos).', 'Cada pregunta vale 1 punto.\nTotal: 6 puntos.')
+    const R7n = '7. ¿En qué año inició la Independencia de México?\n\na) 1810\nb) 1821\nc) 1857\nd) 1910'
+    canonico = T20; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1 }] } })]
+    generado = `@@REACTIVOS_NUEVOS@@\n${R7n}\n\nRespuesta correcta: a) 1810\nEl movimiento de Independencia inició en 1810.\n@@PUNTAJE@@\n📊 PUNTAJE\nCada pregunta vale 1 punto.\nTotal: 7 puntos.`
+    const an20 = await enviar('Agrega una pregunta más al final sobre el inicio de la Independencia', { historial: [], documentoReferente: { id: 'msg-base', texto: T20 } })
+    const reg20 = [...registro]
+    const m20 = mensajeDeRespuesta(an20.texto)?.texto ?? ''
+    generado = `@@REACTIVOS_NUEVOS@@\n${R7n}\n@@PUNTAJE@@\n📊 PUNTAJE\nCada pregunta vale 1 punto.\nTotal: 7 puntos.`
+    canonico = T20; nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1 }] } })]
+    const an20b = await enviar('Agrega una pregunta más al final sobre el inicio de la Independencia', { historial: [], documentoReferente: { id: 'msg-base', texto: T20 } })
+    const reg20b = [...registro]
+    verificar(an20.versionDe === 'msg-base' && m20.startsWith(T20.slice(0, T20.indexOf('📊 PUNTAJE')).trimEnd()) && m20.includes('Pregunta 7 — Respuesta correcta: a) 1810') && m20.includes('Total: 7 puntos') && reg20.some((l) => l.startsWith('[ANEXO] normalizado causa=sin_claves'))
+      && !an20b.versionDe && mensajeDeRespuesta(an20b.texto)?.texto?.startsWith('No pude agregar') === true && reg20b.some((l) => l.startsWith('[ANEXO] rechazado motivo=formato:sin_claves')),
+      '17n. Anexo real (ronda 20) con la clave intercalada: se normaliza a la sección de claves con su formato real y se entrega una sola versión; sin ninguna clave: rechazo seguro con la causa exacta (formato:sin_claves)')
+    // ---------- Precisión y dictado literal en la ruta (ronda 20) ----------
+    process.env.CORRECCION_SEMANTICA = '1'
+    const AGUA = readFileSync('scripts/fixtures/ediciones/r20-t1-estados-agua-puntaje-flotante.txt', 'utf8').replace('Cada pregunta vale 1.6 puntos.\nTotal: 9,600000000000001 puntos (6 reactivos correctos = 10 puntos).', 'Cada pregunta vale 1 punto.\nTotal: 6 puntos.')
+    llamadasRevision = []; revisionRuta = () => ({ reactivos: [] })
+    canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves', 'tecnico_cientifico'], riesgo: 'alto' } })]; generado = AGUA
+    await enviar('Elabora un examen de 6 preguntas de opción múltiple sobre los estados del agua para tercer grado, con clave de respuestas', { historial: [] })
+    const regAgua = [...registro]
+    verificar(llamadasRevision.length === 1 && /### Reactivo 3\n/.test(llamadasRevision[0]) && /### Reactivo 6\n/.test(llamadasRevision[0]) && /Revisión de precisión/.test(llamadasRevision[0]) && regAgua.some((l) => l.includes('via=semantica') && l.includes('r3.precision')),
+      '17o. Examen real de los estados del agua: R3 y R6 llegan a la revisión como candidaturas de precisión, en UNA sola llamada')
+    // Dictado literal en una ampliación: el reactivo dictado no se modifica; su defecto comprobado queda como aviso.
+    const dictado = '7. ¿Cuál es el planeta más cercano al Sol?\n\na) Mercurio\nb) Venus\nc) Mercurio\nd) Marte'
+    llamadasRevision = []; revisionRuta = () => ({ reactivos: [{ numero: 7, veredicto: 'corregir', motivo: 'opciones_equivalentes', zonas: [{ id: 'R7', contenido: dictado.replace('c) Mercurio', 'c) Tierra') }] }] })
+    canonico = AGUA; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1 }] } })]
+    generado = `@@REACTIVOS_NUEVOS@@\n${dictado}\n@@CLAVES_NUEVAS@@\nPregunta 7 — Respuesta correcta: a) Mercurio\nMercurio es el planeta más cercano al Sol.\n@@PUNTAJE@@\n📊 PUNTAJE\nCada pregunta vale 1 punto.\nTotal: 7 puntos.`
+    const lit = await enviar('Agrega al final, tal cual: ¿Cuál es el planeta más cercano al Sol? a) Mercurio b) Venus c) Mercurio d) Marte. Respuesta correcta: a.', { historial: [], documentoReferente: { id: 'msg-base', texto: AGUA } })
+    const mLit = mensajeDeRespuesta(lit.texto)
+    verificar(lit.versionDe === 'msg-base' && !!mLit?.texto?.includes(dictado) && !llamadasRevision.length && JSON.stringify(mLit?.residuales ?? []).includes('"reactivo":7') && registro.some((l) => l.startsWith('[CALIDAD]') && l.includes('dictados_literales=1')),
+      '17p. Dictado «tal cual» en una ampliación: el reactivo dictado se conserva exactamente (sin corrección ni revisión) y su defecto comprobado queda como aviso; una sola versión')
+    revisionRuta = null; delete process.env.CORRECCION_SEMANTICA
     // Alcance: anexo y edición completa reciben el documento UNA vez (en la
     // instrucción); la conversación general conserva su historial tal cual.
     const veces = (t: string, sub: string) => t.split(sub).length - 1

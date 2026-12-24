@@ -10,7 +10,7 @@ import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesd
 import { MENSAJE_AJUSTE_SIN_IDENTIDAD } from '@/lib/planeacion/aprobarAjuste'
 import { alcanceDeInstruccion, mencionaCurricular, baseVigente, construirBorradorAjustado, contextoParaAjuste, continuarAjuste, huellaBorrador, registrarAjuste, ETIQUETA_AJUSTE, type BaseAjuste } from '@/lib/planeacion/modificarPlaneacion'
 import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferenciaPlaneacion, pideModificar, resolverModificacionGuardada, ultimaRespuestaEsPregunta, versionConsultada } from '@/lib/planeacion/consultaPlaneaciones'
-import { perfilDeMaterialSolicitado, detectarSolicitudVersion, referenciaDocumento, MARCADOR_DOCUMENTO_RECUPERADO, conIdentidadMaterial, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tipoMaterialDelTexto, tipoMaterialExplicito, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
+import { pideReproduccionLiteral, reactivosDictados, perfilDeMaterialSolicitado, detectarSolicitudVersion, referenciaDocumento, MARCADOR_DOCUMENTO_RECUPERADO, conIdentidadMaterial, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tipoMaterialDelTexto, tipoMaterialExplicito, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
@@ -29,7 +29,7 @@ import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, typ
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
-import { reactivosDe, senalesSemanticas, zonasDeReactivos } from '@/lib/verificacion/reactivos'
+import { reactivosDe, senalesSemanticas, totalSolicitado, zonasDeReactivos } from '@/lib/verificacion/reactivos'
 import { huellaDe } from '@/lib/chat/parches'
 import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial, corregirPuntaje, lineaCorreccion } from '@/lib/verificacion/correccion'
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
@@ -66,9 +66,9 @@ import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
-import { archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
+import { archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
-import { ensamblarEdicion, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type ResultadoRevisionSemantica, totalDeAmpliacion, totalesDeMensaje, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
+import { ensamblarEdicion, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, restaurarReactivos, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type ResultadoRevisionSemantica, totalDeAmpliacion, totalesDeMensaje, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
@@ -1194,6 +1194,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion' | 'anexo' | 'parcial', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void; residuales?: boolean; permitidos?: (numero: number) => Aspecto[] | null }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; residuales: Residual[] ; residualesSemanticos?: Residual[] }> => {
     const original = texto
     if (!contextoEducativoDelTurno) return { texto, cambio: false, cambios: [], residuales: [] }
+    // Contenido dictado con petición literal: esos reactivos no se corrigen,
+    // no se reparan ni se revisan; solo reciben sus avisos (residuales).
+    const dictados = pideReproduccionLiteral(String(mensaje ?? '')) ? reactivosDictados(String(mensaje ?? ''), reactivosDe(texto).map((r) => ({ numero: r.numero, enunciado: r.enunciado }))) : []
     let actual = conIdentidadMaterial(texto, o.tipo)
     if (actual !== texto) console.log(`[DOCUMENTO] identidad explícita · ${tipoMaterialDelTexto(texto)} → ${o.tipo} · ruta=${ruta}`)
     let reparacion: ReturnType<typeof corregirMaterial>['reparacion'] | null = null
@@ -1216,7 +1219,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     const msIntegridad = Date.now() - t0Integridad
     if (correccionActiva()) {
       try {
-        const r = corregirMaterial(actual, { destino: contextoEducativoDelTurno })
+        const r = corregirMaterial(actual, { destino: contextoEducativoDelTurno, totalSolicitado: totalSolicitado(String(mensaje ?? '')) })
         if (r.correcciones.length || r.reparacion.hallazgos.length) console.log(lineaCorreccion(r, ruta))
         actual = r.texto
         reparacion = r.reparacion
@@ -1225,7 +1228,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       }
     }
     if (reparacionActiva() && o.reparar) {
-      if (!reparacion) { try { reparacion = corregirMaterial(actual, { destino: contextoEducativoDelTurno }).reparacion } catch { reparacion = null } }
+      if (!reparacion) { try { reparacion = corregirMaterial(actual, { destino: contextoEducativoDelTurno, totalSolicitado: totalSolicitado(String(mensaje ?? '')) }).reparacion } catch { reparacion = null } }
       if (reparacion?.requiereLlamada) {
         o.antesDeReparar?.()
         const latido = o.latir ? setInterval(o.latir, 5_000) : null
@@ -1253,7 +1256,10 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       cancelacion.verificar('revision_semantica')
       const latido = o.latir ? setInterval(o.latir, 5_000) : null
       try {
-        revision = await revisionSemanticaLocalizada(medirCliente(client, telemetriaUso, 'herramienta'), actual, { reparacion: resultadoReparacion, destino: contextoEducativoDelTurno, evidencia: evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : '', permitidos: o.permitidos, senal: cancelacion.señal })
+        const permitidos = dictados.length ? (n: number) => (dictados.includes(n) ? [] : o.permitidos ? o.permitidos(n) : null) : o.permitidos
+        // Precisión: afirmaciones de riesgo factual o conceptual, si el perfil del turno las tiene.
+        const precision = !!perfilContenidoDelTurno?.tipos.some((t) => t === 'factual' || t === 'conceptual' || t === 'tecnico_cientifico')
+        revision = await revisionSemanticaLocalizada(medirCliente(client, telemetriaUso, 'herramienta'), actual, { reparacion: resultadoReparacion, destino: contextoEducativoDelTurno, evidencia: evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : '', permitidos, precision, senal: cancelacion.señal })
         if (revision.estado !== 'sin_incidencias') console.log(lineaRevisionSemantica(revision, ruta))
         actual = revision.texto
         // Las dependencias revisadas (corregidas o descartadas) dejan de estar pendientes.
@@ -1265,6 +1271,12 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       } finally {
         if (latido) clearInterval(latido)
       }
+    }
+    // Reactivos dictados literales: si alguna corrección determinista los tocó, vuelven a su texto dictado.
+    if (dictados.length) {
+      const restaurado = restaurarReactivos(original, actual, dictados)
+      if (restaurado !== actual) console.log(`[CALIDAD] dictado_literal restaurados=${dictados.length} ruta=${ruta}`)
+      actual = restaurado
     }
     // Revalidación final y niveles (estructura, cálculo, semántica pendiente).
     if (integridad.length || semanticaPendiente) { try { console.log(lineaIntegridad(integridad, ruta, nivelesDeValidacion(actual, semanticaPendiente, revision?.estado === 'revisada' ? 'revisada' : null), msIntegridad)) } catch { /* solo registro */ } }
@@ -1294,7 +1306,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         const senales = senalesSemanticas(actual).length
         const rv = (res: string) => revision?.reactivos.filter((x) => x.resultado === res).length ?? 0
         const revisionTxt = revision && revision.estado !== 'sin_incidencias' ? ` revision=seleccionados:${revision.seleccionados},descartadas:${rv('descartada')},confirmados_modelo:${revision.reactivos.filter((x) => x.confirmadoPorModelo).length},completas:${rv('completa')},parciales:${rv('parcial')},rechazadas:${rv('rechazada')},pendientes:${rv('pendiente')},omitidas:${rv('omitida')}` : ''
-        console.log(`[CALIDAD] ruta=${ruta} criterios=${HUELLA_CRITERIOS} reactivos=${reactivos} comprobados=${conteoPorCriterio(generacion)} reparados=${reparados} pendientes=reparacion:${semanticaPendiente},senales:${senales} residuales=${conteoPorCriterio(entrega)} defectos=${generacion.length}->${entrega.length}${revisionTxt} semantica=${revision?.estado === 'revisada' ? 'revisada' : 'no_verificada'}`)
+        console.log(`[CALIDAD] ruta=${ruta} criterios=${HUELLA_CRITERIOS} reactivos=${reactivos} comprobados=${conteoPorCriterio(generacion)} reparados=${reparados} pendientes=reparacion:${semanticaPendiente},senales:${senales} residuales=${conteoPorCriterio(entrega)} defectos=${generacion.length}->${entrega.length}${revisionTxt}${dictados.length ? ` dictados_literales=${dictados.length}` : ''} semantica=${revision?.estado === 'revisada' ? 'revisada' : 'no_verificada'}`)
       }
     } catch { /* solo registro */ }
     // Cambios por renglón (también si una reparación quitó renglones), para
@@ -1310,8 +1322,12 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     const { plan, cantidad } = anexoDelTurno!
     const documento = referente!.texto
     const t0 = Date.now()
-    const partes = separarAnexo(generado, plan)
-    if (!partes) return { motivo: 'formato' }
+    // Fragmento canónico o, si no, su normalización inequívoca (claves intercaladas
+    // trasladadas a la sección de claves). Si tampoco: la causa exacta (sin contenido).
+    const separadas = separarAnexo(generado, plan)
+    const partes = separadas ?? normalizarAnexo(generado, plan, documento)
+    if (!partes) return { motivo: `formato:${causaFormatoAnexo(generado, plan) ?? 'desconocida'}` }
+    if (!separadas) console.log(`[ANEXO] normalizado causa=${causaFormatoAnexo(generado, plan)} reactivos=${cantidad}`)
     const titulo = plan.claves?.titulo ?? null
     const material = titulo ? `${partes.reactivos}
 

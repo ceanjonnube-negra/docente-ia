@@ -35,7 +35,7 @@ export const CRITERIOS_CALIDAD: readonly CriterioCalidad[] = [
   {
     id: 'puntaje',
     defectos: ['numeracion_duplicada', 'puntaje_incoherente', 'escala_fuera_de_rango', 'escala_con_huecos', 'escala_traslapada', 'escala_incompleta'],
-    texto: 'Numeración consecutiva; si hay puntaje, el total corresponde a la cantidad de reactivos y su valor, y la escala va de 0 al total sin huecos ni traslapes.',
+    texto: 'Numeración consecutiva. Si hay puntaje, usa valores exactos y sencillos (sin indicación del docente, 1 punto por reactivo): el valor por reactivo multiplicado por la cantidad da EXACTAMENTE el total, sin redondeos, y toda equivalencia o escala coincide con él (de 0 al total, sin huecos ni traslapes). Si se pide una calificación sobre 10 y la división no es exacta, conserva el puntaje bruto y agrega aparte la conversión proporcional (aciertos × 10 ÷ reactivos). Nunca cambies una escala que pidió el docente.',
   },
 ]
 

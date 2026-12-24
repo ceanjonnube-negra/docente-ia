@@ -38,7 +38,7 @@
 // acotada futura, cuyo resultado deberá pasar otra vez por este motor.
 
 import { compararContexto, type ContextoEducativo } from '@/lib/acervo/evidencia'
-import { auditarReactivos, coherenciaDelMaterial, estructuraDe, evaluarPuntaje, evaluarReactivo, cifraDe, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, VALOR_PUNTAJE, iguales, operacionDe, racional, reactivosDe, resultadosEscritos, type Problema, type Reactivo } from './reactivos'
+import { auditarReactivos, coherenciaDelMaterial, cocienteRacional, escribirRacional, lecturaPuntaje, productoRacional, racionalDeCifra, separadorDecimal, estructuraDe, evaluarPuntaje, evaluarReactivo, cifraDe, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, VALOR_PUNTAJE, iguales, operacionDe, racional, reactivosDe, resultadosEscritos, type Problema, type Reactivo } from './reactivos'
 
 export const correccionActiva = (env = process.env) => env.CORRECCION_DETERMINISTA === '1'
 export const CONFIG_CORRECCION = { metadatos: false }
@@ -150,7 +150,12 @@ function corregirResultado(texto: string, r: Reactivo): { nuevo: string | null; 
 
 // Total del puntaje = reactivos × valor por reactivo, con la lectura canónica
 // (VALOR_PUNTAJE, TOTAL_PUNTAJE): solo se reescribe la cifra del total.
-export function corregirPuntaje(texto: string, reactivos: Reactivo[]): { nuevo: string | null; motivo: string } {
+// Solo se reescribe el total cuando la dirección es segura: con un total
+// pedido por el docente, con un valor por reactivo que parece un redondeo de
+// total ÷ reactivos, o con una equivalencia que confirma el total escrito, no
+// se corrige (queda el residual). La cifra se escribe EXACTA y con el
+// separador del documento; si no tiene escritura exacta, tampoco.
+export function corregirPuntaje(texto: string, reactivos: Reactivo[], o: { totalSolicitado?: number | null } = {}): { nuevo: string | null; motivo: string } {
   if (!coherenciaDelMaterial(texto, reactivos.length).incoherencias.includes('puntaje_incoherente')) return { nuevo: null, motivo: 'no_aplica' }
   if (reactivos.some((r, i) => r.numero !== i + 1)) return { nuevo: null, motivo: 'numeracion_con_huecos' }
   const n = textoNormal(texto)
@@ -160,9 +165,22 @@ export function corregirPuntaje(texto: string, reactivos: Reactivo[]): { nuevo: 
   const vs = valores.map(cifraDe)
   const ts = totales.map(cifraDe)
   if (!vs.length || !ts.length || new Set(vs.map((v) => v.valor)).size !== 1 || new Set(ts.map((t) => t.valor)).size !== 1 || n.length !== texto.length) return { nuevo: null, motivo: 'ambigua' }
-  const correcto = reactivos.length * vs[0].valor
-  if (Math.abs(ts[0].valor - correcto) < 1e-9) return { nuevo: null, motivo: 'no_aplica' }
-  const cifra = Number.isInteger(correcto) ? String(correcto) : String(correcto).replace('.', ',')
+  // Racionales desde las cifras escritas: ninguna operación usa coma flotante.
+  const valorQ = racionalDeCifra(vs[0].texto), totalQ = racionalDeCifra(ts[0].texto)
+  if (!valorQ || !totalQ) return { nuevo: null, motivo: 'ambigua' }
+  const correctoQ = productoRacional(valorQ, reactivos.length)
+  if (iguales(correctoQ, totalQ)) return { nuevo: null, motivo: 'no_aplica' }
+  const pedido = o.totalSolicitado != null ? racionalDeCifra(String(o.totalSolicitado)) : null
+  if (pedido && iguales(pedido, totalQ)) return { nuevo: null, motivo: 'escala_solicitada' }
+  // ¿El valor por reactivo es un redondeo de total ÷ reactivos? |valor − cociente| < 10^-d (exacto).
+  const decimales = vs[0].texto.match(/[.,](\d+)$/)?.[1].length ?? 0
+  const cociente = cocienteRacional(totalQ, reactivos.length)
+  const diferencia = Math.abs(valorQ[0] * cociente[1] - cociente[0] * valorQ[1])
+  if (decimales && diferencia * 10 ** decimales < valorQ[1] * cociente[1]) return { nuevo: null, motivo: 'direccion_ambigua' }
+  const seccion = seccionDePuntaje(texto)
+  if (seccion && (lecturaPuntaje(seccion.texto).equivalencias ?? []).some((e) => e.reactivos === reactivos.length && Math.abs(e.puntos - ts[0].valor) < 1e-9)) return { nuevo: null, motivo: 'direccion_ambigua' }
+  const cifra = escribirRacional(correctoQ, separadorDecimal(vs[0].texto))
+  if (cifra === null) return { nuevo: null, motivo: 'no_exacto' }
   return { nuevo: [...ts].sort((a, b) => b.inicio - a.inicio).reduce((t, c) => reemplazar(t, c.inicio, c.inicio + c.texto.length, cifra), texto), motivo: 'valor_por_reactivo' }
 }
 
@@ -229,7 +247,7 @@ function corregirMetadatos(texto: string, destino: ContextoEducativo | null): { 
 
 const HALLAZGOS_V3B: Partial<Record<Problema, TipoHallazgoV3B>> = { multiples_correctas: 'multiples_correctas', opciones_equivalentes: 'opciones_equivalentes', sin_opcion_correcta: 'sin_opcion_correcta', operacion_incorrecta: 'operacion_incorrecta', respuesta_inconsistente_con_operacion: 'operacion_incorrecta' }
 
-export function corregirMaterial(texto: string, opciones: { destino?: ContextoEducativo | null } = {}): ResultadoCorreccionMaterial {
+export function corregirMaterial(texto: string, opciones: { destino?: ContextoEducativo | null; totalSolicitado?: number | null } = {}): ResultadoCorreccionMaterial {
   const correcciones: CorreccionDeterminista[] = []
   const pendientesExtra: HallazgoV3B[] = []
   let actual = texto
@@ -257,7 +275,7 @@ export function corregirMaterial(texto: string, opciones: { destino?: ContextoEd
     const r2 = reactivosDe(actual).find((x) => x.numero === numero)
     if (r2) registrar('resultado_operacion', numero, corregirResultado(actual, r2), (t) => { const x = reactivosDe(t).find((y) => y.numero === numero); return !!x && evaluarReactivo(x).problemas.length === 0 })
   }
-  if (estructura.confiable) registrar('puntaje_total', null, corregirPuntaje(actual, reactivosDe(actual)), (t) => !coherenciaDelMaterial(t, reactivosDe(t).length).incoherencias.includes('puntaje_incoherente'))
+  if (estructura.confiable) registrar('puntaje_total', null, corregirPuntaje(actual, reactivosDe(actual), { totalSolicitado: opciones.totalSolicitado }), (t) => !coherenciaDelMaterial(t, reactivosDe(t).length).incoherencias.includes('puntaje_incoherente'))
   registrar('escala_rubrica', null, corregirEscala(actual), (t) => !coherenciaDelMaterial(t, 0).incoherencias.some((i) => i.startsWith('escala_')))
   if (estructura.confiable) registrar('escala_examen', null, corregirEscalaExamen(actual, reactivosDe(actual).length), (t) => !coherenciaDelMaterial(t, reactivosDe(t).length).incoherencias.includes('escala_incompleta'))
   registrar('metadatos_fase', null, corregirMetadatos(actual, opciones.destino ?? null), (t) => !compararContexto(t, opciones.destino!).discrepancias.includes('encabezado_incorrecto'))

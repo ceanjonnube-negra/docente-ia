@@ -20,13 +20,14 @@
 // edición completa); dependencia no comprobable → documento vigente intacto.
 
 import { aplicarParches, conservaFuera, huellaDe, validarParches, type Parche, type Rango } from './parches'
-import { cifraDe, coherenciaDelMaterial, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, type Reactivo } from '../verificacion/reactivos'
+import { cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, type Reactivo } from '../verificacion/reactivos'
 import { corregirClave, reescribirClave } from '../verificacion/correccion'
 import { criterioDeDefecto } from '../verificacion/criterios'
 import { aceptarReparacion, dependenciaDeSustitucion, llamarModeloReparacion, MODELO_REPARACION, repararReactivoProgramatico, residualesDe, type DefectoReparable, type ResultadoReparacion } from '../verificacion/reparacion'
 import { explicacionNombraOtraLetra } from '../verificacion/correccion'
 import { distractoresCondicionados, reactivosDe, senalesSemanticas } from '../verificacion/reactivos'
 import { costoEstimadoUsd } from '../asistente/telemetriaUso'
+import { afirmacionesDe, senalesDeRevision } from '../acervo/riesgo'
 import type { ContextoEducativo } from '../acervo/evidencia'
 import { MAXIMO_RESIDUALES, type Residual } from '../verificacion/advertencia'
 
@@ -156,6 +157,8 @@ export type PlanEdicion = {
   reactivos: { antes: number; despues: number; mapeo: [number, number][] } | null
   // Valor por reactivo (total final = valor × reactivos), si se conoce.
   valor: number | null
+  // Racional exacto del valor por reactivo (desde la cifra escrita).
+  valorQ?: Racional | null
   // Reactivos cuya clave se corrigió de forma determinista (alcance propio).
   corregidos: number[]
   // Normalización del alcance (fusiones por inclusión, sin contenido).
@@ -645,6 +648,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
 
   let reactivos: PlanEdicion['reactivos'] = null
   let valor: number | null = null
+  let valorQ: Racional | null = null
   if (eliminar.size || permutacion) {
     const n = mapa.reactivos
     const reactivosMapa = mapa.unidades.filter((u) => u.tipo === 'reactivo')
@@ -713,6 +717,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
       const deps = dependenciasDePuntaje(texto, n, despues)
       if ('motivo' in deps) return vigente(deps.motivo)
       valor = deps.valor
+      valorQ = deps.valorQ
       deps.parches.forEach((p) => { parches.push({ ...p, origen: 'dependencia', unidad: p.unidad }); dependencias.add(p.dependencia) })
       if (deps.generar) {
         const g = deps.generar
@@ -765,7 +770,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   for (const [k, a] of permitidos) permitidosFinales[final(k)] = a
   const protegidasFinales: Record<number, string[]> = {}
   for (const [k, l] of protegidas) protegidasFinales[final(k)] = l
-  return { via: 'parches', plan: { ...(opciones.porZonas && mapa.motivo === 'numeracion' ? { numeracionLibre: true } : {}), huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales } }
+  return { via: 'parches', plan: { ...(opciones.porZonas && mapa.motivo === 'numeracion' ? { numeracionLibre: true } : {}), huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, valorQ, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales } }
 }
 
 // Zona de reactivo con su número de cabecera cambiado (null si no se puede
@@ -815,7 +820,7 @@ function reparacionProgramatica(texto: string, numero: number, defectos: Defecto
 // como zona por generar (fase 2). Ponderaciones, penalizaciones, bonos o
 // referencias no interpretables: documento vigente.
 type ParcheDependencia = Parche & { unidad: string; dependencia: string }
-function dependenciasDePuntaje(texto: string, n: number, m: number): { parches: ParcheDependencia[]; valor: number | null; generar: (Rango & { unidad: string }) | null } | { motivo: string } {
+function dependenciasDePuntaje(texto: string, n: number, m: number): { parches: ParcheDependencia[]; valor: number | null; valorQ: Racional | null; generar: (Rango & { unidad: string }) | null } | { motivo: string } {
   const refs = referenciasEstructurales(texto)
   if (!refs) return { motivo: 'referencias_no_interpretables' }
   if (refs.dudosas.length) return { motivo: `cantidad_${refs.dudosas[0]}` }
@@ -831,12 +836,16 @@ function dependenciasDePuntaje(texto: string, n: number, m: number): { parches: 
   const valor = valores[0] ?? (totalSeccion !== null ? totalSeccion / n : refs.totales.length ? refs.totales[0].valor / n : null)
   const totales = [...refs.totales]
   if (totales.length && valor === null) return { motivo: 'valor_no_comprobable' }
+  // Racional exacto desde las cifras escritas (valor o, si es implícito, total ÷ reactivos).
+  const cifraDeRef = (x: { inicio: number; fin: number } | undefined) => (x ? texto.slice(x.inicio, x.fin) : null)
+  const valorQ = valorPuntajeRacional({ valor: cifraDeRef(refs.valores[0]) ?? lectura?.valorTexto ?? null, total: lectura?.totalTexto ?? cifraDeRef(refs.totales[0]), reactivos: n })
   const total = valor !== null ? valor * n : null
   if (totales.some((x) => Math.abs(x.valor - total!) > 1e-9)) return { motivo: 'total_contradictorio' }
   const parches: ParcheDependencia[] = []
   const unidadSeccion = 'puntaje'
   for (const c of refs.cantidades) parches.push({ inicio: c.inicio, fin: c.fin, texto: escribirCifra(texto.slice(c.inicio, c.fin), m), unidad: 'referencias', dependencia: 'cantidad' })
-  for (const x of totales) parches.push({ inicio: x.inicio, fin: x.fin, texto: escribirCifra(texto.slice(x.inicio, x.fin), valor! * m), unidad: 'referencias', dependencia: 'total' })
+  const separador = separadorDecimal(texto)
+  for (const x of totales) { const cifra = valorQ ? escribirTotalRacional(texto.slice(x.inicio, x.fin), productoRacional(valorQ, m), separador) : null; if (cifra === null) return { motivo: 'total_no_exacto' }; parches.push({ inicio: x.inicio, fin: x.fin, texto: cifra, unidad: 'referencias', dependencia: 'total' }) }
   let generar: (Rango & { unidad: string }) | null = null
   if (seccion && lectura) {
     const ev = evaluarPuntaje(seccion.texto, n)
@@ -848,7 +857,9 @@ function dependenciasDePuntaje(texto: string, n: number, m: number): { parches: 
     for (const mt of normal.matchAll(new RegExp(TOTAL_PUNTAJE, 'g'))) {
       const c = cifraDe(mt)
       if (valor === null || Math.abs(c.valor - valor * n) > 1e-9) return { motivo: 'total_contradictorio' }
-      parches.push({ inicio: seccion.inicio + c.inicio, fin: seccion.inicio + c.inicio + c.texto.length, texto: escribirCifra(c.texto, valor * m), unidad: unidadSeccion, dependencia: 'total' })
+      const cifraTotal = valorQ ? escribirTotalRacional(c.texto, productoRacional(valorQ, m), separadorDecimal(texto)) : null
+      if (cifraTotal === null) return { motivo: 'total_no_exacto' }
+      parches.push({ inicio: seccion.inicio + c.inicio, fin: seccion.inicio + c.inicio + c.texto.length, texto: cifraTotal, unidad: unidadSeccion, dependencia: 'total' })
       sinTotales = sinTotales.slice(0, c.inicio) + ' '.repeat(c.texto.length) + sinTotales.slice(c.inicio + c.texto.length)
     }
     // Escala: transformación determinista inequívoca o zona por generar.
@@ -858,7 +869,7 @@ function dependenciasDePuntaje(texto: string, n: number, m: number): { parches: 
     else escala.parches.forEach((p) => parches.push({ inicio: seccion.inicio + p.inicio, fin: seccion.inicio + p.fin, texto: p.texto, unidad: unidadSeccion, dependencia: 'escala' }))
     if (generar) for (let i = parches.length - 1; i >= 0; i--) if (parches[i].unidad === unidadSeccion) parches.splice(i, 1)
   }
-  return { parches, valor, generar }
+  return { parches, valor, valorQ, generar }
 }
 
 // Escala proporcional INEQUÍVOCA: cada límite inferior × m/n es entero, el
@@ -1182,7 +1193,7 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
   }
   const m = plan.reactivos?.despues ?? mapa.reactivos
   // Cantidad final cuando la edición la cambia (zonas que la mencionan).
-  const cantidad = plan.reactivos && plan.reactivos.despues !== plan.reactivos.antes ? ` El documento quedará con ${m} preguntas${plan.valor !== null ? ` y un total de ${plan.valor * m} puntos` : ''}: cualquier cantidad o total que escribas debe coincidir.` : ''
+  const cantidad = plan.reactivos && plan.reactivos.despues !== plan.reactivos.antes ? ` El documento quedará con ${m} preguntas${plan.valorQ && escribirRacional(productoRacional(plan.valorQ, m), separadorDecimal(texto)) ? ` y un total de ${escribirRacional(productoRacional(plan.valorQ, m), separadorDecimal(texto))} puntos` : ''}: cualquier cantidad o total que escribas debe coincidir.` : ''
   // Instrucciones de reactivo y clave derivadas del PLAN (qué zonas del mismo
   // reactivo se generan y con qué aspectos) y de la estructura canónica (el
   // encabezado real de su clave), nunca de un formato supuesto.
@@ -1227,6 +1238,8 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
       : `, con su respuesta correcta y su explicación como la actual${nuevas ? ', correspondientes a las opciones que escribas' : ''}`
     return `Escribe la pregunta ${num} completa con el número ${num}, el mismo formato y la misma cantidad de opciones${respuesta}.`
   }
+  // Total exacto para las instrucciones (nunca un residuo de coma flotante).
+  const totalTexto = plan.valorQ ? escribirRacional(productoRacional(plan.valorQ, m), separadorDecimal(texto)) : null
   const zonas = plan.generar.map((g): ZonaParaPrompt => {
     const actual = texto.slice(g.inicio, g.fin)
     const contexto = g.contexto ? texto.slice(g.contexto.inicio, g.contexto.fin) : null
@@ -1234,9 +1247,9 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
     let indicacion: string
     if (g.motivo === 'dependencia' && g.solicitadas?.length) {
       const pedidas = mapa.unidades.filter((u) => u.tipo === 'seccion' && g.solicitadas!.some((q) => traslapan(u, q)))
-      indicacion = `Ajusta estas secciones de puntaje y escala a ${m} reactivos${plan.valor !== null ? ` (total: ${plan.valor * m} puntos)` : ''}, sin huecos ni traslapes y con sus mismos títulos. En ${pedidas.map((u) => `«${u.rotulo}»`).join(' y ')} aplica además la instrucción del maestro (${g.solicitadas.map((q) => q.operacion).join(', ')}); en las demás cambia SOLO las cifras y conserva sus niveles y descripciones.`
+      indicacion = `Ajusta estas secciones de puntaje y escala a ${m} reactivos${totalTexto ? ` (total: ${totalTexto} puntos)` : ''}, sin huecos ni traslapes y con sus mismos títulos. En ${pedidas.map((u) => `«${u.rotulo}»`).join(' y ')} aplica además la instrucción del maestro (${g.solicitadas.map((q) => q.operacion).join(', ')}); en las demás cambia SOLO las cifras y conserva sus niveles y descripciones.`
     }
-    else if (g.motivo === 'dependencia') indicacion = `Ajusta esta sección de puntaje y escala a ${m} reactivos${plan.valor !== null ? ` (total: ${plan.valor * m} puntos)` : ''}: cambia SOLO las cifras para que la escala vaya de 0 al total sin huecos ni traslapes; conserva exactamente sus títulos, sus niveles y las descripciones de cada nivel. No agregues ni quites niveles.`
+    else if (g.motivo === 'dependencia') indicacion = `Ajusta esta sección de puntaje y escala a ${m} reactivos${totalTexto ? ` (total: ${totalTexto} puntos)` : ''}: cambia SOLO las cifras para que la escala vaya de 0 al total sin huecos ni traslapes; conserva exactamente sus títulos, sus niveles y las descripciones de cada nivel. No agregues ni quites niveles.`
     else if (/^R\d+\.clave$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. ${instruccionClave(g)}`
     else if (/^R\d+$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. ${instruccionReactivo(g, agrupada)}`
     else if (/\.P\d+$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe el párrafo nuevo.${cantidad}`
@@ -1273,9 +1286,26 @@ export function lineaEdicion(d: DecisionEdicion): string {
 // razonó 1 600–2 600 tokens en la evaluación real): reservaRazonamiento se
 // descuenta antes de admitir reactivos por el tamaño estimado de su respuesta.
 export const LIMITES_SEMANTICA = { tiempoMs: 20_000, tokensSalida: 8_000, reservaRazonamiento: 4_000, esfuerzo: 'medium' as const, reactivos: 12, zonas: 24, presupuestoUsd: 0.01, evidencia: 1_500 }
-export type MotivoSeleccion = 'defecto' | 'dependencia' | 'senal'
-const PRIORIDAD: Record<MotivoSeleccion, number> = { defecto: 0, dependencia: 1, senal: 2 }
-type Incidencia = { numero: number; motivo: MotivoSeleccion; defectos: string[]; senales: { letra: string; tipo: string }[]; dependencia: boolean }
+// Prioridad: defectos comprobados → contradicciones (dependencias de una
+// sustitución) → afirmaciones de riesgo factual o conceptual (precisión) →
+// señales de posible deterioro pedagógico (distractores condicionados).
+export type MotivoSeleccion = 'defecto' | 'dependencia' | 'precision' | 'senal'
+const PRIORIDAD: Record<MotivoSeleccion, number> = { defecto: 0, dependencia: 1, precision: 2, senal: 3 }
+type Incidencia = { numero: number; motivo: MotivoSeleccion; defectos: string[]; senales: { letra: string; tipo: string }[]; dependencia: boolean; precision: { senales: string[]; oraciones: string[] } | null }
+// Señales del analizador de precisión (riesgo.ts) que proponen un reactivo a
+// revisión: definiciones o equivalencias, condiciones necesarias, absolutos y
+// generalizaciones de clase (marcadores del idioma, sin temas). Una señal es
+// una CANDIDATURA, nunca un defecto; como máximo LIMITE_PRECISION por material.
+const SENALES_PRECISION = new Set(['equivalencia_o_definicion', 'condicion_necesaria', 'absoluto', 'generalizacion_de_clase'])
+const LIMITE_PRECISION = 4
+function candidatosDePrecision(texto: string): { numero: number; senales: string[]; oraciones: string[] }[] {
+  const zonas = zonasDeReactivos(texto)
+  return reactivosDe(texto).map((r) => {
+    const propio = zonas.filter((z) => z.numero === r.numero).map((z) => texto.slice(z.inicio, z.fin)).join('\n')
+    const marcadas = afirmacionesDe(propio).filter((x) => x.length > 25).map((x) => ({ x, s: senalesDeRevision(x).filter((y) => SENALES_PRECISION.has(y)) })).filter((y) => y.s.length)
+    return { numero: r.numero, senales: [...new Set(marcadas.flatMap((y) => y.s))], oraciones: marcadas.slice(0, 3).map((y) => y.x.slice(0, 180)) }
+  }).filter((x) => x.senales.length).sort((a, b) => b.senales.length - a.senales.length || a.numero - b.numero).slice(0, LIMITE_PRECISION)
+}
 // validacion: qué respalda una corrección aceptada. «determinista»: los
 // defectos comprobados desaparecieron según los validadores; «modelo»: solo
 // el criterio del modelo (señales o dependencias: que una señal léxica ya no
@@ -1297,16 +1327,17 @@ export type ResultadoRevisionSemantica = {
 }
 
 // Selección determinista (sin IA) por reactivo, con su prioridad.
-export function incidenciasSemanticas(texto: string, reparacion: Pick<ResultadoReparacion, 'reactivos'> | null = null): Incidencia[] {
+export function incidenciasSemanticas(texto: string, reparacion: Pick<ResultadoReparacion, 'reactivos'> | null = null, o: { precision?: boolean } = {}): Incidencia[] {
   const porNumero = new Map<number, Incidencia>()
   const de = (n: number, motivo: MotivoSeleccion) => {
-    const x = porNumero.get(n) ?? { numero: n, motivo, defectos: [], senales: [], dependencia: false }
+    const x = porNumero.get(n) ?? { numero: n, motivo, defectos: [], senales: [], dependencia: false, precision: null }
     if (PRIORIDAD[motivo] < PRIORIDAD[x.motivo]) x.motivo = motivo
     porNumero.set(n, x)
     return x
   }
   for (const r of residualesDe(texto)) if (r.reactivo !== null && aspectosDeDefectos([r.defecto])) de(r.reactivo, 'defecto').defectos.push(r.defecto)
   for (const x of reparacion?.reactivos ?? []) if (x.resultado === 'aplicada' && x.semantica === 'pendiente') de(x.numero, 'dependencia').dependencia = true
+  if (o.precision) for (const c of candidatosDePrecision(texto)) de(c.numero, 'precision').precision = { senales: c.senales, oraciones: c.oraciones }
   const reactivos = reactivosDe(texto)
   for (const sl of senalesSemanticas(texto)) {
     const r = reactivos.find((y) => y.numero === sl.reactivo)
@@ -1322,6 +1353,8 @@ function aspectosDeIncidencia(x: Incidencia): Aspecto[] | null {
   if (x.defectos.length) { const d = aspectosDeDefectos(x.defectos); if (!d) return null; d.forEach((y) => a.add(y)) }
   if (x.dependencia) a.add('explicacion')
   if (x.senales.length) { a.add('opciones'); a.add('explicacion') }
+  // Una imprecisión puede estar en cualquier parte del reactivo.
+  if (x.precision) TODOS_ASPECTOS.forEach((y) => a.add(y))
   return TODOS_ASPECTOS.filter((y) => a.has(y))
 }
 
@@ -1335,7 +1368,7 @@ const ESQUEMA_REVISION = {
         properties: {
           numero: { type: 'integer' },
           veredicto: { type: 'string', enum: ['corregir', 'legitimo', 'no_reparable'] },
-          motivo: { type: 'string', enum: ['condicion_irrelevante', 'condicion_pertinente', 'opciones_equivalentes', 'explicacion_desactualizada', 'explicacion_incorrecta', 'contradiccion', 'respuesta_incorrecta', 'sin_defecto', 'requiere_enunciado', 'ambiguedad'] },
+          motivo: { type: 'string', enum: ['condicion_irrelevante', 'condicion_pertinente', 'opciones_equivalentes', 'explicacion_desactualizada', 'explicacion_incorrecta', 'imprecision_conceptual', 'contradiccion', 'respuesta_incorrecta', 'sin_defecto', 'requiere_enunciado', 'ambiguedad'] },
           zonas: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, contenido: { type: 'string' } }, required: ['id', 'contenido'], additionalProperties: false } },
         },
         required: ['numero', 'veredicto', 'motivo', 'zonas'],
@@ -1347,14 +1380,14 @@ const ESQUEMA_REVISION = {
   additionalProperties: false,
 }
 // Motivos que confirman un defecto (justificación concreta del modelo).
-const MOTIVOS_DEFECTO = new Set(['condicion_irrelevante', 'opciones_equivalentes', 'explicacion_desactualizada', 'explicacion_incorrecta', 'contradiccion', 'respuesta_incorrecta'])
+const MOTIVOS_DEFECTO = new Set(['imprecision_conceptual', 'condicion_irrelevante', 'opciones_equivalentes', 'explicacion_desactualizada', 'explicacion_incorrecta', 'contradiccion', 'respuesta_incorrecta'])
 
 export function instruccionesRevisionSemantica(): string {
   return [
     'Revisión semántica localizada: revisas reactivos de materiales educativos de educación básica en México (cualquier campo formativo, asignatura y nivel). Recibes SOLO los reactivos con una incidencia detectada por el sistema y, de cada uno, solo las zonas que puedes cambiar.',
     'Mínima intervención. Una incidencia o señal NO es por sí misma un defecto: es un aviso para que revises. Analiza el significado completo del enunciado, las opciones con sus condiciones, la clave y la explicación. Interviene SOLO si hay un defecto concreto que afecta la exactitud, la coherencia, la unicidad de la respuesta correcta o el propósito pedagógico. Si tienes una duda razonable, conserva el contenido (veredicto «legitimo»).',
     'Evalúa cada distractor por su significado completo, su plausibilidad, su pertinencia pedagógica y su relación con el propósito del reactivo: no lo cambies solo por contener una condición, compartir un valor con la respuesta o repetirla en parte. Una condición legítima se conserva. Una condición artificial justifica corregir cuando, leído completo, el distractor también resulta correcto, introduce ambigüedad, permite adivinar la respuesta sin comprender el contenido o deteriora claramente la calidad del reactivo.',
-    'Motivo (exactamente uno): «opciones_equivalentes» solo si dos o más opciones valen lo mismo; «condicion_irrelevante» si una condición ajena convierte en defectuoso un distractor; «condicion_pertinente» si la condición lo vuelve legítimamente incorrecto; «explicacion_incorrecta» si la explicación tiene un error de contenido u operación; «explicacion_desactualizada» si cita opciones o valores que ya no existen; «contradiccion» si pregunta, opciones, clave y explicación no concuerdan; «respuesta_incorrecta» si la clave no es la respuesta correcta; «sin_defecto» si no hay defecto; «ambiguedad» o «requiere_enunciado» si no se puede corregir con seguridad en las zonas que recibes (veredicto «no_reparable»).',
+    'Motivo (exactamente uno): «opciones_equivalentes» solo si dos o más opciones valen lo mismo; «condicion_irrelevante» si una condición ajena convierte en defectuoso un distractor; «condicion_pertinente» si la condición lo vuelve legítimamente incorrecto; «explicacion_incorrecta» si la explicación tiene un error de contenido u operación; «imprecision_conceptual» si un dato, concepto o término del reactivo es inexacto o impreciso (aunque la clave sea la esperada), según la evidencia disponible o el conocimiento establecido; «explicacion_desactualizada» si cita opciones o valores que ya no existen; «contradiccion» si pregunta, opciones, clave y explicación no concuerdan; «respuesta_incorrecta» si la clave no es la respuesta correcta; «sin_defecto» si no hay defecto; «ambiguedad» o «requiere_enunciado» si no se puede corregir con seguridad en las zonas que recibes (veredicto «no_reparable»).',
     'Si corriges (veredicto «corregir»), cambia lo mínimo y escribe el contenido COMPLETO de cada zona que cambies, con el mismo formato, numeración y nivel; omite las zonas que no cambian. Debe quedar exactamente una opción correcta; ningún distractor vale lo mismo que otro ni que la respuesta; la explicación demuestra la respuesta con operaciones correctas, solo menciona opciones que existen y nunca descarta como incorrecta una opción válida.',
     'Conserva el propósito, el tema, la dificultad y el contexto curricular. No escribas claves de fuentes ni comentarios. Responde únicamente con el JSON del esquema.',
   ].join('\n')
@@ -1394,13 +1427,15 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
   evidencia?: string
   // Alcance autorizado por reactivo (edición parcial): null = sin restricción.
   permitidos?: (numero: number) => Aspecto[] | null
+  // Proponer a revisión las afirmaciones de riesgo factual o conceptual (perfil del turno).
+  precision?: boolean
   senal?: AbortSignal
   limites?: Partial<typeof LIMITES_SEMANTICA>
 } = {}): Promise<ResultadoRevisionSemantica> {
   const t0 = Date.now()
   const L = { ...LIMITES_SEMANTICA, ...o.limites }
   const base: ResultadoRevisionSemantica = { texto, estado: 'sin_incidencias', seleccionados: 0, omitidos: { presupuesto: 0, alcance: 0, limite: 0, tiempo: 0 }, reactivos: [], residualesSemanticos: [], llamadas: 0, uso: { entrada: 0, salida: 0 }, costoUsd: 0, ms: 0 }
-  const incidencias = incidenciasSemanticas(texto, o.reparacion ?? null)
+  const incidencias = incidenciasSemanticas(texto, o.reparacion ?? null, { precision: o.precision })
   if (!incidencias.length) return { ...base, ms: Date.now() - t0 }
   const omitir = (x: Incidencia, por: keyof ResultadoRevisionSemantica['omitidos'], causa = '') => { base.omitidos[por]++; base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado: 'omitida', detalle: causa ? `${por}:${causa}` : por }) }
   // Planes por reactivo: aspectos de la incidencia ∩ alcance autorizado.
@@ -1425,6 +1460,7 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
   const describir = (x: Incidencia, r: Reactivo | undefined) => [
     ...x.defectos.map((d) => `- Defecto comprobado: ${nombreDefecto(d)}.${criterioDeDefecto(d) ? ` Criterio: ${criterioDeDefecto(d)!.texto}` : ''}`),
     ...(x.dependencia ? ['- Se sustituyeron opciones de este reactivo: la explicación puede depender de valores o textos que ya no existen.'] : []),
+    ...(x.precision ? [`- Revisión de precisión (candidatura, NO un defecto): afirmaciones con ${x.precision.senales.join(', ')}: ${x.precision.oraciones.map((y) => `«${y}»`).join(' ')}. Verifica la exactitud del dato, concepto o término; si es correcto, «legitimo».`] : []),
     ...x.senales.map((sl) => `- Señal: la opción ${sl.letra}) ${sl.tipo === 'valor_correcto' ? 'repite el valor de la respuesta correcta' : 'repite la respuesta correcta'} con una condición añadida («${r?.opciones.get(sl.letra)?.texto.trim() ?? ''}»). Es solo un aviso: decide si, leída completa, la opción es un distractor legítimo o un defecto.`),
   ].join('\n')
   const solicitud = (sel: Seleccion[]) => {
@@ -1546,4 +1582,19 @@ export function residualesDeEdicion(original: string, final: string, plan: Pick<
   })
   const lista = [...deterministas, ...vigentes, ...nuevos]
   return lista.filter((r, i) => lista.findIndex((x) => x.reactivo === r.reactivo && x.defecto === r.defecto) === i).slice(0, MAXIMO_RESIDUALES)
+}
+
+
+// Restaura en «despues» las zonas de los reactivos indicados tal como estaban
+// en «antes» (contenido dictado que el docente pidió conservar literal). Si la
+// estructura no coincide, conserva «antes» completo (nunca una mezcla insegura).
+export function restaurarReactivos(antes: string, despues: string, numeros: number[]): string {
+  let t = despues
+  for (const n of [...new Set(numeros)].sort((a, b) => b - a)) {
+    const za = zonasDeReactivos(antes).filter((z) => z.numero === n)
+    const zd = zonasDeReactivos(t).filter((z) => z.numero === n)
+    if (!za.length || za.length !== zd.length) return antes
+    for (let i = zd.length - 1; i >= 0; i--) t = t.slice(0, zd[i].inicio) + antes.slice(za[i].inicio, za[i].fin) + t.slice(zd[i].fin)
+  }
+  return reactivosDe(t).length === reactivosDe(antes).length ? t : antes
 }

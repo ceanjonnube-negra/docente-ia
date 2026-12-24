@@ -723,7 +723,7 @@ export type Incoherencia = 'puntaje_incoherente' | 'escala_fuera_de_rango' | 'es
 // pertenecen a nada de eso quedan en «resto».
 // rangos: abierto «inferior» («menos de 5 puntos») llega al mínimo alcanzable;
 // abierto «superior» («más de 12») llega al tope. inicio −1: sin cifra escrita.
-export type LecturaPuntaje = { valor: number | null; total: number | null; rangos: { bajo: number; alto: number; aciertos: boolean; inicio: number; abierto?: 'inferior' | 'superior' }[]; denominadores: number[]; ponderaciones: { puntos: number; desde: number | null; hasta: number | null }[]; penalizacion: boolean; resto: number[] }
+export type LecturaPuntaje = { equivalencias?: { reactivos: number; puntos: number }[]; valorTexto?: string | null; totalTexto?: string | null; valor: number | null; total: number | null; rangos: { bajo: number; alto: number; aciertos: boolean; inicio: number; abierto?: 'inferior' | 'superior' }[]; denominadores: number[]; ponderaciones: { puntos: number; desde: number | null; hasta: number | null }[]; penalizacion: boolean; resto: number[] }
 const numeroDe = (t: string) => Number(t.replace(',', '.'))
 // Patrones compartidos (texto normalizado, sin acentos) de valor y total.
 const UNIDAD_PUNTAJE = String.raw`(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)s?(?:\s+correct[oa]s?)?`
@@ -759,8 +759,15 @@ export function lecturaPuntaje(seccion: string): LecturaPuntaje {
   const denominadores: number[] = []
   const ponderaciones: LecturaPuntaje['ponderaciones'] = []
   borrar(/^[ \t]*(?:seccion|parte|bloque|apartado)\b([^\n:]*):\s*(\d+(?:[.,]\d+)?)\s*puntos?[ \t.]*$/gm, (m) => { const r = m[1].match(/(?:preguntas?|reactivos?|ejercicios?)\s+(\d+)\s*(?:a|al|-|–)\s*(\d+)/); ponderaciones.push({ puntos: numeroDe(m[2]), desde: r ? Number(r[1]) : null, hasta: r ? Number(r[2]) : null }) })
-  borrar(new RegExp(VALOR_PUNTAJE, 'g'), (m) => { valor = cifraDe(m).valor })
-  borrar(new RegExp(TOTAL_PUNTAJE, 'g'), (m) => { total ??= cifraDe(m).valor })
+  // Equivalencias del puntaje dentro de su sección («6 reactivos correctos = 10
+  // puntos», «3 aciertos = 3 puntos»): una cantidad de reactivos igualada a
+  // puntos (nunca una operación de un reactivo: solo se lee esta sección).
+  const equivalencias: { reactivos: number; puntos: number }[] = []
+  borrar(/(\d+)\s+(?:reactivos?|preguntas?|aciertos?|respuestas?)(?:\s+correct[oa]s?)?\s*=\s*(\d+(?:[.,]\d+)?)\s*puntos?\b/g, (m) => { equivalencias.push({ reactivos: Number(m[1]), puntos: numeroDe(m[2]) }) })
+  let valorTexto: string | null = null
+  let totalTexto: string | null = null
+  borrar(new RegExp(VALOR_PUNTAJE, 'g'), (m) => { valor = cifraDe(m).valor; valorTexto = cifraDe(m).texto })
+  borrar(new RegExp(TOTAL_PUNTAJE, 'g'), (m) => { if (total === null) { total = cifraDe(m).valor; totalTexto = cifraDe(m).texto } })
   borrar(/^([ \t]*)(\d+)\s*(?:-|–|—|a)\s*(\d+)\s*(puntos?|aciertos?|reactivos?|respuestas?(?:\s+correctas)?)?\s*[:=—–-]/gm, (m) => {
     const a = Number(m[2]); const b = Number(m[3])
     // Posición del límite inferior (para una normalización de un solo número).
@@ -776,7 +783,7 @@ export function lecturaPuntaje(seccion: string): LecturaPuntaje {
   borrar(/(\d+(?:[.,]\d+)?)\s*puntos?\s*=\s*10\b/g, (m) => { denominadores.push(numeroDe(m[1])) })
   const penalizacion = /\b(?:resta|restan|penaliz|negativ|descuent)/.test(normal(seccion))
   const resto = [...t.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => numeroDe(m[0]))
-  return { valor, total, rangos, denominadores, ponderaciones, penalizacion, resto }
+  return { valor, total, rangos, denominadores, ponderaciones, penalizacion, resto, equivalencias, valorTexto, totalTexto }
 }
 // Evaluación de la sección con N reactivos. anterior: la sección y la
 // cantidad previas (ampliación): dan el valor implícito y detectan cifras
@@ -787,7 +794,7 @@ export function evaluarPuntaje(seccion: string, n: number, anterior: { seccion: 
   const l = lecturaPuntaje(seccion)
   const a = anterior ? lecturaPuntaje(anterior.seccion) : null
   const problemas = new Set<Incoherencia>()
-  const hayAlgo = l.total !== null || l.rangos.length > 0 || l.denominadores.length > 0 || l.ponderaciones.length > 0
+  const hayAlgo = l.total !== null || l.rangos.length > 0 || l.denominadores.length > 0 || l.ponderaciones.length > 0 || !!l.equivalencias?.length
   const valor = l.valor ?? a?.valor ?? (a && a.total !== null && anterior ? a.total / anterior.n : null) ?? (l.total !== null && !anterior && n ? l.total / n : null)
   if (!hayAlgo) return { lectura: l, verificable: true, total: l.valor !== null ? l.valor * n : null, minimo: null, problemas: [] }
   if (valor === null || !n) return { lectura: l, verificable: false, total: l.total, minimo: null, problemas: [] }
@@ -811,6 +818,8 @@ export function evaluarPuntaje(seccion: string, n: number, anterior: { seccion: 
     }
   }
   if (l.denominadores.some((d) => Math.abs(d - total) > 1e-9)) problemas.add('puntaje_incoherente')
+  // Cada equivalencia vale lo que dice el valor por reactivo («N correctos = T puntos»).
+  if ((l.equivalencias ?? []).some((e) => e.reactivos > n || Math.abs(e.puntos - e.reactivos * valor) > 1e-9)) problemas.add('puntaje_incoherente')
   if (l.ponderaciones.length) {
     if (Math.abs(l.ponderaciones.reduce((s, p) => s + p.puntos, 0) - total) > 1e-9) problemas.add('puntaje_incoherente')
     if (l.ponderaciones.every((p) => p.desde !== null)) {
@@ -830,6 +839,50 @@ export function evaluarPuntaje(seccion: string, n: number, anterior: { seccion: 
 export const NUMEROS: Record<string, number> = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20, veintiun: 21, veintiuno: 21, veintiuna: 21, veintidos: 22, veintitres: 23, veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29, treinta: 30 }
 const PALABRAS_ESCRITAS: Record<number, string> = { 2: 'dos', 3: 'tres', 4: 'cuatro', 5: 'cinco', 6: 'seis', 7: 'siete', 8: 'ocho', 9: 'nueve', 10: 'diez', 11: 'once', 12: 'doce', 13: 'trece', 14: 'catorce', 15: 'quince', 16: 'dieciséis', 17: 'diecisiete', 18: 'dieciocho', 19: 'diecinueve', 20: 'veinte' }
 export const valorNumero = (t: string) => (/^\d+$/.test(t) ? Number(t) : NUMEROS[t] ?? 0)
+// ---------- Puntaje exacto (aritmética racional existente) ----------
+// Racional EXACTO desde la cifra escrita («1.6», «1,5», «3/4»): la fuente de
+// toda operación de puntaje; nunca se reconstruye desde un Number.
+export type Racional = Q
+export const racionalDeCifra = (cifra: string): Q | null => racional(cifra.trim())
+export const productoRacional = (v: Q, n: number): Q => q(v[0] * n, v[1])
+export const cocienteRacional = (t: Q, n: number): Q => q(t[0], t[1] * n)
+export const valorDeRacional = (v: Q): number => v[0] / v[1]
+// Valor por reactivo: su cifra escrita o, si es implícito, el cociente exacto
+// del total escrito entre los reactivos.
+export function valorPuntajeRacional(o: { valor?: string | null; total?: string | null; reactivos: number }): Q | null {
+  if (o.valor) return racionalDeCifra(o.valor)
+  const t = o.total ? racionalDeCifra(o.total) : null
+  return t && o.reactivos ? cocienteRacional(t, o.reactivos) : null
+}
+// Escritura decimal exacta de un racional (denominador con solo 2 y 5), con
+// el separador del documento; null si no tiene escritura decimal finita.
+export function escribirRacional(v: Q, separador: ',' | '.' = '.'): string | null {
+  let d = v[1]
+  while (d % 2 === 0) d /= 2
+  while (d % 5 === 0) d /= 5
+  if (d !== 1) return null
+  const den = v[1]
+  const signo = v[0] < 0 ? '-' : ''
+  const num = Math.abs(v[0])
+  let resto = num % den
+  let decimales = ''
+  while (resto) { resto *= 10; decimales += String(Math.floor(resto / den)); resto %= den }
+  return `${signo}${Math.floor(num / den)}${decimales ? `${separador}${decimales}` : ''}`
+}
+// Total exacto con la forma de la cifra anterior (entero: cifra o palabra).
+export function escribirTotalRacional(anterior: string, v: Q, separador: ',' | '.'): string | null {
+  return v[1] === 1 ? escribirCifra(anterior, v[0]) : escribirRacional(v, separador)
+}
+// Separador decimal que usa el documento (su primera cifra decimal); «.» si no hay.
+export const separadorDecimal = (texto: string): ',' | '.' => (texto.match(/\d([.,])\d/)?.[1] as ',' | '.' | undefined) ?? '.'
+// Total de puntos que el docente pidió expresamente («sobre 10», «calificación
+// de 10», «un total de 20 puntos»); null si no lo dice.
+export function totalSolicitado(mensaje: string): number | null {
+  const n = normal(mensaje)
+  const m = n.match(/\b(?:calificacion|escala|nota)\s+(?:maxima\s+)?(?:de|sobre)\s+(\d+(?:[.,]\d+)?)\b|\bsobre\s+(\d+(?:[.,]\d+)?)\s*(?:puntos)?\b|\b(?:total|maximo|valor\s+total)\s+de\s+(\d+(?:[.,]\d+)?)\s*puntos\b|\bque\s+(?:valga|sume|valgan|sumen)\s+(\d+(?:[.,]\d+)?)\s*puntos\b/)
+  const g = m?.slice(1).find((x) => x !== undefined)
+  return g ? numeroDe(g) : null
+}
 // Cifra nueva con la MISMA forma que la anterior (cifra o palabra, y sus
 // mayúsculas); una palabra sin forma escrita conocida pasa a cifra.
 export function escribirCifra(anterior: string, valor: number): string {

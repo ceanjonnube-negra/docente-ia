@@ -85,6 +85,23 @@ export function perfilDeMaterialSolicitado(mensaje: string): { tipos: ('evaluaci
   return { tipos, riesgo: 'alto' }
 }
 
+// ¿El docente dicta reactivos (con sus opciones) y pide reproducirlos tal cual?
+// Solo marcadores explícitos de literalidad («tal cual», «textualmente»,
+// «literal», «exactamente así», «sin cambiarla»); «conserva intactas las
+// preguntas anteriores» habla de OTRO contenido y no cuenta.
+const OPCIONES_DICTADAS = /(?:^|\s)a\)\s*\S[\s\S]*?(?:^|\s)b\)\s*\S/m
+const LITERAL = /\b(tal cual|textualmente|literal(?:mente)?|exactamente (?:como|asi|igual)|al pie de la letra|sin (?:cambiar|modificar)(?:la|lo|las|los)?\b(?! (?:las|los) (?:anteriores|demas|otras|otros)))/
+export function pideReproduccionLiteral(mensaje: string): boolean {
+  const n = mensaje.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  return OPCIONES_DICTADAS.test(n) && LITERAL.test(n)
+}
+// Reactivos del material cuyo enunciado dictó el docente (aparece en su mensaje).
+export function reactivosDictados(mensaje: string, enunciados: { numero: number; enunciado: string }[]): number[] {
+  const plano = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim()
+  const m = plano(mensaje)
+  return enunciados.filter((r) => { const e = plano(r.enunciado).replace(/^\d+\s+/, ''); return e.length >= 15 && m.includes(e) }).map((r) => r.numero)
+}
+
 // Tipo de material que declara el título de un documento («📝 CUESTIONARIO»).
 const TITULO_MATERIAL = /^(\s*📝\s*)(EXAMEN|CUESTIONARIO|ACTIVIDAD)\b/u
 export function tipoMaterialDelTexto(texto: string): TituloMaterial | null {

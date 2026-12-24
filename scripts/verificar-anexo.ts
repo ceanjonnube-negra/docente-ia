@@ -9,7 +9,7 @@
 
 import { readFileSync } from 'node:fs'
 import { construirPromptAnexo } from '../lib/asistente/documentos'
-import { actualizarReferenciasDelAnexo, conservacionSolicitada, contenidoConservado, diagnosticoDeAnexo, reactivosConservados, restaurarConservados, ensamblarAnexo, planDeAnexo, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo } from '../lib/chat/referenteDocumento'
+import { causaFormatoAnexo, normalizarAnexo, actualizarReferenciasDelAnexo, conservacionSolicitada, contenidoConservado, diagnosticoDeAnexo, reactivosConservados, restaurarConservados, ensamblarAnexo, planDeAnexo, puntajeDelAnexo, separarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo } from '../lib/chat/referenteDocumento'
 import { auditarReactivos, coherenciaDelMaterial, estructuraDe, evaluarPuntaje, lecturaPuntaje, reactivosDe, referenciasEstructurales, seccionDePuntaje, zonasDeReactivos } from '../lib/verificacion/reactivos'
 import { corregirEscalaExamen, corregirMaterial } from '../lib/verificacion/correccion'
 import { repararIntegridad, repararMaterial, residualesDe } from '../lib/verificacion/reparacion'
@@ -357,6 +357,35 @@ verificar(u15.actualizadas === 2 && u15.texto === T15b && validarAnexo(R15, u15.
 verificar(!(puntajeDelAnexo(R15, u15.texto, p15)?.problemas.length) && !residualesDe(u15.texto).length && contenidoConservado(R15, u15.texto, { nivel: 'primaria', grado: 4, fase: 4 } as never),
   '16c. Puntaje y escala coherentes, sin residuales; contenido conservado (fuentes heredables)')
 console.info('')
+
+// ---------- Formato del anexo: causa exacta y normalización inequívoca (ronda 20) ----------
+{
+  const T1P = readFileSync('scripts/fixtures/ediciones/r20-t1-estados-agua-puntaje-flotante.txt', 'utf8').replace('Cada pregunta vale 1.6 puntos.\nTotal: 9,600000000000001 puntos (6 reactivos correctos = 10 puntos).', 'Cada pregunta vale 1 punto.\nTotal: 6 puntos.')
+  const plan = diagnosticoDeAnexo(T1P).plan!
+  const R7 = '7. ¿En qué año inició la Independencia de México?\n\na) 1810\nb) 1821\nc) 1857\nd) 1910'
+  const P7 = '📊 PUNTAJE\nCada pregunta vale 1 punto.\nTotal: 7 puntos.'
+  const causas = [
+    ['sin_separadores', `${R7}\n\n${P7}`], ['orden', `@@PUNTAJE@@\n${P7}\n@@REACTIVOS_NUEVOS@@\n${R7}\n@@CLAVES_NUEVAS@@\nPregunta 7 — Respuesta correcta: a) 1810`],
+    ['separador_repetido', `@@REACTIVOS_NUEVOS@@\n${R7}\n@@REACTIVOS_NUEVOS@@\n${R7}`], ['sin_reactivos', '@@REACTIVOS_NUEVOS@@\n\n@@CLAVES_NUEVAS@@\nx'],
+    ['sin_claves', `@@REACTIVOS_NUEVOS@@\n${R7}\n@@PUNTAJE@@\n${P7}`],
+  ] as const
+  verificar(plan.modo === 'agrupada' && causas.every(([c, g]) => causaFormatoAnexo(g, plan) === c && separarAnexo(g, plan) === null) && causaFormatoAnexo(`@@REACTIVOS_NUEVOS@@\n${R7}\n@@CLAVES_NUEVAS@@\nPregunta 7 — Respuesta correcta: a) 1810\n@@PUNTAJE@@\n${P7}`, plan) === null,
+    '20a. Causa exacta del formato del anexo (sin separadores, orden, separador repetido, sin reactivos, sin claves), sin contenido')
+  const intercalado = `@@REACTIVOS_NUEVOS@@\n${R7}\n\nRespuesta correcta: a) 1810\nEl movimiento de Independencia inició en 1810 con el Grito de Dolores.\n@@PUNTAJE@@\n${P7}`
+  const norm = normalizarAnexo(intercalado, plan, T1P)
+  const ensamblado = norm ? ensamblarAnexo(T1P, plan, norm) : ''
+  verificar(!!norm && norm.claves === 'Pregunta 7 — Respuesta correcta: a) 1810\nEl movimiento de Independencia inició en 1810 con el Grito de Dolores.' && norm.reactivos === R7 && norm.puntaje === P7
+    && validarAnexo(T1P, ensamblado, plan, 1) === null && ensamblado.startsWith(T1P.slice(0, plan.insercionReactivos)),
+    '20b. Clave intercalada cuando el documento las agrupa: se traslada sin ambigüedad con el formato real de sus claves («Pregunta 7 — Respuesta correcta: a) 1810»); el ensamblado pasa todas las validaciones del anexo')
+  const ambiguos = [
+    `@@REACTIVOS_NUEVOS@@\n${R7}\n@@PUNTAJE@@\n${P7}`,
+    `@@REACTIVOS_NUEVOS@@\n${R7}\n\nRespuesta correcta: e) 1999\n@@PUNTAJE@@\n${P7}`,
+    `@@REACTIVOS_NUEVOS@@\n${R7}\n\nRespuesta correcta: a) 1810\nRespuesta correcta: b) 1821\n@@PUNTAJE@@\n${P7}`,
+    `@@REACTIVOS_NUEVOS@@\n${R7.replace('7.', '8.')}\n\nRespuesta correcta: a) 1810\n@@PUNTAJE@@\n${P7}`,
+  ]
+  verificar(ambiguos.every((g) => normalizarAnexo(g, plan, T1P) === null),
+    '20c. Sin interpretación segura (sin respuesta, letra inexistente, dos respuestas, numeración incorrecta): no se normaliza y el documento se conserva')
+}
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }
 console.info('Todas las pruebas pasaron.')
 })()
