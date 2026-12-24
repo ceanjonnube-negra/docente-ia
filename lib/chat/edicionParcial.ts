@@ -22,7 +22,7 @@
 import { aplicarParches, conservaFuera, huellaDe, validarParches, type Parche, type Rango } from './parches'
 import { cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, type Reactivo } from '../verificacion/reactivos'
 import { corregirClave, reescribirClave } from '../verificacion/correccion'
-import { criterioDeDefecto } from '../verificacion/criterios'
+import { criterioDeDefecto, JERARQUIA_INSTRUCCIONES } from '../verificacion/criterios'
 import { aceptarReparacion, dependenciaDeSustitucion, llamarModeloReparacion, MODELO_REPARACION, repararReactivoProgramatico, residualesDe, type DefectoReparable, type ResultadoReparacion } from '../verificacion/reparacion'
 import { explicacionNombraOtraLetra } from '../verificacion/correccion'
 import { distractoresCondicionados, reactivosDe, senalesSemanticas } from '../verificacion/reactivos'
@@ -1353,8 +1353,10 @@ function aspectosDeIncidencia(x: Incidencia): Aspecto[] | null {
   if (x.defectos.length) { const d = aspectosDeDefectos(x.defectos); if (!d) return null; d.forEach((y) => a.add(y)) }
   if (x.dependencia) a.add('explicacion')
   if (x.senales.length) { a.add('opciones'); a.add('explicacion') }
-  // Una imprecisión puede estar en cualquier parte del reactivo.
-  if (x.precision) TODOS_ASPECTOS.forEach((y) => a.add(y))
+  // Precisión (candidatura): intervención mínima — explicación, opciones y
+  // clave; NUNCA el enunciado (su objeto y su tema son del docente o del
+  // material). El enunciado solo cambia si un alcance autorizado lo incluye.
+  if (x.precision) (['explicacion', 'opciones', 'clave'] as Aspecto[]).forEach((y) => a.add(y))
   return TODOS_ASPECTOS.filter((y) => a.has(y))
 }
 
@@ -1389,7 +1391,8 @@ export function instruccionesRevisionSemantica(): string {
     'Evalúa cada distractor por su significado completo, su plausibilidad, su pertinencia pedagógica y su relación con el propósito del reactivo: no lo cambies solo por contener una condición, compartir un valor con la respuesta o repetirla en parte. Una condición legítima se conserva. Una condición artificial justifica corregir cuando, leído completo, el distractor también resulta correcto, introduce ambigüedad, permite adivinar la respuesta sin comprender el contenido o deteriora claramente la calidad del reactivo.',
     'Motivo (exactamente uno): «opciones_equivalentes» solo si dos o más opciones valen lo mismo; «condicion_irrelevante» si una condición ajena convierte en defectuoso un distractor; «condicion_pertinente» si la condición lo vuelve legítimamente incorrecto; «explicacion_incorrecta» si la explicación tiene un error de contenido u operación; «imprecision_conceptual» si un dato, concepto o término del reactivo es inexacto o impreciso (aunque la clave sea la esperada), según la evidencia disponible o el conocimiento establecido; «explicacion_desactualizada» si cita opciones o valores que ya no existen; «contradiccion» si pregunta, opciones, clave y explicación no concuerdan; «respuesta_incorrecta» si la clave no es la respuesta correcta; «sin_defecto» si no hay defecto; «ambiguedad» o «requiere_enunciado» si no se puede corregir con seguridad en las zonas que recibes (veredicto «no_reparable»).',
     'Si corriges (veredicto «corregir»), cambia lo mínimo y escribe el contenido COMPLETO de cada zona que cambies, con el mismo formato, numeración y nivel; omite las zonas que no cambian. Debe quedar exactamente una opción correcta; ningún distractor vale lo mismo que otro ni que la respuesta; la explicación demuestra la respuesta con operaciones correctas, solo menciona opciones que existen y nunca descarta como incorrecta una opción válida.',
-    'Conserva el propósito, el tema, la dificultad y el contexto curricular. No escribas claves de fuentes ni comentarios. Responde únicamente con el JSON del esquema.',
+    `${JERARQUIA_INSTRUCCIONES} Si recibes la petición del docente, respétala: nunca sustituyas su contenido, su tema ni su intención; corrige solo defectos concretos dentro de las zonas recibidas.`,
+    'Conserva el propósito, la dificultad y el contexto curricular del reactivo. No escribas claves de fuentes ni comentarios. Responde únicamente con el JSON del esquema.',
   ].join('\n')
 }
 
@@ -1429,6 +1432,8 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
   permitidos?: (numero: number) => Aspecto[] | null
   // Proponer a revisión las afirmaciones de riesgo factual o conceptual (perfil del turno).
   precision?: boolean
+  // Petición actual del docente (intención relevante; manda sobre el contexto).
+  peticion?: string
   senal?: AbortSignal
   limites?: Partial<typeof LIMITES_SEMANTICA>
 } = {}): Promise<ResultadoRevisionSemantica> {
@@ -1471,8 +1476,9 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
       return `### Reactivo ${x.numero}\nIncidencias:\n${describir(x, reactivos.find((r) => r.numero === x.numero))}\nZonas que puedes cambiar: ${zs.map((z) => z.id).join(', ')} (aspectos: ${aspectos.join(', ')}).\n${zs.map((z) => `#### Zona ${z.id}\n${z.contexto ? `Contexto (solo lectura):\n${z.contexto}\n` : ''}Contenido actual:\n${z.actual}`).join('\n\n')}`
     })
     const destino = o.destino ? `Nivel: ${o.destino.nivel ?? '-'} · grado: ${o.destino.grado ?? '-'} · fase: ${o.destino.fase ?? '-'}` : ''
+    const peticion = o.peticion?.trim() ? `Petición del docente (manda sobre el contexto del documento):\n«${o.peticion.trim().slice(0, 600)}»` : ''
     const evidencia = o.evidencia ? `Evidencia verificada del turno (referencia, no la cites):\n${o.evidencia.slice(0, L.evidencia)}` : ''
-    return [destino, evidencia, ...partes].filter(Boolean).join('\n\n')
+    return [destino, peticion, evidencia, ...partes].filter(Boolean).join('\n\n')
   }
   const system = instruccionesRevisionSemantica()
   // Presupuesto con la salida MÁXIMA permitida (no solo la entrada estimada).
@@ -1585,16 +1591,3 @@ export function residualesDeEdicion(original: string, final: string, plan: Pick<
 }
 
 
-// Restaura en «despues» las zonas de los reactivos indicados tal como estaban
-// en «antes» (contenido dictado que el docente pidió conservar literal). Si la
-// estructura no coincide, conserva «antes» completo (nunca una mezcla insegura).
-export function restaurarReactivos(antes: string, despues: string, numeros: number[]): string {
-  let t = despues
-  for (const n of [...new Set(numeros)].sort((a, b) => b - a)) {
-    const za = zonasDeReactivos(antes).filter((z) => z.numero === n)
-    const zd = zonasDeReactivos(t).filter((z) => z.numero === n)
-    if (!za.length || za.length !== zd.length) return antes
-    for (let i = zd.length - 1; i >= 0; i--) t = t.slice(0, zd[i].inicio) + antes.slice(za[i].inicio, za[i].fin) + t.slice(zd[i].fin)
-  }
-  return reactivosDe(t).length === reactivosDe(antes).length ? t : antes
-}

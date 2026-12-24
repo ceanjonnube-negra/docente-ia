@@ -299,6 +299,8 @@ export function estructuraDe(texto: string): Estructura {
   const secciones: Seccion_[] = [{ tipo: 'encabezado', titulos: [], inicio: 0, fin: texto.length, subtitulos: [] }]
   let actual: Reactivo | null = null
   let enClaves = false
+  // ¿Las claves de la sección llevan rótulo («Pregunta 1 —»)? null hasta la primera.
+  let rotuloDeClaves: boolean | null = null
   let clavesHuerfanas = 0
   // Tras un renglón vacío, el reactivo sigue solo si continúa con una opción
   // o su respuesta (p. ej. «1. 3/4 − 1/8 = ___» ⏎ ⏎ «Respuesta: …»); otro
@@ -326,11 +328,21 @@ export function estructuraDe(texto: string): Estructura {
         if (siguiente !== undefined && esRenglonDeClave(siguiente, reactivos)) { const s = secciones[secciones.length - 1]; s.titulos.push(linea.trim()); s.subtitulos.push(inicio); continue }
       }
       enClaves = esTituloDeClaves(linea)
+      rotuloDeClaves = null
       abrir(enClaves ? 'claves' : ES_PUNTAJE.test(linea) ? 'puntaje' : 'otra', linea, inicio)
       continue
     }
     if (enClaves) {
-      const m = linea.match(RENGLON_CLAVE)
+      // Encabezado de clave por su ESTRUCTURA, no solo por empezar con un número:
+      // con un espacio como único separador («3 × 4 = 12», «3 grupos de 4…»), el
+      // resto debe ser una clave («Respuesta…», «b) …»); y si la sección rotula sus
+      // claves («Pregunta 1 —»), un renglón sin ese rótulo es explicación.
+      const crudo = linea.match(RENGLON_CLAVE)
+      const separado = crudo ? /^\s*\D*\d{1,2}\s*[—–\-.):]/.test(linea) : false
+      const rotulo = crudo ? linea.slice(0, linea.search(/\d/)).trim() : ''
+      const esCabecera = !!crudo && (separado || PREFIJO_CLAVE_EN_SECCION.test(crudo[2].trim()) || claveDe(crudo[2], 0, 0, 'clave').letra !== null) && (rotuloDeClaves === null || !!rotulo === rotuloDeClaves)
+      const m = esCabecera ? crudo : null
+      if (m && rotuloDeClaves === null) rotuloDeClaves = !!rotulo
       const destino = m ? reactivos.find((r) => r.numero === Number(m[1])) : undefined
       if (m && destino) destino.claves.push(claveDe(m[2], inicio, fin, 'clave'))
       else if (m && esRenglonDeClave(`${m[1]}. ${m[2]}`, [{ numero: Number(m[1]) } as Reactivo])) clavesHuerfanas++
@@ -723,7 +735,10 @@ export type Incoherencia = 'puntaje_incoherente' | 'escala_fuera_de_rango' | 'es
 // pertenecen a nada de eso quedan en «resto».
 // rangos: abierto «inferior» («menos de 5 puntos») llega al mínimo alcanzable;
 // abierto «superior» («más de 12») llega al tope. inicio −1: sin cifra escrita.
-export type LecturaPuntaje = { equivalencias?: { reactivos: number; puntos: number }[]; valorTexto?: string | null; totalTexto?: string | null; valor: number | null; total: number | null; rangos: { bajo: number; alto: number; aciertos: boolean; inicio: number; abierto?: 'inferior' | 'superior' }[]; denominadores: number[]; ponderaciones: { puntos: number; desde: number | null; hasta: number | null }[]; penalizacion: boolean; resto: number[] }
+// calificacion: escala de calificación DISTINTA del puntaje bruto (fórmula
+// «× 10 ÷ N» y tabla «N aciertos → calificación»); sus cifras nunca cuentan
+// como puntos.
+export type LecturaPuntaje = { calificacion?: { escala: number; filas: { aciertos: number; valor: string; unidad?: 'aciertos' | 'puntos' }[] } | null; equivalencias?: { reactivos: number; puntos: number }[]; valorTexto?: string | null; totalTexto?: string | null; valor: number | null; total: number | null; rangos: { bajo: number; alto: number; aciertos: boolean; inicio: number; abierto?: 'inferior' | 'superior' }[]; denominadores: number[]; ponderaciones: { puntos: number; desde: number | null; hasta: number | null }[]; penalizacion: boolean; resto: number[] }
 const numeroDe = (t: string) => Number(t.replace(',', '.'))
 // Patrones compartidos (texto normalizado, sin acentos) de valor y total.
 const UNIDAD_PUNTAJE = String.raw`(?:pregunta|reactivo|ejercicio|problema|acierto|respuesta)s?(?:\s+correct[oa]s?)?`
@@ -763,6 +778,14 @@ export function lecturaPuntaje(seccion: string): LecturaPuntaje {
   // puntos», «3 aciertos = 3 puntos»): una cantidad de reactivos igualada a
   // puntos (nunca una operación de un reactivo: solo se lee esta sección).
   const equivalencias: { reactivos: number; puntos: number }[] = []
+  // Escala de calificación: fórmula (× E ÷ N, ÷ N × E) y tabla de conversión
+  // (renglones «N aciertos → X», «N puntos → X»: flecha, o «=» con un decimal).
+  let escala: number | null = null
+  const filas: { aciertos: number; valor: string; unidad?: 'aciertos' | 'puntos' }[] = []
+  borrar(/(?:[×x*]|por)\s*(10|100|20|5)\s*(?:÷|\/|entre)\s*(\d+(?:[.,]\d+)?)/g, (m) => { escala = Number(m[1]); denominadores.push(numeroDe(m[2])) })
+  borrar(/^[ \t]*(\d+)\s*(?:aciertos?|puntos?|respuestas?(?:\s+correctas)?|reactivos?(?:\s+correctos)?)\s*(?:→|->|⇒|=\s*(?=\d+[.,]\d))\s*(\d+(?:[.,]\d+)?)[ \t]*$/gm, (m) => { filas.push({ aciertos: Number(m[1]), valor: m[2] }) })
+  const sobre = normal(seccion).match(/\b(?:calificacion|escala|nota)\s+(?:sobre|de)\s+(10|100|20|5)\b/)
+  if (sobre) escala ??= Number(sobre[1])
   borrar(/(\d+)\s+(?:reactivos?|preguntas?|aciertos?|respuestas?)(?:\s+correct[oa]s?)?\s*=\s*(\d+(?:[.,]\d+)?)\s*puntos?\b/g, (m) => { equivalencias.push({ reactivos: Number(m[1]), puntos: numeroDe(m[2]) }) })
   let valorTexto: string | null = null
   let totalTexto: string | null = null
@@ -783,7 +806,11 @@ export function lecturaPuntaje(seccion: string): LecturaPuntaje {
   borrar(/(\d+(?:[.,]\d+)?)\s*puntos?\s*=\s*10\b/g, (m) => { denominadores.push(numeroDe(m[1])) })
   const penalizacion = /\b(?:resta|restan|penaliz|negativ|descuent)/.test(normal(seccion))
   const resto = [...t.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => numeroDe(m[0]))
-  return { valor, total, rangos, denominadores, ponderaciones, penalizacion, resto, equivalencias, valorTexto, totalTexto }
+  // Conversión declarada en puntos («16 puntos = 10 (calificación sobre 10)»):
+  // un renglón más de la escala (lectura sin borrar: el total sigue leyéndose).
+  if (escala !== null) for (const m of normal(seccion).matchAll(/(\d+(?:[.,]\d+)?)\s*puntos?\s*=\s*(\d+(?:[.,]\d+)?)\b(?!\s*(?:puntos?|aciertos?|reactivos?|preguntas?))/g)) filas.push({ aciertos: numeroDe(m[1]), valor: m[2], unidad: 'puntos' })
+  const calificacion = escala !== null || filas.length ? { escala: escala ?? 10, filas } : null
+  return { valor, total, rangos, denominadores, ponderaciones, penalizacion, resto, equivalencias, valorTexto, totalTexto, calificacion }
 }
 // Evaluación de la sección con N reactivos. anterior: la sección y la
 // cantidad previas (ampliación): dan el valor implícito y detectan cifras
@@ -794,7 +821,7 @@ export function evaluarPuntaje(seccion: string, n: number, anterior: { seccion: 
   const l = lecturaPuntaje(seccion)
   const a = anterior ? lecturaPuntaje(anterior.seccion) : null
   const problemas = new Set<Incoherencia>()
-  const hayAlgo = l.total !== null || l.rangos.length > 0 || l.denominadores.length > 0 || l.ponderaciones.length > 0 || !!l.equivalencias?.length
+  const hayAlgo = l.total !== null || l.rangos.length > 0 || l.denominadores.length > 0 || l.ponderaciones.length > 0 || !!l.equivalencias?.length || !!l.calificacion
   const valor = l.valor ?? a?.valor ?? (a && a.total !== null && anterior ? a.total / anterior.n : null) ?? (l.total !== null && !anterior && n ? l.total / n : null)
   if (!hayAlgo) return { lectura: l, verificable: true, total: l.valor !== null ? l.valor * n : null, minimo: null, problemas: [] }
   if (valor === null || !n) return { lectura: l, verificable: false, total: l.total, minimo: null, problemas: [] }
@@ -818,6 +845,23 @@ export function evaluarPuntaje(seccion: string, n: number, anterior: { seccion: 
     }
   }
   if (l.denominadores.some((d) => Math.abs(d - total) > 1e-9)) problemas.add('puntaje_incoherente')
+  // Tabla de calificación: cada renglón = aciertos × escala ÷ máximo, con el
+  // redondeo de su propia presentación (racional exacto, mitad hacia arriba).
+  if (l.calificacion?.filas.length) {
+    // Máximo según la unidad del renglón: aciertos → reactivos; puntos → total.
+    const maximoDe = (f: { aciertos: number; unidad?: 'aciertos' | 'puntos' }) => (f.unidad === 'puntos' ? total : n)
+    const maximo = l.calificacion.filas.some((f) => f.aciertos > maximoDe(f) + 1e-9) ? null : n
+    const escalaQ: Q = [l.calificacion.escala, 1]
+    const correcta = (f: { aciertos: number; valor: string; unidad?: 'aciertos' | 'puntos' }) => {
+      const d = f.valor.match(/[.,](\d+)$/)?.[1].length ?? 0
+      const base = racional(String(f.aciertos)), tope = racional(String(maximoDe(f)))
+      if (!base || !tope) return false
+      const exacto = q(base[0] * tope[1] * escalaQ[0] * 10 ** d, base[1] * tope[0])
+      const redondeado = Math.floor((2 * exacto[0] + exacto[1]) / (2 * exacto[1]))
+      return iguales(racional(f.valor), q(redondeado, 10 ** d))
+    }
+    if (maximo === null || !l.calificacion.filas.every(correcta)) problemas.add('puntaje_incoherente')
+  }
   // Cada equivalencia vale lo que dice el valor por reactivo («N correctos = T puntos»).
   if ((l.equivalencias ?? []).some((e) => e.reactivos > n || Math.abs(e.puntos - e.reactivos * valor) > 1e-9)) problemas.add('puntaje_incoherente')
   if (l.ponderaciones.length) {
@@ -827,11 +871,9 @@ export function evaluarPuntaje(seccion: string, n: number, anterior: { seccion: 
       if (orden[0].desde !== 1 || orden[orden.length - 1].hasta !== n || orden.some((p, i) => (i > 0 && p.desde !== orden[i - 1].hasta! + 1) || Math.abs(p.puntos - (p.hasta! - p.desde! + 1) * valor) > 1e-9)) problemas.add('puntaje_incoherente')
     } else if (l.ponderaciones.some((p) => p.desde !== null)) verificable = false
   }
-  // Cifras de la cantidad o del total ANTERIORES que quedaron sin actualizar.
-  if (anterior && a) {
-    const totalAnterior = a.total ?? (a.valor !== null ? a.valor * anterior.n : null)
-    if (l.resto.some((x) => (totalAnterior !== null && totalAnterior !== total && x === totalAnterior) || (anterior.n !== n && x === anterior.n))) problemas.add('puntaje_incoherente')
-  }
+  // (Una cifra anterior solo es «desactualizada» por su FUNCIÓN identificada:
+  // total, valor, equivalencia, fórmula o tabla de calificación, que se validan
+  // arriba contra el puntaje vigente; nunca por aparecer en otro renglón.)
   return { lectura: l, verificable, total, minimo, problemas: [...problemas] }
 }
 // Cantidades escritas con palabra (lectura) y su forma escrita (sustitución:

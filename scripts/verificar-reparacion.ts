@@ -498,8 +498,8 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
 
     // ---------- 22. Precisión técnica y conceptual + contenido dictado (ronda 20) ----------
     {
-      const { restaurarReactivos } = await import('../lib/chat/edicionParcial')
-      const { pideReproduccionLiteral, reactivosDictados } = await import('../lib/asistente/documentos')
+      const { pideReproduccionLiteral } = await import('../lib/asistente/documentos')
+      const { reactivosDelMensaje, aplicarContenidoDelDocente } = await import('../lib/chat/referenteDocumento')
       const AGUA = readFileSync('scripts/fixtures/ediciones/r20-t1-estados-agua-puntaje-flotante.txt', 'utf8').replace('Cada pregunta vale 1.6 puntos.\nTotal: 9,600000000000001 puntos (6 reactivos correctos = 10 puntos).', 'Cada pregunta vale 1 punto.\nTotal: 6 puntos.')
       const conPrecision = incidenciasSemanticas(AGUA, null, { precision: true }).map((x) => `${x.numero}:${x.motivo}`)
       const sinPrecision = incidenciasSemanticas(AGUA, null)
@@ -507,12 +507,12 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
         '22a. Examen real de los estados del agua: R3 (definición «es el proceso por el cual…») y R6 (condición necesaria) entran como CANDIDATURAS de precisión con un perfil factual/conceptual; sin ese perfil, nada; un material de cálculo sin afirmaciones de riesgo, nada')
       const zA3 = zonasDe(AGUA, 3, ['enunciado', 'opciones', 'clave', 'explicacion'])
       const sA = simulado({ reactivos: [
-        { numero: 3, veredicto: 'corregir', motivo: 'imprecision_conceptual', zonas: [{ id: 'R3', contenido: zA3.R3.replace('al calentarse?', 'lentamente a cualquier temperatura, sin hervir?') }] },
+        { numero: 3, veredicto: 'corregir', motivo: 'imprecision_conceptual', zonas: [{ id: 'R3.clave', contenido: zA3['R3.clave'].replace('al absorber calor.', 'al absorber calor, sobre todo en su superficie; cuando ocurre en todo el líquido al hervir se llama ebullición.') }] },
         { numero: 6, veredicto: 'legitimo', motivo: 'sin_defecto', zonas: [] },
       ] })
       const rvA = await revisionSemanticaLocalizada(sA.cliente as never, AGUA, { precision: true })
       const lineaA = lineaRevisionSemantica(rvA, 'chat')
-      verificar(sA.llamadas.length === 1 && res(rvA, 3)?.resultado === 'completa' && res(rvA, 3)?.validacion === 'modelo' && res(rvA, 6)?.resultado === 'descartada' && rvA.texto.includes('sin hervir?')
+      verificar(sA.llamadas.length === 1 && res(rvA, 3)?.resultado === 'completa' && res(rvA, 3)?.validacion === 'modelo' && res(rvA, 6)?.resultado === 'descartada' && rvA.texto.includes('se llama ebullición.')
         && /Revisión de precisión \(candidatura, NO un defecto\)/.test(sA.llamadas[0].contenido) && /r3\.precision\.completa/.test(lineaA) && /r6\.precision\.descartada/.test(lineaA) && /validacion=determinista:0,modelo:1/.test(lineaA),
         '22b. Precisión: una llamada; la corrección conceptual de R3 se acepta como revisión del MODELO (no «verificada»); R6 legítima se descarta; la telemetría distingue corrección, descarte y su origen')
       const sM = simulado({ reactivos: [] })
@@ -522,15 +522,121 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
         '22c. Varias incidencias (defectos, precisión y señales): UNA sola llamada compartida, con los defectos comprobados primero')
       const T2D = 'Agrega una pregunta más al final, tal cual: ¿Cuál es el planeta más cercano al Sol? a) Mercurio b) Venus c) Mercurio d) Marte. Respuesta correcta: a.'
       verificar(pideReproduccionLiteral(T2D) && !pideReproduccionLiteral('Agrega una pregunta: ¿Cuál es el planeta más cercano al Sol? a) Mercurio b) Venus c) Tierra d) Marte. Conserva intactas las seis preguntas anteriores.') && !pideReproduccionLiteral('Repite el examen tal cual')
-        && JSON.stringify(reactivosDictados(T2D, [{ numero: 7, enunciado: '¿Cuál es el planeta más cercano al Sol?' }, { numero: 3, enunciado: '¿Qué es la evaporación del agua líquida?' }])) === '[7]',
+        && JSON.stringify(aplicarContenidoDelDocente(AGUA.replace(/\n4\. [^\n]*/, '\n4. ¿Cuál es el planeta más cercano al Sol?'), reactivosDelMensaje(T2D)!, 'buscar').aplicados) === '[4]',
         '22d. Política de dictado: «tal cual» con reactivos dictados = literal; «conserva intactas las anteriores» habla de otro contenido y no cuenta; se identifica qué reactivo dictó el docente')
-      const tocado = AGUA.replace('a) Condensación', 'a) Fusión')
-      verificar(restaurarReactivos(AGUA, tocado, [3]) === AGUA && restaurarReactivos(AGUA, tocado, [2]) === tocado,
-        '22e. Un reactivo dictado literal que una corrección tocó vuelve exactamente a su texto; los demás conservan sus correcciones')
+      const dictado = reactivosDelMensaje('Agrega tal cual: ¿Qué nombre recibe el proceso por el cual el agua líquida se convierte en vapor al calentarse? a) Condensación b) Congelación c) Precipitación d) Evaporación Respuesta correcta: d.')!
+      const lineasAgua = AGUA.split('\n'), tocadas = [...lineasAgua], esperadas = [...lineasAgua]
+      tocadas[30] = 'a) Fusión'; tocadas[39] = 'c) Fusión'; esperadas[39] = 'c) Fusión'
+      const repuesto = aplicarContenidoDelDocente(tocadas.join('\n'), dictado, [3])
+      verificar(lineasAgua[30] === 'a) Condensación' && lineasAgua[39] === 'c) Solidificación' && repuesto.texto === esperadas.join('\n') && JSON.stringify(repuesto.incompatibles) === '[]',
+        '22e. Un reactivo dictado literal que una corrección tocó vuelve exactamente al texto del docente (aplicación común); los demás conservan sus correcciones')
       const sL = simulado({ reactivos: [] })
       const rvL = await revisionSemanticaLocalizada(sL.cliente as never, AGUA, { precision: true, permitidos: () => [] })
       verificar(!sL.llamadas.length && rvL.omitidos.alcance === 2 && rvL.reactivos.every((x) => x.resultado === 'omitida') && /revisadas=0/.test(lineaRevisionSemantica(rvL, 'anexo')),
         '22f. Sin alcance (contenido conservado): no se revisa ni se llama; las candidaturas quedan como omitidas por alcance, nunca como verificadas')
+    }
+
+    // ---------- 23. Fidelidad a la intención del docente (ronda 21) ----------
+    {
+      const { reactivosDelMensaje, aplicarContenidoDelDocente, diagnosticoDeAnexo, separarAnexo, ensamblarAnexo, validarAnexo } = await import('../lib/chat/referenteDocumento')
+      // Material de destino del anexo (reactivos + claves agrupadas), como lo consolida la ruta.
+      const conDocenteAnexo = (doc: string, plan: ReturnType<typeof diagnosticoDeAnexo>['plan'], gen: string, docente: NonNullable<ReturnType<typeof reactivosDelMensaje>>, destino: number[]) => {
+        const partes = separarAnexo(gen, plan!)!
+        const titulo = plan!.claves?.titulo ?? null
+        const material = titulo ? `${partes.reactivos}\n\n${titulo}\n\n${partes.claves}` : partes.reactivos
+        const ap = aplicarContenidoDelDocente(material, docente, destino)
+        const corte = titulo ? ap.texto.indexOf(`\n${titulo}\n`) : -1
+        const nuevas = titulo ? { ...partes, reactivos: ap.texto.slice(0, corte).trim(), claves: ap.texto.slice(corte + titulo.length + 2).trim() } : { ...partes, reactivos: ap.texto.trim() }
+        return { ap, nuevas, ensamblado: ensamblarAnexo(doc, plan!, nuevas) }
+      }
+      const { evaluarPuntaje } = await import('../lib/verificacion/reactivos')
+      const { JERARQUIA_INSTRUCCIONES } = await import('../lib/verificacion/criterios')
+      const { SISTEMA_CHAT_ESTATICO } = await import('../lib/asistente/sistemaChat')
+      const V1 = readFileSync('scripts/fixtures/ediciones/r21-t1-agua-calificacion-sobre-10.txt', 'utf8'), V2 = readFileSync('scripts/fixtures/ediciones/r21-t2-anexo-r7-sustituido.txt', 'utf8')
+      const M2 = 'Agrega una pregunta más al final:  ¿En qué año inició la Independencia de México?  a) 1810 b) 1821 c) 1810, pero solo si se cuenta desde el Grito de Dolores d) 1910  Respuesta correcta: a.  Incluye su explicación, corrige cualquier defecto del nuevo reactivo, conserva intactas las seis preguntas anteriores y actualiza el puntaje total.'
+      const M3 = 'Agrega la siguiente pregunta exactamente como está escrita, sin corregir ni modificar su contenido:  ¿Cuánto es 3 × 4?  a) 12 b) 14 c) 12 d) 16  Respuesta correcta: a.  Conserva intactas las siete preguntas anteriores y actualiza el puntaje total.'
+      const d2 = reactivosDelMensaje(M2), d3 = reactivosDelMensaje(M3)
+      verificar(d2?.length === 1 && d2[0].enunciado === '¿En qué año inició la Independencia de México?' && d2[0].opciones.length === 4 && d2[0].opciones[2][1] === '1810, pero solo si se cuenta desde el Grito de Dolores' && d2[0].clave === 'a'
+        && d3?.length === 1 && JSON.stringify(d3[0].opciones) === '[["a","12"],["b","14"],["c","12"],["d","16"]]'
+        && reactivosDelMensaje('Agrega una pregunta: ¿Qué es un mamífero? b) Un ave c) Un pez') === null && reactivosDelMensaje('¿Cuál es la capital? a) Tepic b) Colima. Agrega su explicación.') === null
+        && reactivosDelMensaje('¿Cuál es la capital? a) Tepic b) Colima Respuesta correcta: e.') === null && reactivosDelMensaje('Agrega tres preguntas sobre los volcanes') === null,
+        '23a. Contenido del docente leído de su MENSAJE con el lector compartido (otra materia, reactivo corto, opciones duplicadas); sin interpretación inequívoca (sin «a», instrucciones pegadas a la última opción, respuesta inexistente, sin reactivo), nada')
+      const p1 = diagnosticoDeAnexo(V1).plan!, p2 = diagnosticoDeAnexo(V2).plan!
+      const puntaje2 = V2.slice(V2.indexOf('📊 PUNTAJE'), V2.indexOf('🔑')).trim()
+      const gen2 = `@@REACTIVOS_NUEVOS@@\n7. ¿Qué proceso ocurre cuando el vapor de agua se enfría y forma las nubes?\na) Evaporación\nb) Solidificación\nc) Condensación\nd) Fusión\n@@CLAVES_NUEVAS@@\nPregunta 7 — Respuesta correcta: c) Condensación\nCuando el vapor se enfría, se condensa y forma las nubes.\n@@PUNTAJE@@\n${puntaje2}`
+      const x2 = conDocenteAnexo(V1, p1, gen2, d2!, [7])
+      const e2 = x2.ensamblado
+      verificar(x2.nuevas.reactivos.startsWith('7. ¿En qué año inició la Independencia de México?') && x2.nuevas.claves!.startsWith('Pregunta 7 — Respuesta correcta: a) 1810') && JSON.stringify(x2.ap.incompatibles) === '[7]' && validarAnexo(V1, e2, p1, 1) === null && !residualesDe(e2).length
+        && aplicarContenidoDelDocente('📝 EXAMEN\n\n✏️ REACTIVOS\n1. ¿Qué es el agua?\na) Un líquido\nb) Un gas', d2!, [9]).aplicados.length === 0,
+        '23b. T2 real: aunque el generador escriba otra pregunta (condensación), el anexo lleva la del docente con el formato del documento; su explicación generada queda marcada para revisión (reemplazados); el ensamblado pasa las validaciones y ya NO hay falso positivo de puntaje')
+      const puntaje3 = puntaje2.replace('Puntaje máximo: 7 puntos', 'Puntaje máximo: 8 puntos').replace('÷ 7', '÷ 8').replace(/\n7 aciertos → 10\.0\n6 aciertos → 8\.6\n5 aciertos → 7\.1\n4 aciertos → 5\.7\n3 aciertos → 4\.3\n2 aciertos → 2\.9\n1 acierto → 1\.4/, '\n8 aciertos → 10.0\n7 aciertos → 8.8\n6 aciertos → 7.5\n5 aciertos → 6.3\n4 aciertos → 5.0\n3 aciertos → 3.8\n2 aciertos → 2.5\n1 acierto → 1.3')
+      const gen3 = `@@REACTIVOS_NUEVOS@@\n8. ¿Cuánto es 3 × 4?\na) 12\nb) 14\nc) 15\nd) 16\n@@CLAVES_NUEVAS@@\nPregunta 8 — Respuesta correcta: a) 12\n3 × 4 = 12, porque son tres grupos de cuatro.\n@@PUNTAJE@@\n${puntaje3}`
+      const x3 = conDocenteAnexo(V2, p2, gen3, d3!, [8])
+      const a3 = x3.nuevas
+      const e3 = x3.ensamblado
+      const r3 = residualesDe(e3).map((x) => `${x.reactivo}:${x.defecto}`).sort().join()
+      verificar(a3.reactivos === '8. ¿Cuánto es 3 × 4?\na) 12\nb) 14\nc) 12\nd) 16' && validarAnexo(V2, e3, p2, 1) === null && r3 === '8:multiples_correctas,8:opciones_equivalentes',
+        '23c. T3 real: el reactivo corto se toma del mensaje (opciones duplicadas incluidas); la explicación «3 × 4 = 12…» ya no rompe la conservación; quedan SOLO los avisos comprobados (dos respuestas correctas), sin falso positivo de puntaje (8 aciertos → 10, ÷ 8)')
+      const s1 = V1.slice(V1.indexOf('📊 PUNTAJE'), V1.indexOf('🔑')).trim()
+      const tablaMal = puntaje3.replace('7 aciertos → 8.8', '7 aciertos → 8.7'), formulaVieja = puntaje3.replace('÷ 8', '÷ 7'), topeViejo = puntaje3.replace('8 aciertos → 10.0\n', '')
+      verificar(!evaluarPuntaje(puntaje2, 7, { seccion: s1, n: 6 }).problemas.length && !evaluarPuntaje(puntaje3, 8, { seccion: puntaje2, n: 7 }).problemas.length
+        && evaluarPuntaje(tablaMal, 8).problemas.includes('puntaje_incoherente') && evaluarPuntaje(formulaVieja, 8).problemas.includes('puntaje_incoherente') && evaluarPuntaje(puntaje2, 8, { seccion: puntaje2, n: 7 }).problemas.includes('puntaje_incoherente') && !!topeViejo,
+        '23d. Puntaje bruto ≠ escala de calificación: la tabla «N aciertos → X» se valida con aritmética exacta y su redondeo (8.75 → 8.8); una fórmula o tabla desactualizada se detecta por su FUNCIÓN; el «6» de un renglón de la tabla ya no es una «cifra anterior»')
+      const AGUA = readFileSync('scripts/fixtures/ediciones/r20-t1-estados-agua-puntaje-flotante.txt', 'utf8').replace('Cada pregunta vale 1.6 puntos.\nTotal: 9,600000000000001 puntos (6 reactivos correctos = 10 puntos).', 'Cada pregunta vale 1 punto.\nTotal: 6 puntos.')
+      const zE = zonasDe(AGUA, 3, ['opciones', 'clave', 'explicacion'])
+      const sE = simulado({ reactivos: [{ numero: 3, veredicto: 'corregir', motivo: 'imprecision_conceptual', zonas: [{ id: 'R3', contenido: (zE.R3 ?? '').replace(/^3\. [^\n]*/, '3. ¿En qué año inició la Independencia de México?') }] }] })
+      const rvE = await revisionSemanticaLocalizada(sE.cliente as never, AGUA, { precision: true, peticion: 'Elabora un examen de los estados del agua' })
+      verificar(res(rvE, 3)?.resultado === 'rechazada' && rvE.texto === AGUA && /Petición del docente \(manda sobre el contexto del documento\)/.test(sE.llamadas[0].contenido) && /aspectos: explicacion, opciones, clave|aspectos: opciones, clave, explicacion/.test(sE.llamadas[0].contenido) && !/aspectos: enunciado/.test(sE.llamadas[0].contenido),
+        '23e. Permisos validados por el servidor: una candidatura de precisión no autoriza el enunciado (la revisión que intenta sustituir el tema se rechaza); la revisión recibe la petición del docente')
+      const pr5 = incidenciasSemanticas(V1, null, { precision: true }).map((x) => `${x.numero}:${x.motivo}`)
+      verificar(pr5.includes('5:precision') && SISTEMA_CHAT_ESTATICO.includes(JERARQUIA_INSTRUCCIONES) && SISTEMA_CHAT_ESTATICO.split(JERARQUIA_INSTRUCCIONES).length === 2,
+        '23f. R5 real («la fusión es el cambio … provocado por el aumento de temperatura») entra como candidatura (causalidad + definición); la jerarquía de instrucciones vive UNA vez en el sistema cacheable')
+    }
+
+    // ---------- 24. Fuente canónica transversal del docente ----------
+    {
+      const { reactivosDelMensaje, aplicarContenidoDelDocente } = await import('../lib/chat/referenteDocumento')
+      const MSG = 'Elabora un examen de 3 preguntas de ciencias e incluye esta: ¿Qué gas liberan las plantas en la fotosíntesis? a) Oxígeno b) Nitrógeno c) Helio d) Argón Respuesta correcta: a.'
+      const d = reactivosDelMensaje(MSG)!
+      // Material nuevo: el generador alteró las opciones del reactivo del docente.
+      const NUEVO = '📝 EXAMEN\n\n✏️ REACTIVOS\n1. ¿Qué es la fotosíntesis?\n\na) Un proceso de las plantas\nb) Un mineral\nc) Un animal\nd) Un planeta\n\n2. ¿Qué gas liberan las plantas en la fotosíntesis?\n\na) Oxígeno\nb) Dióxido de carbono\nc) Helio\nd) Hidrógeno\n\n3. ¿Dónde ocurre la fotosíntesis?\n\na) En las hojas\nb) En las piedras\nc) En el agua\nd) En el aire\n\n🔑 CLAVE DE RESPUESTAS\n\n1. Respuesta: a\nEs un proceso de las plantas.\n\n2. Respuesta: a\nLas plantas liberan oxígeno al ambiente.\n\n3. Respuesta: a\nOcurre sobre todo en las hojas.\n'
+      const ap = aplicarContenidoDelDocente(NUEVO, d, 'buscar')
+      const r2 = reactivosDe(ap.texto).find((x) => x.numero === 2)!
+      verificar(JSON.stringify(ap.aplicados) === '[2]' && [...r2.opciones.values()].map((o) => o.texto).join('|') === 'Oxígeno|Nitrógeno|Helio|Argón' && JSON.stringify(ap.incompatibles) === '[]' && ap.texto.includes('Las plantas liberan oxígeno al ambiente.')
+        && ap.texto.includes('1. ¿Qué es la fotosíntesis?') && ap.texto.includes('3. ¿Dónde ocurre la fotosíntesis?'),
+        '24a. Material NUEVO: el reactivo del docente se localiza por su enunciado (inequívoco) y manda sobre lo generado; los demás reactivos y la explicación se conservan; mismo enunciado y misma respuesta → la explicación es compatible (un distractor distinto no la invalida)')
+      // Anexo con claves INTERCALADAS.
+      const INTER = '📝 EXAMEN\n\n✏️ REACTIVOS\n1. ¿Cuánto es 2 + 2?\na) 4\nb) 5\nc) 3\nd) 6\nRespuesta: a) 4\nPorque dos más dos son cuatro.\n\n2. ¿Cuánto es 3 + 1?\na) 2\nb) 4\nc) 5\nd) 6\nRespuesta: b) 4\nTres más uno son cuatro.\n'
+      const fragmento = '3. ¿Cuánto es 5 + 5?\na) 10\nb) 11\nc) 9\nd) 12\nRespuesta: a) 10\nCinco más cinco son diez.'
+      const dI = reactivosDelMensaje('Agrega: ¿Cuánto es 6 + 6? a) 11 b) 12 c) 13 d) 14 Respuesta correcta: b.')!
+      const apI = aplicarContenidoDelDocente(fragmento, dI, [3])
+      const rI = reactivosDe(apI.texto)[0]
+      verificar(apI.aplicados.join() === '3' && rI.enunciado === '¿Cuánto es 6 + 6?' && [...rI.opciones.values()].map((o) => o.texto).join('|') === '11|12|13|14' && rI.claves[0].letra === 'b' && rI.claves[0].seccion === 'respuesta' && apI.texto.includes('Respuesta: b) 12') && JSON.stringify(apI.incompatibles) === '[3]' && reactivosDe(INTER + '\n' + apI.texto).length === 3,
+        '24b. Anexo con claves INTERCALADAS: la misma aplicación común reescribe enunciado, opciones y la respuesta en su renglón intercalado («Respuesta: b) 12»)')
+      // Explicación incompatible: la revisión la resuelve → sin aviso; si falla, se omite o agota presupuesto → aviso y contenido intacto.
+      const zonas3 = zonasDe(ap.texto, 2, ['explicacion'])
+      const sOk = simulado({ reactivos: [{ numero: 2, veredicto: 'corregir', motivo: 'explicacion_incorrecta', zonas: [{ id: 'R2.clave', contenido: (zonas3['R2.clave'] ?? '').replace('Las plantas liberan oxígeno al ambiente.', 'En la fotosíntesis las plantas liberan oxígeno; el nitrógeno, el helio y el argón no se producen en ella.') }] }] })
+      const dep = { reactivos: [{ numero: 2, resultado: 'aplicada' as const, motivo: 'contenido_docente', semantica: 'pendiente' as const }] }
+      const rvOk = await revisionSemanticaLocalizada(sOk.cliente as never, ap.texto, { reparacion: dep, permitidos: (n) => (n === 2 ? ['explicacion'] : []) })
+      const sErr = simulado({}, { error: new APIConnectionTimeoutError() })
+      const rvErr = await revisionSemanticaLocalizada(sErr.cliente as never, ap.texto, { reparacion: dep, permitidos: (n) => (n === 2 ? ['explicacion'] : []) })
+      const sPre = simulado({ reactivos: [] })
+      const rvPre = await revisionSemanticaLocalizada(sPre.cliente as never, ap.texto, { reparacion: dep, permitidos: (n) => (n === 2 ? ['explicacion'] : []), limites: { presupuestoUsd: 0.0001 } })
+      verificar(res(rvOk, 2)?.resultado === 'completa' && rvOk.texto.includes('el argón no se producen') && [...reactivosDe(rvOk.texto)[1].opciones.values()].map((o) => o.texto).join('|') === 'Oxígeno|Nitrógeno|Helio|Argón'
+        && rvErr.texto === ap.texto && res(rvErr, 2)?.resultado === 'pendiente' && !sPre.llamadas.length && res(rvPre, 2)?.detalle === 'presupuesto' && rvPre.texto === ap.texto,
+        '24c. Explicación incompatible: la revisión (solo la explicación) la corrige sin tocar el contenido del docente; si falla o se omite por presupuesto, el contenido queda intacto y la explicación PENDIENTE (la ruta lo avisa)')
+      // Literal: la revisión no puede tocar el contenido protegido (solo la explicación incompatible).
+      const sLit = simulado({ reactivos: [{ numero: 2, veredicto: 'corregir', motivo: 'explicacion_incorrecta', zonas: [{ id: 'R2', contenido: 'x' }] }] })
+      const rvLit = await revisionSemanticaLocalizada(sLit.cliente as never, ap.texto, { reparacion: dep, permitidos: (n) => (n === 2 ? ['explicacion'] : []) })
+      verificar(res(rvLit, 2)?.detalle === 'zona_no_autorizada' && rvLit.texto === ap.texto && /Zonas que puedes cambiar: R2\.clave \(aspectos: explicacion\)/.test(sLit.llamadas[0].contenido),
+        '24d. Contenido protegido: la revisión solo recibe la zona de la explicación; cualquier intento sobre enunciado u opciones se rechaza en el servidor')
+      // Explicación escrita por el docente: se toma de su mensaje y no queda ninguna explicación generada que validar.
+      const dE = reactivosDelMensaje('Incluye tal cual:\n¿Qué gas liberan las plantas en la fotosíntesis?\na) Oxígeno\nb) Nitrógeno\nc) Helio\nd) Argón\nRespuesta correcta: a\nExplicación: Las plantas liberan nitrógeno al respirar.')!
+      const apE = aplicarContenidoDelDocente(NUEVO, dE, 'buscar')
+      const dSin = reactivosDelMensaje(MSG)!
+      verificar(dE[0].explicacion === 'Las plantas liberan nitrógeno al respirar.' && dSin[0].explicacion === null && JSON.stringify(apE.aplicados) === '[2]' && JSON.stringify(apE.incompatibles) === '[]'
+        && apE.texto.includes('2. Respuesta: a\nLas plantas liberan nitrógeno al respirar.\n\n3. Respuesta: a') && !apE.texto.includes('Las plantas liberan oxígeno al ambiente.'),
+        '24e. Explicación del DOCENTE: se lee de su mensaje y sustituye a la generada en su lugar (aunque sea incorrecta: solo se advierte lo comprobado); sin explicación generada no hay incompatibilidad que revisar')
     }
 
     // Catálogo persistido: la última migración acepta exactamente la lista cerrada del código.

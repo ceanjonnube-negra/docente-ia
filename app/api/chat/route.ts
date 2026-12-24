@@ -10,7 +10,7 @@ import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesd
 import { MENSAJE_AJUSTE_SIN_IDENTIDAD } from '@/lib/planeacion/aprobarAjuste'
 import { alcanceDeInstruccion, mencionaCurricular, baseVigente, construirBorradorAjustado, contextoParaAjuste, continuarAjuste, huellaBorrador, registrarAjuste, ETIQUETA_AJUSTE, type BaseAjuste } from '@/lib/planeacion/modificarPlaneacion'
 import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferenciaPlaneacion, pideModificar, resolverModificacionGuardada, ultimaRespuestaEsPregunta, versionConsultada } from '@/lib/planeacion/consultaPlaneaciones'
-import { pideReproduccionLiteral, reactivosDictados, perfilDeMaterialSolicitado, detectarSolicitudVersion, referenciaDocumento, MARCADOR_DOCUMENTO_RECUPERADO, conIdentidadMaterial, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tipoMaterialDelTexto, tipoMaterialExplicito, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
+import { pideReproduccionLiteral, perfilDeMaterialSolicitado, detectarSolicitudVersion, referenciaDocumento, MARCADOR_DOCUMENTO_RECUPERADO, conIdentidadMaterial, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tipoMaterialDelTexto, tipoMaterialExplicito, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
@@ -66,9 +66,9 @@ import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
-import { archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
+import { archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
-import { ensamblarEdicion, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, restaurarReactivos, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type ResultadoRevisionSemantica, totalDeAmpliacion, totalesDeMensaje, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
+import { ensamblarEdicion, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type ResultadoRevisionSemantica, totalDeAmpliacion, totalesDeMensaje, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
@@ -214,7 +214,10 @@ const MENSAJE_PARCIAL_NO_SEGURA = 'No pude aplicar ese cambio sin arriesgar el r
 // Corrección de un defecto detectado que no quedó resuelta: no se crea una
 // versión que aparente corregirlo.
 const MENSAJE_DEFECTO_PERSISTENTE = 'No logré corregir ese error sin modificar otras partes del documento, así que lo dejé como estaba. Puedes indicarme con más detalle cómo corregirlo.'
-const mensajeDeRechazo = (motivo: string) => (motivo === 'defecto_persistente' || motivo === 'defecto_nuevo' ? MENSAJE_DEFECTO_PERSISTENTE : MENSAJE_PARCIAL_NO_SEGURA)
+const mensajeDeRechazo = (motivo: string) => (motivo === 'defecto_persistente' || motivo === 'defecto_nuevo' ? MENSAJE_DEFECTO_PERSISTENTE : motivo === 'contenido_docente_no_aplicable' ? MENSAJE_CONTENIDO_DOCENTE_NO_APLICADO : MENSAJE_PARCIAL_NO_SEGURA)
+// Contenido escrito por el docente que no se pudo incorporar con seguridad.
+const MENSAJE_CONTENIDO_DOCENTE_NO_APLICADO = 'No pude incorporar con seguridad el reactivo que escribiste tal como lo diste, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.'
+const MENSAJE_CONTENIDO_DOCENTE_NO_INCLUIDO = 'No te entrego el material porque no pude incluir con seguridad el reactivo que escribiste tal como lo diste. No generé otro en su lugar; puedes pedírmelo de nuevo.'
 // Pedido que requiere contenido de una versión ANTERIOR: no se reconstruye
 // lo que no se puede verificar (mismo texto que la respuesta segura P2a del
 // cliente para «editar»).
@@ -1191,14 +1194,27 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // conserva el texto del paso anterior.
   // residuales: false → no calcula ni difiere los residuales (los del documento
   // completo los calcula quien ensambla; p. ej. el anexo).
-  const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion' | 'anexo' | 'parcial', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void; residuales?: boolean; permitidos?: (numero: number) => Aspecto[] | null }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; residuales: Residual[] ; residualesSemanticos?: Residual[] }> => {
+  // Contenido del docente del turno: reactivos completos de su MENSAJE (lector
+  // compartido) y si pidió conservarlos literalmente. Una sola lectura.
+  const reactivosDelDocente = reactivosDelMensaje(String(mensaje ?? ''))
+  const literalDelTurno = !!reactivosDelDocente && pideReproduccionLiteral(String(mensaje ?? ''))
+  const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion' | 'anexo' | 'parcial', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void; residuales?: boolean; permitidos?: (numero: number) => Aspecto[] | null; docente?: number[] | 'buscar' }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; residuales: Residual[] ; residualesSemanticos?: Residual[]; docenteSinAplicar?: number }> => {
     const original = texto
-    if (!contextoEducativoDelTurno) return { texto, cambio: false, cambios: [], residuales: [] }
-    // Contenido dictado con petición literal: esos reactivos no se corrigen,
-    // no se reparan ni se revisan; solo reciben sus avisos (residuales).
-    const dictados = pideReproduccionLiteral(String(mensaje ?? '')) ? reactivosDictados(String(mensaje ?? ''), reactivosDe(texto).map((r) => ({ numero: r.numero, enunciado: r.enunciado }))) : []
-    let actual = conIdentidadMaterial(texto, o.tipo)
-    if (actual !== texto) console.log(`[DOCUMENTO] identidad explícita · ${tipoMaterialDelTexto(texto)} → ${o.tipo} · ruta=${ruta}`)
+    // Contenido del docente (fuente de verdad, COMÚN a todas las rutas): sus
+    // reactivos, leídos de su mensaje, se aplican sobre este material en su
+    // formato de destino ANTES de cualquier corrección; o.docente dice a qué
+    // número va cada uno (o 'buscar' por su enunciado en un material nuevo).
+    const aplicacion = o.docente && reactivosDelDocente ? aplicarContenidoDelDocente(texto, reactivosDelDocente, o.docente) : null
+    if (aplicacion) console.log(`[DOCENTE] ruta=${ruta} reactivos=${reactivosDelDocente!.length} aplicados=${aplicacion.aplicados.join(',') || '-'} incompatibles=${aplicacion.incompatibles.join(',') || '-'} sin_aplicar=${aplicacion.sinAplicar} literal=${literalDelTurno ? 'si' : 'no'}`)
+    const conDocente = aplicacion?.texto ?? texto
+    const docenteSinAplicar = aplicacion?.sinAplicar ?? 0
+    if (!contextoEducativoDelTurno) return { texto: conDocente, cambio: conDocente !== original, cambios: cambiosPorRenglon(original, conDocente), residuales: [], docenteSinAplicar }
+    // Literal: los reactivos del docente aplicados no se corrigen, no se reparan
+    // ni se revisan (salvo una explicación generada incompatible); solo avisos.
+    const dictados = literalDelTurno ? aplicacion?.aplicados ?? [] : []
+    const incompatibles = aplicacion?.incompatibles ?? []
+    let actual = conIdentidadMaterial(conDocente, o.tipo)
+    if (actual !== conDocente) console.log(`[DOCUMENTO] identidad explícita · ${tipoMaterialDelTexto(texto)} → ${o.tipo} · ruta=${ruta}`)
     let reparacion: ReturnType<typeof corregirMaterial>['reparacion'] | null = null
     // Integridad estructural ANTES de cualquier cálculo: lectura completa,
     // reparación inequívoca por código y, si no, residual explícito.
@@ -1256,10 +1272,16 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       cancelacion.verificar('revision_semantica')
       const latido = o.latir ? setInterval(o.latir, 5_000) : null
       try {
-        const permitidos = dictados.length ? (n: number) => (dictados.includes(n) ? [] : o.permitidos ? o.permitidos(n) : null) : o.permitidos
+        // Permisos del contenido del docente (validados en el servidor): literal →
+        // nada (salvo su explicación generada incompatible); no literal → nunca el
+        // enunciado (su propósito), solo correcciones de opciones, clave o explicación.
+        const delDocenteAplicados = aplicacion?.aplicados ?? []
+        const permitidos = dictados.length || delDocenteAplicados.length ? (n: number): Aspecto[] | null => (dictados.includes(n) ? (incompatibles.includes(n) ? ['explicacion'] : []) : delDocenteAplicados.includes(n) ? (o.permitidos?.(n) ?? ['opciones', 'clave', 'explicacion']).filter((a) => a !== 'enunciado') : o.permitidos ? o.permitidos(n) : null) : o.permitidos
         // Precisión: afirmaciones de riesgo factual o conceptual, si el perfil del turno las tiene.
         const precision = !!perfilContenidoDelTurno?.tipos.some((t) => t === 'factual' || t === 'conceptual' || t === 'tecnico_cientifico')
-        revision = await revisionSemanticaLocalizada(medirCliente(client, telemetriaUso, 'herramienta'), actual, { reparacion: resultadoReparacion, destino: contextoEducativoDelTurno, evidencia: evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : '', permitidos, precision, senal: cancelacion.señal })
+        // Explicaciones generadas para otro enunciado (contenido del docente insertado): dependencias para la revisión.
+        const reparacionRevision = incompatibles.length ? { reactivos: [...(resultadoReparacion?.reactivos ?? []), ...incompatibles.map((numero) => ({ numero, resultado: 'aplicada' as const, motivo: 'contenido_docente', semantica: 'pendiente' as const }))] } : resultadoReparacion
+        revision = await revisionSemanticaLocalizada(medirCliente(client, telemetriaUso, 'herramienta'), actual, { reparacion: reparacionRevision, destino: contextoEducativoDelTurno, evidencia: evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : '', permitidos, precision, peticion: String(mensaje ?? ''), senal: cancelacion.señal })
         if (revision.estado !== 'sin_incidencias') console.log(lineaRevisionSemantica(revision, ruta))
         actual = revision.texto
         // Las dependencias revisadas (corregidas o descartadas) dejan de estar pendientes.
@@ -1273,11 +1295,16 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       }
     }
     // Reactivos dictados literales: si alguna corrección determinista los tocó, vuelven a su texto dictado.
-    if (dictados.length) {
-      const restaurado = restaurarReactivos(original, actual, dictados)
-      if (restaurado !== actual) console.log(`[CALIDAD] dictado_literal restaurados=${dictados.length} ruta=${ruta}`)
-      actual = restaurado
+    if (dictados.length && reactivosDelDocente && o.docente) {
+      const reaplicado = aplicarContenidoDelDocente(actual, reactivosDelDocente, o.docente)
+      if (reaplicado.texto !== actual) console.log(`[CALIDAD] dictado_literal restaurados=${dictados.length} ruta=${ruta}`)
+      actual = reaplicado.texto
     }
+    // Explicación generada para OTRO contenido que la revisión no resolvió: no se
+    // da por válida en silencio — aviso visible del reactivo (contenido del docente intacto).
+    const resueltas = new Set((revision?.reactivos ?? []).filter((x) => x.motivo === 'dependencia' && (x.resultado === 'completa' || x.resultado === 'parcial')).map((x) => x.numero))
+    const explicacionesPendientes: Residual[] = incompatibles.filter((n) => !resueltas.has(n)).map((n) => ({ reactivo: n, defecto: 'afirmacion_dudosa' as const }))
+    if (explicacionesPendientes.length) console.log(`[CALIDAD] explicacion_incompatible pendientes=${explicacionesPendientes.map((x) => x.reactivo).join(',')} ruta=${ruta}`)
     // Revalidación final y niveles (estructura, cálculo, semántica pendiente).
     if (integridad.length || semanticaPendiente) { try { console.log(lineaIntegridad(integridad, ruta, nivelesDeValidacion(actual, semanticaPendiente, revision?.estado === 'revisada' ? 'revisada' : null), msIntegridad)) } catch { /* solo registro */ } }
     // Residuales del material DEFINITIVO (única fuente de la advertencia): se
@@ -1286,7 +1313,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     // Solo defectos DETERMINISTAS (estructura, cálculo, igualdades explícitas,
     // alfabetos mezclados): ningún aviso nace solo del juicio de un modelo.
     if ((correccionActiva() || reparacionActiva()) && o.residuales !== false) {
-      try { residuales = residualesDe(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true, semantica: revision?.residualesSemanticos }) } catch { residuales = [] }
+      try { residuales = residualesDe(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true, semantica: [...(revision?.residualesSemanticos ?? []), ...explicacionesPendientes] }) } catch { residuales = [] }
       diferirResidualesAlTurno(residuales)
     }
     // Calidad verificable (sin contenido): defectos del catálogo por criterio
@@ -1311,7 +1338,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     } catch { /* solo registro */ }
     // Cambios por renglón (también si una reparación quitó renglones), para
     // revalidar las citas sobre el texto definitivo.
-    return { texto: actual, cambio: actual !== original, cambios: cambiosPorRenglon(original, actual), residuales, residualesSemanticos: revision?.residualesSemanticos ?? [] }
+    return { texto: actual, cambio: actual !== original, cambios: cambiosPorRenglon(original, actual), residuales, residualesSemanticos: [...(revision?.residualesSemanticos ?? []), ...explicacionesPendientes], docenteSinAplicar }
   }
   // Ampliación por anexo: integridad, V3-A y V3-B SOLO sobre lo nuevo (los
   // reactivos conservados no se corrigen ni se reparan); ensamblado en el
@@ -1325,7 +1352,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     // Fragmento canónico o, si no, su normalización inequívoca (claves intercaladas
     // trasladadas a la sección de claves). Si tampoco: la causa exacta (sin contenido).
     const separadas = separarAnexo(generado, plan)
-    const partes = separadas ?? normalizarAnexo(generado, plan, documento)
+    const leidas = separadas ?? normalizarAnexo(generado, plan, documento)
+    const partes = leidas
+    // Reactivos del docente: van, en orden, en los lugares nuevos del anexo
+    // (la aplicación común ocurre en consolidarMaterial).
+    const destinoDocente = reactivosDelDocente?.length === cantidad ? reactivosDelDocente.map((_, i) => plan.existentes + i + 1) : undefined
     if (!partes) return { motivo: `formato:${causaFormatoAnexo(generado, plan) ?? 'desconocida'}` }
     if (!separadas) console.log(`[ANEXO] normalizado causa=${causaFormatoAnexo(generado, plan)} reactivos=${cantidad}`)
     const titulo = plan.claves?.titulo ?? null
@@ -1334,7 +1365,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
 ${titulo}
 
 ${partes.claves}` : partes.reactivos
-    const consolidado = await consolidarMaterial(material, 'anexo', { tipo: null, reparar: o.reparar, latir: o.latir, residuales: false })
+    const consolidado = await consolidarMaterial(material, 'anexo', { tipo: null, reparar: o.reparar, latir: o.latir, residuales: false, docente: destinoDocente })
+    // Si el docente dio el contenido y no pudo aplicarse con seguridad, no se afirma que se preservó: rechazo seguro.
+    if (consolidado.docenteSinAplicar) return { motivo: 'contenido_docente_no_aplicable' }
     const corte = titulo ? consolidado.texto.indexOf(`\n${titulo}\n`) : -1
     if (titulo && corte < 0) return { motivo: 'consolidacion' }
     const nuevas = titulo ? { ...partes, reactivos: consolidado.texto.slice(0, corte).trim(), claves: consolidado.texto.slice(corte + titulo.length + 2).trim() } : { ...partes, reactivos: consolidado.texto.trim() }
@@ -1430,7 +1463,11 @@ ${partes.claves}` : partes.reactivos
       if (propias.some((g) => g.unidad === `R${n}.clave`)) { porZonas.add('clave'); porZonas.add('explicacion') }
       return [...porZonas].filter((a) => !base || base.includes(a))
     }
-    const consolidado = await consolidarMaterial(material, 'parcial', { tipo: null, reparar: o.reparar, latir: o.latir, residuales: false, permitidos })
+    // Reactivo del docente en una sustitución de UN reactivo: va en ese lugar.
+    const sustituido = plan.cambios.length === 1 && plan.cambios[0].operacion === 'sustituir' && plan.cambios[0].objetivo.length === 1 ? Number(plan.cambios[0].objetivo[0].match(/^R(\d+)$/)?.[1]) : NaN
+    const destinoDocente = reactivosDelDocente?.length === 1 && Number.isInteger(sustituido) ? [sustituido] : undefined
+    const consolidado = await consolidarMaterial(material, 'parcial', { tipo: null, reparar: o.reparar, latir: o.latir, residuales: false, permitidos, docente: destinoDocente })
+    if (consolidado.docenteSinAplicar) return { motivo: 'contenido_docente_no_aplicable' }
     // Residuales que la revisión confirmó en el submaterial, con su número FINAL
     // (el de la zona generada; si no, el de la renumeración del plan).
     const aFinal = (n: number) => (zonas.some((g) => g.numero === n) ? n : plan.reactivos?.mapeo.find(([a]) => a === n)?.[1] ?? n)
@@ -3511,7 +3548,15 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // definitivo (texto final → vista previa, mensaje del turno,
           // recuperación y archivos posteriores salen de aquí).
           const baseDefinitiva = documentoSinPreambulo ?? materialCanonico ?? textoVisible
-          const consolidado = await consolidarMaterial(baseDefinitiva, 'chat', { tipo: tipoMaterialExplicito(String(mensaje ?? '')), reparar: retenido, latir: latirRetenido })
+          const materialPedido = tipoMaterialExplicito(String(mensaje ?? ''))
+          const consolidado = await consolidarMaterial(baseDefinitiva, 'chat', { tipo: materialPedido, reparar: retenido, latir: latirRetenido, docente: reactivosDelDocente && materialPedido ? 'buscar' : undefined })
+          // El docente escribió reactivos completos y el material generado no los
+          // contiene con seguridad (omitido o distinto): no se entrega un material
+          // que incumple su petición; aviso transparente, sin regenerar ni más llamadas.
+          if (consolidado.docenteSinAplicar) {
+            console.log(`[DOCENTE] ruta=chat rechazado sin_aplicar=${consolidado.docenteSinAplicar}`)
+            consolidado.texto = MENSAJE_CONTENIDO_DOCENTE_NO_INCLUIDO; consolidado.residuales = []; consolidado.cambios = []
+          }
           cambiosDefinitivos = consolidado.cambios
           const desenlazado = desenlazarNoVerificadas(consolidado.texto, new Set(resultadosOficiales.keys()))
           const saneado = requiereConsultaOficial ? `${desenlazado.replace(/\s+$/, '')}${avisoVersion ? `\n\n${avisoVersion}` : ''}` : desenlazado

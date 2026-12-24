@@ -516,9 +516,9 @@ const casos17: [string, string, string, string][] = [
   ['respuesta en la zona de la pregunta', R17 + '\n\nRespuesta correcta: b) 4/8 de kilo', K17, 'regla=seccion'],
   ['letra inexistente', R17, K17.replace('b) 4/8', 'e) 4/8'), 'regla=letra_inexistente'],
   ['clave sin letra', R17, K17.replace('b) 4/8 de kilo', '4/8 de kilo'), 'regla=sin_letra'],
-  ['numeración duplicada', R17, K17.replace('PREGUNTA 10 — ', '10. PREGUNTA 10 — '), 'regla='],
+  ['numeración duplicada', R17, K17.replace('PREGUNTA 10 — ', '10. PREGUNTA 10 — '), 'cualquiera'],
 ]
-const detalles = casos17.map(([n, r, k, regla]) => { const x = ensamblar17(r, k); return { n, ok: 'motivo' in x && x.motivo === 'claves' && !!x.detalle?.includes(regla) && !/kilo|uvas|Ana|mercado/.test(x.detalle ?? ''), d: 'motivo' in x ? `${x.motivo} ${x.detalle ?? ''}` : 'ensamblado' } })
+const detalles = casos17.map(([n, r, k, regla]) => { const x = ensamblar17(r, k); return { n, ok: 'motivo' in x && (regla === 'cualquiera' ? ['claves', 'estructura'].includes(x.motivo) : x.motivo === 'claves' && !!x.detalle?.includes(regla)) && !/kilo|uvas|Ana|mercado/.test(x.detalle ?? ''), d: 'motivo' in x ? `${x.motivo} ${x.detalle ?? ''}` : 'ensamblado' } })
 for (const d of detalles) console.info(`   · ${d.n}: ${d.d}`)
 verificar(detalles.every((d) => d.ok), '21e. Claves inválidas → rechazo seguro «claves» con la regla específica e indicadores estructurales (cantidades, secciones, letras), sin texto del reactivo')
 

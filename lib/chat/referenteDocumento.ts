@@ -547,6 +547,165 @@ export function causaFormatoAnexo(generado: string, plan: PlanAnexo): CausaForma
   return null
 }
 
+// ---------- Contenido del docente como fuente de verdad ----------
+// Reactivos completos que el docente escribió en su MENSAJE (enunciado,
+// opciones y, si la da, su respuesta), leídos con el lector estructural
+// compartido; nunca a partir de lo que reprodujo un generador. null si la
+// extracción no es inequívoca (sin opciones consecutivas desde «a», con texto
+// ajeno pegado a la última opción o con una respuesta que no es una opción).
+// explicacion: la que escribió el docente («Explicación:» o «Justificación:»
+// tras la respuesta, hasta el fin de su renglón), o null si no dio ninguna.
+export type ReactivoDelDocente = { enunciado: string; opciones: [string, string][]; clave: string | null; explicacion: string | null }
+export function reactivosDelMensaje(mensaje: string): ReactivoDelDocente[] | null {
+  const t = mensaje.replace(/\r/g, '').replace(/\s+([a-hA-H])\)\s+/g, '\n$1) ').replace(/\s+(respuesta(?:\s+correcta)?\s*:)/gi, '\n$1').replace(/\s+((?:explicaci[oó]n|justificaci[oó]n)\s*:)/gi, '\n$1')
+  const lineas = t.split('\n')
+  const salida: ReactivoDelDocente[] = []
+  for (let i = 0; i < lineas.length; i++) {
+    if (!/^[aA]\)\s/.test(lineas[i])) continue
+    // Enunciado: la pregunta al final del renglón anterior (desde su «¿» o tras «:»).
+    const previo = lineas[i - 1] ?? ''
+    const desde = previo.lastIndexOf('¿') >= 0 ? previo.lastIndexOf('¿') : previo.lastIndexOf(':') + 1
+    const enunciado = previo.slice(desde).trim()
+    if (enunciado.length < 3) return null
+    const opciones: [string, string][] = []
+    let j = i
+    for (; j < lineas.length; j++) {
+      const m = lineas[j].match(/^([a-hA-H])\)\s+(.+)$/)
+      if (!m || m[1].toLowerCase() !== String.fromCharCode(97 + opciones.length)) break
+      opciones.push([m[1].toLowerCase(), m[2].trim()])
+    }
+    if (opciones.length < 2) return null
+    let clave: string | null = null
+    const r = (lineas[j] ?? '').match(/^respuesta(?:\s+correcta)?\s*:\s*\(?([a-hA-H])\b/i)
+    if (r) clave = r[1].toLowerCase()
+    // La última opción no puede llevar pegadas otras instrucciones («d) 1910. Incluye…»).
+    const ultima = opciones[opciones.length - 1]
+    if (!r && /[.;]\s+\S/.test(ultima[1])) return null
+    ultima[1] = ultima[1].replace(/[.;]\s*$/, '').trim()
+    if (clave && !opciones.some(([l]) => l === clave)) return null
+    const e = (lineas[r ? j + 1 : j] ?? '').match(/^(?:explicaci[oó]n|justificaci[oó]n)\s*:\s*(\S.*)$/i)
+    const explicacion = e ? e[1].trim() : null
+    // Validación con el lector estructural compartido.
+    const bloque = `1. ${enunciado}\n${opciones.map(([l, x]) => `${l}) ${x}`).join('\n')}`
+    const leido = reactivosDe(bloque)
+    if (leido.length !== 1 || leido[0].opciones.size !== opciones.length) return null
+    salida.push({ enunciado, opciones, clave, explicacion })
+    i = e ? j + 1 : j
+  }
+  return salida.length ? salida : null
+}
+
+// Formato real del documento para escribir un reactivo del docente: rótulo
+// del número, separación entre enunciado y opciones y forma de las letras,
+// tomados de su primer reactivo (solo adaptación estructural).
+export function componerReactivoDelDocente(documento: string, numero: number, r: ReactivoDelDocente): string | null {
+  const primero = reactivosDe(documento)[0]
+  const zona = primero ? zonasDeReactivos(documento).find((z) => z.numero === primero.numero) : undefined
+  const o1 = primero?.apariciones?.[0]
+  if (!primero || !zona || !o1) return null
+  const renglon = documento.slice(primero.inicio, documento.indexOf('\n', primero.inicio))
+  const prefijo = renglon.slice(0, renglon.indexOf(primero.enunciado.split('\n')[0].trim().slice(0, 12)))
+  if (!prefijo || !prefijo.includes(String(primero.numero))) return null
+  const entre = documento.slice(documento.indexOf('\n', primero.inicio), o1.inicio).replace(/[^\n]/g, '') || '\n'
+  const lineaOpcion = documento.slice(o1.inicio, o1.fin)
+  const formaLetra = lineaOpcion.slice(0, lineaOpcion.indexOf(o1.texto))
+  if (!formaLetra.includes(o1.letra)) return null
+  const letra = (l: string) => formaLetra.replace(o1.letra, o1.letra === o1.letra.toUpperCase() ? l.toUpperCase() : l)
+  return `${prefijo.replace(String(primero.numero), String(numero))}${r.enunciado}${entre}${r.opciones.map(([l, x]) => `${letra(l)}${x}`).join('\n')}`
+}
+
+// Renglón de una clave con el formato real de la primera clave agrupada del
+// documento («Pregunta 7 — Respuesta correcta: a) 1810», «7. Respuesta: a»).
+export function lineaDeClaveConFormato(documento: string, numero: number, letra: string, textoOpcion: string): string | null {
+  const primero = reactivosDe(documento)[0]
+  const k = primero?.claves.find((c) => c.seccion === 'clave' && c.letra)
+  if (!primero || !k) return null
+  const finRenglon = documento.indexOf('\n', k.inicio)
+  const plantilla = documento.slice(k.inicio, finRenglon < 0 ? documento.length : finRenglon).trimEnd()
+  const textoPlantilla = primero.opciones.get(k.letra!)?.texto.trim() ?? ''
+  const posLetra = plantilla.search(new RegExp(`(?<=[\\s(*:—–-])${k.letra}(?=\\s*[).:—–-]|\\s*$)`))
+  if (posLetra < 0 || !new RegExp(`\\b${primero.numero}\\b`).test(plantilla.slice(0, posLetra))) return null
+  const conTexto = !!textoPlantilla && plantilla.slice(posLetra).includes(textoPlantilla)
+  const resto = plantilla.slice(posLetra + 1)
+  return plantilla.slice(0, posLetra).replace(new RegExp(`\\b${primero.numero}\\b`), String(numero)) + letra + (conTexto ? resto.replace(textoPlantilla, textoOpcion) : resto)
+}
+
+// ---------- Aplicación COMÚN del contenido del docente ----------
+// Sobre el material de cualquier ruta (examen nuevo, reactivos del anexo con
+// claves agrupadas o intercaladas, reactivos de una sustitución parcial), ya en
+// el formato de destino: el enunciado, las opciones y la respuesta de cada
+// reactivo indicado salen del MENSAJE del docente; de lo generado solo quedan
+// el formato y lo que falte (explicaciones). destino: el número de cada
+// reactivo del docente o 'buscar' (por su enunciado, solo si es inequívoco).
+// incompatibles: reactivos cuyo contenido generado era OTRO (su explicación no
+// se da por válida). Si algo no se puede aplicar con seguridad, ese reactivo
+// no se toca (y no se afirma que se preservó).
+const planoDocente = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim()
+const palabras = (t: string) => new Set(planoDocente(t).split(' ').filter((x) => x.length > 2))
+export type AplicacionDelDocente = { texto: string; aplicados: number[]; incompatibles: number[]; sinAplicar: number }
+export function aplicarContenidoDelDocente(material: string, docente: ReactivoDelDocente[], destino: number[] | 'buscar'): AplicacionDelDocente {
+  const inicial = reactivosDe(material)
+  // Destino de cada reactivo del docente.
+  const numeros = docente.map((r, i) => {
+    if (destino !== 'buscar') return destino[i] ?? null
+    const p = palabras(r.enunciado)
+    const parecidos = inicial.filter((g) => { const q = palabras(g.enunciado); const comunes = [...p].filter((x) => q.has(x)).length; return planoDocente(g.enunciado) === planoDocente(r.enunciado) || (p.size >= 2 && comunes / Math.max(p.size, q.size) >= 0.6) })
+    return parecidos.length === 1 ? parecidos[0].numero : null
+  })
+  let texto = material
+  const aplicados: number[] = [], incompatibles: number[] = []
+  const orden = docente.map((r, i) => ({ r, n: numeros[i] })).filter((x): x is { r: ReactivoDelDocente; n: number } => x.n !== null && inicial.some((g) => g.numero === x.n)).sort((a, b) => b.n - a.n)
+  for (const { r, n } of orden) {
+    const g = reactivosDe(texto).find((x) => x.numero === n)
+    const ultima = g?.apariciones?.length ? g.apariciones.reduce((a, b) => (b.fin > a.fin ? b : a)) : null
+    if (!g || !ultima) continue
+    const bloque = componerReactivoDelDocente(texto, n, r)
+    if (!bloque) continue
+    // Otro reactivo: cambia el enunciado o la respuesta (letra o texto de su
+    // opción), que es lo que justifica la explicación generada; un distractor distinto no.
+    const letraGenerada = g.claves.find((x) => x.letra)?.letra ?? null
+    const respuesta = r.clave ?? letraGenerada
+    const otro = planoDocente(g.enunciado) !== planoDocente(r.enunciado) || (!!r.clave && letraGenerada !== r.clave) || (!!respuesta && planoDocente(g.opciones.get(respuesta)?.texto ?? '') !== planoDocente(r.opciones.find(([l]) => l === respuesta)?.[1] ?? ''))
+    let nuevo = texto.slice(0, g.inicio) + bloque + texto.slice(ultima.fin)
+    // Respuesta: la del docente (en su renglón real, agrupado o intercalado).
+    if (r.clave) {
+      const h = reactivosDe(nuevo).find((x) => x.numero === n)
+      const c = h?.claves.find((x) => x.letra)
+      if (!h || !c) continue
+      const renglon = nuevo.slice(c.inicio, c.fin)
+      const textoViejo = g.opciones.get(c.letra!)?.texto.trim() ?? ''
+      const pos = renglon.search(new RegExp(`(?<=[\\s(*:—–-]|^)${c.letra}(?=\\s*[).:—–-]|\\s*$)`))
+      if (pos < 0) continue
+      const resto = renglon.slice(pos + 1)
+      const textoNuevo = r.opciones.find(([l]) => l === r.clave)![1]
+      const linea = renglon.slice(0, pos) + r.clave + (textoViejo && resto.includes(textoViejo) ? resto.replace(textoViejo, textoNuevo) : resto)
+      nuevo = nuevo.slice(0, c.inicio) + linea + nuevo.slice(c.fin)
+    }
+    // Explicación del docente: sustituye el párrafo que sigue al renglón de su
+    // clave (o se escribe ahí si no había); sin clave donde ponerla, no se aplica.
+    if (r.explicacion) {
+      const todos = reactivosDe(nuevo)
+      const c = todos.find((x) => x.numero === n)?.claves.find((x) => x.letra)
+      if (!c) continue
+      const finLinea = nuevo.indexOf('\n', c.inicio) < 0 ? nuevo.length : nuevo.indexOf('\n', c.inicio)
+      const siguientes = todos.flatMap((x) => [x.inicio, ...x.claves.map((k) => k.inicio)]).filter((p) => p > finLinea)
+      const parrafo = nuevo.indexOf('\n\n', finLinea)
+      const fin = Math.min(...siguientes, parrafo < 0 ? nuevo.length : parrafo, nuevo.length)
+      const previa = nuevo.slice(finLinea + 1, fin)
+      // Rótulo del documento («Explicación:»): adaptación estructural, se conserva.
+      const rotulo = previa.match(/^\s*((?:explicaci[oó]n|justificaci[oó]n)\s*:\s*)/i)?.[1] ?? ''
+      nuevo = previa.trim() ? nuevo.slice(0, finLinea + 1) + rotulo + r.explicacion + nuevo.slice(fin) : nuevo.slice(0, finLinea) + '\n' + r.explicacion + nuevo.slice(finLinea)
+    }
+    // Lectura de comprobación: el reactivo dice exactamente lo del docente.
+    const leido = reactivosDe(nuevo).find((x) => x.numero === n)
+    if (!leido || reactivosDe(nuevo).length !== inicial.length || planoDocente(leido.enunciado) !== planoDocente(r.enunciado) || r.opciones.some(([l, x]) => leido.opciones.get(l)?.texto.trim() !== x) || (r.clave && leido.claves.find((x) => x.letra)?.letra !== r.clave) || (r.explicacion && !new RegExp(`\\n(?:(?:explicaci[oó]n|justificaci[oó]n)\\s*:\\s*)?${r.explicacion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(nuevo))) continue
+    texto = nuevo
+    aplicados.push(n)
+    if (otro && !r.explicacion) incompatibles.push(n)
+  }
+  return { texto, aplicados: aplicados.sort((a, b) => a - b), incompatibles: incompatibles.sort((a, b) => a - b), sinAplicar: docente.length - aplicados.length }
+}
+
 // Normalización INEQUÍVOCA de un fragmento con las claves intercaladas cuando
 // el documento las agrupa: cada reactivo nuevo trae exactamente una respuesta
 // con letra de sus opciones, y se traslada (con su explicación) a una entrada

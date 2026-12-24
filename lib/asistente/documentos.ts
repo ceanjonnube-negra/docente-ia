@@ -95,12 +95,6 @@ export function pideReproduccionLiteral(mensaje: string): boolean {
   const n = mensaje.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   return OPCIONES_DICTADAS.test(n) && LITERAL.test(n)
 }
-// Reactivos del material cuyo enunciado dictó el docente (aparece en su mensaje).
-export function reactivosDictados(mensaje: string, enunciados: { numero: number; enunciado: string }[]): number[] {
-  const plano = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim()
-  const m = plano(mensaje)
-  return enunciados.filter((r) => { const e = plano(r.enunciado).replace(/^\d+\s+/, ''); return e.length >= 15 && m.includes(e) }).map((r) => r.numero)
-}
 
 // Tipo de material que declara el título de un documento («📝 CUESTIONARIO»).
 const TITULO_MATERIAL = /^(\s*📝\s*)(EXAMEN|CUESTIONARIO|ACTIVIDAD)\b/u
@@ -694,7 +688,7 @@ Las respuestas y explicaciones de los reactivos ${desde} al ${hasta}, con el mis
 ` : ''}${o.tituloPuntaje ? `@@PUNTAJE@@
 ${o.tituloPuntaje.includes('» y «') ? `Las secciones «${o.tituloPuntaje}» COMPLETAS, en ese orden y con esos mismos títulos` : `La sección «${o.tituloPuntaje}» COMPLETA, empezando con ese mismo título`}, actualizada${o.tituloPuntaje.includes('» y «') ? 's' : ''} para ${hasta} reactivos (totales, conversiones y escalas recalculados con el mismo criterio y formato; no cambies los niveles ni sus descripciones).
 ` : ''}
-Los reactivos nuevos deben ser distintos de los existentes, coherentes con su tema, grado y propósito y cumplir la CALIDAD VERIFICABLE del sistema. Nunca modifiques, repitas ni renumeres los reactivos existentes.
+Los reactivos nuevos deben ser distintos de los existentes, adecuados al grado y cumplir la CALIDAD VERIFICABLE del sistema; si el maestro indicó su contenido, tema o materia, eso manda sobre el tema del documento (JERARQUÍA DE INSTRUCCIONES del sistema). Nunca modifiques, repitas ni renumeres los reactivos existentes.
 
 ${INICIO_DOCUMENTO_EDICION}${documentoTexto}
 
@@ -712,7 +706,7 @@ export function construirPromptParcial(instruccion: string, o: { encabezado: str
 
 ${o.zonas.map((z) => `@@ZONA:${z.id}@@`).join('\n')}
 
-Conserva el formato, el estilo, la numeración y el nivel del documento. No modifiques nada que no pida la acción de cada zona y no escribas partes de otras zonas.${o.zonas.some((z) => /^R\d+/.test(z.id)) ? ' Los reactivos que escribas cumplen la CALIDAD VERIFICABLE del sistema.' : ''}
+Conserva el formato, el estilo, la numeración y el nivel del documento; si el maestro indicó el contenido de una zona, ese contenido manda (JERARQUÍA DE INSTRUCCIONES del sistema). No modifiques nada que no pida la acción de cada zona y no escribas partes de otras zonas.${o.zonas.some((z) => /^R\d+/.test(z.id)) ? ' Los reactivos que escribas cumplen la CALIDAD VERIFICABLE del sistema.' : ''}
 ${o.encabezado ? `\nEncabezado del documento (contexto: tema, grado y fase):\n${o.encabezado}\n` : ''}
 ${zonas}
 

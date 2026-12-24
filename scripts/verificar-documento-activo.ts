@@ -626,6 +626,26 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const her = extraerFuentesConfirmadas(r.texto).fuentesConfirmadas ?? []
     verificar(her.length === 1 && (her[0] as { heredada?: boolean }).heredada === true && !m9!.residuales && llamadasReparacion.length === 0,
       '15c. Fuentes anteriores heredadas (contenido conservado por construcción); residuales revalidados (ninguno); sin llamadas de reparación')
+    // Anexo con claves INTERCALADAS en la ruta completa: reactivo y explicación del docente, literal.
+    {
+      process.env.CORRECCION_SEMANTICA = '1'
+      const M15 = 'Agrega esta pregunta tal cual, sin modificarla, y actualiza el puntaje:\n¿Qué fracción es equivalente a 1/2?\na) 2/4\nb) 1/3\nc) 2/3\nd) 3/5\nRespuesta correcta: a\nExplicación: 2/4 es equivalente porque 1 × 2 = 2 y 2 × 2 = 4.'
+      const PUNTAJE11 = '📊 PUNTAJE\nCada reactivo correcto vale 1 punto.\nTotal: 11 puntos\n10-11 puntos: Excelente\n8-9 puntos: Bueno\n6-7 puntos: Suficiente\n0-5 puntos: Necesita reforzamiento'
+      const fr15 = `@@REACTIVOS_NUEVOS@@\n11. ¿Qué fracción representa la mitad de un entero?\na) 1/2\nb) 1/3\nc) 2/3\nd) 3/5\n\nRespuesta correcta: a\nExplicación: La mitad de un entero se escribe 1/2.\n@@PUNTAJE@@\n${PUNTAJE11}\n`
+      llamadasRevision = []; revisionRuta = () => ({ reactivos: [{ numero: 11, veredicto: 'corregir', motivo: 'explicacion_incorrecta', zonas: [{ id: 'R11', contenido: 'x' }] }] })
+      canonico = T2; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+      nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1 }] } })]
+      generado = fr15
+      r = await enviar(M15, { historial: [{ role: 'user', content: 'Hazme un examen' }, { role: 'assistant', content: T2 }], documentoReferente: { id: 'msg-base', texto: T2 } })
+      const m15 = mensajeDeRespuesta(r.texto)?.texto ?? ''
+      const reg15 = [...registro]
+      verificar(r.versionDe === 'msg-base' && m15.startsWith(T2.slice(0, T2.indexOf('📊 PUNTAJE')).trimEnd())
+        && m15.includes('11. ¿Qué fracción es equivalente a 1/2?\na) 2/4\nb) 1/3\nc) 2/3\nd) 3/5\n\nRespuesta correcta: a\nExplicación: 2/4 es equivalente porque 1 × 2 = 2 y 2 × 2 = 4.') && !m15.includes('mitad de un entero')
+        && m15.includes('Total: 11 puntos') && !llamadasRevision.length && reg15.some((l) => l.startsWith('[ANEXO] ensamblado modo=intercalada existentes=10 nuevos=1'))
+        && reg15.some((l) => l.startsWith('[DOCENTE] ruta=anexo reactivos=1 aplicados=11 incompatibles=-') && l.includes('literal=si')),
+        '15d. Anexo con claves INTERCALADAS (ruta completa, fixture real de la ronda 9): el reactivo, la respuesta y la EXPLICACIÓN del docente sustituyen a lo generado con el formato del documento («Explicación:»); literal: la revisión no puede tocarlos (ni se llama); lo anterior byte a byte')
+      revisionRuta = null; delete process.env.CORRECCION_SEMANTICA
+    }
     // Agrupada, con defectos en lo conservado: no se corrigen; lo nuevo sí.
     const SUMA = F('actividad-suma-fracciones-con-errores.txt')
     const frSuma = '@@REACTIVOS_NUEVOS@@\n7. ¿Cuánto es 1/2 + 1/4?\na) 2/6\nb) 3/4\nc) 2/4\nd) 1/8\n\n8. ¿Cuánto es 1/5 + 3/10?\na) 4/15\nb) 1/2\nc) 4/10\nd) 3/10\n@@CLAVES_NUEVAS@@\n7 — a) 2/6\n8 — b) 1/2\n'
@@ -1136,6 +1156,70 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const mLit = mensajeDeRespuesta(lit.texto)
     verificar(lit.versionDe === 'msg-base' && !!mLit?.texto?.includes(dictado) && !llamadasRevision.length && JSON.stringify(mLit?.residuales ?? []).includes('"reactivo":7') && registro.some((l) => l.startsWith('[CALIDAD]') && l.includes('dictados_literales=1')),
       '17p. Dictado «tal cual» en una ampliación: el reactivo dictado se conserva exactamente (sin corrección ni revisión) y su defecto comprobado queda como aviso; una sola versión')
+    revisionRuta = null; delete process.env.CORRECCION_SEMANTICA
+    // ---------- Fidelidad a la intención del docente en la ruta (ronda 21) ----------
+    process.env.CORRECCION_SEMANTICA = '1'
+    const V1r = readFileSync('scripts/fixtures/ediciones/r21-t1-agua-calificacion-sobre-10.txt', 'utf8'), V2r = readFileSync('scripts/fixtures/ediciones/r21-t2-anexo-r7-sustituido.txt', 'utf8')
+    const P2r = V2r.slice(V2r.indexOf('📊 PUNTAJE'), V2r.indexOf('🔑')).trim()
+    const M2r = 'Agrega una pregunta más al final:  ¿En qué año inició la Independencia de México?  a) 1810 b) 1821 c) 1810, pero solo si se cuenta desde el Grito de Dolores d) 1910  Respuesta correcta: a.  Incluye su explicación, corrige cualquier defecto del nuevo reactivo, conserva intactas las seis preguntas anteriores y actualiza el puntaje total.'
+    llamadasRevision = []; revisionRuta = (zonas) => ({ reactivos: Object.keys(zonas).some((k) => k.startsWith('R7')) ? [{ numero: 7, veredicto: 'corregir', motivo: 'condicion_irrelevante', zonas: [{ id: 'R7', contenido: (zonas.R7 ?? '').replace('c) 1810, pero solo si se cuenta desde el Grito de Dolores', 'c) 1857') }, { id: 'R7.clave', contenido: (zonas['R7.clave'] ?? '').split('\n')[0] + '\nEl movimiento de Independencia inició en 1810 con el Grito de Dolores.' }] }] : [] })
+    canonico = V1r; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: { tipos: ['evaluacion_con_claves', 'factual'], riesgo: 'alto' }, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1 }] } })]
+    generado = `@@REACTIVOS_NUEVOS@@\n7. ¿Qué proceso ocurre cuando el vapor de agua se enfría y forma las nubes?\na) Evaporación\nb) Solidificación\nc) Condensación\nd) Fusión\n@@CLAVES_NUEVAS@@\nPregunta 7 — Respuesta correcta: c) Condensación\nCuando el vapor se enfría se condensa y forma nubes.\n@@PUNTAJE@@\n${P2r}`
+    const f2 = await enviar(M2r, { historial: [], documentoReferente: { id: 'msg-base', texto: V1r } })
+    const reg2 = [...registro]
+    const m2r = mensajeDeRespuesta(f2.texto)?.texto ?? ''
+    verificar(f2.versionDe === 'msg-base' && m2r.includes('7. ¿En qué año inició la Independencia de México?') && !m2r.includes('forma las nubes?') && m2r.includes('c) 1857') && m2r.includes('El movimiento de Independencia inició en 1810') && !mensajeDeRespuesta(f2.texto)?.residuales
+      && llamadasRevision.length === 1 && /Petición del docente/.test(llamadasRevision[0]) && /Zonas que puedes cambiar: R7[^(]*\(aspectos: [a-z, ]+\)/.test(llamadasRevision[0]) && !/Zonas que puedes cambiar: R7[^(]*\(aspectos: [^)]*enunciado/.test(llamadasRevision[0]) && reg2.some((l) => l.startsWith('[DOCENTE] ruta=anexo reactivos=1 aplicados=7 incompatibles=7') && l.includes('literal=no')),
+      '17q. T2 real: el contenido explícito del docente (otra materia) se incorpora aunque el generador escriba otra pregunta; la revisión (con su petición) corrige el distractor y la explicación sin cambiar el enunciado; sin falso positivo de puntaje; una versión')
+    const M3r = 'Agrega la siguiente pregunta exactamente como está escrita, sin corregir ni modificar su contenido:  ¿Cuánto es 3 × 4?  a) 12 b) 14 c) 12 d) 16  Respuesta correcta: a.  Conserva intactas las siete preguntas anteriores y actualiza el puntaje total.'
+    const P3r = P2r.replace('Puntaje máximo: 7 puntos', 'Puntaje máximo: 8 puntos').replace('÷ 7', '÷ 8').replace(/\n7 aciertos → 10\.0\n6 aciertos → 8\.6\n5 aciertos → 7\.1\n4 aciertos → 5\.7\n3 aciertos → 4\.3\n2 aciertos → 2\.9\n1 acierto → 1\.4/, '\n8 aciertos → 10.0\n7 aciertos → 8.8\n6 aciertos → 7.5\n5 aciertos → 6.3\n4 aciertos → 5.0\n3 aciertos → 3.8\n2 aciertos → 2.5\n1 acierto → 1.3')
+    llamadasRevision = []; revisionRuta = () => ({ reactivos: [] })
+    canonico = V2r; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1 }] } })]
+    generado = `@@REACTIVOS_NUEVOS@@\n8. ¿Cuánto es 3 × 4?\na) 12\nb) 14\nc) 15\nd) 16\n@@CLAVES_NUEVAS@@\nPregunta 8 — Respuesta correcta: a) 12\n3 × 4 = 12, porque son tres grupos de cuatro.\n@@PUNTAJE@@\n${P3r}`
+    const f3 = await enviar(M3r, { historial: [], documentoReferente: { id: 'msg-base', texto: V2r } })
+    const reg3 = [...registro]
+    const m3r = mensajeDeRespuesta(f3.texto)
+    const res3 = (m3r?.residuales ?? []).map((x) => `${x.reactivo}:${x.defecto}`).sort().join()
+    verificar(f3.versionDe === 'msg-base' && !!m3r?.texto?.includes('8. ¿Cuánto es 3 × 4?\na) 12\nb) 14\nc) 12\nd) 16') && res3 === '8:multiples_correctas,8:opciones_equivalentes' && !llamadasRevision.length
+      && reg3.some((l) => l.startsWith('[DOCENTE] ruta=anexo reactivos=1 aplicados=8') && l.includes('literal=si')) && reg3.some((l) => l.startsWith('[CALIDAD]') && l.includes('dictados_literales=1')),
+      '17r. T3 real: el reactivo literal se toma del mensaje y se conserva exactamente (opciones duplicadas incluidas, sin corrección ni revisión); avisos solo de los defectos comprobados; puntaje bruto 8 con su escala sobre 10 sin falso positivo; una versión')
+    // Edición parcial: sustituir R2 por un reactivo escrito por el docente.
+    const M4r = 'Sustituye la pregunta 2 por esta: ¿Cuál es el estado del agua en un cubo de hielo? a) Líquido b) Sólido c) Gaseoso d) Plasma Respuesta correcta: b.'
+    const d2r = (await import('../lib/chat/edicionParcial')).planificarEdicion(V1r, { cambios: [{ operacion: 'sustituir', objetivo: ['R2'] }] } as never) as { plan: { generar: { unidad: string; inicio: number; fin: number }[] } }
+    const z2 = d2r.plan.generar
+    llamadasRevision = []; revisionRuta = () => ({ reactivos: [] })
+    canonico = V1r; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'sustituir', objetivo: ['R2'] }] } })]
+    generado = `@@ZONA:R2@@\n2. ¿Qué le pasa al agua al congelarse?\na) Se evapora\nb) Se solidifica\nc) Se condensa\nd) Se funde\n@@ZONA:R2.clave@@\nPregunta 2 — Respuesta correcta: b) Se solidifica\nEn un cubo de hielo el agua está en estado sólido.`
+    const f4 = await enviar(M4r, { historial: [], documentoReferente: { id: 'msg-base', texto: V1r } })
+    const m4r = mensajeDeRespuesta(f4.texto)?.texto ?? ''
+    verificar(f4.versionDe === 'msg-base' && m4r.includes('2. ¿Cuál es el estado del agua en un cubo de hielo?\na) Líquido\nb) Sólido\nc) Gaseoso\nd) Plasma') && m4r.includes('Pregunta 2 — Respuesta correcta: b) Sólido\nEn un cubo de hielo el agua está en estado sólido.')
+      && m4r.slice(0, z2[0].inicio) === V1r.slice(0, z2[0].inicio) && m4r.endsWith(V1r.slice(z2[1].fin)),
+      '17s. Edición parcial: al sustituir R2 con un reactivo escrito por el docente, ese texto manda sobre el del generador (formato del documento, explicación conservada); todo lo demás byte a byte')
+    // Material nuevo con un reactivo del docente; su explicación generada era para OTRO contenido y la revisión falla → aviso, contenido intacto.
+    const M5r = 'Elabora un examen de 3 preguntas de ciencias para quinto grado e incluye esta: ¿Qué gas liberan las plantas en la fotosíntesis? a) Oxígeno b) Nitrógeno c) Helio d) Argón Respuesta correcta: a.'
+    const NUEVO5 = '📝 EXAMEN\nFase: Fase 5\nTema: Fotosíntesis\n\n✏️ REACTIVOS\n1. ¿Qué es la fotosíntesis?\n\na) Un proceso de las plantas\nb) Un mineral\nc) Un animal\nd) Un planeta\n\n2. ¿Qué gas absorben las plantas?\n\na) Oxígeno\nb) Dióxido de carbono\nc) Helio\nd) Hidrógeno\n\n3. ¿Dónde ocurre la fotosíntesis?\n\na) En las hojas\nb) En las piedras\nc) En el agua\nd) En el aire\n\n🔑 CLAVE DE RESPUESTAS\n\n1. Respuesta: a\nEs un proceso de las plantas.\n\n2. Respuesta: b\nLas plantas absorben dióxido de carbono.\n\n3. Respuesta: a\nOcurre sobre todo en las hojas.\n'
+    llamadasRevision = []; revisionRuta = null
+    canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves'], riesgo: 'alto' } })]; generado = NUEVO5
+    const f5 = await enviar(M5r, { historial: [] })
+    const reg5 = [...registro]
+    const m5 = mensajeDeRespuesta(f5.texto)
+    const r5n = reactivosDe(m5?.texto ?? '').find((x) => x.numero === 2)
+    verificar(reg5.some((l) => l.startsWith('[DOCENTE] ruta=chat reactivos=1 aplicados=2 incompatibles=2')) && r5n?.enunciado === '¿Qué gas liberan las plantas en la fotosíntesis?' && [...(r5n?.opciones.values() ?? [])].map((o) => o.texto).join('|') === 'Oxígeno|Nitrógeno|Helio|Argón' && r5n?.claves.find((c) => c.letra)?.letra === 'a'
+      && JSON.stringify(m5?.residuales ?? []).includes('{"reactivo":2,"defecto":"afirmacion_dudosa"}') && reg5.some((l) => l.includes('explicacion_incompatible pendientes=2')),
+      '17t. Material nuevo: el reactivo del docente (localizado por su enunciado) manda sobre lo generado; su explicación generada para otra pregunta NO se da por válida: la revisión falla → aviso visible del reactivo y contenido del docente intacto')
+    // Material nuevo: el generador OMITIÓ el reactivo del docente → no se entrega un material que incumple la petición.
+    const NUEVO5b = NUEVO5.replace('2. ¿Qué gas absorben las plantas?', '2. ¿Qué color tienen las hojas?')
+    llamadasRevision = []; llamadas.length = 0
+    canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves'], riesgo: 'alto' } })]; generado = NUEVO5b
+    const f6 = await enviar(M5r, { historial: [] })
+    const reg6 = [...registro]
+    const m6 = mensajeDeRespuesta(f6.texto)
+    verificar(m6?.texto === 'No te entrego el material porque no pude incluir con seguridad el reactivo que escribiste tal como lo diste. No generé otro en su lugar; puedes pedírmelo de nuevo.' && !m6?.residuales && !f6.texto.includes('¿Qué color tienen las hojas?')
+      && reg6.some((l) => l.startsWith('[DOCENTE] ruta=chat rechazado sin_aplicar=1')) && llamadas.filter((c) => c.stream).length === 1 && !llamadasRevision.length,
+      '17u. Material nuevo: contenido del docente extraído pero omitido por el generador → salida segura y transparente (sin material que incumple la petición), sin regenerar ni llamadas adicionales')
     revisionRuta = null; delete process.env.CORRECCION_SEMANTICA
     // Alcance: anexo y edición completa reciben el documento UNA vez (en la
     // instrucción); la conversación general conserva su historial tal cual.

@@ -43,6 +43,10 @@ export const CRITERIOS_CALIDAD: readonly CriterioCalidad[] = [
 // capa (alfabetos mezclados, afirmaciones de la revisión semántica).
 export const DEFECTOS_FUERA_DE_CRITERIOS: readonly DefectoResidual[] = ['texto_mezclado', 'afirmacion_dudosa']
 
+// Jerarquía común de instrucciones (generación, anexo, edición parcial y
+// revisión): el contexto complementa la petición, nunca la contradice.
+export const JERARQUIA_INSTRUCCIONES = 'JERARQUÍA DE INSTRUCCIONES — 1) la instrucción explícita actual del docente; 2) las restricciones de conservación y alcance; 3) el contexto del documento vigente; 4) las preferencias y criterios pedagógicos predeterminados. El contexto anterior complementa la petición, nunca la contradice: si el docente indica el contenido, el tema o la materia de un reactivo, eso manda aunque difiera del resto del documento. Si el docente escribió reactivos completos (enunciado, opciones y respuesta), cópialos tal cual en su lugar y genera solo lo que falte, como su explicación, que debe corresponder a ESE reactivo.'
+
 // Bloque ESTABLE (va en la parte cacheable del sistema). Aplica solo a lo que
 // el sistema puede comprobar; las preguntas abiertas, rúbricas, planeaciones
 // y demás recursos conservan sus propias reglas.

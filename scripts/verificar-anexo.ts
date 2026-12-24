@@ -121,8 +121,9 @@ const p8 = (pon: string) => { const e = ensamblar(A8, fragmento(A8, B8, { conTit
 verificar(!p8('Sección C — Comprensión conceptual ampliada (preguntas 11 a 15): 5 puntos') && p8('Sección C — Comprensión conceptual ampliada (preguntas 11 a 15): 4 puntos') === 'puntaje_incoherente' && p8('Sección C — Comprensión conceptual ampliada (preguntas 11 a 14): 5 puntos') === 'puntaje_incoherente',
   '8d. Ponderaciones por sección (ronda 8): coherentes → sin residual; suma o rango incorrectos → puntaje_incoherente')
 const sinValor = evaluarPuntaje('14-15 puntos: Excelente\n0-13 puntos: Otro', 15, { seccion: '9-10 puntos: Excelente\n0-8 puntos: Otro', n: 10 })
-verificar(!sinValor.verificable && !sinValor.problemas.length && evaluarPuntaje('Total: 15 puntos\nSon 10 puntos de cálculo', 15, { seccion: 'Total: 10 puntos', n: 10 }).problemas.join() === 'puntaje_incoherente',
-  '8e. Sin forma de comprobar: «no comprobado» (nunca validado ni inventado); cifras anteriores sobrantes → puntaje_incoherente')
+verificar(!sinValor.verificable && !sinValor.problemas.length && !evaluarPuntaje('Total: 15 puntos\nSon 10 puntos de cálculo', 15, { seccion: 'Total: 10 puntos', n: 10 }).problemas.length
+  && evaluarPuntaje('Total: 15 puntos\nCalificación = puntos × 10 ÷ 10', 15, { seccion: 'Total: 10 puntos', n: 10 }).problemas.join() === 'puntaje_incoherente',
+  '8e. Sin forma de comprobar: «no comprobado»; una cifra anterior solo es desactualizada por su función identificada (fórmula ÷ 10 con 15 puntos), nunca por aparecer en otro renglón')
 
 // 10. Ronda 12: escala que empieza en 1 (el mínimo alcanzable es 0)
 const R12 = F('r12-t1-examen-escala-desde-uno-4.txt')

@@ -73,8 +73,9 @@ function simulado(respuesta: unknown | (() => unknown)) {
     && ['2πr', 'Δt = 5 s', 'μm', 'Москва'].every((t) => !palabrasMezcladas(t).length),
     '3a. texto_mezclado determinista (fórmulas y palabras en otro alfabeto excluidas); el texto no se translitera')
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
-  verificar(/if \(\(correccionActiva\(\) \|\| reparacionActiva\(\)\) && o\.residuales !== false\) \{\s*try \{ residuales = residualesDe\(actual, \{ opcionesEsperadas: opcionesSolicitadas\(String\(mensaje \?\? ''\)\), textoMezclado: true, semantica: revision\?\.residualesSemanticos \}\)/.test(ruta) && !/semantica: semantico|afirmacion_dudosa/.test(ruta),
-    '3b. En la ruta los residuales son deterministas, salvo los que la revisión semántica localizada confirma con justificación y quedan sin resolver (residualesSemanticos); V4 nunca los crea')
+  verificar(/if \(\(correccionActiva\(\) \|\| reparacionActiva\(\)\) && o\.residuales !== false\) \{\s*try \{ residuales = residualesDe\(actual, \{ opcionesEsperadas: opcionesSolicitadas\(String\(mensaje \?\? ''\)\), textoMezclado: true, semantica: \[\.\.\.\(revision\?\.residualesSemanticos \?\? \[\]\), \.\.\.explicacionesPendientes\] \}\)/.test(ruta) && !/semantica: semantico/.test(ruta)
+    && (ruta.match(/afirmacion_dudosa/g) ?? []).length === 1 && /const explicacionesPendientes: Residual\[\] = incompatibles\.filter\(\(n\) => !resueltas\.has\(n\)\)\.map\(\(n\) => \(\{ reactivo: n, defecto: 'afirmacion_dudosa' as const \}\)\)/.test(ruta),
+    '3b. En la ruta los residuales son deterministas, salvo los que la revisión semántica localizada confirma con justificación y quedan sin resolver (residualesSemanticos) y la explicación generada para OTRO contenido del docente que la revisión no resolvió (único origen de afirmacion_dudosa en la ruta); V4 nunca los crea')
 
   // 4. V4 (configuración H) como capacidad: nunca modifica ni crea avisos
   const s7 = simulado(RESPUESTAS['H-r7-estados-6'])
