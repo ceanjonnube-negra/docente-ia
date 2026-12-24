@@ -138,6 +138,34 @@ verificar(/userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocu
   '8l. Ruta: evidencia en toda generación educativa, también ediciones con contenido (no normativa, imágenes, entregas sin cambios ni ediciones parciales solo estructurales); claves filtradas en stream, documentos y visuales')
 
 // ============================================================
+// 13. Recuperación temática: lo operativo se retira en su contexto; el límite, después
+// ============================================================
+{
+  const t = (m: string, n?: number) => terminosDeConsulta(m, n).join(',')
+  const REAL = 'Elabora un examen de Historia para cuarto grado de primaria, con 10 reactivos de opción múltiple sobre la Independencia de México. Incluye preguntas sobre el Plan de Iguala, sus tres garantías y la consumación de la Independencia. Agrega la clave de respuestas y utiliza fuentes históricas verificadas'
+  verificar(t(REAL) === 'historia,independencia,mexico,plan,iguala,tres,garantias,consumacion',
+    '13a. Mensaje real (iPhone 15:03): las instrucciones operativas (elabora, 10 reactivos, opción múltiple, incluye, clave de respuestas, fuentes verificadas) se retiran y el tema completo cabe en el límite')
+  verificar(t('Elabora un examen de 10 reactivos de opción múltiple sobre fracciones equivalentes para cuarto grado') === 'fracciones,equivalentes'
+      && t('Genera una actividad sobre el ciclo del agua y la evaporación, con su clave de respuestas') === 'ciclo,agua,evaporacion'
+      && t('Prepara 5 preguntas de verdadero o falso sobre las fuentes de energía renovables') === 'fuentes,energia,renovables'
+      && t('Hazme un cuestionario de 8 preguntas sobre la Revolución Mexicana y Francisco I. Madero para quinto grado') === 'revolucion,mexicana,francisco,madero'
+      && t('Hazme un mapa conceptual de los tipos de texto narrativo') === 'tipos,texto,narrativo',
+    '13b. Distintos dominios: cantidad + unidad, formato de reactivo, clave, tipo de material y procedencia pedida no son tema')
+  verificar(t('¿Cómo diseño buenos reactivos de opción múltiple para evaluar comprensión lectora?').includes('opcion,multiple') && t('¿Qué es la evaluación formativa y cómo se diferencia de la sumativa?').startsWith('evaluacion,formativa')
+      && t('Dame ejemplos de preguntas de respuesta abierta para evaluar el pensamiento crítico').startsWith('respuesta,abierta') && t('¿Qué dice el Plan de Estudio 2022 sobre la evaluación?').includes('plan,estudio,2022,evaluacion')
+      && t('¿Qué es el tiempo atmosférico y cómo se diferencia del clima?').startsWith('tiempo,atmosferico') && t('Elabora un examen sobre el mapa de México y sus estados') === 'mapa,mexico,estados'
+      && t('¿Qué son las fuentes históricas?') === 'fuentes,historicas' && t('Explica las opciones de transporte de la ciudad').startsWith('opciones,transporte'),
+    '13c. Palabras legítimas del tema se conservan: opción múltiple en una consulta, evaluación, respuesta abierta, Plan de Estudio, tiempo atmosférico, mapa, fuentes históricas, opciones')
+  const largo = 'Elabora un examen sobre volcanes, sismos, placas tectónicas, erupciones, magma, lava, cenizas y la erupción del Paricutín en Michoacán'
+  verificar(t(largo).split(',').length === 8 && t(largo).includes('paricutin') && t(largo).includes('michoacan') && t(largo, 30).split(',').indexOf('paricutin') > t(largo, 30).split(',').indexOf('volcanes'),
+    '13d. El límite se aplica después de priorizar: con más de ocho términos del tema, los nombres propios se conservan y el orden original (las frases) se mantiene')
+  verificar(t('Elabora una guía sobre cómo usar la opción múltiple').includes('opcion,multiple') && t('Diseña una actividad sobre la elaboración de mapas conceptuales') === 'elaboracion,mapas,conceptuales'
+      && t('Prepara un cuestionario sobre la evaluación formativa') === 'evaluacion,formativa' && t('Elabora un examen con el tema: verdadero o falso en la lógica') === 'verdadero,falso,logica'
+      && t('Elabora un examen sobre volcanes y utiliza fuentes verificadas') === 'volcanes' && t('Genera una actividad sobre el ciclo del agua y la evaporación, con su clave de respuestas') === 'ciclo,agua,evaporacion',
+    '13e. Una expresión operativa DENTRO del tema explícito («sobre», «acerca de», «tema») se conserva; la cláusula temática termina en la siguiente instrucción («, con su clave…», «y utiliza fuentes…»)')
+}
+
+// ============================================================
 // 12. Anclas de evidencia (puro): identidad, creación, correspondencia, herencia y límites
 // ============================================================
 {

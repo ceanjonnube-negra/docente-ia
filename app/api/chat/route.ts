@@ -2418,7 +2418,9 @@ ${partes.claves}` : partes.reactivos
         if (acervoActivo() && contextoEducativoDelTurno && !soloEstructural) {
           try {
             const temaEdicion = edicionConContenido ? temaDelDocumento(edicionConContenido.texto) : null
-            const consultaAcervo = temaEdicion ? `${temaEdicion.tema} ${String(mensaje ?? '')} ${temaEdicion.frecuentes}` : String(mensaje ?? '')
+            // Tema que Nivel0 ya extrajo en su llamada (solo si el docente lo dijo): primero, con prioridad.
+            const temaNivel0 = typeof clasificacion.tema_planeacion === 'string' && clasificacion.tema_planeacion.trim() ? `${clasificacion.tema_planeacion.trim()} ` : ''
+            const consultaAcervo = temaEdicion ? `${temaEdicion.tema} ${String(mensaje ?? '')} ${temaEdicion.frecuentes}` : `${temaNivel0}${String(mensaje ?? '')}`
             const preferidas = edicionConContenido ? new Set(fuentesReferidasLeidas.filter((f) => f.tipo === 'acervo').map((f) => `${f.identidad}@${f.pagina ?? ''}`)) : undefined
             evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, consultaAcervo, { faseGrupo: contextoEducativoDelTurno.fase, contextoGrupo: contextoEducativoDelTurno, contextoFijo: contextoEducativoDelTurno, curricular: true, preferidas })
             const bloqueAcervo = evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : ''

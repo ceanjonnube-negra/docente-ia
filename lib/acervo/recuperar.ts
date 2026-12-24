@@ -18,7 +18,8 @@ export type FragmentoAcervo = {
 const VACIAS = new Set(('a al algo algun alguna algunos ante antes aqui asi aun bajo bien cada como con contra cual cuales cuando cuanto de del desde donde dos el ella ellas ellos en entre era es esa ese eso esta este esto estos fue ha hay hasta la las le les lo los mas me mi mis muy ni no nos o otra otro para pero poco por porque que quien se ser si sin sobre son su sus tambien tan te tener tiene todo tu tus un una uno unos y ya yo ' +
   'explica explicame dime dame hazme haz cuales cual quiero necesito puedes podrias favor sobre acerca tema clase alumnos alumno grado grupo maestro maestra ' +
   // Palabras de la TAREA (qué producir), no del tema: no recuperan evidencia.
-  'mapa mapas conceptual mental linea lineas tiempo cuadro comparativo comparativa compara comparar resumen resume actividad actividades examen examenes ' +
+  // («mapa», «línea», «tiempo» o «cuadro» pueden ser el tema: solo se retiran en su frase operativa, ver OPERATIVAS.)
+  'compara comparar resumen resume actividad actividades examen examenes cuestionario cuestionarios ' +
   'preguntas pregunta planeacion planea ejercicios ejercicio material materiales ejemplo ejemplos explicacion interactiva interactivo breve corta corto ' +
   'explicalo explicala explicalos describe define funciona funcionan sirve significa ' +
   'primer primero segundo tercer tercero cuarto quinto sexto primaria secundaria preescolar escuela salon grupo nivel docente ninos ninas cuando donde').split(' '))
@@ -44,18 +45,76 @@ export const coinciden = (a: string, b: string) => { const fa = formas(a); retur
 const VERBO_CONVERSACIONAL = /^(?:explica|cuenta|ensena|muestra|ayuda|haz|da|di|pon|lee|resume|describe|aclara|repite|define|platica|detalla|desarrolla|elabora|genera|prepara|crea|redacta|escribe|dibuja|compara|traduce|pasa|manda|envia)(?:(?:me|te|nos|le|les|se)(?:lo|la|los|las)?|lo|la|los|las)$/
 export const esVerboConversacional = (p: string) => VERBO_CONVERSACIONAL.test(p)
 
-// Términos en el orden de la consulta (el orden permite las frases: «plan de
-// iguala» → plan, iguala). Años y cifras de 3–4 dígitos se conservan.
+// Instrucciones OPERATIVAS de una solicitud de material (qué producir, cuánto y
+// cómo), reconocidas como FRASES en su contexto y nunca como palabras sueltas:
+// «opción», «respuesta», «evaluación», «plan», «fuentes de energía» o «el tiempo
+// atmosférico» siguen siendo tema. Solo se retiran si el mensaje PIDE producir
+// algo (en una consulta, «reactivos de opción múltiple» puede ser el tema).
+const NUMERO = '(?:\\d{1,3}|un|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|quince|veinte|treinta)'
+const OPERATIVAS: RegExp[] = [
+  new RegExp(`\\b${NUMERO}\\s+(?:reactivos?|preguntas?|ejercicios?|items?|incisos?)\\b`, 'g'),
+  /\b(?:de\s+)?opcion(?:es)?\s+multiples?\b/g,
+  /\bverdadero\s+(?:o|y)\s+falso\b/g,
+  /\b(?:claves?|hojas?)\s+de\s+respuestas?\b/g,
+  /\b(?:mapas?\s+(?:conceptual(?:es)?|mental(?:es)?)|lineas?\s+del?\s+tiempo|cuadros?\s+(?:comparativos?|sinopticos?))\b/g,
+  // Procedencia pedida: «utiliza fuentes históricas verificadas», «con fuentes oficiales».
+  /\b(?:utiliza|usa|cita|consulta|con|incluye|agrega)\s+(?:las\s+|sus\s+)?fuentes(?:\s+(?:historicas|oficiales|verificadas|confiables|bibliograficas|primarias|secundarias))*\b/g,
+  /\bfuentes(?:\s+(?:historicas|oficiales|bibliograficas))?\s+(?:verificadas|confiables)\b/g,
+]
+// Verbo de petición al inicio de una cláusula («Elabora…», «… e incluye…»).
+const PETICION = /(^|[.;:,¡!¿?]|\s[ye]\s)(\s*)(elabora|incluye|agrega|anade|utiliza|usa|genera|haz|hazme|crea|prepara|redacta|escribe|disena|arma|organiza|incorpora|considera|realiza|dame|da|dime)\b/g
+// Límite temático explícito de la solicitud: lo que sigue a «sobre», «acerca de»
+// o «tema», hasta el fin de su cláusula, ES el tema; una expresión operativa
+// dentro de él («una guía sobre cómo usar la opción múltiple») se conserva.
+const MARCA_TEMA = /\b(?:sobre|acerca\s+de|tema(?:\s+de)?:?)\s/g
+const FIN_DE_CLAUSULA = new RegExp(`[.;!?]|,\\s*(?:con|y|e|para)\\b|\\s[ye]\\s+(?:${PETICION.source.match(/\((elabora[^)]*)\)\\b/)![1]})\\b`)
+// Conectores dentro de un nombre propio compuesto («Plan de Iguala»).
+const CONECTORES = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y', 'e'])
+
+// Términos del TEMA en el orden de la consulta (el orden permite las frases:
+// «plan de iguala» → plan, iguala). Años y cifras de 3–4 dígitos se conservan.
+// El límite se aplica DESPUÉS de retirar lo operativo, con prioridad para los
+// nombres propios y compuestos (palabras con mayúscula fuera del inicio de una
+// oración, o unidas por conectores a otra con mayúscula); se devuelven en su
+// orden original.
 export function terminosDeConsulta(consulta: string, maximo = 8): string[] {
+  const original = consulta.normalize('NFC')
+  // Misma longitud que el original (carácter por carácter) para conservar posiciones.
+  let texto = [...original].map((c) => { const n = normal(c); return n.length === 1 ? n : ' ' }).join('')
+  const blanco = (m: string) => ' '.repeat(m.length)
+  const pide = new RegExp(PETICION.source).test(texto) || /^\s*[¡¿]?\s*[a-z]+(?:me|nos|selo|melo|mela)\b/.test(texto)
+  // Segmentos temáticos explícitos, antes de retirar los verbos que cierran su
+  // cláusula (ante la duda, se conserva el término).
+  const temas = [...texto.matchAll(MARCA_TEMA)].map((m) => { const inicio = m.index! + m[0].length; const fin = texto.slice(inicio).search(FIN_DE_CLAUSULA); return { inicio, fin: fin < 0 ? texto.length : inicio + fin } })
+  texto = texto.replace(PETICION, (_m, a: string, b: string, v: string) => a + b + blanco(v))
+  const enTema = (i: number, n: number) => temas.some((t) => i < t.fin && i + n > t.inicio)
+  if (pide) for (const r of OPERATIVAS) texto = texto.replace(r, (m: string, ...a: unknown[]) => (enTema(a[a.length - 2] as number, m.length) ? m : blanco(m)))
   const vistos = new Set<string>()
-  const salida: string[] = []
-  for (const p of normal(consulta).match(/[a-zñ]+|\d{3,4}/g) ?? []) {
-    if ((p.length < 3 && !/^\d/.test(p)) || VACIAS.has(p) || esVerboConversacional(p) || vistos.has(p)) continue
-    vistos.add(p)
-    salida.push(p)
-    if (salida.length >= maximo) break
+  const candidatos: { termino: string; orden: number; propio: boolean }[] = []
+  const tokens = [...texto.matchAll(/[a-zñ]+|\d{3,4}/g)]
+  const mayuscula = (i: number) => { const c = original[tokens[i].index!]; return c !== c.toLowerCase() }
+  const inicioDeOracion = (i: number) => /(^|[.!?¿¡:]\s*)$/.test(original.slice(0, tokens[i].index!).trimEnd() + (tokens[i].index ? ' ' : ''))
+  // Palabra con mayúscula y vecina (salvando conectores) de otra con mayúscula.
+  const enCompuesto = (i: number) => {
+    for (const paso of [-1, 1]) {
+      let j = i + paso
+      while (tokens[j] && CONECTORES.has(tokens[j][0])) j += paso
+      if (tokens[j] && mayuscula(j) && !inicioDeOracion(j)) return true
+    }
+    return false
   }
-  return salida
+  tokens.forEach((m, i) => {
+    const p = m[0]
+    if ((p.length < 3 && !/^\d/.test(p)) || VACIAS.has(p) || esVerboConversacional(p) || vistos.has(p)) return
+    vistos.add(p)
+    candidatos.push({ termino: p, orden: i, propio: mayuscula(i) && (!inicioDeOracion(i) || enCompuesto(i)) })
+  })
+  return candidatos
+    .map((c, k) => ({ ...c, k }))
+    .sort((a, b) => Number(b.propio) - Number(a.propio) || a.k - b.k)
+    .slice(0, maximo)
+    .sort((a, b) => a.k - b.k)
+    .map((c) => c.termino)
 }
 
 export async function buscarAcervo(sb: SupabaseClient, consulta: string, opciones: { fase?: number | null; autoridad?: AutoridadAcervo | null; limite?: number } = {}): Promise<FragmentoAcervo[]> {
