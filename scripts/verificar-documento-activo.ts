@@ -972,6 +972,33 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       const conTabla = await parcial(B23, frag, 'Agrega dos preguntas al final sobre el ciclo del agua.', { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] })
       verificar(!sinTabla.versionDe && regSinTabla.some((l) => l.startsWith('[ANEXO] puntaje_modelo_no_conservado conceptos=') && l.includes('formula') && l.includes('tabla')) && conTabla.versionDe === 'msg-base' && (conTabla.mensaje?.texto ?? '').includes('Calificación sobre 10: puntos obtenidos × 10 ÷ 15') && (conTabla.mensaje?.texto ?? '').includes('10 aciertos → 10.0'),
         '17an. Ampliación CON escala previa: se conserva y se recalcula (sobre 10 con 15 puntos y su tabla); si la sección generada QUITA la escala o la tabla sin que se pidiera, rechazo seguro sin versión')
+      // ---------- Ronda 24, prueba 3 REAL: modificación + ampliación coordinadas ----------
+      const V7 = readFileSync('scripts/fixtures/ediciones/r24-t2b-siete-reactivos-con-nota.txt', 'utf8')
+      const M3 = 'Cambia únicamente la opción c) de la pregunta 7 para que sea 15 en lugar de 12, y agrega dos preguntas más sobre el ciclo del agua al final.\n\nConserva intacto todo lo demás, incluido el título. Actualiza el puntaje total.'
+      const conValores = (x = {}) => ({ cambios: [{ operacion: 'corregir', objetivo: ['R7'], aspecto: 'opciones', opcion: 'c', valor_anterior: '12', valor_nuevo: '15', ...x }, { operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] })
+      // Generador: dos reactivos nuevos y un puntaje regenerado con una nota al maestro (no debe llegar al material).
+      const gen7 = `@@REACTIVOS_NUEVOS@@\n___ 8. ¿Qué forma el vapor de agua al enfriarse?\n\na) Nubes\nb) Piedras\nc) Arena\nd) Hojas\n\n___ 9. ¿Cómo se llama el agua que cae de las nubes?\n\na) Evaporación\nb) Precipitación\nc) Fusión\nd) Sublimación\n@@CLAVES_NUEVAS@@\nPregunta 8 — Respuesta correcta: a) Nubes\nEl vapor se condensa en gotitas que forman las nubes.\n\nPregunta 9 — Respuesta correcta: b) Precipitación\nEl agua que cae de las nubes se llama precipitación.\n@@PUNTAJE@@\n📊 PUNTAJE\nCada reactivo correcto vale 2 puntos.\nTotal de reactivos: 9\nPuntaje máximo: 18 puntos\n\nConversión a calificación sobre 10:\nCalificación = (aciertos × 10) ÷ 9\n\n---\n\nMaestro, revisé las preguntas nuevas y te sugiero revisar la redacción de la 8.`
+      const corrida = async (m: string, alc: unknown) => { const x = await parcial(V7, gen7, m, alc); return { x, t: x.mensaje?.texto ?? '', reg: [...registro], res: (x.mensaje?.residuales ?? []).map((y) => `${y.reactivo}:${y.defecto}`).sort().join() } }
+      const p3 = await corrida(M3, conValores())
+      const r7 = (t: string) => t.slice(t.indexOf('___ 7. ¿Cuánto es 3 × 4?'), t.indexOf('___ 7. ¿Cuánto es 3 × 4?') + 62)
+      const esperado7 = V7.replace('a) 12\nb) 14\nc) 12\nd) 16', 'a) 12\nb) 14\nc) 15\nd) 16')
+      verificar(p3.x.versionDe === 'msg-base' && p3.x.generaciones === 1 && r7(p3.t).includes('a) 12\nb) 14\nc) 15\nd) 16') && reactivosDe(p3.t).length === 9
+        && p3.t.includes('Total de reactivos: 9') && p3.t.includes('Puntaje máximo: 18 puntos') && p3.t.includes('Calificación = (aciertos × 10) ÷ 9') && !p3.t.includes('te sugiero revisar') && !p3.t.includes('Maestro, noté')
+        && !p3.res.includes('7:') && p3.t.startsWith(esperado7.slice(0, esperado7.indexOf('📊 PUNTAJE')).trimEnd()) && p3.t.startsWith('📝 EXAMEN · El viaje de una gota\n')
+        && p3.t.includes(esperado7.slice(esperado7.indexOf('🔑'), esperado7.length).trimEnd()) && p3.reg.some((l) => l.startsWith('[DOCENTE] origen=nivel0 modificaciones=1 respaldo=ambigua_ignorada:valor_anterior')) && p3.reg.some((l) => l.startsWith('[ANEXO] puntaje determinista')),
+        '17ao. Ronda 24, prueba 3 REAL («…sea 15 en lugar de 12, y agrega dos preguntas…»): la operación de Nivel0 respaldada se ejecuta aunque el lector de respaldo se confunda con la cláusula coordinada; c) 15, nueve reactivos, 18 puntos y la fórmula recalculada (÷ 9) de forma DETERMINISTA; la nota que el generador añadió no llega al material y la que había quedado dentro del puntaje en la prueba 2 sale al actualizarlo; los avisos de R7 desaparecen; título, resto y claves anteriores intactos; una generación y una versión')
+      const inv = await corrida('Agrega dos preguntas más sobre el ciclo del agua al final y cambia la opción c) de la pregunta 7 para que sea 15 en lugar de 12. Conserva intacto todo lo demás.', conValores())
+      const sinValores = await corrida('Agrega dos preguntas más sobre el ciclo del agua al final y cambia la opción c) de la pregunta 7 para que sea 15 en lugar de 12. Conserva intacto todo lo demás.', { cambios: [{ operacion: 'corregir', objetivo: ['R7'], aspecto: 'opciones' }, { operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] })
+      verificar([inv, sinValores].every((y) => y.x.versionDe === 'msg-base' && r7(y.t).includes('c) 15') && reactivosDe(y.t).length === 9 && y.t.includes('Puntaje máximo: 18 puntos')),
+        '17ap. Orden invertido (ampliación primero): mismo resultado; sin valores de Nivel0, el lector de respaldo resuelve la misma petición')
+      const contra = await corrida(M3.replace('en lugar de 12', 'en lugar de 13'), conValores({ valor_anterior: '13' }))
+      verificar(!contra.x.versionDe && contra.x.generaciones === 0 && contra.reg.some((l) => l.startsWith('[DOCENTE] origen=nivel0 contradiccion=valor_anterior')),
+        '17aq. Contradicción REAL (el valor anterior 13 no está en la opción c) del documento): aclaración, sin generación ni versión')
+      // Sección que exige regeneración (tabla) con una nota al maestro: rechazo seguro.
+      const fragNota = frag.replace('10 aciertos → 10.0', '10 aciertos → 10.0\n\nMaestro, te recomiendo revisar la tabla.')
+      const nota = await parcial(B23, fragNota, 'Agrega dos preguntas al final sobre el ciclo del agua.', { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] })
+      verificar(!nota.versionDe && registro.some((l) => l.startsWith('[ANEXO] puntaje_contenido_ajeno renglones=1')),
+        '17ar. Sección de puntaje regenerada (con tabla) que incluye una nota al maestro: no es material de puntaje → rechazo seguro, sin versión (sin listas de frases: estructura del puntaje vigente)')
     }
     // Créditos agotados: mensaje profesional sin invitar a reintentar ni
     // exponer detalles; el diagnóstico queda en el registro; sin reintentos.

@@ -133,7 +133,9 @@ export type Aspecto = 'enunciado' | 'opciones' | 'clave' | 'explicacion'
 // aspectos: varios aspectos de un mismo reactivo en UNA operación lógica
 // (opciones y explicación); lo no incluido se conserva.
 // opciones_protegidas: letras de opciones que el docente pidió conservar.
-export type CambioSolicitado = { operacion: Operacion; objetivo: string[]; aspecto?: Aspecto | null; aspectos?: Aspecto[] | null; opciones_protegidas?: string[] | null; destino?: { antesDe?: string; despuesDe?: string } | null; cantidad?: number | null; total?: number | null }
+// opcion / valor_anterior / valor_nuevo: valores explícitos que Nivel0 copió
+// del mensaje (el servidor los valida contra el mensaje y el documento).
+export type CambioSolicitado = { operacion: Operacion; objetivo: string[]; aspecto?: Aspecto | null; aspectos?: Aspecto[] | null; opciones_protegidas?: string[] | null; opcion?: string | null; valor_anterior?: string | null; valor_nuevo?: string | null; destino?: { antesDe?: string; despuesDe?: string } | null; cantidad?: number | null; total?: number | null }
 // referencia_version_anterior: el pedido se refiere al contenido de una
 // versión ANTERIOR (no la vigente): la generación conserva el historial completo.
 export type AlcanceEdicion = { cambios: CambioSolicitado[]; referencia_version_anterior?: boolean }
@@ -930,11 +932,24 @@ export function dependenciasDePuntaje(texto: string, n: number, m: number): { pa
       parches.push({ inicio: seccion.inicio + inicioCifra, fin: seccion.inicio + inicioCifra + mc[1].length, texto: escribirCifra(mc[1], m), unidad: unidadSeccion, dependencia: 'cantidad' })
       cantidadesSeccion++
     }
+    // Fórmulas de calificación (modeloDePuntaje): el divisor sigue a lo que
+    // representa — por aciertos, la cantidad de reactivos (n → m); por puntos (o
+    // sin rótulo), el puntaje bruto (valor × m, racional exacto). La escala y el
+    // criterio no cambian. Un divisor que no coincide con su concepto: se delega.
+    let formulasSinResolver = 0
+    for (const f of lectura.formulas ?? []) {
+      const d = racional(f.divisor)
+      const nuevo = f.base === 'aciertos' ? (iguales_(d, [n, 1]) ? escribirCifra(f.divisor, m) : null)
+        : totalQ && valorQ && iguales_(d, totalQ) ? escribirTotalRacional(f.divisor, productoRacional(valorQ, m), separadorDecimal(texto)) : null
+      if (nuevo === null) { formulasSinResolver++; continue }
+      parches.push({ inicio: seccion.inicio + f.inicioDivisor, fin: seccion.inicio + f.inicioDivisor + f.divisor.length, texto: nuevo, unidad: unidadSeccion, dependencia: 'formula' })
+    }
     // Escala: transformación determinista inequívoca o zona por generar.
     const escala = lectura.rangos.length ? escalaTransformada(seccion.texto, lectura, valor, n, m) : { parches: [] as Parche[] }
     let pendientesCantidad = cantidadesSeccion
     const restoSinCantidad = lectura.resto.filter((x) => !(x === n && pendientesCantidad-- > 0))
-    const otrasCifras = lectura.denominadores.length > 0 || restoSinCantidad.some((x) => x === n || (totalQ !== null && iguales_(racionalDeLectura(x), totalQ)))
+    // Tablas de conversión (renglones «N aciertos → X»): las recalcula la generación (validada después).
+    const otrasCifras = lectura.denominadores.length > 0 || formulasSinResolver > 0 || !!lectura.calificacion?.filas.length || restoSinCantidad.some((x) => x === n || (totalQ !== null && iguales_(racionalDeLectura(x), totalQ)))
     if ('generar' in escala || otrasCifras) generar = { inicio: seccion.inicio, fin: seccion.fin, unidad: unidadSeccion }
     else escala.parches.forEach((p) => parches.push({ inicio: seccion.inicio + p.inicio, fin: seccion.inicio + p.fin, texto: p.texto, unidad: unidadSeccion, dependencia: 'escala' }))
     if (generar) for (let i = parches.length - 1; i >= 0; i--) if (parches[i].unidad === unidadSeccion) parches.splice(i, 1)

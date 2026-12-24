@@ -710,7 +710,7 @@ Los reactivos nuevos, numerados del ${desde} al ${hasta}, con el mismo formato, 
 ${o.modo === 'agrupada' ? `@@CLAVES_NUEVAS@@
 Las respuestas y explicaciones de los reactivos ${desde} al ${hasta}, con el mismo formato que las de la sección «${o.tituloClaves}», sin repetir ese título.
 ` : ''}${o.tituloPuntaje ? `@@PUNTAJE@@
-${o.tituloPuntaje.includes('» y «') ? `Las secciones «${o.tituloPuntaje}» COMPLETAS, en ese orden y con esos mismos títulos` : `La sección «${o.tituloPuntaje}» COMPLETA, empezando con ese mismo título`}, actualizada${o.tituloPuntaje.includes('» y «') ? 's' : ''} para ${hasta} reactivos (recalcula solo los totales, conversiones y escalas que YA existan, con el mismo criterio y formato; no agregues ni quites conceptos de evaluación que el maestro no pidió; no cambies los niveles ni sus descripciones).${o.puntajeCanonico ? `
+${o.tituloPuntaje.includes('» y «') ? `Las secciones «${o.tituloPuntaje}» COMPLETAS, en ese orden y con esos mismos títulos` : `La sección «${o.tituloPuntaje}» COMPLETA, empezando con ese mismo título`}, actualizada${o.tituloPuntaje.includes('» y «') ? 's' : ''} para ${hasta} reactivos (recalcula solo los totales, conversiones y escalas que YA existan, con el mismo criterio y formato; no agregues ni quites conceptos de evaluación que el maestro no pidió; no cambies los niveles ni sus descripciones). El documento contiene SOLO el material: nunca escribas dentro de él notas, advertencias, recomendaciones ni preguntas dirigidas al maestro (el sistema le comunica aparte lo que deba saber).${o.puntajeCanonico ? `
 ${o.puntajeCanonico}` : ''}
 ` : ''}
 Los reactivos nuevos deben ser distintos de los existentes, adecuados al grado y cumplir la CALIDAD VERIFICABLE del sistema; si el maestro indicó su contenido, tema o materia, eso manda sobre el tema del documento (JERARQUÍA DE INSTRUCCIONES del sistema). Nunca modifiques, repitas ni renumeres los reactivos existentes.
@@ -731,7 +731,7 @@ export function construirPromptParcial(instruccion: string, o: { encabezado: str
 
 ${o.zonas.map((z) => `@@ZONA:${z.id}@@`).join('\n')}
 
-Conserva el formato, el estilo, la numeración y el nivel del documento; si el maestro indicó el contenido de una zona, ese contenido manda (JERARQUÍA DE INSTRUCCIONES del sistema). No modifiques nada que no pida la acción de cada zona y no escribas partes de otras zonas.${o.zonas.some((z) => /^R\d+/.test(z.id)) ? ' Los reactivos que escribas cumplen la CALIDAD VERIFICABLE del sistema.' : ''}
+Cada zona contiene SOLO material del documento: nunca notas, advertencias, recomendaciones ni preguntas dirigidas al maestro (el sistema se las comunica aparte). Conserva el formato, el estilo, la numeración y el nivel del documento; si el maestro indicó el contenido de una zona, ese contenido manda (JERARQUÍA DE INSTRUCCIONES del sistema). No modifiques nada que no pida la acción de cada zona y no escribas partes de otras zonas.${o.zonas.some((z) => /^R\d+/.test(z.id)) ? ' Los reactivos que escribas cumplen la CALIDAD VERIFICABLE del sistema.' : ''}
 ${o.encabezado ? `\nEncabezado del documento (contexto: tema, grado y fase):\n${o.encabezado}\n` : ''}
 ${zonas}
 

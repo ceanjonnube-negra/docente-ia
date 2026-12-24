@@ -922,6 +922,49 @@ export function modificacionesDelMensaje(mensaje: string, documento: string, obj
   }
   return salida.length || verificar.length ? { modificaciones: salida, verificar } : null
 }
+// ---------- Modificaciones desde el alcance de Nivel0 (interpretación semántica) ----------
+// Nivel0 separa la petición en operaciones y copia sus valores (opción, valor
+// anterior y nuevo). El servidor NO los acepta a ciegas: cada valor debe estar
+// LITERALMENTE en una oración del mensaje que se refiere a ese mismo reactivo
+// (y a esa opción, si la hay). Validada, la operación se escribe en su forma
+// canónica y la resuelve el MISMO resolvedor estructural del lector (no hay un
+// segundo intérprete). Resultado: modificaciones resueltas; contradiccion si
+// el valor anterior no coincide con el documento (aclaración real); null si
+// Nivel0 no aportó valores respaldados (actúa el lector de respaldo).
+export type LecturaNivel0 = { modificaciones: ModificacionDocente[]; unidades: Set<string> } | { contradiccion: string } | null
+export function modificacionesDeNivel0(mensaje: string, documento: string, cambios: { operacion: string; objetivo: string[]; aspecto?: string | null; aspectos?: string[] | null; opcion?: string | null; valor_anterior?: string | null; valor_nuevo?: string | null }[]): LecturaNivel0 {
+  const oraciones = mensaje.replace(/\r/g, '').split(/(?<=[.!?;])\s+|\n+/).filter((x) => x.trim())
+  const plano = (t: string) => SIN_ACENTO(t).replace(/[«»"“”]/g, '').replace(/\s+/g, ' ').trim()
+  const contiene = (o: string, v: string) => ` ${plano(o)} `.includes(` ${plano(v)} `) || new RegExp(`(?<![\\p{L}\\d])${escaparRe(plano(v))}(?![\\p{L}\\d])`, 'u').test(plano(o))
+  const salida: ModificacionDocente[] = []
+  const unidades = new Set<string>()
+  for (const c of cambios) {
+    if (!c.valor_nuevo || c.objetivo.length !== 1) continue
+    const k = Number(c.objetivo[0].match(/^R(\d+)(?:\.clave)?$/)?.[1])
+    if (!Number.isInteger(k)) continue
+    const aspecto = c.aspecto ?? (c.aspectos?.length === 1 ? c.aspectos[0] : c.opcion ? 'opciones' : null)
+    // Respaldo en el mensaje: una oración con el valor nuevo (y el anterior) que
+    // nombra ese reactivo (o ninguno) y esa opción.
+    const nombraOtro = (o: string) => [...plano(o).matchAll(/\b(?:pregunta|reactivo|ejercicio|problema)\s+(?:numero\s+)?(\d+)\b/g)].some((m) => Number(m[1]) !== k)
+    const nombraEste = (o: string) => new RegExp(`\\b(?:pregunta|reactivo|ejercicio|problema)\\s+(?:numero\\s+)?${k}\\b`).test(plano(o))
+    const nombraOpcion = (o: string) => !c.opcion || new RegExp(`(?:\\b(?:opcion|inciso|la)\\s+\\(?${c.opcion}\\)?(?![\\p{L}\\d])|(?:^|\\s)\\(?${c.opcion}\\))`, 'u').test(plano(o))
+    const respaldo = oraciones.find((o) => contiene(o, c.valor_nuevo!) && (!c.valor_anterior || contiene(o, c.valor_anterior)) && (nombraEste(o) || !nombraOtro(o)) && nombraOpcion(o))
+    if (!respaldo) continue
+    const n = `«${c.valor_nuevo}»`, a = c.valor_anterior ? `«${c.valor_anterior}»` : null
+    const canonica = aspecto === 'opciones' && c.opcion ? `Cambia la opción ${c.opcion}) de la pregunta ${k} para que sea ${n}${a ? ` en lugar de ${a}` : ''}.`
+      : aspecto === 'clave' ? `Haz que la respuesta correcta de la pregunta ${k} sea ${n}.`
+      : aspecto === 'explicacion' && !a ? `Cambia la explicación de la pregunta ${k} por ${n}.`
+      : aspecto === 'enunciado' && !a ? `Cambia el enunciado de la pregunta ${k} por ${n}.`
+      : a ? `En la pregunta ${k}, cambia ${a} por ${n}.` : null
+    if (!canonica) continue
+    const r = modificacionesDelMensaje(canonica, documento, { reactivo: k })
+    if (r && 'ambigua' in r) return { contradiccion: r.ambigua }
+    if (!r || !r.modificaciones.length) continue
+    for (const x of r.modificaciones) { salida.push(x); unidades.add(x.unidad) }
+  }
+  return salida.length ? { modificaciones: salida, unidades } : null
+}
+
 // ¿Un valor explícito quedó en el texto? (sin distinguir mayúsculas ni acentos)
 // Exacto (texto literal pedido): sin ninguna normalización de su escritura.
 export const contieneValor = (texto: string, v: ValorPorVerificar): boolean => (v.exacto ? texto.includes(v.valor.trim()) : SIN_ACENTO(texto).includes(SIN_ACENTO(v.valor.trim())))

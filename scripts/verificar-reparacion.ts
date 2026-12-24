@@ -803,6 +803,29 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
         '29d. Contenido protegido fuera del alcance de la corrección y la reparación desde el ORIGEN (no se repara para luego restaurarlo); sin protección, el mismo defecto sí se propone a reparar')
     }
 
+    // ---------- 30. Nivel0 interpreta, el servidor ejecuta; puntaje determinista ----------
+    {
+      const { modificacionesDeNivel0 } = await import('../lib/chat/referenteDocumento')
+      const { dependenciasDePuntaje } = await import('../lib/chat/edicionParcial')
+      const { lecturaPuntaje, evaluarPuntaje, seccionDePuntaje } = await import('../lib/verificacion/reactivos')
+      const V7 = readFileSync('scripts/fixtures/ediciones/r24-t2b-siete-reactivos-con-nota.txt', 'utf8')
+      const M3 = 'Cambia únicamente la opción c) de la pregunta 7 para que sea 15 en lugar de 12, y agrega dos preguntas más sobre el ciclo del agua al final.\n\nConserva intacto todo lo demás, incluido el título. Actualiza el puntaje total.'
+      const op = (x = {}) => [{ operacion: 'corregir', objetivo: ['R7'], aspecto: 'opciones', opcion: 'c', valor_anterior: '12', valor_nuevo: '15', ...x }, { operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }]
+      const ver = (m: string, c: unknown) => { const r = modificacionesDeNivel0(m, V7, c as never); return r && 'modificaciones' in r ? r.modificaciones.map((x) => `${x.destino}=${x.parche.texto}`).join() : JSON.stringify(r) }
+      verificar(ver(M3, op()) === 'r7.opcion.c=15' && ver('Agrega dos preguntas más al final y cambia la opción c) de la pregunta 7 para que sea 15 en lugar de 12.', op()) === 'r7.opcion.c=15'
+        && ver(M3.replace('en lugar de 12', 'en lugar de 13'), op({ valor_anterior: '13' })) === '{"contradiccion":"valor_anterior"}' && ver(M3, op({ valor_nuevo: '17' })) === 'null'
+        && ver('Cambia la opción c) de la pregunta 7 para que sea 15 en lugar de 12. En la pregunta 3 deja 15 minutos para responder.', op()) === 'r7.opcion.c=15' && ver(M3, op({ opcion: 'b' })) === 'null',
+        '30a. Operaciones de Nivel0 RESPALDADAS por el mensaje (la oración del valor nombra ese reactivo y esa opción) y resueltas por el resolvedor estructural; ambos órdenes; valor anterior que contradice el documento → contradicción real; valor u opción no respaldados → se ignoran (respaldo)')
+      const sec = (t: string) => seccionDePuntaje(t)!.texto
+      const f = lecturaPuntaje(sec(V7)).formulas ?? []
+      const dep = (t: string, n: number, m: number) => { const d = dependenciasDePuntaje(t, n, m); return 'motivo' in d ? d.motivo : d.generar ? 'generar' : d.parches.map((x) => `${t.slice(x.inicio, x.fin)}→${x.texto}:${x.dependencia}`).sort().join() }
+      const puntos = '📝 EXAMEN\n\n✏️ REACTIVOS\n1. ¿A?\na) 1\nb) 2\n\n2. ¿B?\na) 1\nb) 2\n\n📊 PUNTAJE\nCada reactivo vale 1.5 puntos.\nPuntaje máximo: 3 puntos\nCalificación = puntos obtenidos × 10 ÷ 3\n\n🔑 CLAVE\n\n1. Respuesta: a\nUno.\n\n2. Respuesta: a\nUno.\n'
+      verificar(f.length === 1 && f[0].base === 'aciertos' && f[0].divisor === '7' && !evaluarPuntaje(sec(V7), 7).problemas.length && !sec(V7).includes('Maestro')
+        && dep(V7, 7, 9) === '14→18:total,7→9:cantidad,7→9:formula' && dep(puntos, 2, 4) === '3→6:formula,3→6:total'
+        && evaluarPuntaje('📊 PUNTAJE\nCada reactivo vale 2 puntos.\nCalificación = (aciertos × 10) ÷ 14', 7).problemas.includes('puntaje_incoherente'),
+        '30b. Fórmulas DETERMINISTAS por su base: por aciertos el divisor es la cantidad de reactivos (7 → 9), por puntos obtenidos el puntaje bruto (3 → 6 con 1.5 puntos); un divisor que no corresponde a su base es incoherente; un separador «---» cierra la sección (la nota al maestro de la ronda 24 queda fuera del puntaje)')
+    }
+
     // Catálogo persistido: la última migración acepta exactamente la lista cerrada del código.
     const { DEFECTOS_RESIDUALES } = await import('../lib/verificacion/advertencia')
     const sql = readFileSync('supabase/migrations/20261228000000_residuales_distractor_condicionado.sql', 'utf8')
