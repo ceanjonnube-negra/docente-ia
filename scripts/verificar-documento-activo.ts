@@ -60,6 +60,8 @@ let nivel0: string[] = []
 let generado = ''
 // Eventos del stream con forma real de la API (búsqueda web y citas); null: el texto `generado` en un solo bloque.
 let eventosStream: ({ type: string } & Record<string, unknown>)[] | null = null
+// Páginas oficiales que la inspección de fuentes descarga (HTML simulado).
+const paginasSimuladas: Record<string, string> = {}
 let llamadas: Cuerpo[] = []
 let rpcs: { nombre: string; cuerpo: unknown }[] = []
 // Fragmentos que devuelve la búsqueda del acervo (vacío salvo en las pruebas de fuentes).
@@ -134,6 +136,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('/rest/v1/conversaciones_chat')) { const fila = { id: CONV, grupo_contexto_version: 0, grupo_id: null, eliminada_en: null }; return json(objeto ? fila : [fila]) }
   if (url.includes('/rest/v1/mensajes_chat')) { const fila = { rol: 'asistente', texto: canonico || EXAMEN, contenido: contenidoCanonico }; return json(objeto ? fila : [fila]) }
   if (url.includes('prueba.supabase.co')) return json(objeto ? null : [])
+  if (paginasSimuladas[url]) return new Response(paginasSimuladas[url], { headers: { 'content-type': 'text/html; charset=utf-8' } })
   return json({}, 404)
 }) as typeof fetch
 
@@ -1093,6 +1096,33 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
         const webDesc = await conFuentes([WEB(GOB, [hR1])], V7, gen7, M3.replace('en lugar de 12', 'en lugar de 13'), conValores({ valor_anterior: '13' }))
         verificar(fuentesWeb(webHist.fuentes).length === 1 && fuentesWeb(webHist.fuentes)[0].anclas === undefined && fuentesWeb(webHistLoc.fuentes).length === 0 && webDesc.fuentes.length === 0 && !webDesc.versionDe,
           '17ba. Web histórica (sin anclas): un reordenamiento la conserva sin inventarle anclas, una modificación no; una web nueva sin ancla no hereda; una edición descartada no altera fuentes ni anclas')
+        // Sin citas web (como T1 real): la fuente mostrada por sus pasajes recibe ancla solo donde el verificador lo comprueba.
+        const PAGINA = 'El 24 de febrero de 1821, Agustín de Iturbide proclamó el Plan de Iguala en la ciudad de Iguala. La Secretaría conmemora esta fecha cada año en todas las escuelas del país con actividades cívicas.'
+        paginasSimuladas[GOB] = `<html><head><title>24 de Febrero de 1821, Proclamación del Plan de Iguala</title></head><body><article><p>${PAGINA}</p></article></body></html>`
+        const M1 = 'El 24 de febrero de 1821, Agustín de Iturbide proclamó el Plan de Iguala en la ciudad de Iguala.'
+        const M2 = 'La Secretaría conmemora esta fecha cada año en todas las escuelas del país con desfiles nocturnos desde 1700.'
+        eventosStream = [
+          { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'web_search_tool_result', tool_use_id: 'srv', content: [{ type: 'web_search_result', url: GOB, title: '24 de Febrero de 1821, Proclamación del Plan de Iguala', encrypted_content: 'x', page_age: null }] } },
+          { type: 'content_block_stop', index: 0 },
+          { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+          { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: `${M1}\n${M2}` } },
+          { type: 'content_block_stop', index: 1 },
+          { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 3, server_tool_use: { web_search_requests: 1 } } },
+          { type: 'message_stop' },
+        ]
+        canonico = ''; contenidoCanonico = {}
+        nivel0 = [clasif({ intencion_principal: 'conversacion_general', requiere_consulta_oficial: true })]
+        const insp = await enviar('¿Cuándo se proclamó el Plan de Iguala?', { historial: [] })
+        const regInsp = [...registro]
+        eventosStream = null
+        delete paginasSimuladas[GOB]
+        const webInsp = fuentesWeb(extraerFuentesConfirmadas(insp.texto).fuentesConfirmadas ?? [])
+        const hM1 = renglonesDe(`${M1}\n${M2}`).find((r) => r.visible === normalizarRenglon(M1))!.huella!
+        const lineaExt = regInsp.find((l) => l.startsWith('[FUENTES_EXTERNAS] evidencias=')) ?? ''
+        verificar(webInsp.length === 1 && webInsp[0].url === GOB && JSON.stringify(webInsp[0].anclas) === JSON.stringify([hM1]) && / paginas=1 /.test(lineaExt) && /validas=web_inspeccion:1 /.test(lineaExt) && /rechazos=dato_sin_respaldo:1 /.test(lineaExt)
+            && !regInsp.some((l) => l.includes('conmemora') || l.includes('Iturbide')),
+          '17bb. Consulta oficial SIN citas web (como T1 real): con la página que la inspección ya descargó, el renglón respaldado recibe su ancla y el que comparte frases pero no sus datos (1700) se rechaza; sin descargas adicionales ni texto en el registro')
       }
     }
     // Créditos agotados: mensaje profesional sin invitar a reintentar ni

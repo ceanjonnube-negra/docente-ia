@@ -28,8 +28,9 @@ import { createHash } from 'node:crypto'
 import { conEvidencia, MAXIMO_ANCLAS_POR_FUENTE, type FuenteConEvidencia, type FuenteConfirmada } from '../asistente/fuentesConfirmadas'
 import { cabezaDe, type PlanEdicion } from '../chat/edicionParcial'
 import { huellaDe, type Rango } from '../chat/parches'
-import { zonasDeReactivos } from '../verificacion/reactivos'
-import { palabras, validarCitas, type Cita } from './citas'
+import { estructuraDe, zonasDeReactivos } from '../verificacion/reactivos'
+import { datosVerificables, palabras, validarCitas, type Cita } from './citas'
+import { normalizarParaPasajes, pasajesComunes } from '../asistente/fuentesExternas'
 import type { PiezaEvidencia } from './evidencia'
 
 export const VERSION_ANCLA = 1
@@ -96,23 +97,109 @@ export function anclasDeCitas(citas: Cita[], aceptadas: Set<string>, textoFinal:
 // verificador (validarCitas), y se ancla el renglón definitivo.
 // Extensible a otros proveedores con evidencia localizada (p. ej. referencias
 // oficiales por fragmento); los que no la tienen no producen evidencias.
-export type Procedencia = 'acervo' | 'web_oficial'
+export type Procedencia = 'acervo' | 'web_oficial' | 'web_inspeccion'
 // clave: misma clave para las afirmaciones que el verificador evalúa juntas
 // (todas deben respaldarse; una que falle invalida la clave).
 export type EvidenciaCitada = { clave: string; fuente: string; procedencia: Procedencia; oracion: string; respaldo: string }
-export type EvidenciaEvaluada = EvidenciaCitada & { valida: boolean; motivo: string | null; ancla: string | null }
+// Papel estructural del renglón citado (lector canónico de reactivos).
+export type Papel = 'enunciado' | 'correcta' | 'distractor' | 'opcion' | 'clave' | 'explicacion' | 'fuera'
+export type EvidenciaEvaluada = EvidenciaCitada & { valida: boolean; motivo: string | null; ancla: string | null; papel: Papel | null }
 
+// Negaciones y preguntas que invierten o niegan lo afirmado: con ellas no hay
+// proposición verificable de forma determinista (se conserva lo conservador).
+const NEGACION = /\b(?:no|nunca|jam[aá]s|tampoco|ningun[oa]?|ning[uú]n|nadie|nada)\b/i
+// «no sólo / no solamente / no únicamente» no niegan lo afirmado.
+const niega = (t: string) => NEGACION.test(t.replace(/\bno\s+(?:s[oó]lo|solamente|[uú]nicamente)\b/gi, ''))
+const ENUNCIADO_NEGADO = /\b(?:no|nunca|jam[aá]s|excepto|salvo|incorrect[ao]s?|fals[ao]s?)\b/i
+const PREFIJO_ESTRUCTURAL = /^\s*(?:_{2,}\s*)?(?:(?:pregunta|reactivo)\s+)?\d{1,2}\s*(?:[—–.:)-]\s*)?/i
+const PREFIJO_RESPUESTA = /^\s*(?:respuesta(?:\s+correcta)?|clave|soluci[oó]n)\s*[:—–-]?\s*/i
+const ETIQUETA = /^\s*[a-ei]\)\s*/i
+const sinPrefijos = (t: string) => t.replace(PREFIJO_ESTRUCTURAL, '').replace(PREFIJO_RESPUESTA, '').replace(ETIQUETA, '').trim()
+// Una sola oración (la proposición se valida completa, nunca por partes).
+const unaOracion = (t: string) => t.replace(/[¿¡]/g, '').replace(/[.!?;…]+(?=\s)/g, ',').replace(/[.!?;…]+$/, '').trim()
+
+type RenglonEstructural = Renglon & { papel: Papel; proposicion: string | null; motivo: string | null }
+// Papel y proposición verificable de cada renglón del contenido definitivo.
+export function renglonesEstructurales(texto: string): RenglonEstructural[] {
+  const base = renglonesDe(texto)
+  const { reactivos } = estructuraDe(texto)
+  const zonas = zonasDeReactivos(texto)
+  const salida: RenglonEstructural[] = []
+  for (const r of base) {
+    const linea = texto.slice(r.inicio, r.fin)
+    const rx = reactivos.find((x) => r.inicio >= x.inicio && r.inicio < x.fin) ?? null
+    const z = rx ? null : zonas.find((x) => r.inicio >= x.inicio && r.inicio < x.fin && reactivos.find((k) => k.numero === x.numero)?.inicio !== x.inicio) ?? null
+    const delReactivo = rx ?? (z ? reactivos.find((k) => k.numero === z.numero) ?? null : null)
+    const enunciado = delReactivo ? unaOracion(sinPrefijos(delReactivo.enunciado)) : ''
+    const correcta = delReactivo?.claves.find((c) => c.letra)?.letra?.toLowerCase() ?? null
+    const negado = ENUNCIADO_NEGADO.test(enunciado)
+    let papel: Papel = 'fuera'
+    let proposicion: string | null = linea
+    let motivo: string | null = null
+    if (rx) {
+      const op = (rx.apariciones ?? []).find((o) => o.inicio >= r.inicio && o.inicio <= r.fin) ?? [...rx.opciones.values()].map((o, k) => ({ ...o, letra: [...rx.opciones.keys()][k] })).find((o) => o.inicio >= r.inicio && o.inicio <= r.fin)
+      const clave = rx.claves.find((c) => c.inicio >= r.inicio && c.inicio <= r.fin)
+      if (r.inicio <= rx.inicio && rx.inicio <= r.fin) { papel = 'enunciado'; proposicion = sinPrefijos(linea) }
+      else if (op) {
+        papel = correcta === null ? 'opcion' : op.letra.toLowerCase() === correcta ? 'correcta' : 'distractor'
+        proposicion = papel === 'correcta' ? `${enunciado}: ${sinPrefijos(linea)}` : null
+        if (papel !== 'correcta') motivo = papel
+      } else if (clave) { papel = 'clave'; proposicion = `${enunciado}: ${sinPrefijos(linea)}` }
+      else papel = 'enunciado'
+    } else if (z && delReactivo) {
+      if (r.inicio <= z.inicio && z.inicio <= r.fin) { papel = 'clave'; proposicion = `${enunciado}: ${sinPrefijos(linea)}` }
+      else papel = 'explicacion'
+    }
+    // Pregunta sin datos: nada que verificar; enunciado negado: sin proposición segura.
+    if (papel === 'enunciado' && /[¿?]/.test(linea) && !datosVerificables(linea).length) { proposicion = null; motivo = 'sin_afirmacion' }
+    if ((papel === 'correcta' || papel === 'clave') && negado) { proposicion = null; motivo = 'negacion' }
+    if (proposicion !== null && (papel === 'correcta' || papel === 'clave')) proposicion = unaOracion(proposicion)
+    salida.push({ ...r, papel, proposicion, motivo })
+  }
+  return salida
+}
+
+// Evaluación ÚNICA de evidencias (acervo, citas web declaradas y pasajes de una
+// página inspeccionada): renglón definitivo único que la contiene → papel →
+// proposición verificable → reglas del verificador (validarCitas) → misma
+// polaridad → ancla de ese renglón. Una evidencia declarada (acervo o cita web)
+// que no se pudo ubicar sin ambigüedad conserva la validación de siempre sobre su
+// oración, pero no recibe ancla. Una candidata de inspección (que el modelo no
+// declaró) solo cuenta si se ubica y se valida.
 export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: string): { evaluadas: EvidenciaEvaluada[]; anclasPorClave: Map<string, string[]> } {
+  const renglones = renglonesEstructurales(textoFinal)
+  const conteo = conteoDe(renglones)
+  // Renglón idéntico único; si no, el único que la contiene (nunca uno de varios).
+  const ubicar = (e: EvidenciaCitada) => { const o = normalizarRenglon(e.oracion); if (!o) return null; const iguales = renglones.filter((r) => r.visible === o); if (iguales.length) return iguales.length === 1 ? iguales[0] : null; const c = renglones.filter((r) => r.visible.includes(o)); return c.length === 1 ? c[0] : null }
   const piezas = new Map<string, PiezaEvidencia>()
   // Sin evidencia original (clave inexistente): el verificador la descarta como siempre.
   for (const e of evidencias) if (!piezas.has(e.clave) && e.respaldo) piezas.set(e.clave, { clave: e.clave, extracto: '', fragmento: { encabezado: '', texto: e.respaldo } as PiezaEvidencia['fragmento'] })
-  const citas: Cita[] = evidencias.map((e) => ({ clave: e.clave, oracion: e.oracion }))
+  const previo = evidencias.map((e) => { const r = ubicar(e); return { e, r, motivo: r && r.proposicion === null ? r.motivo ?? 'sin_afirmacion' : null } })
+  // Candidatas de inspección sin proposición: no son evidencia (no invalidan nada).
+  const evaluables = previo.filter((x) => !(x.e.procedencia === 'web_inspeccion' && (!x.r || x.motivo)))
+  // La proposición construida solo reemplaza a la respuesta correcta o la clave;
+  // en los demás papeles se valida la oración citada misma (nunca el renglón entero).
+  const unidad = (x: { e: EvidenciaCitada; r: RenglonEstructural | null }) => (x.r && (x.r.papel === 'correcta' || x.r.papel === 'clave') && x.r.proposicion ? x.r.proposicion : x.e.oracion)
+  const citas: Cita[] = evaluables.map((x) => ({ clave: x.e.clave, oracion: unidad(x) }))
   const { validas, descartadas } = validarCitas(citas, [...piezas.values()])
-  const anclasPorClave = anclasDeCitas(citas, new Set(validas.keys()), textoFinal)
-  const evaluadas = evidencias.map((e) => {
-    const valida = validas.has(e.clave)
-    return { ...e, valida, motivo: valida ? null : descartadas.find((d) => d.clave === e.clave)?.motivo ?? 'sin_respaldo', ancla: valida ? anclasPorClave.get(e.clave)?.[0] ?? null : null }
+  // Papel sin respaldo posible (distractor, negación…) o polaridad distinta: la clave no se respalda a medias.
+  const fallidas = new Set<string>()
+  for (const x of evaluables) {
+    if (x.motivo) fallidas.add(x.e.clave)
+    else if (niega(unidad(x)) && !niega(x.e.respaldo)) fallidas.add(x.e.clave)
+  }
+  const anclasPorClave = new Map<string, string[]>()
+  const evaluadas: EvidenciaEvaluada[] = previo.map(({ e, r, motivo }) => {
+    const evaluable = evaluables.some((x) => x.e === e)
+    const valida = evaluable && validas.has(e.clave) && !fallidas.has(e.clave)
+    const polaridad = evaluable && !motivo && fallidas.has(e.clave) && validas.has(e.clave)
+    const ancla = valida && r?.huella && conteo.get(r.huella) === 1 ? r.huella : null
+    if (ancla) { const l = anclasPorClave.get(e.clave) ?? []; if (!l.includes(ancla)) l.push(ancla); anclasPorClave.set(e.clave, l) }
+    const razon = valida ? null : motivo ?? (!r && e.procedencia === 'web_inspeccion' ? 'sin_renglon' : polaridad ? 'polaridad' : descartadas.find((d) => d.clave === e.clave)?.motivo ?? (fallidas.has(e.clave) ? 'clave_con_cita_sin_respaldo' : 'sin_respaldo'))
+    return { ...e, valida, motivo: razon, ancla, papel: r?.papel ?? null }
   })
+  // Una clave con alguna afirmación sin respaldo no se presenta (sin anclas).
+  for (const k of fallidas) anclasPorClave.delete(k)
   return { evaluadas, anclasPorClave }
 }
 
@@ -128,11 +215,17 @@ export function anclasPorFuente(evaluadas: EvidenciaEvaluada[], anclasPorClave: 
   return m
 }
 
+// Telemetría estructural (solo conteos, sin texto): por procedencia, papel y motivo.
+export function resumenDeEvidencias(evaluadas: EvidenciaEvaluada[]): string {
+  const cuenta = (f: (e: EvidenciaEvaluada) => string | null) => { const m = new Map<string, number>(); for (const e of evaluadas) { const k = f(e); if (k) m.set(k, (m.get(k) ?? 0) + 1) } return [...m].map(([k, v]) => `${k}:${v}`).join(',') || '-' }
+  const motivo = (e: EvidenciaEvaluada) => (e.valida ? null : (e.motivo ?? 'sin_respaldo').replace(/:.*$/, '').replace(/^dato sin respaldo.*/, 'dato_sin_respaldo').replace(/^oraci[oó]n sin relaci[oó]n.*/, 'sin_relacion').replace(/^clave inexistente$/, 'clave_inexistente'))
+  return `candidatas=${cuenta((e) => e.procedencia)} validas=${cuenta((e) => (e.valida ? e.procedencia : null))} papeles=${cuenta((e) => e.papel ?? 'sin_ubicar')} rechazos=${cuenta(motivo)} anclas=${evaluadas.filter((e) => e.ancla).length}`
+}
+
 // Bloque de texto de la respuesta con sus citas web (asociación real de la API).
 export type BloqueCitado = { texto: string; citas: { url: string; citado: string }[] }
 // Evidencias de las citas web: cada cita de un bloque se evalúa contra CADA
-// renglón del bloque por separado (nunca se atribuye a todo el bloque), y un
-// renglón con varias oraciones exige respaldo de todas (misma clave).
+// renglón del bloque por separado (nunca se atribuye a todo el bloque).
 export function evidenciasWeb(bloques: BloqueCitado[], urls: ReadonlySet<string>): EvidenciaCitada[] {
   const salida: EvidenciaCitada[] = []
   let n = 0
@@ -141,6 +234,28 @@ export function evidenciasWeb(bloques: BloqueCitado[], urls: ReadonlySet<string>
     for (const renglon of b.texto.split('\n').map((x) => x.trim()).filter(Boolean)) {
       const clave = `W${++n}`
       for (const oracion of renglon.split(/(?<=[.!?;…])\s+/).filter((x) => x.trim())) salida.push({ clave, fuente: c.url, procedencia: 'web_oficial', oracion, respaldo: c.citado })
+    }
+  }
+  return salida
+}
+
+// Evidencia CANDIDATA de una página oficial inspeccionada (texto ya descargado
+// por la inspección, en memoria): cada renglón del contenido definitivo que
+// comparte un pasaje literal con la página, con las oraciones de la página que
+// lo contienen como respaldo. La coincidencia solo LOCALIZA: el respaldo lo
+// decide evaluarEvidencias con las reglas del verificador.
+export function evidenciasDeInspeccion(paginas: { url: string; legible: string }[], textoFinal: string): EvidenciaCitada[] {
+  const salida: EvidenciaCitada[] = []
+  let n = 0
+  for (const p of paginas) {
+    const oraciones = p.legible.split(/(?<=[.!?;])\s+|\n+/).map((t) => t.trim()).filter((t) => t.length > 20).map((t) => ({ texto: t, norm: normalizarParaPasajes(t) }))
+    const pagina = normalizarParaPasajes(p.legible)
+    for (const renglon of textoFinal.split('\n')) {
+      if (!renglon.trim()) continue
+      const pasajes = pasajesComunes(renglon, pagina)
+      if (!pasajes.length) continue
+      const respaldo = oraciones.filter((o) => pasajes.some((x) => o.norm.includes(x))).map((o) => o.texto)
+      if (respaldo.length) salida.push({ clave: `I${++n}`, fuente: p.url, procedencia: 'web_inspeccion', oracion: renglon.trim(), respaldo: respaldo.join(' ') })
     }
   }
   return salida

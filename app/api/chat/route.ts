@@ -26,7 +26,7 @@ import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
 import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, generaContenidoEducativo, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, type Cita } from '@/lib/acervo/citas'
-import { anclasPorFuente, combinarFuentes, evaluarEvidencias, evidenciasWeb, heredarFuentes, limitarFuentes, type BloqueCitado } from '@/lib/acervo/anclas'
+import { anclasPorFuente, combinarFuentes, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, resumenDeEvidencias, type BloqueCitado } from '@/lib/acervo/anclas'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
@@ -1193,7 +1193,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     const descartadas = [...new Map(evaluadas.filter((e) => !e.valida).map((e) => [e.clave, e.motivo ?? 'sin_respaldo'])).entries()].map(([clave, motivo]) => ({ clave, motivo }))
     const fuentes = fuentesDeCitas(validas, evidenciaAcervo.cicloVigente, new Date().toISOString(), anclas)
     const c = incorporarEvidencia(fuentes, evidenciaDelTurno())
-    console.log(`[ACERVO] citas=${citas.length} claves_validas=${[...validas.keys()].join(',') || '-'} fuentes=${fuentes.length} descartadas=${descartadas.map((d) => `${d.clave}:${d.motivo}`).join(' | ') || '-'} anclas=${fuentes.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${fuentes.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''}`)
+    console.log(`[ACERVO] citas=${citas.length} claves_validas=${[...validas.keys()].join(',') || '-'} fuentes=${fuentes.length} descartadas=${descartadas.map((d) => `${d.clave}:${d.motivo}`).join(' | ') || '-'} anclas=${fuentes.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${fuentes.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''} ${resumenDeEvidencias(evaluadas)}`)
     return new Set(validas.keys())
   }
   // Citas web (web_search_result_location): el bloque de la respuesta que cada
@@ -1206,11 +1206,14 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   const anclarFuentesWeb = (textoFinal: string) => {
     const urls = new Set(fuentesDelTurno.flatMap((f) => (f.tipo === 'oficial_externa' && !f.heredada ? [f.url] : [])))
     if (!urls.size) return
-    const { evaluadas, anclasPorClave } = evaluarEvidencias(evidenciasWeb([...bloquesWeb.values()].filter((b) => b.citas.length), urls), textoFinal)
+    // Citas declaradas por la API y pasajes de las páginas que la inspección ya
+    // descargó (en memoria): el mismo contrato de evidencia y el mismo verificador.
+    const paginas = [...urls].flatMap((url) => { const i = inspecciones.get(url); return i?.legible ? [{ url, legible: i.legible }] : [] })
+    const { evaluadas, anclasPorClave } = evaluarEvidencias([...evidenciasWeb([...bloquesWeb.values()].filter((b) => b.citas.length), urls), ...evidenciasDeInspeccion(paginas, textoFinal)], textoFinal)
     const porFuente = anclasPorFuente(evaluadas, anclasPorClave)
     const externas = fuentesDelTurno.filter((f): f is FuenteOficialExterna => f.tipo === 'oficial_externa' && !f.heredada).map((f) => ({ ...f, anclas: porFuente.get(f.url) ?? [] }))
     const c = incorporarEvidencia(externas, evidenciaDelTurno().filter((f) => !(f.tipo === 'oficial_externa' && !f.heredada)))
-    console.log(`[FUENTES_EXTERNAS] evidencias=${evaluadas.length} validas=${evaluadas.filter((e) => e.valida).length} anclas=${externas.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${externas.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''}`)
+    console.log(`[FUENTES_EXTERNAS] evidencias=${evaluadas.length} validas=${evaluadas.filter((e) => e.valida).length} anclas=${externas.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${externas.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''} paginas=${paginas.length} ${resumenDeEvidencias(evaluadas)}`)
   }
   // Detector de riesgo factual (observación): solo métricas, sin cambiar la respuesta.
   // Verificación selectiva (V2, solo observación en Preview con bandera): el

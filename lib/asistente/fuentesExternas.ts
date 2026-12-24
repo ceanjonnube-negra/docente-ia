@@ -18,7 +18,10 @@ import { FUENTES_OFICIALES } from '../vigilancia/fuentes'
 import { esDominioOficial, type FuenteOficialExterna } from './fuentesConfirmadas'
 
 export type Formato = 'pdf' | 'html' | 'doc' | 'otro'
-export type Inspeccion = { url: string; formato: Formato; titulo: string | null; ultimaReforma: string | null; texto: string }
+// legible: el texto extraído antes de normalizar (con su puntuación), SOLO en
+// memoria del turno: localiza la oración que contiene un pasaje (evidencia
+// candidata, lib/acervo/anclas.ts). Nunca se persiste ni se registra.
+export type Inspeccion = { url: string; formato: Formato; titulo: string | null; ultimaReforma: string | null; texto: string; legible?: string }
 
 const MAX_BYTES = 8_000_000
 const MESES: Record<string, string> = { enero: '01', febrero: '02', marzo: '03', abril: '04', mayo: '05', junio: '06', julio: '07', agosto: '08', septiembre: '09', octubre: '10', noviembre: '11', diciembre: '12' }
@@ -64,7 +67,7 @@ export async function inspeccionDeCuerpo(url: string, cuerpo: Buffer, tipo: stri
     const charset = (tipo.match(/charset=([\w-]+)/i)?.[1] ?? cuerpo.subarray(0, 2_000).toString('latin1').match(/charset=["']?([\w-]+)/i)?.[1] ?? 'utf-8').toLowerCase()
     texto = htmlATexto(cuerpo.toString(/8859|latin|1252/.test(charset) ? 'latin1' : 'utf-8'))
   }
-  return { url, formato, titulo: tituloDeDocumento(texto), ultimaReforma: ultimaReformaDe(texto), texto: normal(texto) }
+  return { url, formato, titulo: tituloDeDocumento(texto), ultimaReforma: ultimaReformaDe(texto), texto: normal(texto), legible: texto }
 }
 
 export async function inspeccionarFuente(url: string, señal: AbortSignal): Promise<Inspeccion> {
@@ -82,19 +85,25 @@ const VACIAS = new Set('el la los las un una de del al a en y o que se su sus po
 // Pasajes de la respuesta presentes en el documento (secuencias de cuatro
 // palabras con contenido): procedencia comprobable, no una suposición.
 export function coincidencias(respuesta: string, textoNormalizado: string): number {
+  return pasajesComunes(respuesta, textoNormalizado).length
+}
+// Los pasajes mismos (normalizados), para localizar evidencia candidata: una
+// coincidencia textual SOLO localiza; el respaldo lo decide el verificador.
+export function pasajesComunes(respuesta: string, textoNormalizado: string): string[] {
   const palabras = normal(respuesta).trim().split(' ').filter(Boolean)
   const vistas = new Set<string>()
-  let n = 0
+  const salida: string[] = []
   for (let i = 0; i + 4 <= palabras.length; i++) {
     const v = palabras.slice(i, i + 4)
     if (v.filter((w) => !VACIAS.has(w) && w.length > 2).length < 3) continue
     const s = ` ${v.join(' ')} `
     if (vistas.has(s)) continue
     vistas.add(s)
-    if (textoNormalizado.includes(s)) n++
+    if (textoNormalizado.includes(s)) salida.push(s)
   }
-  return n
+  return salida
 }
+export const normalizarParaPasajes = normal
 const UMBRAL_SOPORTE = 3
 
 // Autoridad de la fuente: 3 publicador o compilador oficial (gacetas del

@@ -26,7 +26,7 @@ import { descargarSeguro, lookupSeguro, type RespuestaCruda } from '../lib/vigil
 import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, contextoDelGrupo, contextoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, datosVerificables } from '../lib/acervo/citas'
 import { fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
-import { anclasDeCitas, anclasPorFuente, anclasVigentes, combinarFuentes, evaluarEvidencias, evidenciasWeb, heredarFuentes, limitarFuentes, renglonesDe, normalizarRenglon, MAXIMO_FUENTES } from '../lib/acervo/anclas'
+import { anclasDeCitas, anclasPorFuente, anclasVigentes, combinarFuentes, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, renglonesDe, renglonesEstructurales, resumenDeEvidencias, normalizarRenglon, MAXIMO_FUENTES } from '../lib/acervo/anclas'
 import { leerFuenteOficialExterna } from '../lib/asistente/fuentesConfirmadas'
 import { planificarEdicion, ensamblarEdicion } from '../lib/chat/edicionParcial'
 
@@ -235,6 +235,70 @@ verificar(/userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocu
 }
 
 // ============================================================
+// 15. Evidencia de páginas inspeccionadas y papel estructural (examen real 24-dic 23:07 UTC)
+// ============================================================
+{
+  const T = readFileSync('scripts/fixtures/ediciones/r26-t1-independencia.txt', 'utf8')
+  const paginas = readFileSync('scripts/fixtures/fuentes/sep-consumacion-independencia.txt', 'utf8').split(/^### /m).filter(Boolean).map((b) => { const [url, ...r] = b.split('\n'); return { url: url.trim(), legible: r.join('\n') } })
+  const ren = (t: string, ini: string) => t.split('\n').find((l) => l.startsWith(ini))!
+  const huella = (t: string, ini: string) => renglonesDe(t).find((r) => r.visible === normalizarRenglon(ren(t, ini)))!.huella!
+  const evaluar = (t: string, ps = paginas) => evaluarEvidencias(evidenciasDeInspeccion(ps, t), t)
+  const real = evaluar(T)
+  const validas = real.evaluadas.filter((e) => e.valida)
+  const papeles = [...new Set(validas.map((e) => e.papel))].sort().join()
+  verificar(validas.length === 10 && papeles === 'clave,correcta,explicacion' && !real.evaluadas.some((e) => e.valida && (e.papel === 'distractor' || e.papel === 'opcion'))
+      && validas.some((e) => e.oracion.startsWith('El 24 de febrero de 1821, Iturbide')) && validas.some((e) => e.oracion.startsWith('Las Tres Garantías')) && validas.some((e) => e.oracion.startsWith('Iturbide y Juan O')) && validas.some((e) => e.papel === 'clave' && e.oracion.startsWith('9.'))
+      && real.evaluadas.filter((e) => /28 de septiembre|Acta de Independencia/.test(e.oracion)).every((e) => !e.valida),
+    '15a. Caso real (páginas de la SEP mostradas en T1): explicaciones de R1, R3 y R7, la clave y la respuesta correcta de R9 (proposición con su enunciado) quedan respaldadas; R10 no (la página dice «al día siguiente», no la fecha): la coincidencia localiza, el verificador decide')
+  verificar(/^candidatas=web_inspeccion:16 validas=web_inspeccion:10 papeles=correcta:4,explicacion:8,clave:4 rechazos=dato_sin_respaldo:6 anclas=10$/.test(resumenDeEvidencias(real.evaluadas)) && !/Iturbide|Iguala|1821/.test(resumenDeEvidencias(real.evaluadas)),
+    '15b. Telemetría estructural: candidatas y válidas por procedencia, papeles, motivos de rechazo y anclas, solo con conteos')
+  // T2 real: cambiar el distractor a) del reactivo 10 conserva ambas fuentes.
+  const T2 = T.replace('a) El Plan de Iguala', 'a) La Constitución de Cádiz')
+  const porFuente = anclasPorFuente(real.evaluadas, real.anclasPorClave)
+  const W = (url: string) => ({ tipo: 'oficial_externa' as const, titulo: 'La consumación de la Independencia — SEP', url, consultadoEn: '2026-12-24T23:08:00.000Z', anclas: porFuente.get(url) })
+  const her = heredarFuentes(paginas.map((p) => W(p.url)) as never, T, T2, null, false)
+  verificar(T2 !== T && her.heredadas.length === 2 && her.heredadas.every((f) => (f.anclas?.length ?? 0) === 5) && her.resumen.retiradas === 0,
+    '15c. T2 real (distractor a) del reactivo 10): las dos fuentes oficiales se CONSERVAN con sus anclas de los reactivos intactos (antes desaparecían)')
+  // Eliminación del contenido respaldado: solo sobreviven las anclas de lo que queda.
+  const sinR1 = T.replace(ren(T, 'El 24 de febrero de 1821, Iturbide'), 'Iturbide reunió a sus tropas.')
+  const herSin = heredarFuentes(paginas.map((p) => W(p.url)) as never, T, sinR1, null, false)
+  verificar(herSin.heredadas.length === 2 && herSin.heredadas.every((f) => !f.anclas!.includes(huella(T, 'El 24 de febrero de 1821, Iturbide')) && f.anclas!.length === 4),
+    '15d. Eliminación del contenido respaldado: su ancla se invalida y las demás siguen')
+  // Coincidencias engañosas: un distractor copiado de la página, una fecha incorrecta y una negación.
+  const R2b = ren(T, 'b) ')
+  const engano = T.replace(R2b, 'b) El 24 de febrero de 1821, Iturbide reunió a sus tropas en Iguala')
+  const eng = evaluar(engano).evaluadas.find((e) => e.oracion.startsWith('b) El 24 de febrero'))
+  const conFecha = evaluar(T.replace('El 24 de febrero de 1821, Iturbide', 'El 24 de febrero de 1822, Iturbide'))
+  const fecha = conFecha.evaluadas.find((e) => e.oracion.startsWith('El 24 de febrero de 1822'))
+  const negado = evaluar(T.replace('El 24 de febrero de 1821, Iturbide reunió', 'El 24 de febrero de 1821, Iturbide no reunió')).evaluadas.find((e) => e.oracion.includes('Iturbide no reunió'))
+  verificar(eng?.valida === false && eng.papel === 'distractor' && eng.motivo === 'distractor' && (fecha === undefined || fecha.valida === false) && !conFecha.evaluadas.some((e) => e.valida && e.oracion.includes('1822')) && negado?.valida === false && negado.motivo === 'polaridad',
+    '15e. Coincidencia engañosa: un distractor copiado de la página NUNCA recibe respaldo; con una fecha incorrecta el renglón ni siquiera es candidato (sin respaldo); una afirmación negada con la misma frase de la fuente se rechaza (polaridad)')
+  // Pregunta negada: su respuesta correcta no es una proposición verificable.
+  const NEG = '📝 EXAMEN\n\n✏️ REACTIVOS\n\n1. ¿Cuál NO fue una de las Tres Garantías del Plan de Iguala?\n\na) La Religión católica\nb) La Independencia\nc) La Libertad de imprenta\nd) La Unión\n\n📋 CLAVE\n\n1. Respuesta: c) La Libertad de imprenta\nLa Libertad de imprenta no formaba parte de las Tres Garantías.\n'
+  const rn = renglonesEstructurales(NEG)
+  verificar(rn.find((r) => r.visible.startsWith('c) La Libertad'))?.motivo === 'negacion' && rn.find((r) => r.visible.startsWith('1. Respuesta'))?.motivo === 'negacion' && rn.find((r) => r.visible.startsWith('a) La Religión'))?.papel === 'distractor'
+      && rn.find((r) => r.visible.startsWith('1. ¿Cuál NO'))?.motivo === 'sin_afirmacion' && rn.filter((r) => r.papel === 'clave').every((r) => !/^10?\b|^1\./.test(r.proposicion ?? '')),
+    '15f. Papeles con el lector canónico: en una pregunta negada la respuesta correcta y su clave no son proposiciones verificables; las opciones incorrectas son distractores; una pregunta sin datos no es afirmación; el número de cabecera nunca se toma como dato')
+  // Distintos dominios con citas declaradas del acervo (mismo contrato).
+  const MAT = '📝 EXAMEN\n\n✏️ REACTIVOS\n\n1. ¿Qué fracción es equivalente a 2/4?\n\na) 1/3\nb) 4/8\nc) 3/4\n\n📋 CLAVE\n\n1. Respuesta: b) 4/8\nAl multiplicar el numerador y el denominador de 2/4 por 2 se obtiene la fracción equivalente 4/8.\n'
+  const CIE = '📝 ACTIVIDAD\n\n✏️ REACTIVOS\n\n1. ¿Qué proceso convierte el agua líquida en vapor?\n\na) Condensación\nb) Evaporación\nc) Precipitación\n\n📋 CLAVE\n\n1. Respuesta: b) Evaporación\nLa evaporación ocurre cuando el calor del Sol convierte el agua líquida en vapor.\n'
+  const LEN = 'Las fábulas son relatos breves protagonizados por animales.\nLa moraleja es la enseñanza que deja una fábula al final del relato.\n'
+  const A = (clave: string, oracion: string, respaldo: string) => ({ clave, fuente: `edu:sep:x@${clave}`, procedencia: 'acervo' as const, oracion, respaldo })
+  const FM = 'Las fracciones equivalentes representan la misma cantidad: al multiplicar el numerador y el denominador de 2/4 por 2 se obtiene 4/8.'
+  const FC = 'El calor del Sol hace que el agua líquida se evapore y se convierta en vapor de agua en la atmósfera.'
+  const FL = 'Las fábulas terminan con una moraleja, que es la enseñanza que deja el relato.'
+  const mat = evaluarEvidencias([A('E1', ren(MAT, 'Al multiplicar'), FM), A('E2', 'b) 4/8', FM)], MAT)
+  const matMal = evaluarEvidencias([A('E1', ren(MAT, 'Al multiplicar'), FM), A('E1', 'a) 1/3', FM)], MAT)
+  const cie = evaluarEvidencias([A('E1', ren(CIE, 'La evaporación ocurre'), FC), A('E2', 'a) Condensación', FC)], CIE)
+  const len = evaluarEvidencias([A('E1', ren(LEN, 'La moraleja'), FL)], LEN)
+  const inventada = evaluarEvidencias([A('E9', ren(LEN, 'La moraleja'), '')], LEN)
+  verificar(mat.evaluadas.every((e) => e.valida) && !!mat.evaluadas[0].ancla && mat.evaluadas[1].papel === 'correcta' && mat.evaluadas[1].ancla === null && matMal.evaluadas.every((e) => !e.valida && !e.ancla)
+      && cie.evaluadas[0].valida && cie.evaluadas[1].valida === false && cie.evaluadas[1].motivo === 'distractor' && len.evaluadas[0].valida && len.evaluadas[0].papel === 'fuera'
+      && inventada.evaluadas[0].valida === false && inventada.evaluadas[0].motivo === 'clave inexistente',
+    '15g. Matemáticas, ciencias y lenguajes: explicaciones y respuestas correctas respaldadas (una respuesta tan breve como «b) 4/8» se valida como proposición, pero no se ancla); una clave que también se citó en un distractor no se respalda a medias; una cita en un distractor se rechaza; una clave inventada se sigue rechazando')
+}
+
+// ============================================================
 // 12. Anclas de evidencia (puro): identidad, creación, correspondencia, herencia y límites
 // ============================================================
 {
@@ -372,8 +436,9 @@ const pMal = validarCitas([{ clave: 'E1', oracion: 'Los gases se comprimen fáci
 const rMal = validarCitas([{ clave: 'E1', oracion: '1. ¿Quién promulgó el Plan de Iguala en 1820?' }], [pieza('E1', IGUALA)])
 verificar(pOk.validas.has('E1') && !pMal.validas.size && /250/.test(pMal.descartadas[0].motivo) && !rMal.validas.size,
   '10f. Un párrafo citado se valida oración por oración: un dato de otra oración del párrafo sin respaldo descarta la cita; un reactivo con año erróneo también')
-verificar(/Cuando uses información de un fragmento, escribe su clave/.test(bloque) && /al final de la oración, del párrafo o del reactivo/.test(bloque) && /prevalece el fragmento, dentro de su contexto/.test(bloque) && !/SOLO si/.test(bloque),
-  '10g. Instrucción de cita en positivo (oración, párrafo o reactivo) y prioridad de la evidencia pertinente, con la autoridad curricular SEP')
+verificar(/Cuando uses información de un fragmento, escribe su clave/.test(bloque) && /al final de la oración o del párrafo que AFIRMA ese dato/.test(bloque) && /Usa SOLO las claves de esta lista, tal como aparecen: nunca crees otras/.test(bloque)
+    && /al final del renglón de la explicación de la respuesta/.test(bloque) && /nunca en una opción incorrecta ni en una pregunta/.test(bloque) && /prevalece el fragmento, dentro de su contexto/.test(bloque) && !/SOLO si/.test(bloque),
+  '10g. Instrucción de cita en positivo: en la oración o párrafo que afirma el dato; en materiales, en la explicación (o la respuesta correcta), nunca en una opción incorrecta ni en una pregunta; solo claves de la lista; prioridad de la evidencia pertinente')
 verificar(/con claridad y naturalidad, sin muletillas de duda/.test(INSTRUCCION_PRECISION_EDUCATIVA) && /excepción relevante/.test(INSTRUCCION_PRECISION_EDUCATIVA) && INSTRUCCION_PRECISION_EDUCATIVA.length < 800
   && /Precisión en TODA generación educativa \(con o sin acervo\)\.\n\s+contextoEnriquecido \+= `\\n\\n\$\{INSTRUCCION_PRECISION_EDUCATIVA\}`/.test(readFileSync('app/api/chat/route.ts', 'utf8')) && /una sola respuesta defendible/.test(INSTRUCCION_PRECISION_EDUCATIVA),
   '10h. Precisión en todo turno educativo con tema (con o sin evidencia), breve y sin volver inseguro al asistente')
