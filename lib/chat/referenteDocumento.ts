@@ -32,7 +32,7 @@ import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
-import { escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, valorDeRacional, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
+import { iguales, racionalDeLectura, escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 import { aplicarParches } from './parches'
 import { mapaCompacto, mapaDelDocumento } from './edicionParcial'
 
@@ -365,9 +365,9 @@ export function diagnosticoDeAnexo(texto: string): { plan: PlanAnexo | null; mot
   const valor = valores[0] ?? null
   const valorQ = refs.valores.length ? racionalDeCifra(texto.slice(refs.valores[0].inicio, refs.valores[0].fin)) : lecturaSeccion?.valorTexto ? racionalDeCifra(lecturaSeccion.valorTexto) : null
   if (refs.totales.length) {
-    const totalCanonico = valor !== null ? valor * rs.length : null
+    const totalCanonico = valor !== null && valorQ ? productoRacional(valorQ, rs.length) : null
     if (totalCanonico === null) return sin('valor_no_comprobable')
-    if ((lecturaSeccion?.total != null && Math.abs(lecturaSeccion.total - totalCanonico) > 1e-9) || refs.totales.some((x) => Math.abs(x.valor - totalCanonico) > 1e-9)) return sin('total_contradictorio')
+    if ((lecturaSeccion?.totalTexto && !iguales(racionalDeCifra(lecturaSeccion.totalTexto), totalCanonico)) || refs.totales.some((x) => !iguales(racionalDeLectura(x.valor), totalCanonico))) return sin('total_contradictorio')
   }
   const claves = posteriores.filter((s) => s.tipo === 'claves')
   const puntajes = posteriores.filter((s) => s.tipo === 'puntaje')
@@ -419,7 +419,7 @@ export function actualizarReferenciasDelAnexo(texto: string, plan: PlanAnexo, re
     nuevo = nuevo.slice(0, r.inicio) + cifra + nuevo.slice(r.fin)
   }
   const finales = referenciasEstructurales(nuevo)
-  if (!finales || finales.dudosas.length || finales.otras || finales.cantidades.length + finales.totales.length !== enTexto.length || finales.cantidades.some((c) => c.valor !== reactivos) || finales.totales.some((x) => Math.abs(x.valor - valorDeRacional(total!)) > 1e-9)) return { motivo: 'referencias' }
+  if (!finales || finales.dudosas.length || finales.otras || finales.cantidades.length + finales.totales.length !== enTexto.length || finales.cantidades.some((c) => c.valor !== reactivos) || finales.totales.some((x) => !iguales(racionalDeLectura(x.valor), total))) return { motivo: 'referencias' }
   return { texto: nuevo, actualizadas: enTexto.length }
 }
 
@@ -555,7 +555,37 @@ export function causaFormatoAnexo(generado: string, plan: PlanAnexo): CausaForma
 // ajeno pegado a la última opción o con una respuesta que no es una opción).
 // explicacion: la que escribió el docente («Explicación:» o «Justificación:»
 // tras la respuesta, hasta el fin de su renglón), o null si no dio ninguna.
-export type ReactivoDelDocente = { enunciado: string; opciones: [string, string][]; clave: string | null; explicacion: string | null }
+// explicacionAmbigua: su límite con las instrucciones posteriores no es
+// inequívoco (no se aplica ni se afirma que se conservó).
+export type ReactivoDelDocente = { enunciado: string; opciones: [string, string][]; clave: string | null; explicacion: string | null; explicacionAmbigua?: boolean }
+
+// Límite de la explicación del docente dentro de su mensaje. El chat envía
+// UN renglón (los saltos de línea pegados llegan como espacios), así que el
+// límite sale de la ESTRUCTURA: termina donde empieza la primera oración que
+// es una instrucción operativa sobre el documento — un verbo de las
+// operaciones del alcance de edición (conservar, agregar, actualizar,
+// corregir, eliminar, mover, sustituir, reformular, ampliar, resumir) o de
+// producción (incluir, generar, crear, entregar, descargar) en imperativo,
+// con un objeto del documento (preguntas, reactivos, puntaje, escala,
+// calificación, explicaciones, opciones, clave, documento, examen, archivo).
+// El doble espacio solo es una señal auxiliar: nunca corta por sí mismo.
+// Ambigua: esa instrucción aparece dentro de una oración de la explicación
+// («…son 12, y actualiza el puntaje»).
+const VERBO_OPERATIVO = String.raw`(?:conserva|conservalas|conservalos|manten|mantenga|mantengan|respeta|agrega|anade|incluye|actualiza|corrige|elimina|quita|mueve|sustituye|reemplaza|cambia|ajusta|reformula|amplia|resume|renumera|ordena|genera|crea|elabora|haz|entrega|descarga|exporta|no\s+(?:modifiques|cambies|corrijas|toques|alteres|elimines))`
+const OBJETO_DOCUMENTO = String.raw`(?:preguntas?|reactivos?|puntajes?|puntos|escalas?|calificacion(?:es)?|explicaciones|opciones|claves?|documento|examen|cuestionario|actividad|archivo|pdf|word|seccion(?:es)?|numeracion|formato|total)`
+export function delimitarExplicacion(resto: string): { texto: string | null; ambigua: boolean } {
+  const plano = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  const n = plano(resto)
+  const instruccion = new RegExp(String.raw`^\s*(?:y\s+|tambien\s+|ademas\s+|por\s+favor\s+)?${VERBO_OPERATIVO}\b[^.!?;]*\b${OBJETO_DOCUMENTO}\b`)
+  // Inicios de oración: el comienzo y después de «.», «!», «?» o «;».
+  const inicios = [0, ...[...n.matchAll(/[.!?;]\s+/g)].map((m) => m.index! + m[0].length)]
+  const corte = inicios.find((i) => instruccion.test(n.slice(i)))
+  const texto = (corte === undefined ? resto : resto.slice(0, corte)).trim()
+  // Instrucción incrustada en una oración de la explicación.
+  const incrustada = new RegExp(String.raw`[,:]\s*(?:y\s+)?${VERBO_OPERATIVO}\b[^.!?;]*\b${OBJETO_DOCUMENTO}\b`).test(plano(texto))
+  if (incrustada) return { texto: null, ambigua: true }
+  return { texto: texto || null, ambigua: false }
+}
 export function reactivosDelMensaje(mensaje: string): ReactivoDelDocente[] | null {
   const t = mensaje.replace(/\r/g, '').replace(/\s+([a-hA-H])\)\s+/g, '\n$1) ').replace(/\s+(respuesta(?:\s+correcta)?\s*:)/gi, '\n$1').replace(/\s+((?:explicaci[oó]n|justificaci[oó]n)\s*:)/gi, '\n$1')
   const lineas = t.split('\n')
@@ -584,12 +614,13 @@ export function reactivosDelMensaje(mensaje: string): ReactivoDelDocente[] | nul
     ultima[1] = ultima[1].replace(/[.;]\s*$/, '').trim()
     if (clave && !opciones.some(([l]) => l === clave)) return null
     const e = (lineas[r ? j + 1 : j] ?? '').match(/^(?:explicaci[oó]n|justificaci[oó]n)\s*:\s*(\S.*)$/i)
-    const explicacion = e ? e[1].trim() : null
+    const delimitada = e ? delimitarExplicacion(e[1]) : null
+    const explicacion = delimitada?.texto ?? null
     // Validación con el lector estructural compartido.
     const bloque = `1. ${enunciado}\n${opciones.map(([l, x]) => `${l}) ${x}`).join('\n')}`
     const leido = reactivosDe(bloque)
     if (leido.length !== 1 || leido[0].opciones.size !== opciones.length) return null
-    salida.push({ enunciado, opciones, clave, explicacion })
+    salida.push({ enunciado, opciones, clave, explicacion, ...(delimitada?.ambigua ? { explicacionAmbigua: true } : {}) })
     i = e ? j + 1 : j
   }
   return salida.length ? salida : null
@@ -642,7 +673,9 @@ export function lineaDeClaveConFormato(documento: string, numero: number, letra:
 // no se toca (y no se afirma que se preservó).
 const planoDocente = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim()
 const palabras = (t: string) => new Set(planoDocente(t).split(' ').filter((x) => x.length > 2))
-export type AplicacionDelDocente = { texto: string; aplicados: number[]; incompatibles: number[]; sinAplicar: number }
+// sustituidos: aplicados cuyo texto generado era distinto del docente (una
+// sustitución por su contenido, nunca una «reparación»).
+export type AplicacionDelDocente = { texto: string; aplicados: number[]; incompatibles: number[]; sustituidos: number[]; sinAplicar: number }
 export function aplicarContenidoDelDocente(material: string, docente: ReactivoDelDocente[], destino: number[] | 'buscar'): AplicacionDelDocente {
   const inicial = reactivosDe(material)
   // Destino de cada reactivo del docente.
@@ -653,9 +686,10 @@ export function aplicarContenidoDelDocente(material: string, docente: ReactivoDe
     return parecidos.length === 1 ? parecidos[0].numero : null
   })
   let texto = material
-  const aplicados: number[] = [], incompatibles: number[] = []
+  const aplicados: number[] = [], incompatibles: number[] = [], sustituidos: number[] = []
   const orden = docente.map((r, i) => ({ r, n: numeros[i] })).filter((x): x is { r: ReactivoDelDocente; n: number } => x.n !== null && inicial.some((g) => g.numero === x.n)).sort((a, b) => b.n - a.n)
   for (const { r, n } of orden) {
+    if (r.explicacionAmbigua) continue
     const g = reactivosDe(texto).find((x) => x.numero === n)
     const ultima = g?.apariciones?.length ? g.apariciones.reduce((a, b) => (b.fin > a.fin ? b : a)) : null
     if (!g || !ultima) continue
@@ -699,11 +733,12 @@ export function aplicarContenidoDelDocente(material: string, docente: ReactivoDe
     // Lectura de comprobación: el reactivo dice exactamente lo del docente.
     const leido = reactivosDe(nuevo).find((x) => x.numero === n)
     if (!leido || reactivosDe(nuevo).length !== inicial.length || planoDocente(leido.enunciado) !== planoDocente(r.enunciado) || r.opciones.some(([l, x]) => leido.opciones.get(l)?.texto.trim() !== x) || (r.clave && leido.claves.find((x) => x.letra)?.letra !== r.clave) || (r.explicacion && !new RegExp(`\\n(?:(?:explicaci[oó]n|justificaci[oó]n)\\s*:\\s*)?${r.explicacion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(nuevo))) continue
+    if (nuevo !== texto) sustituidos.push(n)
     texto = nuevo
     aplicados.push(n)
     if (otro && !r.explicacion) incompatibles.push(n)
   }
-  return { texto, aplicados: aplicados.sort((a, b) => a - b), incompatibles: incompatibles.sort((a, b) => a - b), sinAplicar: docente.length - aplicados.length }
+  return { texto, aplicados: aplicados.sort((a, b) => a - b), incompatibles: incompatibles.sort((a, b) => a - b), sustituidos: sustituidos.sort((a, b) => a - b), sinAplicar: docente.length - aplicados.length }
 }
 
 // Normalización INEQUÍVOCA de un fragmento con las claves intercaladas cuando
@@ -811,6 +846,6 @@ export function puntajeDelAnexo(documento: string, ensamblado: string, plan: Pla
   const ev = evaluarPuntaje(final.texto, cantidad, { seccion: documento.slice(plan.puntaje.inicio, plan.puntaje.fin), n: plan.existentes })
   // Totales de las instrucciones contra el total final.
   const refs = referenciasEstructurales(ensamblado)
-  if (ev.total !== null && refs?.totales.some((x) => Math.abs(x.valor - ev.total!) > 1e-9) && !ev.problemas.includes('puntaje_incoherente')) ev.problemas.push('puntaje_incoherente')
+  if (ev.totalQ && refs?.totales.some((x) => !iguales(racionalDeLectura(x.valor), ev.totalQ!)) && !ev.problemas.includes('puntaje_incoherente')) ev.problemas.push('puntaje_incoherente')
   return ev
 }

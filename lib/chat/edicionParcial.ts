@@ -20,7 +20,7 @@
 // edición completa); dependencia no comprobable → documento vigente intacto.
 
 import { aplicarParches, conservaFuera, huellaDe, validarParches, type Parche, type Rango } from './parches'
-import { cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, type Reactivo } from '../verificacion/reactivos'
+import { type ResolucionPuntaje, racionalDeLectura, cocienteRacional as cocienteRacionalExacto, type SolicitudPuntaje, lineaPuntajeCanonico, modeloDePuntaje, resolverSolicitudPuntaje, valorDeRacional, cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, type Reactivo } from '../verificacion/reactivos'
 import { corregirClave, reescribirClave } from '../verificacion/correccion'
 import { criterioDeDefecto, JERARQUIA_INSTRUCCIONES } from '../verificacion/criterios'
 import { aceptarReparacion, dependenciaDeSustitucion, llamarModeloReparacion, MODELO_REPARACION, repararReactivoProgramatico, residualesDe, type DefectoReparable, type ResultadoReparacion } from '../verificacion/reparacion'
@@ -416,32 +416,69 @@ const esMencionGlobal = (c: CambioSolicitado, mapa: MapaDocumento, texto: string
   const refs = referenciasEstructurales(texto)
   return c.objetivo.every((id) => { const u = mapa.unidades.find((x) => x.id === id); return !!u && ((u.tipo === 'seccion' && (u.rol === 'puntaje' || u.rol === 'claves' || u.rol === 'reactivos')) || (!!refs && [...refs.cantidades, ...refs.totales].some((x) => x.inicio >= u.inicio && x.fin <= u.fin))) })
 }
-// Total explícito contra el canónico (valor × reactivos finales).
-// Protección complementaria: si Nivel0 no lo escribió en «total», los
-// totales que el lector estructural encuentre en el mensaje (excepto el total
-// vigente, que es la cifra de origen) se comprueban igual.
-export const totalesDeMensaje = (mensaje: string) => referenciasEstructurales(mensaje)?.totales.map((t) => t.valor) ?? []
-// Comprobación canónica del total para CUALQUIER ruta de ampliación (también
-// el anexo que tiene prioridad por la regla anterior): mismo validador.
-export const totalDeAmpliacion = (texto: string, cantidad: number, cambios: CambioSolicitado[], delMensaje: number[] = []) => { const n = mapaDelDocumento(texto).reactivos; return totalIncompatible(texto, cambios, n, n + cantidad, delMensaje) }
-function totalIncompatible(texto: string, cambios: CambioSolicitado[], n: number, m: number, delMensaje: number[] = []): DecisionEdicion | null {
-  const declarados = [...new Set(cambios.map((c) => c.total).filter((t): t is number => typeof t === 'number'))]
-  if (!declarados.length && !delMensaje.length) return null
+// Puntaje pedido contra el canónico (valor × reactivos finales), para
+// CUALQUIER ruta de ampliación o edición (también el anexo): la petición
+// leída por concepto (solicitudDePuntaje) y los totales de Nivel0 solo como
+// corroboración (resolverSolicitudPuntaje). Una escala de calificación nunca
+// se compara con el puntaje bruto.
+export const totalDeAmpliacion = (texto: string, cantidad: number, cambios: CambioSolicitado[], solicitud?: SolicitudPuntaje | null, mensaje?: string) => { const n = mapaDelDocumento(texto).reactivos; return totalIncompatible(texto, cambios, n, n + cantidad, solicitud, mensaje) }
+const SIN_SOLICITUD: SolicitudPuntaje = { valor: null, bruto: null, escala: null, porcentaje: false, ambiguo: null, conflicto: false, cifras: [] }
+// Resolución de la petición sobre el documento vigente con m reactivos finales.
+export function resolucionDePuntaje(texto: string, n: number, m: number, cambios: CambioSolicitado[], solicitud?: SolicitudPuntaje | null, mensaje?: string) {
+  const nivel0 = [...new Set(cambios.map((c) => c.total).filter((t): t is number => typeof t === 'number'))]
   const deps = dependenciasDePuntaje(texto, n, m)
-  const vigente = 'motivo' in deps || deps.valor === null ? null : deps.valor * n
-  const pedidos = declarados.length ? declarados : [...new Set(delMensaje)].filter((t) => vigente === null || Math.abs(t - vigente) > 1e-9 || n === m)
-  if (!pedidos.length) return null
-  if ('motivo' in deps || deps.valor === null) return { via: 'documento_vigente', motivo: 'total_no_comprobable', datos: { pedido: pedidos[0] } }
-  const calculado = deps.valor * m
-  const distinto = pedidos.find((t) => Math.abs(t - calculado) > 1e-9)
-  return distinto === undefined ? null : { via: 'documento_vigente', motivo: 'total_incompatible', datos: { pedido: distinto, calculado, reactivos: m, valor: deps.valor } }
+  const valorDoc = 'motivo' in deps ? null : deps.valorQ
+  const modelo = modeloDePuntaje(texto, n)
+  return { nivel0, resolucion: resolverSolicitudPuntaje(solicitud ?? SIN_SOLICITUD, { valor: valorDoc, escala: modelo?.escala?.maximo.q ?? null, reactivos: m, nivel0, mensaje }), porcentaje: !!modelo?.escala?.porcentaje }
+}
+// Línea canónica del puntaje para el generador de una ampliación.
+export function lineaPuntajeDeAmpliacion(texto: string, cantidad: number, cambios: CambioSolicitado[], solicitud?: SolicitudPuntaje | null, mensaje?: string): string | null {
+  const n = mapaDelDocumento(texto).reactivos
+  const { resolucion: r, porcentaje } = resolucionDePuntaje(texto, n, n + cantidad, cambios, solicitud, mensaje)
+  return r.estado === 'compatible' ? lineaPuntajeCanonico({ reactivos: n + cantidad, valor: r.valor?.q ?? null, bruto: r.bruto?.q ?? null, escala: r.escala?.q ?? null, porcentaje: r.porcentaje || porcentaje, separador: separadorDecimal(texto) }) : null
+}
+function totalIncompatible(texto: string, cambios: CambioSolicitado[], n: number, m: number, solicitud?: SolicitudPuntaje | null, mensaje?: string): DecisionEdicion | null {
+  const s = solicitud ?? null
+  if (!cambios.some((c) => typeof c.total === 'number') && !s?.bruto && !s?.ambiguo && !s?.valor && !s?.conflicto) return null
+  // El total VIGENTE citado como origen («el total de 10 puntos debe bajar»)
+  // no es una petición cuando cambia la cantidad de reactivos.
+  const depsVigente = dependenciasDePuntaje(texto, n, n)
+  const vigente = 'motivo' in depsVigente || !depsVigente.valorQ ? null : productoRacional(depsVigente.valorQ, n)
+  const sinOrigen = s && vigente && n !== m && !s.pedidoExplicito ? { ...s, bruto: s.bruto && iguales_(s.bruto, vigente) ? null : s.bruto, ambiguo: s.ambiguo && iguales_(s.ambiguo, vigente) ? null : s.ambiguo } : s
+  const { resolucion: r } = resolucionDePuntaje(texto, n, m, cambios, sinOrigen, mensaje)
+  return decisionDePuntaje(r, m)
+}
+// Decisión (aviso o aclaración, sin generar) de una resolución no compatible.
+export function decisionDePuntaje(r: ResolucionPuntaje, m: number): DecisionEdicion | null {
+  const num = (x: Racional | null) => (x ? valorDeRacional(x) : 0)
+  if (r.estado === 'compatible') return null
+  // Total pedido sin un valor comprobable en el documento.
+  if (r.motivo !== 'cifras_multiples' && !r.valor) return { via: 'documento_vigente', motivo: 'total_no_comprobable', datos: { pedido: num(r.pedido) } }
+  const datos = { pedido: num(r.pedido), calculado: num(r.calculado), reactivos: m, valor: num(r.valor) }
+  if (r.estado === 'contradiccion') return { via: 'documento_vigente', motivo: 'total_incompatible', datos }
+  return { via: 'documento_vigente', motivo: r.motivo === 'sobre_ambiguo' ? 'puntaje_ambiguo' : r.motivo === 'cifras_multiples' ? 'puntaje_cifras_multiples' : 'total_requiere_aclaracion', datos }
+}
+// Material NUEVO: sin documento, la solicitud del docente da lo explícito
+// (valor, bruto, escala) y la cantidad de reactivos pedida (si el lector
+// estructural del mensaje encuentra UNA); solo se deriva lo calculable (bruto
+// = valor × cantidad). Contradicción o ambigüedad real → decisión antes de
+// generar; si no, la línea canónica para el generador.
+export function puntajeDeMaterialNuevo(mensaje: string, solicitud: SolicitudPuntaje): { linea: string | null; decision: DecisionEdicion | null; reactivos: number | null } {
+  if (!solicitud.cifras.length && !solicitud.porcentaje) return { linea: null, decision: null, reactivos: null }
+  const cantidades = [...new Set(referenciasEstructurales(mensaje)?.cantidades.map((c) => c.valor) ?? [])]
+  const n = cantidades.length === 1 && cantidades[0] > 0 ? cantidades[0] : null
+  if (solicitud.conflicto) return { linea: null, decision: { via: 'documento_vigente', motivo: 'puntaje_cifras_multiples' }, reactivos: n }
+  if (n === null) return { linea: lineaPuntajeCanonico({ reactivos: null, valor: solicitud.valor, bruto: solicitud.bruto, escala: solicitud.escala, porcentaje: solicitud.porcentaje }), decision: null, reactivos: null }
+  const r = resolverSolicitudPuntaje(solicitud, { valor: null, escala: null, reactivos: n, mensaje })
+  if (r.estado !== 'compatible') return { linea: null, decision: decisionDePuntaje(r, n), reactivos: n }
+  return { linea: lineaPuntajeCanonico({ reactivos: n, valor: r.valor?.q ?? null, bruto: r.bruto?.q ?? null, escala: r.escala?.q ?? null, porcentaje: r.porcentaje }), decision: null, reactivos: n }
 }
 
 // opciones: señales del pedido calculadas por el servidor (sin IA):
 // conservación explícita y totales que el lector encuentra en el mensaje.
 // porZonas: la revisión semántica (la reparación determinista ya se intentó):
 // siempre zonas por generar, sin los atajos deterministas de corrección.
-export type OpcionesPlan = { conservacionExplicita?: boolean; totalesMensaje?: number[]; porZonas?: boolean }
+export type OpcionesPlan = { conservacionExplicita?: boolean; solicitudPuntaje?: SolicitudPuntaje | null; mensaje?: string; porZonas?: boolean }
 export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huellaEsperada: string | null = null, opciones: OpcionesPlan = {}): DecisionEdicion {
   const mapa = mapaDelDocumento(texto)
   const aclarar = (motivo: string, objetivos: string[] = []): DecisionEdicion => ({ via: 'aclaracion', motivo, objetivos })
@@ -460,7 +497,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
     if (globales.length !== 1 || g.objetivo.length !== 1 || !resto.every((c) => esMencionGlobal(c, mapa, texto))) return aclarar('alcance_mixto', ['documento'])
     // Agregar preguntas (con cantidad) → anexo; agregar otra cosa al
     // documento (una conclusión, una sección) → edición completa.
-    if (g.operacion === 'agregar' && g.cantidad && g.cantidad > 0) return totalIncompatible(texto, cambios, mapa.reactivos, mapa.reactivos + g.cantidad, opciones.totalesMensaje) ?? { via: 'anexo', cantidad: g.cantidad }
+    if (g.operacion === 'agregar' && g.cantidad && g.cantidad > 0) return totalIncompatible(texto, cambios, mapa.reactivos, mapa.reactivos + g.cantidad, opciones.solicitudPuntaje, opciones.mensaje) ?? { via: 'anexo', cantidad: g.cantidad }
     return { via: 'completa' }
   }
   const porId = new Map(mapa.unidades.map((u) => [u.id, u]))
@@ -728,7 +765,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
     }
   }
   // Total explícito del docente: debe coincidir con el canónico.
-  const total = totalIncompatible(texto, recibidos, mapa.reactivos, reactivos?.despues ?? mapa.reactivos, opciones.totalesMensaje)
+  const total = totalIncompatible(texto, recibidos, mapa.reactivos, reactivos?.despues ?? mapa.reactivos, opciones.solicitudPuntaje, opciones.mensaje)
   if (total) return total
   // Zonas por generar: una sola por rango. Una zona contenida en otra (la
   // escala solicitada dentro de la dependencia de puntaje y escala) se
@@ -839,8 +876,8 @@ function dependenciasDePuntaje(texto: string, n: number, m: number): { parches: 
   // Racional exacto desde las cifras escritas (valor o, si es implícito, total ÷ reactivos).
   const cifraDeRef = (x: { inicio: number; fin: number } | undefined) => (x ? texto.slice(x.inicio, x.fin) : null)
   const valorQ = valorPuntajeRacional({ valor: cifraDeRef(refs.valores[0]) ?? lectura?.valorTexto ?? null, total: lectura?.totalTexto ?? cifraDeRef(refs.totales[0]), reactivos: n })
-  const total = valor !== null ? valor * n : null
-  if (totales.some((x) => Math.abs(x.valor - total!) > 1e-9)) return { motivo: 'total_contradictorio' }
+  const totalQ = valorQ ? productoRacional(valorQ, n) : null
+  if (totales.some((x) => !totalQ || !iguales_(racionalDeLectura(x.valor), totalQ))) return { motivo: 'total_contradictorio' }
   const parches: ParcheDependencia[] = []
   const unidadSeccion = 'puntaje'
   for (const c of refs.cantidades) parches.push({ inicio: c.inicio, fin: c.fin, texto: escribirCifra(texto.slice(c.inicio, c.fin), m), unidad: 'referencias', dependencia: 'cantidad' })
@@ -849,14 +886,14 @@ function dependenciasDePuntaje(texto: string, n: number, m: number): { parches: 
   let generar: (Rango & { unidad: string }) | null = null
   if (seccion && lectura) {
     const ev = evaluarPuntaje(seccion.texto, n)
-    if (ev.total !== null && valor !== null && Math.abs(ev.total - valor * n) > 1e-9) return { motivo: 'total_contradictorio' }
+    if (ev.totalQ && totalQ && !iguales_(ev.totalQ, totalQ)) return { motivo: 'total_contradictorio' }
     // Totales escritos en la sección.
     const normal = textoNormal(seccion.texto)
     if (normal.length !== seccion.texto.length) return { motivo: 'referencias_no_interpretables' }
     let sinTotales = normal
     for (const mt of normal.matchAll(new RegExp(TOTAL_PUNTAJE, 'g'))) {
       const c = cifraDe(mt)
-      if (valor === null || Math.abs(c.valor - valor * n) > 1e-9) return { motivo: 'total_contradictorio' }
+      if (!totalQ || !iguales_(racional(c.texto), totalQ)) return { motivo: 'total_contradictorio' }
       const cifraTotal = valorQ ? escribirTotalRacional(c.texto, productoRacional(valorQ, m), separadorDecimal(texto)) : null
       if (cifraTotal === null) return { motivo: 'total_no_exacto' }
       parches.push({ inicio: seccion.inicio + c.inicio, fin: seccion.inicio + c.inicio + c.texto.length, texto: cifraTotal, unidad: unidadSeccion, dependencia: 'total' })
@@ -864,7 +901,7 @@ function dependenciasDePuntaje(texto: string, n: number, m: number): { parches: 
     }
     // Escala: transformación determinista inequívoca o zona por generar.
     const escala = lectura.rangos.length ? escalaTransformada(seccion.texto, lectura, valor, n, m) : { parches: [] as Parche[] }
-    const otrasCifras = lectura.denominadores.length > 0 || lectura.resto.some((x) => x === n || (total !== null && x === total))
+    const otrasCifras = lectura.denominadores.length > 0 || lectura.resto.some((x) => x === n || (totalQ !== null && iguales_(racionalDeLectura(x), totalQ)))
     if ('generar' in escala || otrasCifras) generar = { inicio: seccion.inicio, fin: seccion.fin, unidad: unidadSeccion }
     else escala.parches.forEach((p) => parches.push({ inicio: seccion.inicio + p.inicio, fin: seccion.inicio + p.fin, texto: p.texto, unidad: unidadSeccion, dependencia: 'escala' }))
     if (generar) for (let i = parches.length - 1; i >= 0; i--) if (parches[i].unidad === unidadSeccion) parches.splice(i, 1)
@@ -1055,8 +1092,8 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
   const rf = referenciasEstructurales(final)
   if (ra && (!rf || rf.dudosas.length > ra.dudosas.length || (rf.condicionado && !ra.condicionado) || rf.otras > ra.otras)) return 'referencias'
   if (rf && (n || ef.reactivos.length) && rf.cantidades.some((c) => c.valor !== m)) return 'referencias'
-  const valorTotal = plan.valor ?? (ra?.totales.length && n ? ra.totales[0].valor / n : null)
-  if (rf && valorTotal !== null && rf.totales.some((x) => Math.abs(x.valor - valorTotal * m) > 1e-9)) return 'referencias'
+  const valorTotalQ = plan.valorQ ?? (ra?.totales.length && n ? (() => { const t = racionalDeLectura(ra.totales[0].valor); return t ? cocienteRacionalExacto(t, n) : null })() : null)
+  if (rf && valorTotalQ && rf.totales.some((x) => !iguales_(racionalDeLectura(x.valor), productoRacional(valorTotalQ, m)))) return 'referencias'
   // Puntaje y escala.
   const antes = seccionDePuntaje(original)
   const despues = seccionDePuntaje(final)
@@ -1128,7 +1165,10 @@ export function mensajeDeDecision(d: DecisionEdicion, mapa: MapaDocumento): stri
   if (d.via === 'documento_vigente') {
     const base = 'así que dejé el documento como estaba.'
     switch (d.motivo) {
-      case 'total_incompatible': { const x = d.datos ?? {}; return `Pediste un total de ${x.pedido} puntos, pero con ${x.reactivos} ${x.reactivos === 1 ? 'pregunta' : 'preguntas'} de ${x.valor} ${x.valor === 1 ? 'punto' : 'puntos'} cada una el total es ${x.calculado}. No hice el cambio para no dejar el puntaje incoherente; dime si quieres cambiar el valor de cada pregunta.` }
+      case 'total_incompatible': { const x = d.datos ?? {}; return `Pediste un total de ${x.pedido} puntos y que cada pregunta valga ${x.valor} ${x.valor === 1 ? 'punto' : 'puntos'}, pero con ${x.reactivos} ${x.reactivos === 1 ? 'pregunta' : 'preguntas'} el total es ${x.calculado}. No hice el cambio porque las dos indicaciones no pueden cumplirse a la vez; dime cuál prefieres conservar.` }
+      case 'total_requiere_aclaracion': { const x = d.datos ?? {}; return `Pediste un total de ${x.pedido} puntos, pero con ${x.reactivos} ${x.reactivos === 1 ? 'pregunta' : 'preguntas'} de ${x.valor} ${x.valor === 1 ? 'punto' : 'puntos'} cada una el total es ${x.calculado}. No hice el cambio para no dejar el puntaje incoherente; dime si quieres cambiar el valor de cada pregunta.` }
+      case 'puntaje_ambiguo': { const x = d.datos ?? {}; return `¿«Sobre ${x.pedido}» es el puntaje total del examen (cada pregunta valdría otra cantidad) o la calificación sobre ${x.pedido}, con ${x.reactivos} ${x.reactivos === 1 ? 'pregunta' : 'preguntas'} de ${x.valor} ${x.valor === 1 ? 'punto' : 'puntos'} (total ${x.calculado}) convertidas a esa calificación? No hice el cambio todavía.` }
+      case 'puntaje_cifras_multiples': return `Tu mensaje indica más de una cifra para el mismo concepto del puntaje; dime cuál debo usar. No hice el cambio todavía.`
       case 'total_no_comprobable': return `No pude comprobar que el total de ${d.datos?.pedido ?? ''} puntos coincida con el valor de cada pregunta, ${base}`
       case 'referencias_cruzadas': return `No hice el cambio porque el documento menciona la numeración de las preguntas en otras partes y quedaría inconsistente; ${base} Si quieres, dime cómo ajustar esas referencias.`
       case 'mover_entre_secciones': return `No moví la pregunta porque quedaría en otra parte del examen y cambiaría su clasificación; ${base}`
@@ -1240,6 +1280,8 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
   }
   // Total exacto para las instrucciones (nunca un residuo de coma flotante).
   const totalTexto = plan.valorQ ? escribirRacional(productoRacional(plan.valorQ, m), separadorDecimal(texto)) : null
+  const modeloPuntaje = modeloDePuntaje(texto, mapa.reactivos)
+  const canonico = plan.valorQ && modeloPuntaje?.escala ? ` ${lineaPuntajeCanonico({ reactivos: m, valor: plan.valorQ, bruto: productoRacional(plan.valorQ, m), escala: modeloPuntaje.escala.maximo.q, porcentaje: modeloPuntaje.escala.porcentaje, separador: separadorDecimal(texto) })}` : ''
   const zonas = plan.generar.map((g): ZonaParaPrompt => {
     const actual = texto.slice(g.inicio, g.fin)
     const contexto = g.contexto ? texto.slice(g.contexto.inicio, g.contexto.fin) : null
@@ -1247,9 +1289,9 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
     let indicacion: string
     if (g.motivo === 'dependencia' && g.solicitadas?.length) {
       const pedidas = mapa.unidades.filter((u) => u.tipo === 'seccion' && g.solicitadas!.some((q) => traslapan(u, q)))
-      indicacion = `Ajusta estas secciones de puntaje y escala a ${m} reactivos${totalTexto ? ` (total: ${totalTexto} puntos)` : ''}, sin huecos ni traslapes y con sus mismos títulos. En ${pedidas.map((u) => `«${u.rotulo}»`).join(' y ')} aplica además la instrucción del maestro (${g.solicitadas.map((q) => q.operacion).join(', ')}); en las demás cambia SOLO las cifras y conserva sus niveles y descripciones.`
+      indicacion = `Ajusta estas secciones de puntaje y escala a ${m} reactivos${totalTexto ? ` (total: ${totalTexto} puntos)` : ''}${canonico}, sin huecos ni traslapes y con sus mismos títulos. En ${pedidas.map((u) => `«${u.rotulo}»`).join(' y ')} aplica además la instrucción del maestro (${g.solicitadas.map((q) => q.operacion).join(', ')}); en las demás cambia SOLO las cifras y conserva sus niveles y descripciones.`
     }
-    else if (g.motivo === 'dependencia') indicacion = `Ajusta esta sección de puntaje y escala a ${m} reactivos${totalTexto ? ` (total: ${totalTexto} puntos)` : ''}: cambia SOLO las cifras para que la escala vaya de 0 al total sin huecos ni traslapes; conserva exactamente sus títulos, sus niveles y las descripciones de cada nivel. No agregues ni quites niveles.`
+    else if (g.motivo === 'dependencia') indicacion = `Ajusta esta sección de puntaje y escala a ${m} reactivos${totalTexto ? ` (total: ${totalTexto} puntos)` : ''}${canonico}: cambia SOLO las cifras para que la escala vaya de 0 al total sin huecos ni traslapes; conserva exactamente sus títulos, sus niveles y las descripciones de cada nivel. No agregues ni quites niveles.`
     else if (/^R\d+\.clave$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. ${instruccionClave(g)}`
     else if (/^R\d+$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. ${instruccionReactivo(g, agrupada)}`
     else if (/\.P\d+$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe el párrafo nuevo.${cantidad}`
@@ -1400,6 +1442,30 @@ export function instruccionesRevisionSemantica(): string {
 // defecto nuevo en el material, explicación coherente con las opciones
 // vigentes y una sola respuesta correcta cuando es calculable.
 const claveResidual = (r: Residual) => `${r.reactivo}:${r.defecto}`
+// Efecto de la corrección de un distractor señalado (además de los controles
+// deterministas de rechazoDeRevision): enunciado, clave y texto de la
+// respuesta correcta intactos; cada opción señalada cambió y ya no contiene la
+// respuesta correcta (que la señal léxica desaparezca no basta); la
+// explicación no sigue citando la opción retirada. null si se acepta.
+const planoRevision = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim()
+function efectoSobreDistractor(antes: string, despues: string, numero: number, senales: { letra: string }[]): string | null {
+  const a = reactivosDe(antes).find((y) => y.numero === numero)
+  const d = reactivosDe(despues).find((y) => y.numero === numero)
+  if (!a || !d) return 'estructura'
+  if (planoRevision(a.enunciado) !== planoRevision(d.enunciado)) return 'enunciado_modificado'
+  const la = a.claves.find((c) => c.letra)?.letra ?? null, ld = d.claves.find((c) => c.letra)?.letra ?? null
+  if (la !== ld) return 'clave_modificada'
+  const correcta = la ? planoRevision(d.opciones.get(la)?.texto ?? '') : ''
+  if (la && correcta !== planoRevision(a.opciones.get(la)?.texto ?? '')) return 'respuesta_modificada'
+  for (const { letra } of senales) {
+    const vieja = planoRevision(a.opciones.get(letra)?.texto ?? ''), nueva = planoRevision(d.opciones.get(letra)?.texto ?? '')
+    if (!nueva || nueva === vieja) return 'distractor_sin_cambio'
+    if (correcta && ` ${nueva} `.includes(` ${correcta} `)) return 'distractor_repite_respuesta'
+    const explicacion = zonasDeReactivos(despues).filter((z) => z.numero === numero).map((z) => planoRevision(despues.slice(z.inicio, z.fin))).join(' ')
+    if (vieja.split(' ').length >= 3 && ` ${explicacion} `.includes(` ${vieja} `)) return 'explicacion_cita_opcion_retirada'
+  }
+  return null
+}
 function rechazoDeRevision(antes: string, despues: string, numero: number): string | null {
   const previos = new Set(residualesDe(antes, { textoMezclado: true }).map(claveResidual))
   if (residualesDe(despues, { textoMezclado: true }).some((r) => !previos.has(claveResidual(r)))) return 'defecto_nuevo'
@@ -1511,8 +1577,11 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     const veredicto = p.veredicto, motivo = typeof p.motivo === 'string' ? p.motivo : ''
     const zonasModelo = Array.isArray(p.zonas) ? (p.zonas as { id?: unknown; contenido?: unknown }[]) : []
     const confirma = MOTIVOS_DEFECTO.has(motivo)
-    // Señal de distractor que el modelo justifica como defecto y queda sin resolver.
-    const residualModelo = () => { if (x.senales.length && motivo === 'condicion_irrelevante') base.residualesSemanticos.push({ reactivo: x.numero, defecto: 'distractor_condicionado' }) }
+    // Señal de distractor que el modelo CONFIRMA como defecto (con cualquier
+    // etiqueta de defecto) y queda sin resolver: observación semántica visible
+    // (distractor_condicionado), distinta de un defecto comprobado. Una señal
+    // que el modelo no confirma nunca se convierte en aviso.
+    const residualModelo = () => { if (x.senales.length && confirma && !base.residualesSemanticos.some((y) => y.reactivo === x.numero && y.defecto === 'distractor_condicionado')) base.residualesSemanticos.push({ reactivo: x.numero, defecto: 'distractor_condicionado' }) }
     if (veredicto === 'legitimo') {
       if (zonasModelo.length || confirma) { anotar('rechazada', 'veredicto_contradictorio'); continue }
       // Un defecto comprobado no se descarta por un veredicto del modelo.
@@ -1523,7 +1592,8 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     if (veredicto !== 'corregir' || !zonasModelo.length || !confirma) { anotar('rechazada', 'veredicto_contradictorio'); continue }
     // «opciones_equivalentes» exige que el sistema haya comprobado valores iguales: una opción
     // condicionada no se clasifica así (motivo inconsistente → no se aplica).
-    if (motivo === 'opciones_equivalentes' && !x.defectos.some((dd) => dd === 'opciones_equivalentes' || dd === 'multiples_correctas')) { anotar('rechazada', 'motivo_incompatible', true); continue }
+    // Con una señal de distractor, la etiqueta no decide: se valida el EFECTO (abajo).
+    if (motivo === 'opciones_equivalentes' && !x.senales.length && !x.defectos.some((dd) => dd === 'opciones_equivalentes' || dd === 'multiples_correctas')) { anotar('rechazada', 'motivo_incompatible', true); continue }
     // Zonas: solo las solicitadas, sin duplicados; el modelo no amplía permisos.
     const vistos = new Set<string>()
     if (zonasModelo.some((z) => typeof z.id !== 'string' || typeof z.contenido !== 'string' || !ids.includes(z.id) || vistos.has(z.id) || !vistos.add(z.id))) { residualModelo(); anotar('rechazada', 'zona_no_autorizada', true); continue }
@@ -1532,7 +1602,7 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     const fragmentos = Object.fromEntries(d.plan.generar.map((g) => [g.unidad, (zonasModelo.find((z) => z.id === g.unidad)?.contenido as string | undefined) ?? actual.slice(g.inicio, g.fin)]))
     const ensamblado = ensamblarEdicion(actual, d.plan, fragmentos)
     if ('motivo' in ensamblado) { residualModelo(); anotar('rechazada', ensamblado.detalle ? `${ensamblado.motivo}:${ensamblado.detalle.match(/regla=(\S+)/)?.[1] ?? ''}` : ensamblado.motivo, true); continue }
-    const rechazo = rechazoDeRevision(actual, ensamblado.texto, x.numero)
+    const rechazo = rechazoDeRevision(actual, ensamblado.texto, x.numero) ?? (x.senales.length ? efectoSobreDistractor(actual, ensamblado.texto, x.numero, x.senales) : null)
     if (rechazo) { residualModelo(); anotar('rechazada', rechazo, true); continue }
     // Completa / parcial / sin mejora, por la validación DETERMINISTA.
     const propiosDe = (t: string) => residualesDe(t).filter((y) => y.reactivo === x.numero).map((y) => y.defecto as string)

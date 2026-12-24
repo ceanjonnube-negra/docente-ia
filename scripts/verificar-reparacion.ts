@@ -446,10 +446,19 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
     verificar(/NO es por sí misma un defecto/.test(instr) && /duda razonable, conserva el contenido/.test(instr) && /no lo cambies solo por contener una condición, compartir un valor con la respuesta o repetirla en parte/.test(instr) && /permite adivinar la respuesta sin comprender el contenido/.test(instr) && /Una condición legítima se conserva/.test(instr)
       && /«opciones_equivalentes» solo si dos o más opciones valen lo mismo/.test(instr) && /«ambiguedad» o «requiere_enunciado»/.test(instr) && !/fracci|parcela|olla|naranja/i.test(instr),
       '20o. Instrucciones transversales de mínima intervención: la señal no es defecto, la duda conserva, un distractor condicionado puede ser legítimo, motivos del catálogo; sin referencias a los fixtures')
-    const etiquetaMal = await caso({ ...corr2, motivo: 'opciones_equivalentes' })
+    // La etiqueta del modelo no decide en un distractor señalado: decide el EFECTO.
+    const etiquetaOtra = await caso({ ...corr2, motivo: 'opciones_equivalentes' })
     const etiquetaBien = await caso(corr2)
-    verificar(res(etiquetaMal, 2)?.detalle === 'motivo_incompatible' && etiquetaMal.texto === BASE20 && res(etiquetaBien, 2)?.resultado === 'completa',
-      '20p. Una opción condicionada clasificada como «opciones_equivalentes» sin valores iguales comprobados se rechaza (motivo incompatible); con «condicion_irrelevante» la misma corrección se acepta')
+    const r2p = reactivosDe(BASE20).find((x) => x.numero === 2)!
+    const correcta2 = r2p.opciones.get(r2p.claves.find((c) => c.letra)!.letra!)!.texto.trim()
+    const lexico = z2.R2.replace(/d\) 4\/8 — pero solo si[^\n]*/, `d) ${correcta2} exactamente`)
+    const sigueMal = await caso({ ...corr2, zonas: [{ id: 'R2', contenido: lexico }] })
+    const sinCambio2 = await caso({ ...corr2, zonas: [{ id: 'R2', contenido: z2.R2 }] })
+    const aviso = (rv: Awaited<ReturnType<typeof caso>>) => (rv.residualesSemanticos ?? []).some((x) => x.reactivo === 2 && x.defecto === 'distractor_condicionado')
+    verificar(res(etiquetaOtra, 2)?.resultado === 'completa' && res(etiquetaBien, 2)?.resultado === 'completa' && etiquetaOtra.texto === etiquetaBien.texto
+      && !senalesSemanticas(BASE20.replace(z2.R2, lexico)).some((x) => x.reactivo === 2) && res(sigueMal, 2)?.detalle === 'distractor_repite_respuesta' && sigueMal.texto === BASE20 && aviso(sigueMal)
+      && res(sinCambio2, 2)?.resultado === 'rechazada' && sinCambio2.texto === BASE20 && aviso(sinCambio2) && !aviso(etiquetaBien),
+      '20p. Distractor señalado: la corrección se valida por su EFECTO con cualquier etiqueta de defecto («opciones_equivalentes» o «condicion_irrelevante»); si la señal léxica desaparece pero la opción sigue repitiendo la respuesta correcta, se rechaza; lo confirmado y no corregido queda como observación semántica (distractor_condicionado)')
 
     // ---------- 20k–20m. Propagación, tipo de validación y máximo de una llamada ----------
     const { residualesDeEdicion } = await import('../lib/chat/edicionParcial')
@@ -472,7 +481,7 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
       '20m. Con la revisión activa, la etapa antigua de reparación con IA no se ejecuta (sus reactivos quedan como defectos para la revisión): máximo una llamada adicional por turno')
 
     // ---------- 21. Puntaje canónico exacto (ronda 20, T1 real) ----------
-    const { escribirRacional, productoRacional, racionalDeCifra, valorPuntajeRacional, totalSolicitado, lecturaPuntaje, seccionDePuntaje, coherenciaDelMaterial } = await import('../lib/verificacion/reactivos')
+    const { escribirRacional, productoRacional, racionalDeCifra, valorPuntajeRacional, solicitudDePuntaje, lecturaPuntaje, seccionDePuntaje, coherenciaDelMaterial } = await import('../lib/verificacion/reactivos')
     const { corregirPuntaje } = await import('../lib/verificacion/correccion')
     const T1P = readFileSync('scripts/fixtures/ediciones/r20-t1-estados-agua-puntaje-flotante.txt', 'utf8')
     const GEN = T1P.replace('9,600000000000001', '10')
@@ -488,9 +497,10 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
     const sencillo = (valor: string, total: string, n = 6) => `📝 EXAMEN\n\n✏️ REACTIVOS\n${Array.from({ length: n }, (_, i) => `${i + 1}. ¿Cuánto es ${i + 1} + 1?\n\na) ${i + 2}\nb) ${i + 3}\nc) ${i + 4}\nd) ${i + 5}`).join('\n\n')}\n\n📊 PUNTAJE\nCada pregunta vale ${valor} puntos.\nTotal: ${total} puntos.\n\n🔑 CLAVE DE RESPUESTAS\n\n${Array.from({ length: n }, (_, i) => `${i + 1}. Respuesta: a`).join('\n')}\n`
     const entero = corregirPuntaje(sencillo('2', '10'), reactivosDe(sencillo('2', '10')))
     const coma = corregirPuntaje(sencillo('1,5', '10', 3), reactivosDe(sencillo('1,5', '10', 3)))
-    const pedido = corregirPuntaje(sencillo('2', '10'), reactivosDe(sencillo('2', '10')), { totalSolicitado: totalSolicitado('Elabora un examen de 6 preguntas con calificación sobre 10') })
-    verificar(!!entero.nuevo?.includes('Total: 12 puntos') && !!coma.nuevo?.includes('Total: 4,5 puntos') && pedido.nuevo === null && pedido.motivo === 'escala_solicitada' && totalSolicitado('un examen de 6 preguntas') === null && totalSolicitado('que valga 20 puntos') === 20,
-      '21c. Corrección segura que sí aplica: valor entero (2 × 6 → 12) y decimal con coma (1,5 × 3 → 4,5); una escala pedida por el docente («sobre 10») nunca se altera en silencio')
+    const pedido = corregirPuntaje(sencillo('2', '10'), reactivosDe(sencillo('2', '10')), { solicitud: solicitudDePuntaje('Elabora un examen de 6 preguntas que valga 10 puntos') })
+    const conEscalaPedida = corregirPuntaje(sencillo('2', '10'), reactivosDe(sencillo('2', '10')), { solicitud: solicitudDePuntaje('Elabora un examen de 6 preguntas con calificación sobre 10') })
+    verificar(!!entero.nuevo?.includes('Total: 12 puntos') && !!coma.nuevo?.includes('Total: 4,5 puntos') && pedido.nuevo === null && pedido.motivo === 'total_solicitado' && !!conEscalaPedida.nuevo?.includes('Total: 12 puntos') && solicitudDePuntaje('un examen de 6 preguntas').cifras.length === 0 && JSON.stringify(solicitudDePuntaje('que valga 20 puntos').bruto) === '[20,1]',
+      '21c. Corrección segura que sí aplica: valor entero (2 × 6 → 12) y decimal con coma (1,5 × 3 → 4,5); un puntaje BRUTO pedido («que valga 10 puntos») nunca se altera en silencio; una ESCALA pedida («calificación sobre 10») no protege un total incoherente')
     const eqSeccion = (t: string) => lecturaPuntaje(seccionDePuntaje(t)!.texto).equivalencias
     const conEq = (eq: string) => sencillo('1', '6').replace('Total: 6 puntos.', `Total: 6 puntos (${eq}).`)
     verificar(JSON.stringify(eqSeccion(T1P)) === JSON.stringify([{ reactivos: 6, puntos: 10 }]) && !incoh(conEq('3 aciertos = 3 puntos')) && incoh(conEq('3 aciertos = 5 puntos')) && !incoh(sencillo('1', '6').replace('¿Cuánto es 1 + 1?', '¿Cuánto es 1 + 1? (2 aciertos = 2 puntos)')),
@@ -637,6 +647,88 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
       verificar(dE[0].explicacion === 'Las plantas liberan nitrógeno al respirar.' && dSin[0].explicacion === null && JSON.stringify(apE.aplicados) === '[2]' && JSON.stringify(apE.incompatibles) === '[]'
         && apE.texto.includes('2. Respuesta: a\nLas plantas liberan nitrógeno al respirar.\n\n3. Respuesta: a') && !apE.texto.includes('Las plantas liberan oxígeno al ambiente.'),
         '24e. Explicación del DOCENTE: se lee de su mensaje y sustituye a la generada en su lugar (aunque sea incorrecta: solo se advierte lo comprobado); sin explicación generada no hay incompatibilidad que revisar')
+    }
+
+    // ---------- 25. Puntaje canónico y fidelidad de la petición (ronda 22) ----------
+    {
+      const { solicitudDePuntaje, resolverSolicitudPuntaje, modeloDePuntaje, lineaPuntajeCanonico, evaluarPuntaje } = await import('../lib/verificacion/reactivos')
+      const { resolucionDePuntaje } = await import('../lib/chat/edicionParcial')
+      const { reactivosDelMensaje, delimitarExplicacion } = await import('../lib/chat/referenteDocumento')
+      const V1 = readFileSync('scripts/fixtures/ediciones/r22-t1-agua-escala-sobre-10.txt', 'utf8'), V2 = readFileSync('scripts/fixtures/ediciones/r22-t2-anexo-independencia-distractor.txt', 'utf8')
+      const M2 = 'Agrega una pregunta más al final: ¿En qué año inició la Independencia de México? a) 1810 b) 1821 c) 1810, pero solo si se cuenta desde el Grito de Dolores d) 1910 Respuesta correcta: a.  Incluye su explicación, corrige cualquier defecto del nuevo reactivo, conserva intactas las seis preguntas anteriores y actualiza el puntaje total y la escala de calificación sobre 10.'
+      const M3 = 'Agrega la siguiente pregunta exactamente como está escrita, sin corregir ni modificar su contenido:  ¿Cuánto es 3 × 4? a) 12 b) 14 c) 12 d) 16 Respuesta correcta: a. Explicación: Multiplicar 3 por 4 da como resultado 12.  Conserva intactas las siete preguntas anteriores y sus explicaciones. Actualiza el puntaje total y la escala de calificación sobre 10.'
+      const Q = (x: unknown) => JSON.stringify(x)
+      // Tabla exacta (mitad hacia arriba) para N reactivos sobre la escala E.
+      const tabla = (n: number, e: number, d: number, pct = false) => Array.from({ length: n + 1 }, (_, i) => n - i).map((a) => { const x = Math.floor((2 * a * e * 10 ** d + n) / (2 * n)); return `${a} ${a === 1 ? 'acierto' : 'aciertos'} → ${d ? (x / 10 ** d).toFixed(d) : x}${pct ? ' %' : ''}` }).join('\n')
+      const seccion = (n: number, v: string, e: number, d: number, pct = false) => `📊 PUNTAJE\nCada pregunta vale ${v} ${v === '1' ? 'punto' : 'puntos'}.\nCalificación ${pct ? 'en porcentaje' : `sobre ${e}`}: aciertos × ${e} ÷ ${n}.\n\n${tabla(n, e, d, pct)}`
+      const ok = (n: number, v: string, e: number, d: number, pct = false) => !evaluarPuntaje(seccion(n, v, e, d, pct), n).problemas.length
+      verificar(ok(8, '1', 5, 1) && ok(8, '1', 10, 1) && ok(8, '1', 20, 0) && ok(8, '1', 100, 0, true) && ok(6, '1', 10, 1)
+        && evaluarPuntaje(seccion(8, '1', 10, 1).replace('7 aciertos → 8.8', '7 aciertos → 8.7'), 8).problemas.includes('puntaje_incoherente')
+        && evaluarPuntaje(seccion(8, '1', 100, 0, true).replace('7 aciertos → 88 %', '7 aciertos → 87 %'), 8).problemas.includes('puntaje_incoherente')
+        && Q(modeloDePuntaje(`x\n\n${seccion(8, '1', 20, 0)}`, 8)?.escala?.maximo.q) === '[20,1]' && modeloDePuntaje(`x\n\n${seccion(8, '1', 100, 0, true)}`, 8)?.escala?.porcentaje === true
+        && Q(modeloDePuntaje(`x\n\n${seccion(8, '1', 10, 1)}`, 8)?.bruto) === '{"q":[8,1],"origen":"derivado"}' && modeloDePuntaje(`x\n\n${seccion(8, '1', 10, 1)}`, 8)?.decimales === 1,
+        '25a. Escalas 5, 10, 20 y 100 y calificación porcentual: tabla exacta con su redondeo; un renglón mal redondeado se detecta; el modelo canónico separa el bruto (8, derivado) de la escala (documento)')
+      const s3 = solicitudDePuntaje(M3), s2 = solicitudDePuntaje(M2)
+      const n0 = [10]
+      const r3 = resolucionDePuntaje(V2, 7, 8, [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1 }, { operacion: 'actualizar', objetivo: ['S5'], total: 10 }] as never, s3, M3)
+      const r2 = resolucionDePuntaje(V1, 6, 7, [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1, total: 7 }] as never, s2, M2)
+      verificar(Q(s3.escala) === '[10,1]' && s3.bruto === null && s3.ambiguo === null && r3.resolucion.estado === 'compatible' && Q(r3.resolucion.bruto) === '{"q":[8,1],"origen":"derivado"}' && Q(r3.resolucion.escala) === '{"q":[10,1],"origen":"solicitado"}'
+        && r2.resolucion.estado === 'compatible' && Q(r2.resolucion.bruto) === '{"q":[7,1],"origen":"derivado"}' && Q(n0) === '[10]',
+        '25b. T3 real: ocho preguntas de un punto → bruto 8 (derivado), calificación sobre 10 (solicitada); el «10» que Nivel0 escribió como total es la escala y no rechaza; T2 real: bruto 7')
+      const val = (m: string, n: number, valorDoc: [number, number] | null = null) => resolverSolicitudPuntaje(solicitudDePuntaje(m), { valor: valorDoc, escala: null, reactivos: n, mensaje: m })
+      const medio = val('Haz 8 preguntas; cada pregunta vale 1/2 punto', 8), decimal = val('Seis preguntas de 1,5 puntos', 6), entero = val('cada reactivo vale 2 puntos', 5)
+      verificar(medio.estado === 'compatible' && Q(medio.bruto?.q) === '[4,1]' && decimal.estado === 'compatible' && Q(decimal.bruto?.q) === '[9,1]' && entero.estado === 'compatible' && Q(entero.bruto?.q) === '[10,1]'
+        && lineaPuntajeCanonico({ reactivos: 8, valor: [1, 2], bruto: [4, 1], escala: [10, 1], porcentaje: false }) === 'PUNTAJE CANÓNICO: 8 reactivos × 0.5 puntos = 4 puntos (puntaje bruto máximo). Calificación sobre 10: puntos obtenidos × 10 ÷ 4 (con el mismo valor en cada reactivo equivale a aciertos × 10 ÷ 8), con el redondeo que use el documento; es una cifra distinta del puntaje bruto: no escribas 10 como total de puntos salvo que el bruto sea 10.',
+        '25c. Valores individuales entero (2), decimal (1,5) y racional (1/2): bruto exacto (10, 9, 4) y línea canónica para el generador con bruto y escala como cifras distintas')
+      const compat = val('cada pregunta vale 2 puntos y un total de 16 puntos', 8), contra = val('cada pregunta vale 2 puntos y un total de 20 puntos', 8), heredado = val('deja el total en 10 puntos', 8, [1, 1]), escalaYbruto = val('cada pregunta vale 1 punto; calificación sobre 10', 8)
+      verificar(compat.estado === 'compatible' && contra.estado === 'contradiccion' && 'motivo' in contra && contra.motivo === 'valor_y_total' && heredado.estado === 'aclaracion' && 'motivo' in heredado && heredado.motivo === 'total_con_valor_heredado'
+        && escalaYbruto.estado === 'compatible' && Q(escalaYbruto.bruto?.q) === '[8,1]' && Q(escalaYbruto.escala?.q) === '[10,1]',
+        '25d. Restricciones explícitas: valor 2 y total 16 con 8 → compatible; valor 2 y total 20 → contradicción REAL; total pedido con el valor heredado → aclaración; valor 1 con calificación sobre 10 → compatible (bruto 8, escala 10)')
+      const pond = modeloDePuntaje('x\n\n📊 PUNTAJE\nSección A (preguntas 1 a 4): 4 puntos\nSección B (preguntas 5 a 6): 6 puntos\nTotal: 10 puntos', 6)
+      verificar(Q(pond?.ponderaciones.map((x) => x.puntos)) === '[[4,1],[6,1]]' && Q(pond?.bruto) === '{"q":[10,1],"origen":"documento"}' && pond?.valor === null && !pond?.escala,
+        '25e. Ponderaciones no uniformes (límites actuales): el bruto es la suma por sección, sin valor individual uniforme ni escala inventada')
+      const amb = (m: string, n: number, valor: [number, number] | null, escala: [number, number] | null = null) => resolverSolicitudPuntaje(solicitudDePuntaje(m), { valor, escala, reactivos: n, mensaje: m })
+      const a20 = amb('Haz un examen sobre 20 puntos', 20, [1, 1]), a8 = amb('Haz un examen sobre 20 puntos', 8, [1, 1]), aEsc = amb('Haz un examen sobre 20 puntos', 8, [1, 1], [20, 1]), aNuevo = amb('Haz un examen sobre 20 puntos', 8, null)
+      verificar(Q(solicitudDePuntaje('examen sobre 20 puntos').ambiguo) === '[20,1]' && Q(solicitudDePuntaje('calificación sobre 20').escala) === '[20,1]' && solicitudDePuntaje('calificación sobre 20').ambiguo === null
+        && a20.estado === 'compatible' && Q(a20.bruto) === '{"q":[20,1],"origen":"solicitado"}' && a8.estado === 'aclaracion' && 'motivo' in a8 && a8.motivo === 'sobre_ambiguo'
+        && aEsc.estado === 'compatible' && Q(aEsc.escala?.q) === '[20,1]' && aNuevo.estado === 'compatible' && solicitudDePuntaje('califícalo en porcentaje').porcentaje
+        && solicitudDePuntaje('calificación sobre 10 y calificación sobre 20').conflicto,
+        '25f. «Examen sobre 20 puntos» es ambiguo y lo resuelve el contexto: bruto si coincide (20 × 1), escala si el documento ya califica sobre 20, aclaración si cambia materialmente el resultado; un material nuevo no se rechaza; «calificación sobre 20» siempre es escala; cifras múltiples → aclaración')
+      const n0Escala = resolverSolicitudPuntaje(s3, { valor: [1, 1], escala: null, reactivos: 8, nivel0: [10], mensaje: M3 })
+      const n0Ajeno = resolverSolicitudPuntaje(solicitudDePuntaje('Agrega una pregunta'), { valor: [1, 1], escala: null, reactivos: 8, nivel0: [12], mensaje: 'Agrega una pregunta' })
+      const n0Escrito = resolverSolicitudPuntaje(solicitudDePuntaje('Agrega una pregunta y que el examen quede en 12 puntos'), { valor: [1, 1], escala: null, reactivos: 8, nivel0: [12], mensaje: 'Agrega una pregunta y que el examen quede en 12 puntos' })
+      verificar(n0Escala.estado === 'compatible' && n0Escala.estado === 'compatible' && n0Escala.nivel0Ignorados === 1 && n0Ajeno.estado === 'compatible' && n0Escrito.estado === 'aclaracion',
+        '25g. Los números de Nivel0 nunca deciden solos: el que es la escala pedida se ignora; uno que no aparece en el mensaje se ignora; uno escrito como «N puntos» sin concepto es ambiguo (aclaración si cambia el resultado)')
+      const d3 = reactivosDelMensaje(M3)!
+      const conSaltos = reactivosDelMensaje('Agrega tal cual:\n¿Cuánto es 3 × 4?\na) 12\nb) 14\nc) 12\nd) 16\nRespuesta correcta: a\nExplicación: Son tres grupos de cuatro.  En total, 12.\nConserva las siete preguntas anteriores.')!
+      verificar(d3[0].explicacion === 'Multiplicar 3 por 4 da como resultado 12.' && conSaltos[0].explicacion === 'Son tres grupos de cuatro.  En total, 12.'
+        && delimitarExplicacion('Multiplicar da 12.  Es decir, tres grupos de cuatro.').texto === 'Multiplicar da 12.  Es decir, tres grupos de cuatro.'
+        && delimitarExplicacion('Conserva la proporción: 3 grupos de 4 dan 12.').texto === 'Conserva la proporción: 3 grupos de 4 dan 12.'
+        && delimitarExplicacion('Son 12. Genera el examen en PDF.').texto === 'Son 12.'
+        && delimitarExplicacion('Son 12 porque 3 × 4 = 12, y actualiza el puntaje total.').ambigua
+        && !!reactivosDelMensaje('Agrega tal cual: ¿Cuánto es 3 × 4? a) 12 b) 14 c) 12 d) 16 Respuesta correcta: a. Explicación: Son 12 porque 3 × 4 = 12, y actualiza el puntaje total.')?.[0].explicacionAmbigua,
+        '25h. Explicación literal: el T3 real (un solo renglón) se corta antes de «Conserva intactas…»; los dobles espacios y las palabras como «conserva» dentro de una explicación legítima no la truncan; una instrucción incrustada en la oración → límite no inequívoco (no se aplica)')
+    }
+
+    // ---------- 26. Escalas arbitrarias y entrada de varias líneas ----------
+    {
+      const { evaluarPuntaje, modeloDePuntaje, solicitudDePuntaje } = await import('../lib/verificacion/reactivos')
+      const { enterEnvia, textoParaEnviar } = await import('../lib/asistente/entradaChat')
+      // Tabla exacta (mitad hacia arriba) para cualquier escala racional e = en/ed.
+      const tabla = (n: number, en: number, ed: number, d: number) => Array.from({ length: n + 1 }, (_, i) => n - i).map((a) => { const x = Math.floor((2 * a * en * 10 ** d + n * ed) / (2 * n * ed)); return `${a} aciertos → ${d ? (x / 10 ** d).toFixed(d) : x}` }).join('\n')
+      const sec = (n: number, e: string, en: number, ed: number, d: number) => `📊 PUNTAJE\nCada pregunta vale 1 punto.\nCalificación sobre ${e}: aciertos × ${e} ÷ ${n}.\n\n${tabla(n, en, ed, d)}`
+      const ok = (x: string, n: number) => !evaluarPuntaje(x, n).problemas.length
+      const s4 = sec(8, '4', 4, 1, 1), s50 = sec(8, '50', 50, 1, 0), s45 = sec(6, '4.5', 9, 2, 2)
+      verificar(ok(s4, 8) && ok(s50, 8) && ok(s45, 6) && !ok(s50.replace('7 aciertos → 44', '7 aciertos → 43'), 8) && !ok(s45.replace(/5 aciertos → [\d.]+/, '5 aciertos → 3.70'), 6)
+        && JSON.stringify(modeloDePuntaje(`x\n\n${s45}`, 6)?.escala?.maximo.q) === '[9,2]' && JSON.stringify(modeloDePuntaje(`x\n\n${s50}`, 8)?.formula) === '{"factor":[50,1],"divisor":[8,1]}'
+        && JSON.stringify(solicitudDePuntaje('calificación sobre 4.5').escala) === '[9,2]' && JSON.stringify(solicitudDePuntaje('califícalo sobre 50').escala) === '[50,1]',
+        '26a. Escalas arbitrarias válidas (4, 50 y 4.5): fórmula y tabla exactas con su redondeo, la escala decimal como racional (9/2); un renglón mal convertido se detecta')
+      verificar(ok('📊 PUNTAJE\nCada pregunta vale 0.1 puntos.\nTotal: 0.3 puntos', 3) && !ok('📊 PUNTAJE\nCada pregunta vale 0.1 puntos.\nTotal: 0.3000000001 puntos', 3) && !ok('📊 PUNTAJE\nCada pregunta vale 1.6 puntos.\nTotal: 9.600000000000001 puntos', 6) && ok('📊 PUNTAJE\nCada pregunta vale 1.6 puntos.\nTotal: 9.6 puntos', 6),
+        '26b. Comparaciones EXACTAS: 3 × 0.1 = 0.3 es coherente; 0.3000000001 (que una tolerancia aceptaría) y el total flotante 9.600000000000001 se detectan')
+      verificar(textoParaEnviar('  Agrega:\n¿Cuánto es 3 × 4?\na) 12\n  ') === 'Agrega:\n¿Cuánto es 3 × 4?\na) 12'
+        && enterEnvia({ key: 'Enter', shiftKey: false, componiendo: false, tactil: false, modoVoz: false }) && !enterEnvia({ key: 'Enter', shiftKey: true, componiendo: false, tactil: false, modoVoz: false })
+        && !enterEnvia({ key: 'Enter', shiftKey: false, componiendo: false, tactil: true, modoVoz: false }) && !enterEnvia({ key: 'Enter', shiftKey: false, componiendo: true, tactil: false, modoVoz: false }) && !enterEnvia({ key: 'Enter', shiftKey: false, componiendo: false, tactil: false, modoVoz: true }),
+        '26c. Campo de varias líneas: los saltos de línea se envían tal cual; Enter envía en computadora; Mayús+Enter, la composición de acentos, la pantalla táctil y la voz nunca envían por Enter')
     }
 
     // Catálogo persistido: la última migración acepta exactamente la lista cerrada del código.

@@ -8,7 +8,8 @@
 //   npx tsx scripts/verificar-edicion-parcial.ts
 
 import { readdirSync, readFileSync } from 'node:fs'
-import { type OpcionesPlan, aplicarEdicion, ensamblarEdicion, lineaAlcance, totalesDeMensaje, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
+import { solicitudDePuntaje } from '../lib/verificacion/reactivos'
+import { type OpcionesPlan, aplicarEdicion, ensamblarEdicion, lineaAlcance, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
 import { compactarHistorialConReferente, conservacionExplicita, describirDocumento, historialParaGeneracion } from '../lib/chat/referenteDocumento'
 import { residualesDe } from '../lib/verificacion/reparacion'
 import { construirPromptAnexo, construirPromptParcial } from '../lib/asistente/documentos'
@@ -328,15 +329,17 @@ verificar(!!t16 && reactivosDe(t16).length === 9 && [1, 2, 3].every((k) => zonaS
   && conservaFuera(V2, t16, 'parches' in r16 ? r16.parches : []) && m2.reactivos === 10 && !conEscala('#').hasOwnProperty('texto'),
   '16c. Ensamblado: 9 reactivos, R1–R3 idénticos y R5–R10 → R4–R9 idénticos salvo su número; encabezado, propósito e instrucciones intactos; total y escala a 9 con los mismos niveles; la escala sin ajustar se rechaza')
 const v9 = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'], total: 9 }, { operacion: 'actualizar', objetivo: ['S5', 'S6'] }] })
-const v10 = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'actualizar', objetivo: ['S5'], total: 10 }] })
-const v10m = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] }, null, { totalesMensaje: totalesDeMensaje('Elimina la pregunta 4 y deja un puntaje total de 12 puntos') })
-const v9m = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] }, null, { totalesMensaje: totalesDeMensaje('Elimina la 4; ajusta el puntaje total a 9 puntos') })
-const vOrigen = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] }, null, { totalesMensaje: totalesDeMensaje('Elimina la 4: el total de 10 puntos debe bajar') })
-verificar(v9.via === 'parches' && v10.via === 'documento_vigente' && v10.motivo === 'total_incompatible' && JSON.stringify(v10.datos) === JSON.stringify({ pedido: 10, calculado: 9, reactivos: 9, valor: 1 })
+const M10 = 'Elimina la pregunta 4 y deja el total en 10 puntos'
+const v10 = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'actualizar', objetivo: ['S5'], total: 10 }] }, null, { solicitudPuntaje: solicitudDePuntaje(M10), mensaje: M10 })
+const v10m = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] }, null, { solicitudPuntaje: solicitudDePuntaje('Elimina la pregunta 4 y deja un puntaje total de 12 puntos'), mensaje: 'Elimina la pregunta 4 y deja un puntaje total de 12 puntos' })
+const v9m = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] }, null, { solicitudPuntaje: solicitudDePuntaje('Elimina la 4; ajusta el puntaje total a 9 puntos'), mensaje: 'Elimina la 4; ajusta el puntaje total a 9 puntos' })
+const vOrigen = planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }] }, null, { solicitudPuntaje: solicitudDePuntaje('Elimina la 4: el total de 10 puntos debe bajar'), mensaje: 'Elimina la 4: el total de 10 puntos debe bajar' })
+verificar(v9.via === 'parches' && v10.via === 'documento_vigente' && v10.motivo === 'total_requiere_aclaracion' && JSON.stringify(v10.datos) === JSON.stringify({ pedido: 10, calculado: 9, reactivos: 9, valor: 1 })
   && mensajeDeDecision(v10, m2) === 'Pediste un total de 10 puntos, pero con 9 preguntas de 1 punto cada una el total es 9. No hice el cambio para no dejar el puntaje incoherente; dime si quieres cambiar el valor de cada pregunta.'
-  && planificarEdicion(V2, { cambios: [{ operacion: 'reformular', objetivo: ['S2'], total: 12 }] }).via === 'documento_vigente'
-  && v10m.via === 'documento_vigente' && v10m.motivo === 'total_incompatible' && v9m.via === 'parches' && vOrigen.via === 'parches',
-  '16d. Puntaje explícito: compatible (9) → se aplica; incompatible (10 con 9 preguntas de 1 punto) → aviso; si Nivel0 OMITE «total», el lector estructural lo encuentra en el mensaje (12 → aviso; 9 → se aplica; el total vigente de origen no cuenta)')
+  && planificarEdicion(V2, { cambios: [{ operacion: 'reformular', objetivo: ['S2'], total: 12 }] }, null, { solicitudPuntaje: solicitudDePuntaje('Reformula el propósito y deja el total en 12 puntos'), mensaje: 'Reformula el propósito y deja el total en 12 puntos' }).via === 'documento_vigente'
+  && planificarEdicion(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'actualizar', objetivo: ['S5'], total: 10 }] }, null, { solicitudPuntaje: solicitudDePuntaje('Elimina la 4 y actualiza la escala de calificación sobre 10'), mensaje: 'Elimina la 4 y actualiza la escala de calificación sobre 10' }).via === 'parches'
+  && v10m.via === 'documento_vigente' && v10m.motivo === 'total_requiere_aclaracion' && v9m.via === 'parches' && vOrigen.via === 'parches',
+  '16d. Puntaje explícito: compatible (9) → se aplica; un total pedido distinto del valor HEREDADO (10 con 9 preguntas de 1 punto) → aclaración; el total de Nivel0 que es la ESCALA pedida («calificación sobre 10») no rechaza; si Nivel0 OMITE «total», la lectura del mensaje lo encuentra (12 → aclaración; 9 → se aplica; el total vigente de origen no cuenta)')
 verificar(resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'reformular', objetivo: ['S6'] }] }) === 'eliminar:R4,reformular:S6|gen=S5+S6:dependencia|men=|n=9'
   && resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'reformular', objetivo: ['S2'] }] }) === 'eliminar:R4,reformular:S2|gen=S2:solicitada,S5+S6:dependencia|men=|n=9'
   && resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'reformular', objetivo: ['S4'] }] }).startsWith('eliminar:R4,reformular:R1+R2+R3+R5+R6+R7+R8+R9+R10|gen=R1:solicitada,R1.clave:solicitada,R2:solicitada')
@@ -349,9 +352,10 @@ verificar(resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, {
   '16f. Conflictos reales y planes contradictorios → aclaración ANTES de generar: cambiar la clave de un reactivo eliminado, mover y transformar su parte, «actualizar» sin operación principal, eliminar y mover a la vez')
 verificar(JSON.stringify(planificarEdicion(V2, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5 }, { operacion: 'actualizar', objetivo: ['S5', 'S6'] }] })) === '{"via":"anexo","cantidad":5}'
   && planificarEdicion(V2, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5, total: 15 }] }).via === 'anexo'
-  && (planificarEdicion(V2, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5, total: 20 }] }) as { motivo?: string }).motivo === 'total_incompatible'
+  && (planificarEdicion(V2, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5, total: 20 }] }, null, { solicitudPuntaje: solicitudDePuntaje('Agrega cinco preguntas y deja el total en 20 puntos'), mensaje: 'Agrega cinco preguntas y deja el total en 20 puntos' }) as { motivo?: string }).motivo === 'total_requiere_aclaracion'
+  && planificarEdicion(V2, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5, total: 20 }] }, null, { solicitudPuntaje: solicitudDePuntaje('Agrega cinco preguntas con calificación sobre 20'), mensaje: 'Agrega cinco preguntas con calificación sobre 20' }).via === 'anexo'
   && (planificarEdicion(V2, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5 }, { operacion: 'reformular', objetivo: ['S2'] }] }) as { motivo?: string }).motivo === 'alcance_mixto',
-  '16g. Ampliación: agregar preguntas con puntaje y escala mencionados → anexo; total compatible (15) → anexo; incompatible (20) → aviso; agregar y reformular otra sección → aclaración')
+  '16g. Ampliación: agregar preguntas con puntaje y escala mencionados → anexo; total compatible (15) → anexo; total pedido 20 con el valor heredado → aclaración; el 20 de Nivel0 que es la ESCALA pedida → anexo; agregar y reformular otra sección → aclaración')
 const sinGenerar = (a: AlcanceEdicion) => { const p = plan(planificarEdicion(V2, a)); return !!p && p.generar.length === 0 }
 verificar(resumen(V2, { cambios: [{ operacion: 'eliminar', objetivo: ['R4'] }, { operacion: 'sustituir', objetivo: ['S5'] }, { operacion: 'sustituir', objetivo: ['S6'] }, { operacion: 'reformular', objetivo: ['S6'] }] }) === 'eliminar:R4,reformular:S6|gen=S5+S6:dependencia|men=S5(puntaje),S6(puntaje)|n=9'
   && sinGenerar({ cambios: [{ operacion: 'mover', objetivo: ['R7'], destino: { antesDe: 'R6' } }, { operacion: 'actualizar', objetivo: ['S4'] }] }) && lineaAlcance(REAL.cambios) === 'eliminar:R4|sustituir:S4|sustituir:S5|sustituir:S6',

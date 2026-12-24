@@ -675,7 +675,7 @@ ${instruccion}`
 // generador escribe SOLO lo nuevo, entre separadores fijos; el servidor lo
 // inserta en el documento canónico (lo anterior se conserva por
 // construcción). Mismos marcadores de documento e instrucción que la edición.
-export function construirPromptAnexo(documentoTexto: string, instruccion: string, o: { existentes: number; cantidad: number; modo: 'intercalada' | 'agrupada' | 'sin_claves'; tituloClaves: string | null; tituloPuntaje: string | null }): string {
+export function construirPromptAnexo(documentoTexto: string, instruccion: string, o: { existentes: number; cantidad: number; modo: 'intercalada' | 'agrupada' | 'sin_claves'; tituloClaves: string | null; tituloPuntaje: string | null; puntajeCanonico?: string | null }): string {
   const desde = o.existentes + 1
   const hasta = o.existentes + o.cantidad
   const reactivos = o.modo === 'intercalada' ? ', cada uno con su respuesta y su explicación en el mismo formato que los anteriores' : o.modo === 'sin_claves' ? ', sin respuestas (como los anteriores)' : ', sin respuestas (van en la sección de claves)'
@@ -686,7 +686,8 @@ Los reactivos nuevos, numerados del ${desde} al ${hasta}, con el mismo formato, 
 ${o.modo === 'agrupada' ? `@@CLAVES_NUEVAS@@
 Las respuestas y explicaciones de los reactivos ${desde} al ${hasta}, con el mismo formato que las de la sección «${o.tituloClaves}», sin repetir ese título.
 ` : ''}${o.tituloPuntaje ? `@@PUNTAJE@@
-${o.tituloPuntaje.includes('» y «') ? `Las secciones «${o.tituloPuntaje}» COMPLETAS, en ese orden y con esos mismos títulos` : `La sección «${o.tituloPuntaje}» COMPLETA, empezando con ese mismo título`}, actualizada${o.tituloPuntaje.includes('» y «') ? 's' : ''} para ${hasta} reactivos (totales, conversiones y escalas recalculados con el mismo criterio y formato; no cambies los niveles ni sus descripciones).
+${o.tituloPuntaje.includes('» y «') ? `Las secciones «${o.tituloPuntaje}» COMPLETAS, en ese orden y con esos mismos títulos` : `La sección «${o.tituloPuntaje}» COMPLETA, empezando con ese mismo título`}, actualizada${o.tituloPuntaje.includes('» y «') ? 's' : ''} para ${hasta} reactivos (totales, conversiones y escalas recalculados con el mismo criterio y formato; no cambies los niveles ni sus descripciones).${o.puntajeCanonico ? `
+${o.puntajeCanonico}` : ''}
 ` : ''}
 Los reactivos nuevos deben ser distintos de los existentes, adecuados al grado y cumplir la CALIDAD VERIFICABLE del sistema; si el maestro indicó su contenido, tema o materia, eso manda sobre el tema del documento (JERARQUÍA DE INSTRUCCIONES del sistema). Nunca modifiques, repitas ni renumeres los reactivos existentes.
 

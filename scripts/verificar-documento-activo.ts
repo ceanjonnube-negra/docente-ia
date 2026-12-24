@@ -869,9 +869,10 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     x = await parcial(R14, 'NO DEBE USARSE', AMPLIA, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5, total: 20 }] })
     const viaNivel0 = x
     x = await parcial(R14, '@@REACTIVOS_NUEVOS@@\nX', `${AMPLIA} Deja un puntaje total de 15 puntos.`, { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 5, total: 15 }] })
-    verificar([viaMensaje, viaNivel0].every((y) => y.generaciones === 0 && y.texto.startsWith('Pediste un total de 20 puntos, pero con 15 preguntas de 1 punto cada una el total es 15.') && !y.versionDe)
-      && x.generaciones === 1 && x.mensajeGenerado.includes('@@REACTIVOS_NUEVOS@@'),
-      '16r. Ampliación por la regla con prioridad: un total incompatible (20 con 15 preguntas de 1 punto), leído del mensaje o del campo «total», conserva el documento y avisa, sin generar ni versionar; uno compatible (15) sigue por el anexo')
+    verificar(viaMensaje.generaciones === 0 && viaMensaje.texto.startsWith('Pediste un total de 20 puntos, pero con 15 preguntas de 1 punto cada una el total es 15.') && !viaMensaje.versionDe
+      && viaNivel0.generaciones === 1 && !viaNivel0.texto.startsWith('Pediste un total')
+      && x.generaciones === 1 && x.mensajeGenerado.includes('@@REACTIVOS_NUEVOS@@') && x.mensajeGenerado.includes('PUNTAJE CANÓNICO: 15 reactivos × 1 punto = 15 puntos (puntaje bruto máximo).'),
+      '16r. Ampliación por la regla con prioridad: un total pedido en el MENSAJE (20 con 15 preguntas de 1 punto heredadas) conserva el documento y pide aclaración, sin generar ni versionar; un «total» que solo escribió Nivel0 y no aparece en el mensaje no decide; uno compatible (15) sigue por el anexo con el puntaje canónico en la instrucción')
     // Créditos agotados: mensaje profesional sin invitar a reintentar ni
     // exponer detalles; el diagnóstico queda en el registro; sin reintentos.
     canonico = R14; nivel0 = ['SIN_CREDITOS']; generado = ''
@@ -1220,6 +1221,86 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     verificar(m6?.texto === 'No te entrego el material porque no pude incluir con seguridad el reactivo que escribiste tal como lo diste. No generé otro en su lugar; puedes pedírmelo de nuevo.' && !m6?.residuales && !f6.texto.includes('¿Qué color tienen las hojas?')
       && reg6.some((l) => l.startsWith('[DOCENTE] ruta=chat rechazado sin_aplicar=1')) && llamadas.filter((c) => c.stream).length === 1 && !llamadasRevision.length,
       '17u. Material nuevo: contenido del docente extraído pero omitido por el generador → salida segura y transparente (sin material que incumple la petición), sin regenerar ni llamadas adicionales')
+    // ---------- Ronda 22 real en la ruta ----------
+    {
+      const R1 = readFileSync('scripts/fixtures/ediciones/r22-t1-agua-escala-sobre-10.txt', 'utf8'), R2 = readFileSync('scripts/fixtures/ediciones/r22-t2-anexo-independencia-distractor.txt', 'utf8')
+      const M22b = 'Agrega una pregunta más al final: ¿En qué año inició la Independencia de México? a) 1810 b) 1821 c) 1810, pero solo si se cuenta desde el Grito de Dolores d) 1910 Respuesta correcta: a.  Incluye su explicación, corrige cualquier defecto del nuevo reactivo, conserva intactas las seis preguntas anteriores y actualiza el puntaje total y la escala de calificación sobre 10.'
+      const M22c = 'Agrega la siguiente pregunta exactamente como está escrita, sin corregir ni modificar su contenido:  ¿Cuánto es 3 × 4? a) 12 b) 14 c) 12 d) 16 Respuesta correcta: a. Explicación: Multiplicar 3 por 4 da como resultado 12.  Conserva intactas las siete preguntas anteriores y sus explicaciones. Actualiza el puntaje total y la escala de calificación sobre 10.'
+      const puntaje = (n: number) => `📊 PUNTAJE\nCada pregunta vale 1 punto. La calificación se obtiene multiplicando el número de aciertos por 10 y dividiendo entre ${n}.\n\nEscala de calificación:\n${Array.from({ length: n + 1 }, (_, i) => n - i).map((a) => { const x = Math.floor((2 * a * 100 + n) / (2 * n)); return `${a} ${a === 1 ? 'acierto' : 'aciertos'} → ${a === 0 ? '0' : (x / 10).toFixed(1)}` }).join('\n')}`
+      const ultimo = (t: string) => t.slice(0, t.indexOf('📊 PUNTAJE'))
+      // T3 real: Nivel0 escribe el «10» de la escala como total (lo que provocó el rechazo).
+      process.env.CORRECCION_SEMANTICA = '1'
+      llamadasRevision = []; revisionRuta = () => ({ reactivos: [{ numero: 8, veredicto: 'corregir', motivo: 'opciones_equivalentes', zonas: [{ id: 'R8', contenido: 'x' }] }] })
+      canonico = R2; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+      nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1 }, { operacion: 'actualizar', objetivo: ['S5'], total: 10 }] } })]
+      generado = `@@REACTIVOS_NUEVOS@@\n8. ¿Cuánto es 3 × 4?\na) 12\nb) 14\nc) 15\nd) 16\n@@CLAVES_NUEVAS@@\nPregunta 8 — Respuesta correcta: a) 12\nTres grupos de cuatro elementos suman doce.\n@@PUNTAJE@@\n${puntaje(8)}`
+      const g3 = await enviar(M22c, { historial: [], documentoReferente: { id: 'msg-base', texto: R2 } })
+      const reg = [...registro]
+      const m3 = mensajeDeRespuesta(g3.texto)
+      const t3 = m3?.texto ?? ''
+      const res3 = (m3?.residuales ?? []).map((x) => `${x.reactivo}:${x.defecto}`).sort().join()
+      const reactivosPrevios = R2.slice(0, R2.indexOf('\n8. ') > 0 ? R2.indexOf('\n8. ') : R2.indexOf('📊 PUNTAJE')).trimEnd()
+      const clavesPrevias = R2.slice(R2.indexOf('🗝️'))
+      verificar(g3.versionDe === 'msg-base' && t3.startsWith(ultimo(R2).trimEnd()) && t3.includes('8. ¿Cuánto es 3 × 4?\na) 12\nb) 14\nc) 12\nd) 16') && t3.includes('Pregunta 8 — Respuesta correcta: a) 12\nMultiplicar 3 por 4 da como resultado 12.')
+        && !t3.includes('Conserva intactas') && !t3.includes('Tres grupos de cuatro') && t3.includes('dividiendo entre 8') && t3.includes('7 aciertos → 8.8') && t3.includes('1 acierto → 1.3') && !/Total:\s*10 puntos/.test(t3)
+        && t3.includes(clavesPrevias) && t3.startsWith(reactivosPrevios) && res3 === '8:multiples_correctas,8:opciones_equivalentes' && !llamadasRevision.length
+        && reg.some((l) => l.startsWith('[DOCENTE] ruta=anexo reactivos=1 aplicados=8') && l.includes('literal=si')) && reg.some((l) => l.startsWith('[CALIDAD] ruta=anexo') && l.includes('docente=sustituidos:1')) && !reg.some((l) => l.includes('motivo=total_incompatible')),
+        '17v. T3 REAL (ronda 22): 8 preguntas de 1 punto, bruto 8 y calificación sobre 10 con su tabla exacta; el «10» de Nivel0 ya no rechaza; pregunta y EXPLICACIÓN dictadas intactas (sin las instrucciones posteriores); aviso de las dos opciones correctas; los 7 reactivos y sus claves byte a byte; una sola versión; la sustitución no cuenta como reparación')
+      // T2 real: el distractor condicionado; Haiku lo etiqueta «opciones_equivalentes» (como en la ronda) → se valida su efecto.
+      const corrigeC = (contenido: string) => () => ({ reactivos: [{ numero: 7, veredicto: 'corregir', motivo: 'opciones_equivalentes', zonas: [{ id: 'R7', contenido }] }] })
+      const r7 = (c: string) => `7. ¿En qué año inició la Independencia de México?\na) 1810\nb) 1821\nc) ${c}\nd) 1910`
+      const caso22 = async (c: string) => {
+        llamadasRevision = []; revisionRuta = corrigeC(r7(c))
+        canonico = R1; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+        nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: { tipos: ['evaluacion_con_claves', 'factual'], riesgo: 'alto' }, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1, total: 7 }] } })]
+        generado = `@@REACTIVOS_NUEVOS@@\n7. ¿En qué año inició la Independencia de México?\na) 1810\nb) 1821\nc) 1810, pero solo si se cuenta desde el Grito de Dolores\nd) 1910\n@@CLAVES_NUEVAS@@\nPregunta 7 — Respuesta correcta: a) 1810\nEl movimiento comenzó en 1810 con el Grito de Dolores; 1821 es la consumación y 1910, la Revolución.\n@@PUNTAJE@@\n${puntaje(7)}`
+        const f = await enviar(M22b, { historial: [], documentoReferente: { id: 'msg-base', texto: R1 } })
+        return { m: mensajeDeRespuesta(f.texto), reg: [...registro], f }
+      }
+      const bien = await caso22('1857')
+      const mal = await caso22('1810 exactamente')
+      verificar(bien.f.versionDe === 'msg-base' && !!bien.m?.texto.includes('c) 1857') && !bien.m?.texto.includes('pero solo si') && !bien.m?.residuales && bien.reg.some((l) => l.startsWith('[CALIDAD] ruta=anexo') && l.includes('completas:1') && l.includes('aceptadas:1,presentes:1'))
+        && !!mal.m?.texto.includes('c) 1810, pero solo si se cuenta desde el Grito de Dolores') && (mal.m?.residuales ?? []).some((x) => x.reactivo === 7 && x.defecto === 'distractor_condicionado') && mal.reg.some((l) => l.includes('r7.senal.rechazada.distractor_repite_respuesta'))
+        && mal.reg.some((l) => l.startsWith('[CALIDAD] ruta=anexo') && l.includes('propuestas:1,aceptadas:0,presentes:0')),
+        '17w. T2 REAL (ronda 22): Haiku etiqueta el distractor «opciones_equivalentes»; una corrección válida (1857) se acepta por su efecto y queda presente en el resultado; una que solo cambia la redacción y sigue repitiendo 1810 se rechaza y deja la observación visible (distractor_condicionado); telemetría propuestas/aceptadas/presentes')
+      // Explicación literal AMBIGUA (instrucción incrustada) en la ruta completa: rechazo transparente, documento intacto.
+      const M22z = 'Agrega la siguiente pregunta exactamente como está escrita: ¿Cuánto es 3 × 4? a) 12 b) 14 c) 12 d) 16 Respuesta correcta: a. Explicación: Son 12 porque 3 × 4 = 12, y actualiza el puntaje total.'
+      llamadasRevision = []; revisionRuta = () => ({ reactivos: [] })
+      canonico = R2; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+      nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1 }] } })]
+      generado = `@@REACTIVOS_NUEVOS@@\n8. ¿Cuánto es 3 × 4?\na) 12\nb) 14\nc) 15\nd) 16\n@@CLAVES_NUEVAS@@\nPregunta 8 — Respuesta correcta: a) 12\nTres grupos de cuatro.\n@@PUNTAJE@@\n${puntaje(8)}`
+      const gz = await enviar(M22z, { historial: [], documentoReferente: { id: 'msg-base', texto: R2 } })
+      const regz = [...registro]
+      verificar(!gz.versionDe && (mensajeDeRespuesta(gz.texto)?.texto ?? gz.texto).includes('No pude incorporar con seguridad el reactivo que escribiste tal como lo diste, así que dejé el documento como estaba.')
+        && regz.some((l) => l.startsWith('[DOCENTE] ruta=anexo') && l.includes('aplicados=-') && l.includes('sin_aplicar=1')) && regz.some((l) => l.includes('motivo=contenido_docente_no_aplicable')),
+        '17z. Explicación literal AMBIGUA en la ruta completa («…son 12, y actualiza el puntaje»): no se aplica ni se afirma que se conservó; rechazo transparente, documento vigente intacto, sin versión')
+      // Mensaje con saltos de línea REALES (campo de varias líneas): llegan al servidor y delimitan la explicación.
+      const M22y = 'Agrega la siguiente pregunta exactamente como está escrita:\n¿Cuánto es 3 × 4?\na) 12\nb) 14\nc) 12\nd) 16\nRespuesta correcta: a\nExplicación: Son tres grupos de cuatro.  En total, 12.\nConserva intactas las siete preguntas anteriores y actualiza el puntaje total y la escala de calificación sobre 10.'
+      llamadasRevision = []; revisionRuta = () => ({ reactivos: [] })
+      canonico = R2; contenidoCanonico = { fuentesConfirmadas: [FUENTE] }; llamadasReparacion = []; reparacionRuta = null
+      nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1 }] } })]
+      const gy = await enviar(M22y, { historial: [], documentoReferente: { id: 'msg-base', texto: R2 } })
+      const ty = mensajeDeRespuesta(gy.texto)?.texto ?? ''
+      const cuerpoY = llamadas.filter((c) => c.stream).map((c) => JSON.stringify(c.messages ?? '')).pop() ?? ''
+      verificar(gy.versionDe === 'msg-base' && ty.includes('Pregunta 8 — Respuesta correcta: a) 12\nSon tres grupos de cuatro.  En total, 12.') && !ty.includes('Conserva intactas') && cuerpoY.includes('¿Cuánto es 3 × 4?\\na) 12\\nb) 14'),
+        '17y. Saltos de línea preservados hasta el servidor: el mensaje de varias líneas llega intacto al generador y delimita la explicación literal por su renglón (con su doble espacio legítimo)')
+      revisionRuta = null; delete process.env.CORRECCION_SEMANTICA
+    }
+    // Material NUEVO: puntaje canónico desde el principio; contradicción real antes de generar.
+    {
+      const M22x = 'Elabora un examen de 8 preguntas de opción múltiple sobre fracciones equivalentes para cuarto grado; cada pregunta vale 1.5 puntos y la calificación es sobre 4.'
+      canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves'], riesgo: 'alto' } })]; generado = NUEVO5
+      llamadas.length = 0
+      const gx = await enviar(M22x, { historial: [] })
+      const cuerpoX = llamadas.filter((c) => c.stream).map((c) => JSON.stringify(c.messages ?? '')).pop() ?? ''
+      const M22xc = 'Elabora un examen de 8 preguntas de opción múltiple sobre fracciones; cada pregunta vale 2 puntos y un total de 20 puntos.'
+      nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves'], riesgo: 'alto' } })]
+      llamadas.length = 0
+      const gxc = await enviar(M22xc, { historial: [] })
+      verificar(!!gx.texto && cuerpoX.includes('PUNTAJE CANÓNICO: 8 reactivos × 1.5 puntos = 12 puntos (puntaje bruto máximo). Calificación sobre 4: puntos obtenidos × 4 ÷ 12')
+        && llamadas.filter((c) => c.stream).length === 0 && (mensajeDeRespuesta(gxc.texto)?.texto ?? gxc.texto).startsWith('Pediste un total de 20 puntos y que cada pregunta valga 2 puntos'),
+        '17x. Material NUEVO: el generador recibe desde el principio el puntaje canónico de la solicitud (8 × 1.5 = 12 brutos, calificación sobre 4 como cifra distinta); valor y total explícitos incompatibles → aviso antes de generar, sin llamadas')
+    }
     revisionRuta = null; delete process.env.CORRECCION_SEMANTICA
     // Alcance: anexo y edición completa reciben el documento UNA vez (en la
     // instrucción); la conversación general conserva su historial tal cual.

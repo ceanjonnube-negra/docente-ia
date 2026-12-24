@@ -16,6 +16,7 @@
 // motor; aquí solo se ve la conversación.
 
 import { useEffect, useRef, useState } from 'react'
+import { ajustarAltura, enterEnvia, esTactil, textoParaEnviar } from '@/lib/asistente/entradaChat'
 import { useRouter } from 'next/navigation'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -670,7 +671,9 @@ export default function AsistentePanel() {
   const router = useRouter()
   const [input, setInput] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  // Altura del campo según su contenido (en voz: vista previa de una línea).
+  useEffect(() => { ajustarAltura(inputRef.current, asistente.modoVoz) }, [input, asistente.modoVoz, asistente.transcripcionParcial])
 
   const [menuAbierto, setMenuAbierto] = useState(false)
   // Superficie de voz minimizada (la sesión sigue activa); al terminar la
@@ -924,7 +927,7 @@ export default function AsistentePanel() {
   }
 
   const enviar = () => {
-    const texto = input.trim()
+    const texto = textoParaEnviar(input)
     // Mientras se están comprimiendo fotos, adjuntosPendientes todavía
     // está vacío — enviar en ese momento mandaría el texto SIN las
     // fotos que el docente acaba de elegir. Se bloquea el envío hasta
@@ -1511,8 +1514,14 @@ export default function AsistentePanel() {
         )}
         {!vozActiva && (
         <div className="flex gap-2 items-center">
-          <input
+          <textarea
             ref={inputRef}
+            rows={1}
+            // Campo de varias líneas (los saltos de línea escritos o pegados
+            // llegan al servidor): con una sola línea se ve igual que antes y
+            // crece hasta max-h-40 con desplazamiento interno. Enter envía en
+            // computadora (Mayús+Enter: nueva línea); en pantalla táctil Enter
+            // escribe una nueva línea y se envía con el botón.
             // Modo voz: el input se convierte en la vista previa en vivo
             // de todo lo reconocido hasta ahora (transcripcionParcial ya
             // incluye los segmentos confirmados entre pausas, no solo el
@@ -1524,9 +1533,13 @@ export default function AsistentePanel() {
             value={asistente.modoVoz ? asistente.transcripcionParcial : input}
             onChange={e => { if (!asistente.modoVoz) setInput(e.target.value) }}
             readOnly={asistente.modoVoz}
-            onKeyDown={e => e.key === 'Enter' && !asistente.modoVoz && enviar()}
+            onKeyDown={e => {
+              if (!enterEnvia({ key: e.key, shiftKey: e.shiftKey, componiendo: e.nativeEvent.isComposing, tactil: esTactil(), modoVoz: asistente.modoVoz })) return
+              e.preventDefault()
+              enviar()
+            }}
             placeholder={asistente.modoVoz ? (asistente.estadoEscucha === 'pensando' ? 'Pensando…' : asistente.estadoEscucha === 'hablando' ? 'Hablando…' : 'Escuchando…') : '¿Qué necesitas hoy, maestro?'}
-            className="flex-1 bg-gray-100 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400"
+            className="flex-1 bg-gray-100 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400 resize-none max-h-40 overflow-y-auto"
           />
           {!asistente.modoVoz && (
             <>
