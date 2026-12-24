@@ -25,11 +25,12 @@
 // zonas, sin su número) quedó idéntico; cualquier cambio en él la invalida.
 
 import { createHash } from 'node:crypto'
-import { MAXIMO_ANCLAS_POR_FUENTE, type FuenteAcervo, type FuenteConfirmada } from '../asistente/fuentesConfirmadas'
+import { conEvidencia, MAXIMO_ANCLAS_POR_FUENTE, type FuenteConEvidencia, type FuenteConfirmada } from '../asistente/fuentesConfirmadas'
 import { cabezaDe, type PlanEdicion } from '../chat/edicionParcial'
 import { huellaDe, type Rango } from '../chat/parches'
 import { zonasDeReactivos } from '../verificacion/reactivos'
-import { palabras, type Cita } from './citas'
+import { palabras, validarCitas, type Cita } from './citas'
+import type { PiezaEvidencia } from './evidencia'
 
 export const VERSION_ANCLA = 1
 // Palabras de contenido mínimas para que un renglón identifique un fragmento.
@@ -82,6 +83,67 @@ export function anclasDeCitas(citas: Cita[], aceptadas: Set<string>, textoFinal:
     porClave.set(c.clave, lista)
   }
   return porClave
+}
+
+// ---------- Contrato canónico de evidencia (acervo y búsqueda web oficial) ----------
+// Una evidencia citada es una afirmación de la respuesta (renglón o parte de
+// él) con la fuente que dice respaldarla y la evidencia ORIGINAL disponible: el
+// fragmento del acervo o el cited_text de una cita web_search_result_location.
+// Solo vive en memoria del turno (nunca se persiste el texto citado). La
+// identidad y la procedencia oficial de la fuente las decide su propio canal
+// (catálogo del acervo, inspección de la búsqueda); aquí solo se comprueba el
+// RESPALDO de la afirmación, con las mismas reglas deterministas del
+// verificador (validarCitas), y se ancla el renglón definitivo.
+// Extensible a otros proveedores con evidencia localizada (p. ej. referencias
+// oficiales por fragmento); los que no la tienen no producen evidencias.
+export type Procedencia = 'acervo' | 'web_oficial'
+// clave: misma clave para las afirmaciones que el verificador evalúa juntas
+// (todas deben respaldarse; una que falle invalida la clave).
+export type EvidenciaCitada = { clave: string; fuente: string; procedencia: Procedencia; oracion: string; respaldo: string }
+export type EvidenciaEvaluada = EvidenciaCitada & { valida: boolean; motivo: string | null; ancla: string | null }
+
+export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: string): { evaluadas: EvidenciaEvaluada[]; anclasPorClave: Map<string, string[]> } {
+  const piezas = new Map<string, PiezaEvidencia>()
+  // Sin evidencia original (clave inexistente): el verificador la descarta como siempre.
+  for (const e of evidencias) if (!piezas.has(e.clave) && e.respaldo) piezas.set(e.clave, { clave: e.clave, extracto: '', fragmento: { encabezado: '', texto: e.respaldo } as PiezaEvidencia['fragmento'] })
+  const citas: Cita[] = evidencias.map((e) => ({ clave: e.clave, oracion: e.oracion }))
+  const { validas, descartadas } = validarCitas(citas, [...piezas.values()])
+  const anclasPorClave = anclasDeCitas(citas, new Set(validas.keys()), textoFinal)
+  const evaluadas = evidencias.map((e) => {
+    const valida = validas.has(e.clave)
+    return { ...e, valida, motivo: valida ? null : descartadas.find((d) => d.clave === e.clave)?.motivo ?? 'sin_respaldo', ancla: valida ? anclasPorClave.get(e.clave)?.[0] ?? null : null }
+  })
+  return { evaluadas, anclasPorClave }
+}
+
+// Anclas por fuente de las evidencias válidas (una fuente reúne las de todas sus claves).
+export function anclasPorFuente(evaluadas: EvidenciaEvaluada[], anclasPorClave: Map<string, string[]>): Map<string, string[]> {
+  const m = new Map<string, string[]>()
+  for (const e of evaluadas) {
+    if (!e.valida) continue
+    const lista = m.get(e.fuente) ?? []
+    for (const a of anclasPorClave.get(e.clave) ?? []) if (!lista.includes(a)) lista.push(a)
+    m.set(e.fuente, lista)
+  }
+  return m
+}
+
+// Bloque de texto de la respuesta con sus citas web (asociación real de la API).
+export type BloqueCitado = { texto: string; citas: { url: string; citado: string }[] }
+// Evidencias de las citas web: cada cita de un bloque se evalúa contra CADA
+// renglón del bloque por separado (nunca se atribuye a todo el bloque), y un
+// renglón con varias oraciones exige respaldo de todas (misma clave).
+export function evidenciasWeb(bloques: BloqueCitado[], urls: ReadonlySet<string>): EvidenciaCitada[] {
+  const salida: EvidenciaCitada[] = []
+  let n = 0
+  for (const b of bloques) for (const c of b.citas) {
+    if (!urls.has(c.url) || !c.citado.trim()) continue
+    for (const renglon of b.texto.split('\n').map((x) => x.trim()).filter(Boolean)) {
+      const clave = `W${++n}`
+      for (const oracion of renglon.split(/(?<=[.!?;…])\s+/).filter((x) => x.trim())) salida.push({ clave, fuente: c.url, procedencia: 'web_oficial', oracion, respaldo: c.citado })
+    }
+  }
+  return salida
 }
 
 // Correspondencia de renglones del documento anterior en el nuevo.
@@ -169,9 +231,9 @@ export type ResumenHerencia = { previas: number; conAncla: number; historicas: n
 // Herencia de las fuentes de la versión anterior (fila canónica del referente).
 // historica: la política de siempre para las fuentes SIN anclas (contenido
 // conservado o reordenado); nunca se les inventa una asociación.
-export function heredarFuentes(previas: FuenteAcervo[], anterior: string, nuevo: string, plan: PlanCorrespondencia | null, historica: boolean): { heredadas: FuenteAcervo[]; resumen: ResumenHerencia } {
+export function heredarFuentes(previas: FuenteConEvidencia[], anterior: string, nuevo: string, plan: PlanCorrespondencia | null, historica: boolean): { heredadas: FuenteConEvidencia[]; resumen: ResumenHerencia } {
   const resumen: ResumenHerencia = { previas: previas.length, conAncla: 0, historicas: 0, historicasHeredadas: 0, sinAncla: 0, conservadas: 0, retiradas: 0, anclasConservadas: 0, anclasInvalidadas: 0, anclasAmbiguas: 0 }
-  const heredadas: FuenteAcervo[] = []
+  const heredadas: FuenteConEvidencia[] = []
   for (const f of previas) {
     if (f.anclas === undefined) {
       resumen.historicas++
@@ -191,18 +253,21 @@ export function heredarFuentes(previas: FuenteAcervo[], anterior: string, nuevo:
   return { heredadas, resumen }
 }
 
-const claveDe = (f: FuenteAcervo) => `${f.identidad}|${f.pagina ?? ''}`
+// Identidad EXACTA de la fuente: documento y página del acervo, o la URL completa
+// (sin normalizarla: dos páginas con el mismo título son fuentes distintas).
+export const claveDeFuente = (f: FuenteConEvidencia) => (f.tipo === 'acervo' ? `acervo:${f.identidad}|${f.pagina ?? ''}` : `web:${f.url}`)
+const claveDe = claveDeFuente
 const unir = (a: string[] | undefined, b: string[] | undefined) => (a === undefined && b === undefined ? undefined : [...new Set([...(a ?? []), ...(b ?? [])])])
 
 // Fusión determinista: las de `primero` conservan su lugar y absorben las
-// anclas de su equivalente (misma identidad y página) en `despues`; de lo
+// anclas de su equivalente (misma identidad exacta) en `despues`; de lo
 // restante, lo no heredado sigue en orden y lo heredado va al final (más anclas
 // primero; las históricas al último). Anclas acotadas por fuente.
-export function combinarFuentesAcervo(primero: FuenteAcervo[], despues: FuenteAcervo[]): { fuentes: FuenteAcervo[]; fusionadas: number; recorteAnclas: number } {
+export function combinarFuentes(primero: FuenteConEvidencia[], despues: FuenteConEvidencia[]): { fuentes: FuenteConEvidencia[]; fusionadas: number; recorteAnclas: number } {
   let fusionadas = 0
   let recorteAnclas = 0
   const salida = primero.map((f) => ({ ...f }))
-  const restantes: FuenteAcervo[] = []
+  const restantes: FuenteConEvidencia[] = []
   for (const d of despues) {
     const igual = salida.find((f) => claveDe(f) === claveDe(d))
     if (!igual) { if (!restantes.some((f) => claveDe(f) === claveDe(d))) restantes.push(d); continue }
@@ -227,14 +292,14 @@ export function limitarFuentes(fuentes: FuenteConfirmada[]): { fuentes: FuenteCo
   let lista = [...fuentes]
   let recorteFuentes = 0
   while (lista.length > MAXIMO_FUENTES) {
-    const k = lista.map((f, i) => ({ f, i })).reverse().find((x) => x.f.tipo === 'acervo' && x.f.heredada)?.i ?? lista.length - 1
+    const k = lista.map((f, i) => ({ f, i })).reverse().find((x) => conEvidencia(x.f) && x.f.heredada)?.i ?? lista.length - 1
     lista = lista.filter((_, i) => i !== k)
     recorteFuentes++
   }
   let recorteAnclas = 0
   for (let i = lista.length - 1; i >= 0 && JSON.stringify(lista).length > PRESUPUESTO_FUENTES; i--) {
     const f = lista[i]
-    if (f.tipo !== 'acervo' || !f.anclas?.length) continue
+    if (!conEvidencia(f) || !f.anclas?.length) continue
     recorteAnclas += f.anclas.length
     lista[i] = { ...f, anclas: [] }
   }

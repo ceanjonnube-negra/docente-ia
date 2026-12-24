@@ -26,7 +26,8 @@ import { descargarSeguro, lookupSeguro, type RespuestaCruda } from '../lib/vigil
 import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, contextoDelGrupo, contextoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, datosVerificables } from '../lib/acervo/citas'
 import { fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
-import { anclasDeCitas, anclasVigentes, combinarFuentesAcervo, heredarFuentes, limitarFuentes, renglonesDe, normalizarRenglon, MAXIMO_FUENTES } from '../lib/acervo/anclas'
+import { anclasDeCitas, anclasPorFuente, anclasVigentes, combinarFuentes, evaluarEvidencias, evidenciasWeb, heredarFuentes, limitarFuentes, renglonesDe, normalizarRenglon, MAXIMO_FUENTES } from '../lib/acervo/anclas'
+import { leerFuenteOficialExterna } from '../lib/asistente/fuentesConfirmadas'
 import { planificarEdicion, ensamblarEdicion } from '../lib/chat/edicionParcial'
 
 let fallos = 0
@@ -166,6 +167,74 @@ verificar(/userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocu
 }
 
 // ============================================================
+// 14. Contrato de evidencia único: citas web y acervo (examen real de la ronda del 24-dic, 22:40 UTC)
+// ============================================================
+{
+  const T1 = readFileSync('scripts/fixtures/ediciones/r25-t1-independencia.txt', 'utf8')
+  const T2 = T1.replace('b) Se convirtió en colonia de Francia', 'b) Se convirtió en colonia de Portugal')
+  const ren = (ini: string) => T1.split('\n').find((l) => l.startsWith(ini))!
+  const h = (ini: string) => renglonesDe(T1).find((r) => r.visible === normalizarRenglon(ren(ini)))!.huella!
+  const GOB = 'https://www.gob.mx/defensa/documentos/24-de-febrero-de-1821-proclamacion-del-plan-de-iguala-233730'
+  const NEM1 = 'https://nuevaescuelamexicana.sep.gob.mx/contenido/coleccion/la-consumacion-de-la-independencia/'
+  const NEM3 = 'https://nuevaescuelamexicana.sep.gob.mx/contenido/coleccion/la-consumacion-de-la-independencia-3/'
+  // Asociaciones de cita (sanitizadas): el bloque de la respuesta, su URL y el cited_text.
+  const E3 = ren('El 24 de febrero de 1821, Iturbide')
+  const E1 = ren('La alianza entre ambos dirigentes')
+  const E10 = ren('Con la llegada del Ejército Trigarante a la Ciudad de México el 27')
+  const bloques = [
+    { texto: E3, citas: [{ url: GOB, citado: 'El 24 de febrero de 1821, Agustín de Iturbide reunió a sus tropas en Iguala y les leyó un manifiesto dirigido a la población de la Nueva España en el que declaraba la independencia.' }] },
+    // Un bloque con dos renglones: una clave cuyo dato (27 de septiembre de 1821) no está en el texto citado y una explicación que sí.
+    { texto: `Reactivo 9 — Respuesta correcta: c) 27 de septiembre de 1821\n${E1}`, citas: [{ url: NEM1, citado: 'La alianza entre los dirigentes Vicente Guerrero y Agustín de Iturbide quedó sellada con el abrazo de Acatempan y la firma del Plan de Iguala.' }] },
+    { texto: E10, citas: [{ url: NEM3, citado: 'Con la llegada del Ejército Trigarante a la Ciudad de México el 27 de septiembre de 1821 concluyó el movimiento de Independencia y nació México.' }] },
+    // Evidencia insuficiente: el texto citado no respalda la afirmación.
+    { texto: ren('El Ejército de las Tres Garantías'), citas: [{ url: GOB, citado: 'La Secretaría de la Defensa Nacional conmemora cada año esta fecha con una ceremonia oficial.' }] },
+    // URL no seleccionada como fuente verificada: no produce evidencia.
+    { texto: ren('En los Tratados de Córdoba'), citas: [{ url: 'https://www.ejemplo.com/independencia', citado: 'En los Tratados de Córdoba se ratificó el Plan de Iguala.' }] },
+  ]
+  const { evaluadas, anclasPorClave } = evaluarEvidencias(evidenciasWeb(bloques, new Set([GOB, NEM1, NEM3])), T1)
+  const porFuente = anclasPorFuente(evaluadas, anclasPorClave)
+  verificar(JSON.stringify(porFuente.get(GOB)) === JSON.stringify([h('El 24 de febrero de 1821, Iturbide')]) && JSON.stringify(porFuente.get(NEM1)) === JSON.stringify([h('La alianza entre ambos dirigentes')])
+      && JSON.stringify(porFuente.get(NEM3)) === JSON.stringify([h('Con la llegada del Ejército Trigarante a la Ciudad de México el 27')]) && !evaluadas.some((e) => e.fuente.includes('ejemplo.com')),
+    '14a. Citas web con respaldo inequívoco: cada URL se ancla al renglón definitivo que su cited_text respalda (mismas reglas del verificador); una URL no seleccionada no aporta evidencia')
+  const clave1 = evaluadas.find((e) => e.oracion.startsWith('Reactivo 9 — Respuesta correcta'))
+  const insuficiente = evaluadas.find((e) => e.oracion.startsWith('El Ejército de las Tres Garantías'))
+  verificar(clave1?.valida === false && clave1.ancla === null && insuficiente?.valida === false && !porFuente.get(GOB)!.includes(h('El Ejército de las Tres Garantías')),
+    '14b. Un bloque con varios renglones NO se atribuye completo: la clave sin respaldo queda sin ancla y solo la explicación respaldada se ancla; evidencia insuficiente (misma fuente oficial) no ancla nada — una URL oficial no prueba el respaldo')
+  const dos = evaluarEvidencias(evidenciasWeb([{ texto: `${E3} Es un tema importante para la historia de nuestro país.`, citas: bloques[0].citas }], new Set([GOB])), `${T1}\n${E3} Es un tema importante para la historia de nuestro país.`)
+  verificar(!dos.evaluadas.some((e) => e.valida), '14c. Un renglón con varias afirmaciones exige respaldo de TODAS (una sin respaldo invalida su asociación)')
+  // Herencia única: acervo y web con las mismas reglas (T2 real: solo cambió la opción b del reactivo 10).
+  const W = (url: string, anclas?: string[], x: Record<string, unknown> = {}) => ({ tipo: 'oficial_externa' as const, titulo: 'La consumación de la Independencia — SEP', url, consultadoEn: '2026-12-24T22:41:21.975Z', ...(anclas ? { anclas } : {}), ...x })
+  const A = { tipo: 'acervo' as const, identidad: 'edu:sep:nuestros-saberes-5', autoridad: 'factual' as const, titulo: 'Nuestros saberes 5', url: 'https://conocetuslibros.sep.gob.mx/x.pdf#page=220', pagina: 220, ciclo: null, edicionAnterior: false, nota: 'p. 220', consultadoEn: '2026-12-24T22:41:21.975Z', anclas: [h('El 24 de febrero de 1821, Iturbide')] }
+  const previas = [A, W(GOB, porFuente.get(GOB)), W(NEM1, porFuente.get(NEM1)), W(NEM3, porFuente.get(NEM3))]
+  const her = heredarFuentes(previas as never, T1, T2, null, false)
+  verificar(her.heredadas.map((f) => (f.tipo === 'acervo' ? 'acervo' : f.url === GOB ? 'gob' : f.url === NEM1 ? 'nem1' : 'nem3')).join() === 'acervo,gob,nem1' && her.resumen.retiradas === 1,
+    '14d. T2 real (cambiar un distractor del reactivo 10): las fuentes web y del acervo que respaldan otros reactivos intactos se conservan; solo se retira la que respaldaba la explicación del reactivo modificado')
+  const sinR3 = T1.replace(E3, 'Iturbide proclamó un plan en el sur del país.')
+  verificar(!heredarFuentes([W(GOB, porFuente.get(GOB))] as never, T1, sinR3, null, false).heredadas.length,
+    '14e. Eliminación del contenido citado: la fuente web que solo lo respaldaba se retira')
+  const hist = heredarFuentes([W(GOB), W(NEM1, [])] as never, T1, T2, null, false)
+  const histConservado = heredarFuentes([W(GOB), W(NEM1, [])] as never, T1, T1, null, true)
+  verificar(hist.heredadas.length === 0 && histConservado.heredadas.length === 1 && (histConservado.heredadas[0] as { url: string }).url === GOB && histConservado.heredadas[0].anclas === undefined,
+    '14f. Externas históricas (sin anclas): solo con conservación íntegra o reordenamiento equivalente, sin inventarles anclas; una externa nueva sin ancla válida nunca hereda')
+  // Identidad exacta: mismo título no es la misma fuente; misma URL sí.
+  const c = combinarFuentes([W(NEM1, [h('La alianza entre ambos dirigentes')])] as never, [W(NEM3, [E10 && h('Con la llegada del Ejército Trigarante a la Ciudad de México el 27')], { heredada: true }), W(NEM1, [h('El 24 de febrero de 1821, Iturbide')], { heredada: true })] as never)
+  verificar(c.fuentes.length === 2 && c.fusionadas === 1 && (c.fuentes[0] as { anclas?: string[] }).anclas?.length === 2 && (c.fuentes[1] as { url: string }).url === NEM3,
+    '14g. Identidad exacta por URL: dos páginas con el mismo título siguen siendo dos fuentes; la misma URL se fusiona (con sus anclas), sin normalizar direcciones')
+  const lect = leerFuenteOficialExterna(JSON.parse(JSON.stringify(W(GOB, [h('El 24 de febrero de 1821, Iturbide')], { heredada: true }))))
+  const muchas = limitarFuentes([...Array.from({ length: 8 }, (_, i) => W(`https://www.gob.mx/x/${i}`, [])), W(GOB, [h('El 24 de febrero de 1821, Iturbide')], { heredada: true })] as never)
+  verificar(lect?.heredada === true && lect.anclas?.length === 1 && muchas.fuentes.length === 8 && !muchas.fuentes.some((f) => f.tipo === 'oficial_externa' && f.heredada) && muchas.recorteFuentes === 1
+      && !JSON.stringify(previas).includes('Secretaría de la Defensa') && !JSON.stringify(previas).includes('abrazo de Acatempan y la firma'),
+    '14h. Persistencia: el lector compartido conserva anclas y herencia de la fuente web; límites de 8 fuentes (se retira primero la heredada); el cited_text nunca se guarda')
+  // Las anclas web se calculan solo sobre el texto definitivo que se entrega y se guarda.
+  const rutaChat = readFileSync('app/api/chat/route.ts', 'utf8')
+  const llamadas = [...rutaChat.matchAll(/anclarFuentesWeb\((\w+)\)/g)].map((m) => m[1])
+  verificar(llamadas.length === 2 && llamadas.every((a) => a === 'textoEntregado' || a === 'respuesta')
+      && rutaChat.indexOf('anclarFuentesWeb(respuesta)') > rutaChat.indexOf('const respuesta = requiereConsultaOficial ? `${desenlazado')
+      && rutaChat.indexOf('anclarFuentesWeb(textoEntregado)') > rutaChat.indexOf("controller.enqueue(encoder.encode(`\\n\\n[[TEXTO_FINAL:${Buffer.from(saneado"),
+    '14i. Anclas web SOLO sobre el contenido definitivo (el que se entrega y se persiste, después de retirar enlaces no verificados y agregar el aviso), en las dos salidas de la ruta')
+}
+
+// ============================================================
 // 12. Anclas de evidencia (puro): identidad, creación, correspondencia, herencia y límites
 // ============================================================
 {
@@ -249,15 +318,15 @@ verificar(/userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocu
   const previas = [F('edu:a:historica'), F('edu:b:sin-ancla', { anclas: [] }), F('edu:c:anclada', { anclas: [hR1, hR3] }), F('edu:d:perdida', { anclas: [hR3] })]
   const h = heredarFuentes(previas as never, V, sinR3, null, true)
   const hNo = heredarFuentes(previas as never, V, sinR3, null, false)
-  verificar(h.heredadas.map((f) => `${f.identidad}:${f.anclas === undefined ? 'historica' : f.anclas.length}:${f.heredada}`).join() === 'edu:a:historica:historica:true,edu:c:anclada:1:true' && h.resumen.sinAncla === 1 && h.resumen.retiradas === 2
-      && hNo.heredadas.map((f) => f.identidad).join() === 'edu:c:anclada',
+  verificar(h.heredadas.map((f) => `${(f as { identidad: string }).identidad}:${f.anclas === undefined ? 'historica' : f.anclas.length}:${f.heredada}`).join() === 'edu:a:historica:historica:true,edu:c:anclada:1:true' && h.resumen.sinAncla === 1 && h.resumen.retiradas === 2
+      && hNo.heredadas.map((f) => (f as { identidad: string }).identidad).join() === 'edu:c:anclada',
     '12j. Herencia: la histórica sigue su política de siempre (sin inventarle anclas); la nueva sin ancla no hereda; la anclada conserva solo sus anclas vigentes; la que pierde todas se retira')
   const nueva = F('edu:c:anclada', { anclas: ['1:' + 'a'.repeat(64)] })
-  const c = combinarFuentesAcervo([nueva] as never, h.heredadas)
-  verificar(c.fuentes.length === 2 && c.fusionadas === 1 && !c.fuentes[0].heredada && JSON.stringify(c.fuentes[0].anclas) === JSON.stringify(['1:' + 'a'.repeat(64), hR1]) && c.fuentes[1].identidad === 'edu:a:historica',
+  const c = combinarFuentes([nueva] as never, h.heredadas)
+  verificar(c.fuentes.length === 2 && c.fusionadas === 1 && !c.fuentes[0].heredada && JSON.stringify(c.fuentes[0].anclas) === JSON.stringify(['1:' + 'a'.repeat(64), hR1]) && (c.fuentes[1] as { identidad: string }).identidad === 'edu:a:historica',
     '12k. Fusión sin duplicar: la fuente citada de nuevo absorbe las anclas de su equivalente heredada; la histórica queda al final')
   const muchas = Array.from({ length: 8 }, (_, i) => F(`edu:n:${i}`, { anclas: Array.from({ length: 14 }, (_, j) => `1:${(i * 100 + j).toString(16).padStart(64, '0')}`) }))
-  const comb = combinarFuentesAcervo(muchas as never, [F('edu:h:x', { anclas: [hR1], heredada: true })] as never)
+  const comb = combinarFuentes(muchas as never, [F('edu:h:x', { anclas: [hR1], heredada: true })] as never)
   const lim = limitarFuentes(comb.fuentes)
   const grande = limitarFuentes(muchas.map((f) => ({ ...f, titulo: 'x'.repeat(2600), anclas: (f as unknown as { anclas: string[] }).anclas.slice(0, 12) })) as never)
   verificar(comb.recorteAnclas === 8 * 2 && comb.fuentes.every((f) => (f.anclas?.length ?? 0) <= 12) && lim.recorteFuentes === 1 && lim.fuentes.length === MAXIMO_FUENTES && !lim.fuentes.some((f) => f.tipo === 'acervo' && f.heredada)

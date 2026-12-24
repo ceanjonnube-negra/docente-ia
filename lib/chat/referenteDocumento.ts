@@ -31,7 +31,7 @@ import { esDocumentoAcademicoReservado, esDocumentoFormal, LIMITE_CARACTERES_DOC
 import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
-import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
+import { conEvidencia, leerFuentesConfirmadas, type FuenteConEvidencia } from '../asistente/fuentesConfirmadas'
 import { extraerFuentesConfirmadas } from '../asistente/textoFinalChat'
 import { iguales, racionalDeLectura, escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 import { aplicarParches } from './parches'
@@ -116,10 +116,10 @@ function documentoDeFila(fila: { rol?: string; texto?: string | null; contenido?
 
 // conversacionPropia: id de la conversación ya confirmada como del docente
 // (vínculo con RLS), o null si no lo está.
-// fuentes: si se da, recibe las fuentes del acervo guardadas con la fila
+// fuentes: si se da, recibe las fuentes con evidencia (acervo y web oficial) guardadas con la fila
 // canónica de un referente válido (misma lectura, RLS; nunca las del cliente),
 // para la continuidad de fuentes en ediciones.
-export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteAcervo[], residuales?: Residual[]): Promise<EstadoReferente> {
+export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteConEvidencia[], residuales?: Residual[]): Promise<EstadoReferente> {
   if (!conversacionSolicitada) return 'sin_conversacion'
   if (!conversacionPropia) return 'conversacion_no_verificada'
   try {
@@ -142,7 +142,7 @@ export async function validarReferente(sb: SupabaseClient, conversacionSolicitad
     const procedencia = !turno
       ? leerFuentesConfirmadas((data as { contenido?: { fuentesConfirmadas?: unknown } | null }).contenido?.fuentesConfirmadas ?? [])
       : turno.error || !turno.data ? [] : extraerFuentesConfirmadas((turno.data as { texto_crudo?: string | null }).texto_crudo ?? '').fuentesConfirmadas ?? []
-    fuentes?.push(...procedencia.filter((f): f is FuenteAcervo => f.tipo === 'acervo'))
+    fuentes?.push(...procedencia.filter(conEvidencia))
     // Residuales persistidos del documento vigente (misma lectura).
     residuales?.push(...leerResiduales((data as { contenido?: { residuales?: unknown } | null }).contenido?.residuales ?? []))
     return 'valido'

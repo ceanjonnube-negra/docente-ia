@@ -58,6 +58,8 @@ type Cuerpo = { stream?: boolean; messages: { role: string; content: unknown }[]
 // Respuestas simuladas de Nivel0 (texto crudo, en orden) y texto «generado».
 let nivel0: string[] = []
 let generado = ''
+// Eventos del stream con forma real de la API (búsqueda web y citas); null: el texto `generado` en un solo bloque.
+let eventosStream: ({ type: string } & Record<string, unknown>)[] | null = null
 let llamadas: Cuerpo[] = []
 let rpcs: { nombre: string; cuerpo: unknown }[] = []
 // Fragmentos que devuelve la búsqueda del acervo (vacío salvo en las pruebas de fuentes).
@@ -117,7 +119,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       const texto = nivel0.length ? nivel0.shift()! : clasif({ intencion_principal: 'conversacion_general' })
       return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: texto }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
     }
-    const eventos = [
+    const eventos = eventosStream ?? [
       { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } },
       { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
       { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: generado } },
@@ -1002,6 +1004,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       // ---------- Anclas de evidencia en las rutas reales de edición ----------
       {
         const { renglonesDe, normalizarRenglon } = await import('../lib/acervo/anclas')
+        const { extraerFuentesConfirmadas } = await import('../lib/asistente/textoFinalChat')
         const linea = (t: string, ini: string) => t.split('\n').find((l) => l.startsWith(ini))!
         const hu = (t: string, ini: string) => renglonesDe(t).find((r) => r.visible === normalizarRenglon(linea(t, ini)))!.huella!
         const VS = V7.replace(/\n---\n\nMaestro[^\n]*\n/, '\n')
@@ -1043,6 +1046,53 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
         verificar(hist.fuentes.length === 1 && (hist.fuentes[0] as { pagina?: number }).pagina === 99 && hist.fuentes[0].anclas === undefined && hist.fuentes[0].heredada === true && / historicas=1 historicas_heredadas=1 sin_ancla=1 /.test(lineaAnclas(hist.reg))
             && histLoc.fuentes.length === 0 && histLoc.reg.some((l) => l === '[FUENTES] ruta=parcial herencia=no motivo=contenido_modificado'),
           '17ax. Históricas: misma política de siempre (un reordenamiento la conserva sin inventarle anclas; una modificación no); una fuente nueva sin ancla no adquiere derechos de herencia')
+        // ---------- Contrato de evidencia único: fuentes web oficiales ----------
+        const GOB = 'https://www.gob.mx/defensa/documentos/24-de-febrero-de-1821-proclamacion-del-plan-de-iguala-233730'
+        const NEM = 'https://nuevaescuelamexicana.sep.gob.mx/contenido/coleccion/la-consumacion-de-la-independencia/'
+        const WEB = (url: string, anclas?: string[]) => ({ tipo: 'oficial_externa', titulo: 'La consumación de la Independencia — SEP', url, consultadoEn: '2026-12-24T22:41:21.975Z', ...(anclas ? { anclas } : {}) })
+        const fuentesWeb = (f: unknown[]) => f.filter((x) => (x as { tipo?: string }).tipo === 'oficial_externa') as { url: string; heredada?: boolean; anclas?: string[] }[]
+        // Creación desde el stream real: resultados de búsqueda y bloques con citations_delta.
+        const L1 = 'El Plan de Iguala fue proclamado por Agustín de Iturbide el 24 de febrero de 1821 en Iguala.'
+        const L2 = 'Sus tres garantías fueron la religión, la independencia y la unión.'
+        const cita = (index: number, url: string, cited_text: string) => ({ type: 'content_block_delta', index, delta: { type: 'citations_delta', citation: { type: 'web_search_result_location', url, title: 'x', cited_text, encrypted_index: 'x' } } })
+        eventosStream = [
+          { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'web_search_tool_result', tool_use_id: 'srv', content: [{ type: 'web_search_result', url: GOB, title: '24 de Febrero de 1821, Proclamación del Plan de Iguala', encrypted_content: 'x', page_age: null }, { type: 'web_search_result', url: NEM, title: 'La consumación de la Independencia', encrypted_content: 'x', page_age: null }] } },
+          { type: 'content_block_stop', index: 0 },
+          { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: [] } },
+          cita(1, GOB, 'El 24 de febrero de 1821, Agustín de Iturbide proclamó el Plan de Iguala en la ciudad de Iguala.'),
+          { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: `${L1}\n` } },
+          { type: 'content_block_stop', index: 1 },
+          { type: 'content_block_start', index: 2, content_block: { type: 'text', text: '', citations: [] } },
+          cita(2, NEM, 'La Secretaría publica materiales sobre este periodo para todas las escuelas.'),
+          { type: 'content_block_delta', index: 2, delta: { type: 'text_delta', text: L2 } },
+          { type: 'content_block_stop', index: 2 },
+          { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 3, server_tool_use: { web_search_requests: 1 } } },
+          { type: 'message_stop' },
+        ]
+        canonico = ''; contenidoCanonico = {}
+        nivel0 = [clasif({ intencion_principal: 'conversacion_general', requiere_consulta_oficial: true })]
+        const creada = await enviar('¿Qué fue el Plan de Iguala y cuáles fueron sus tres garantías?', { historial: [] })
+        const regCreada = [...registro]
+        eventosStream = null
+        const webCreadas = fuentesWeb(extraerFuentesConfirmadas(creada.texto).fuentesConfirmadas ?? [])
+        const hL1 = renglonesDe(`${L1}\n${L2}`).find((r) => r.visible === normalizarRenglon(L1))!.huella!
+        verificar(webCreadas.length === 2 && JSON.stringify(webCreadas.find((f) => f.url === GOB)?.anclas) === JSON.stringify([hL1]) && JSON.stringify(webCreadas.find((f) => f.url === NEM)?.anclas) === '[]'
+            && regCreada.some((l) => /^\[FUENTES_EXTERNAS\] evidencias=2 validas=1 anclas=1 sin_ancla=1/.test(l)) && !creada.texto.includes('Secretaría publica materiales') && !regCreada.some((l) => l.includes('Iturbide')),
+          '17ay. Citas web del stream real (web_search_result_location): la fuente cuyo cited_text respalda su renglón queda anclada a él; la otra, aunque es oficial y está citada, queda sin ancla (sin respaldo); el cited_text no se persiste ni se registra')
+        // Herencia única en una edición localizada del V7 (explicación de R2).
+        const FRAG = '@@ZONA:R2.clave@@\nPregunta 2 — Respuesta correcta: b) Condensación\nAl subir, el vapor de agua se enfría y se condensa en gotitas que forman las nubes.'
+        const ALC = { cambios: [{ operacion: 'corregir', objetivo: ['R2'], aspecto: 'explicacion' }] }
+        const webLoc = await conFuentes([WEB(GOB, [hR1]), WEB(NEM, [hK2]), FA([hR3])], V7, FRAG, 'Mejora solo la explicación de la pregunta 2', ALC)
+        const wl = fuentesWeb(webLoc.fuentes)
+        verificar(webLoc.versionDe === 'msg-base' && wl.length === 1 && wl[0].url === GOB && wl[0].heredada === true && JSON.stringify(wl[0].anclas) === JSON.stringify([hR1]) && webLoc.fuentes.some((f) => (f as { tipo?: string }).tipo === 'acervo')
+            && / web=1/.test(lineaAnclas(webLoc.reg)),
+          '17az. Herencia ÚNICA: en la misma edición localizada, la fuente web que respalda un reactivo intacto se conserva con su ancla, junto a la del acervo; la que respaldaba solo la explicación modificada se retira')
+        const webHist = await conFuentes([WEB(GOB)], V7, 'NO DEBE USARSE', 'Pasa la pregunta 5 antes de la 2', { cambios: [{ operacion: 'mover', objetivo: ['R5'], destino: { antesDe: 'R2' } }] })
+        const webHistLoc = await conFuentes([WEB(GOB), WEB(NEM, [])], V7, FRAG, 'Mejora solo la explicación de la pregunta 2', ALC)
+        const webDesc = await conFuentes([WEB(GOB, [hR1])], V7, gen7, M3.replace('en lugar de 12', 'en lugar de 13'), conValores({ valor_anterior: '13' }))
+        verificar(fuentesWeb(webHist.fuentes).length === 1 && fuentesWeb(webHist.fuentes)[0].anclas === undefined && fuentesWeb(webHistLoc.fuentes).length === 0 && webDesc.fuentes.length === 0 && !webDesc.versionDe,
+          '17ba. Web histórica (sin anclas): un reordenamiento la conserva sin inventarle anclas, una modificación no; una web nueva sin ancla no hereda; una edición descartada no altera fuentes ni anclas')
       }
     }
     // Créditos agotados: mensaje profesional sin invitar a reintentar ni

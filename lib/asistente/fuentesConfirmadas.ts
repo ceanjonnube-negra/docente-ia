@@ -58,7 +58,8 @@ export type ConsultaReferida = { categoria: 'faltas' | 'retardos' | 'presentes' 
 export type FuenteNormativa = { tipo: 'normativa'; novedadId: string | null; documentoId: string | null; versionId: string; versionVigenteId: string | null; entregaId: string | null; claves: string[]; consultadoEn: string; titulo?: string; url?: string }
 // Fuente oficial externa confirmada por la búsqueda oficial del turno
 // (resultado real de la herramienta, dominio oficial), nunca escrita por el modelo.
-export type FuenteOficialExterna = { tipo: 'oficial_externa'; titulo: string; url: string; consultadoEn: string }
+// heredada / anclas: mismo contrato de evidencia que FuenteAcervo (lib/acervo/anclas.ts).
+export type FuenteOficialExterna = { tipo: 'oficial_externa'; titulo: string; url: string; consultadoEn: string; heredada?: true; anclas?: string[] }
 // Documento oficial de REFERENCIA (catálogo verificado, lib/vigilancia/
 // referencias). consultada=true: sus fragmentos (unidades) se recuperaron
 // antes de generar y respaldan la respuesta; false: solo se identificó por su
@@ -86,7 +87,7 @@ export function leerFuenteOficialExterna(v: unknown): FuenteOficialExterna | nul
   if (!v || typeof v !== 'object') return null
   const f = v as Record<string, unknown>
   if (f.tipo !== 'oficial_externa' || !tituloSeguro(f.titulo) || !enlaceSeguro(f.url) || !esDominioOficial(f.url) || typeof f.consultadoEn !== 'string' || Number.isNaN(Date.parse(f.consultadoEn))) return null
-  return { tipo: 'oficial_externa', titulo: f.titulo.trim(), url: f.url, consultadoEn: f.consultadoEn }
+  return { tipo: 'oficial_externa', titulo: f.titulo.trim(), url: f.url, consultadoEn: f.consultadoEn, ...(f.heredada === true ? { heredada: true as const } : {}), ...(f.anclas !== undefined ? { anclas: anclasLeidas(f.anclas) } : {}) }
 }
 export function leerFuenteOpciones(v: unknown): FuenteOpcionesNormativas | null {
   if (!v || typeof v !== 'object') return null
@@ -351,6 +352,11 @@ export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
 // con cualquier elemento inválido no prueba nada: queda vacía (sin derecho a
 // herencia), nunca se interpreta como fuente histórica.
 export const FORMATO_ANCLA = /^1:[0-9a-f]{64}$/
+// Fuentes con evidencia citada (contrato de anclas y herencia único): el acervo
+// y la búsqueda web oficial. Las demás procedencias no tienen evidencia
+// localizada en la respuesta y no se heredan.
+export type FuenteConEvidencia = FuenteAcervo | FuenteOficialExterna
+export const conEvidencia = (f: FuenteConfirmada): f is FuenteConEvidencia => f.tipo === 'acervo' || f.tipo === 'oficial_externa'
 export const MAXIMO_ANCLAS_POR_FUENTE = 12
 function anclasLeidas(valor: unknown): string[] {
   if (!Array.isArray(valor) || valor.length > MAXIMO_ANCLAS_POR_FUENTE || !valor.every((a) => typeof a === 'string' && FORMATO_ANCLA.test(a))) return []

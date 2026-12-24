@@ -25,8 +25,8 @@ import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentaci
 import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
 import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, generaContenidoEducativo, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
-import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, type Cita } from '@/lib/acervo/citas'
-import { anclasDeCitas, combinarFuentesAcervo, heredarFuentes, limitarFuentes } from '@/lib/acervo/anclas'
+import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, type Cita } from '@/lib/acervo/citas'
+import { anclasPorFuente, combinarFuentes, evaluarEvidencias, evidenciasWeb, heredarFuentes, limitarFuentes, type BloqueCitado } from '@/lib/acervo/anclas'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
@@ -57,7 +57,7 @@ import {
 } from '@/lib/motorContexto'
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, referenteCompatibleConIntencion, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
-import { avisoEnlacesVerificados, desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloqueFuentes, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, type FuenteAcervo, type FuenteConfirmada, type FuenteDeModulo, type FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
+import { avisoEnlacesVerificados, desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloqueFuentes, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, conEvidencia, type FuenteConEvidencia, type FuenteConfirmada, type FuenteOficialExterna, type FuenteDeModulo, type FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
 import { referenciaOficialMasReciente } from '@/lib/asistente/referentesNormativos'
 import { inspeccionarFuente, pideHistorico, rangoDeFuente, seleccionarFuentesExternas, type Inspeccion } from '@/lib/asistente/fuentesExternas'
 import { almacenServidor } from '@/lib/vigilancia/canonicoServidor'
@@ -703,7 +703,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Validación del referente contra su copia canónica (mensajes_chat, con
   // RLS), en paralelo.
   // Fuentes del acervo de la fila canónica del referente (misma lectura).
-  const fuentesDelReferente: FuenteAcervo[] = []
+  const fuentesDelReferente: FuenteConEvidencia[] = []
   // Residuales persistidos del documento vigente (misma lectura de validarReferente).
   const residualesDelReferente: Residual[] = []
   const estadoReferentePromise = referente && supabaseUser
@@ -1172,24 +1172,45 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Perfil semántico del contenido declarado por Nivel0 (regla 27).
   let perfilContenidoDelTurno: PerfilContenido | null = null
   let origenPerfilDelTurno: 'modelo' | 'inferido' | '-' = '-'
-  // Fuentes del acervo del turno fusionadas sin duplicar (misma identidad y
-  // página): `primero` conserva su lugar y absorbe las anclas de su equivalente.
-  const incorporarAcervo = (primero: FuenteAcervo[], despues: FuenteAcervo[]) => {
-    const c = combinarFuentesAcervo(primero, despues)
-    fuentesDelTurno = [...fuentesDelTurno.filter((f) => f.tipo !== 'acervo'), ...c.fuentes]
+  // Fuentes con evidencia del turno (acervo y búsqueda web oficial) fusionadas
+  // sin duplicar (misma identidad exacta): `primero` conserva su lugar y
+  // absorbe las anclas de su equivalente (lib/acervo/anclas.ts).
+  const incorporarEvidencia = (primero: FuenteConEvidencia[], despues: FuenteConEvidencia[]) => {
+    const c = combinarFuentes(primero, despues)
+    fuentesDelTurno = [...fuentesDelTurno.filter((f) => !conEvidencia(f)), ...c.fuentes]
     return c
   }
-  const acervoDelTurno = () => fuentesDelTurno.filter((f): f is FuenteAcervo => f.tipo === 'acervo')
+  const evidenciaDelTurno = () => fuentesDelTurno.filter(conEvidencia)
   // textoFinal: el contenido DEFINITIVO consolidado; las anclas salen solo de
-  // citas aceptadas cuyo renglón está en él (lib/acervo/anclas.ts).
+  // citas aceptadas cuyo renglón está en él. Contrato de evidencia único
+  // (evaluarEvidencias): mismas reglas del verificador para el acervo y la web.
   const presentarCitasAcervo = (citas: Cita[], textoFinal: string): Set<string> => {
     if (!evidenciaAcervo?.piezas.length) return new Set()
-    const { validas, descartadas } = validarCitas(citas, evidenciaAcervo.piezas)
-    const anclas = anclasDeCitas(citas, new Set(validas.keys()), textoFinal)
+    const piezas = new Map(evidenciaAcervo.piezas.map((p) => [p.clave, p]))
+    const fuenteDe = (p: { fragmento: { identidad: string; pagina: number | null } }) => `${p.fragmento.identidad}@${p.fragmento.pagina ?? ''}`
+    const { evaluadas, anclasPorClave: anclas } = evaluarEvidencias(citas.map((c) => { const p = piezas.get(c.clave); return { clave: c.clave, fuente: p ? fuenteDe(p) : c.clave, procedencia: 'acervo' as const, oracion: c.oracion, respaldo: p ? `${p.fragmento.encabezado} ${p.fragmento.texto}` : '' } }), textoFinal)
+    const validas = new Map([...new Set(evaluadas.filter((e) => e.valida).map((e) => e.clave))].map((k) => [k, piezas.get(k)!]))
+    const descartadas = [...new Map(evaluadas.filter((e) => !e.valida).map((e) => [e.clave, e.motivo ?? 'sin_respaldo'])).entries()].map(([clave, motivo]) => ({ clave, motivo }))
     const fuentes = fuentesDeCitas(validas, evidenciaAcervo.cicloVigente, new Date().toISOString(), anclas)
-    const c = incorporarAcervo(fuentes, acervoDelTurno())
+    const c = incorporarEvidencia(fuentes, evidenciaDelTurno())
     console.log(`[ACERVO] citas=${citas.length} claves_validas=${[...validas.keys()].join(',') || '-'} fuentes=${fuentes.length} descartadas=${descartadas.map((d) => `${d.clave}:${d.motivo}`).join(' | ') || '-'} anclas=${fuentes.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${fuentes.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''}`)
     return new Set(validas.keys())
+  }
+  // Citas web (web_search_result_location): el bloque de la respuesta que cada
+  // una respalda, con su URL y su cited_text (solo en memoria del turno).
+  const bloquesWeb = new Map<string, BloqueCitado>()
+  const bloqueWeb = (k: string) => { let b = bloquesWeb.get(k); if (!b) { b = { texto: '', citas: [] }; bloquesWeb.set(k, b) } return b }
+  // Anclas de las fuentes externas del turno sobre el contenido DEFINITIVO: solo
+  // las asociaciones de su cita que el verificador comprueba renglón por
+  // renglón; una fuente sin ninguna queda sin derecho de herencia (anclas: []).
+  const anclarFuentesWeb = (textoFinal: string) => {
+    const urls = new Set(fuentesDelTurno.flatMap((f) => (f.tipo === 'oficial_externa' && !f.heredada ? [f.url] : [])))
+    if (!urls.size) return
+    const { evaluadas, anclasPorClave } = evaluarEvidencias(evidenciasWeb([...bloquesWeb.values()].filter((b) => b.citas.length), urls), textoFinal)
+    const porFuente = anclasPorFuente(evaluadas, anclasPorClave)
+    const externas = fuentesDelTurno.filter((f): f is FuenteOficialExterna => f.tipo === 'oficial_externa' && !f.heredada).map((f) => ({ ...f, anclas: porFuente.get(f.url) ?? [] }))
+    const c = incorporarEvidencia(externas, evidenciaDelTurno().filter((f) => !(f.tipo === 'oficial_externa' && !f.heredada)))
+    console.log(`[FUENTES_EXTERNAS] evidencias=${evaluadas.length} validas=${evaluadas.filter((e) => e.valida).length} anclas=${externas.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${externas.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''}`)
   }
   // Detector de riesgo factual (observación): solo métricas, sin cambiar la respuesta.
   // Verificación selectiva (V2, solo observación en Preview con bandera): el
@@ -1651,12 +1672,12 @@ ${partes.claves}` : partes.reactivos
       // Sin fuentes con anclas: exactamente la política (y la telemetría) de siempre.
       if (soloHistoricas && !historica) { console.log(plan ? `[FUENTES] ruta=${ruta} herencia=no motivo=contenido_modificado` : `[FUENTES] ruta=${ruta} herencia=no motivo=contenido_no_conservado`); return }
       if ((await estadoReferentePromise) !== 'valido') { console.log(`[FUENTES] ruta=${ruta} herencia=no motivo=referente_no_valido`); return }
-      const nuevas = acervoDelTurno().length
+      const nuevas = evidenciaDelTurno().length
       const { heredadas, resumen: r } = heredarFuentes(fuentesDelReferente, anterior, nuevo, plan, historica)
-      const c = incorporarAcervo(acervoDelTurno(), heredadas)
+      const c = incorporarEvidencia(evidenciaDelTurno(), heredadas)
       const agregadas = c.fuentes.filter((f) => f.heredada).length
       if (soloHistoricas) console.log(`[FUENTES] ruta=${ruta} herencia=si heredadas=${agregadas} nuevas=${nuevas}`)
-      else console.log(`[FUENTES] ruta=${ruta} herencia=anclas previas=${r.previas} con_ancla=${r.conAncla} conservadas=${r.conservadas} retiradas=${r.retiradas} anclas_conservadas=${r.anclasConservadas} anclas_invalidadas=${r.anclasInvalidadas} ambiguas=${r.anclasAmbiguas} historicas=${r.historicas} historicas_heredadas=${r.historicasHeredadas} sin_ancla=${r.sinAncla} nuevas=${nuevas} fusionadas=${c.fusionadas} heredadas=${agregadas}`)
+      else console.log(`[FUENTES] ruta=${ruta} herencia=anclas previas=${r.previas} con_ancla=${r.conAncla} conservadas=${r.conservadas} retiradas=${r.retiradas} anclas_conservadas=${r.anclasConservadas} anclas_invalidadas=${r.anclasInvalidadas} ambiguas=${r.anclasAmbiguas} historicas=${r.historicas} historicas_heredadas=${r.historicasHeredadas} sin_ancla=${r.sinAncla} nuevas=${nuevas} fusionadas=${c.fusionadas} heredadas=${agregadas} web=${heredadas.filter((f) => f.tipo === 'oficial_externa').length}`)
     } catch {
       console.log(`[FUENTES] ruta=${ruta} herencia=no motivo=error`)
     }
@@ -3162,7 +3183,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // Misma política que la edición parcial en el chat (anclas con el plan).
         if (edicionDelReferente && referente && parcialDelTurno) await heredarFuentesDeEdicion(referente.texto, texto, 'parcial', parcialDelTurno)
         else if (edicionDelReferente && referente) await heredarFuentesDeEdicion(referente.texto, texto, 'documento')
-        const marcaFuentesAcervo = fuentesDelTurno.some((f) => f.tipo === 'acervo') ? marcarFuentesDelTurno(fuentesDelTurno.filter((f) => f.tipo === 'acervo')) : ''
+        const marcaFuentesAcervo = fuentesDelTurno.some(conEvidencia) ? marcarFuentesDelTurno(fuentesDelTurno.filter(conEvidencia)) : ''
         // Documento nuevo con formato explícito, confirmado de forma
         // determinista: la entrega no depende del emoji ni del estilo del
         // título que eligió el modelo (p. ej. "📢 AVISO…"), solo de que haya
@@ -3239,6 +3260,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         for (const b of respuestaCompleta.content) {
           if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) registrarResultadosBusqueda(b.content)
           if (b.type === 'text') for (const c of b.citations ?? []) if (c.type === 'web_search_result_location') citadasOficiales.add(c.url)
+          if (b.type === 'text' && requiereConsultaOficial && b.citations?.length) { const bw = bloqueWeb(`c${bloquesWeb.size}`); bw.texto = b.text; for (const c of b.citations) if (c.type === 'web_search_result_location') bw.citas.push({ url: c.url, citado: c.cited_text ?? '' }) }
         }
         const filtro = normativaDelTurno || requiereConsultaOficial || turnoConReferencias ? new FiltroBloqueFuentes() : null
         const visible = filtro ? filtro.agregar(texto) + filtro.cerrar() : texto
@@ -3246,6 +3268,8 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         agregarReferenciasMencionadas(visible)
         const desenlazado = desenlazarNoVerificadas(visible, new Set(resultadosOficiales.keys()))
         const respuesta = requiereConsultaOficial ? `${desenlazado.replace(/\s+$/, '')}${aviso ? `\n\n${aviso}` : ''}` : desenlazado
+        // Anclas sobre el texto DEFINITIVO que se entrega y se guarda.
+        anclarFuentesWeb(respuesta)
         console.log(`[PIPELINE ${etiquetaCaso3}:contenido] respuesta conversacional con ${fuentesDelTurno.length} fuente(s) verificada(s)`)
         return `${respuesta}${fuentesDelTurno.length ? marcarFuentesDelTurno(fuentesDelTurno) : ''}`
       } catch (err) {
@@ -3359,7 +3383,11 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // Fuentes oficiales externas: solo resultados reales de la búsqueda
           // (dominio oficial) que la respuesta cita.
           if (event.type === 'content_block_start' && event.content_block.type === 'web_search_tool_result' && Array.isArray(event.content_block.content)) registrarResultadosBusqueda(event.content_block.content)
-          if (event.type === 'content_block_delta' && event.delta.type === 'citations_delta' && event.delta.citation.type === 'web_search_result_location') citadasOficiales.add(event.delta.citation.url)
+          if (event.type === 'content_block_delta' && event.delta.type === 'citations_delta' && event.delta.citation.type === 'web_search_result_location') {
+            citadasOficiales.add(event.delta.citation.url)
+            if (requiereConsultaOficial) bloqueWeb(`s${event.index}`).citas.push({ url: event.delta.citation.url, citado: event.delta.citation.cited_text ?? '' })
+          }
+          if (requiereConsultaOficial && event.type === 'content_block_delta' && event.delta.type === 'text_delta') bloqueWeb(`s${event.index}`).texto += event.delta.text
           if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') textoDelModelo += event.delta.text
           if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
             if (!primerDeltaTelemetria) {
@@ -3845,6 +3873,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         } else {
         agregarReferenciasMencionadas(textoVisible)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
+        anclarFuentesWeb(textoEntregado)
         observarPrecision(textoEntregado, citasDefinitivas(filtroCitas?.citas ?? []), filtroCitas ? presentarCitasAcervo(citasDefinitivas(filtroCitas.citas), textoEntregado) : new Set(), 'chat', edicionDelReferente && referente ? referente.texto : null)
         }
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcarFuentesDelTurno(fuentesDelTurno)))
