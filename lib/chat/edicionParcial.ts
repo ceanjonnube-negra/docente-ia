@@ -954,6 +954,13 @@ function lecturaDeEscala(seccion: string): { descripciones: string[]; resto: str
   return { descripciones, resto }
 }
 
+// Renglón de una clave (desde su inicio hasta el fin de línea), con el número
+// de cabecera del reactivo ajustado si la edición lo renumera.
+function renglonDeClave(texto: string, inicio: number, de: number, a: number): string {
+  const fin = texto.indexOf('\n', inicio)
+  const renglon = texto.slice(inicio, fin < 0 ? texto.length : fin).trimEnd()
+  return de === a ? renglon : renglon.replace(new RegExp(`\\b${de}\\b`), String(a))
+}
 function validarEdicion(original: string, final: string, plan: PlanEdicion, fragmentos: Record<string, string>): string | null {
   const ea = estructuraDe(original)
   const ef = estructuraDe(final)
@@ -1000,6 +1007,9 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
       if (ro.claves.every((c) => c.letra) && rn.claves.some((c) => !rn.opciones.has(c.letra!))) return claves('letra_inexistente')
       // Sin autorización sobre la respuesta: misma letra y la MISMA opción correcta.
       if (!libre('clave') && (rn.claves.map((c) => c.letra).join() !== ro.claves.map((c) => c.letra).join() || ro.claves.some((c) => c.letra && rn.opciones.get(c.letra)?.texto.trim() !== ro.opciones.get(c.letra)?.texto.trim()))) return claves('respuesta_modificada')
+      // Sin autorización sobre la respuesta, su renglón se conserva LITERAL
+      // (mismo formato del documento vigente: «Respuesta: b» no pasa a «b) 1/3»).
+      if (!libre('clave') && ro.claves.some((c, i) => renglonDeClave(original, c.inicio, a, b) !== renglonDeClave(final, rn.claves[i].inicio, b, b))) return claves('renglon_modificado')
       if (!libre('explicacion') && !libre('clave') && explicacionDe(original, ro) !== explicacionDe(final, rn)) return 'contexto_modificado'
       if (conExplicacion(original, ro) && !conExplicacion(final, rn)) return 'explicaciones'
     }
@@ -1172,21 +1182,24 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
   const opcionesNuevas = (num: number) => { const z = zonaDe(num, ''); if (!z) return false; const a = conjuntoDe(z); return !a || a.includes('opciones') }
   const claveLibre = (num: number) => { const z = zonaDe(num, '.clave'); if (!z) return false; const a = conjuntoDe(z); return !a || a.includes('clave') }
   // Encabezado real de la clave hasta su letra («PREGUNTA 10 — Respuesta correcta:»).
-  const encabezadoClave = (g: ZonaPorGenerar): string | null => {
+  // Formato REAL de la clave vigente: su renglón (renumerado si aplica), el
+  // encabezado hasta la letra y si después de la letra va el texto de la opción.
+  const formatoClave = (g: ZonaPorGenerar): { renglon: string; encabezado: string | null; conTexto: boolean } | null => {
     const k = original(g.numero!)
     const c = reactivosCanonicos.find((r) => r.numero === k)?.claves.find((x) => x.inicio >= g.inicio && x.inicio < g.fin)
-    if (!c?.letra) return null
-    const renglon = texto.slice(c.inicio, texto.indexOf('\n', c.inicio) < 0 ? g.fin : Math.min(g.fin, texto.indexOf('\n', c.inicio)))
-    const m = renglon.match(new RegExp(`^(.*?)(?:^|[\\s(*])${c.letra}\\s*[).:—–-]`, 'i'))
-    const previo = m?.[1]?.trim()
-    if (!previo) return null
-    return k === g.numero ? previo : previo.replace(new RegExp(`\\b${k}\\b`), String(g.numero))
+    if (!c) return null
+    const renglon = renglonDeClave(texto, c.inicio, k, g.numero!)
+    if (!c.letra) return { renglon, encabezado: null, conTexto: false }
+    const m = renglon.match(new RegExp(`^(.*?)(?:^|[\\s(*])${c.letra}\\s*[).:—–-]?(.*)$`, 'i'))
+    return { renglon, encabezado: m?.[1]?.trim() || null, conTexto: !!m?.[2]?.replace(/[\s).:—–-]/g, '') }
   }
   const instruccionClave = (g: ZonaPorGenerar): string => {
     const num = g.numero!
     const a = conjuntoDe(g)
-    const encabezado = encabezadoClave(g)
-    const formato = encabezado ? `Empieza exactamente con «${encabezado}», seguido de la letra y el texto de la opción correcta, como la clave actual; no agregues otra numeración.` : 'Usa el mismo formato que su contenido actual, sin agregar otra numeración.'
+    const f = formatoClave(g)
+    // Respuesta no autorizada: su renglón se conserva literal (lo exige el validador).
+    if (!claveLibre(num) && f) return `Conserva literalmente su primer renglón «${f.renglon}» y escribe debajo solo lo que pide la acción. ${opcionesNuevas(num) ? `Las opciones de la pregunta ${num} cambian, pero la respuesta correcta se conserva; la explicación debe referirse a las opciones nuevas.` : ''}`.trim()
+    const formato = f?.encabezado ? `Empieza exactamente con «${f.encabezado}», seguido ${f.conTexto ? 'de la letra y el texto de la opción correcta' : 'solo de la letra de la opción correcta'}, como la clave actual; no agregues otra numeración.` : 'Usa el mismo formato que su contenido actual, sin agregar otra numeración.'
     const zonaPregunta = zonaDe(num, '')
     const letra = opcionesNuevas(num) && claveLibre(num)
       ? `La pregunta ${num} se escribe de nuevo en la zona R${num}: la letra debe ser una de sus opciones NUEVAS y la explicación debe referirse a esas opciones, no a las del contenido actual.`

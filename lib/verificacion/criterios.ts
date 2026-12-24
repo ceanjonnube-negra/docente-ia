@@ -19,8 +19,8 @@ export const CRITERIOS_CALIDAD: readonly CriterioCalidad[] = [
   },
   {
     id: 'una_correcta',
-    defectos: ['multiples_correctas', 'sin_opcion_correcta', 'clave_sin_opcion', 'clave_incorrecta'],
-    texto: 'Exactamente una opción correcta cuando el reactivo pide elegir una; la clave señala esa opción con su letra y su texto exactos.',
+    defectos: ['multiples_correctas', 'sin_opcion_correcta', 'clave_sin_opcion', 'clave_incorrecta', 'distractor_condicionado'],
+    texto: 'Exactamente una opción correcta cuando el reactivo pide elegir una; la clave señala esa opción con su letra y su texto exactos. Ningún distractor repite la respuesta correcta con una condición añadida ajena al problema («4/8, pero solo si…»).',
   },
   {
     id: 'coherencia',

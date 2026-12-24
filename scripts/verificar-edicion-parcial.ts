@@ -492,9 +492,9 @@ const ic = pcl && indicaciones(pcl), io = po && indicaciones(po), ie = pe && ind
 console.info(`   · zonas: clave=${pcl?.generar.map((g) => g.unidad)} opciones=${po?.generar.map((g) => g.unidad)} explicacion=${pe?.generar.map((g) => g.unidad)} enunciado=${pq?.generar.map((g) => g.unidad)}`)
 verificar(!!ic && !!ic['R10.clave'] && ic['R10.clave'].includes('opciones actuales') && !ic['R10.clave'].includes('NUEVAS') && ic['R10.clave'].includes('«PREGUNTA 10 — Respuesta correcta:»')
   && !!io && io['R10.clave'].includes('la respuesta correcta se conserva') && !io['R10.clave'].includes('NUEVAS') && !io.R10.includes('debe corresponder')
-  && !!ie && !!ie['R10.clave'] && ie['R10.clave'].includes('Conserva exactamente la letra y el texto de la respuesta correcta actual')
+  && !!ie && !!ie['R10.clave'] && ie['R10.clave'].includes('Conserva literalmente su primer renglón «PREGUNTA 10 — Respuesta correcta: b) 1/2»')
   && !!iq && Object.values(iq).every((t) => !t.includes('NUEVAS')),
-  '21b. Cada caso con su instrucción: corregir la respuesta (opciones actuales), solo opciones (cambian los distractores; la respuesta correcta se conserva, como exige el validador), solo explicación (conserva la respuesta), solo enunciado (opciones intactas)')
+  '21b. Cada caso con su instrucción: corregir la respuesta (opciones actuales), solo opciones (cambian los distractores; la respuesta correcta se conserva, como exige el validador), solo explicación (renglón de la respuesta literal), solo enunciado (opciones intactas)')
 const pcomb = planificarEdicion(V7, { cambios: [{ operacion: 'sustituir', objetivo: ['R10'] }, { operacion: 'corregir', objetivo: ['R9'], aspectos: ['clave'] }] } as never)
 const icomb = pcomb.via === 'parches' ? indicaciones(pcomb.plan) : {} as Record<string, string>
 verificar(pcomb.via === 'parches' && icomb['R10.clave']?.includes('opciones NUEVAS') && icomb['R9.clave']?.includes('opciones actuales') && !icomb['R9.clave'].includes('NUEVAS') && icomb['R9.clave'].includes('«PREGUNTA 9 — Respuesta correcta:»'),
@@ -552,6 +552,30 @@ verificar(detalles.every((d) => d.ok), '21e. Claves inválidas → rechazo segur
   console.info(`   · 48 materiales reales: ${porMaterial.filter((r) => r.length).length} con defectos · por criterio ${total}`)
   verificar(conteoPorCriterio(residualesDe(V9)) === 'opciones_distintas:1' && conteoPorCriterio(residualesDe(V8)) === '-' && !total.includes('otro'),
     '22f. Telemetría por criterio sin contenido: R13 real (ronda 18) → opciones_distintas:1; v8 sin defectos; los 48 materiales reales sin defectos fuera del catálogo')
+}
+
+// 23. Renglón de la clave: conservación literal exigida por el validador (ronda 19, T3 real)
+{
+  const T2r = readFileSync('scripts/fixtures/ediciones/r19-t2-anexo-20-reparado.txt', 'utf8'), T3r = readFileSync('scripts/fixtures/ediciones/r19-t3-explicacion-r17.txt', 'utf8')
+  const dE = planificarEdicion(T2r, { cambios: [{ operacion: 'corregir', objetivo: ['R17'], aspectos: ['explicacion'] }] } as never)
+  const pE = dE.via === 'parches' ? dE.plan : null
+  const g = pE!.generar[0]
+  const realT3 = T3r.slice(g.inicio, T3r.length - (T2r.length - g.fin))
+  const literal = realT3.replace('17. Respuesta: b) 1/3', '17. Respuesta: b')
+  const ens = (frag: string) => { const sep = separarZonas(`@@ZONA:R17.clave@@\n${frag}`, pE!); return 'motivo' in sep ? sep : ensamblarEdicion(T2r, pE!, sep.fragmentos) }
+  const rReal = ens(realT3), rLit = ens(literal)
+  const iE = zonasParaPrompt(T2r, pE!).zonas[0].indicacion
+  const dK = planificarEdicion(T2r, { cambios: [{ operacion: 'corregir', objetivo: ['R17'], aspectos: ['clave'] }] } as never)
+  const iK = dK.via === 'parches' ? zonasParaPrompt(T2r, dK.plan).zonas.find((z) => z.id === 'R17.clave')!.indicacion : ''
+  verificar(g.unidad === 'R17.clave' && 'motivo' in rReal && rReal.motivo === 'claves' && !!(rReal as { detalle?: string }).detalle?.includes('regla=renglon_modificado')
+    && 'texto' in rLit && rLit.texto === T2r.slice(0, g.inicio) + literal + T2r.slice(g.fin)
+    && iE.includes('Conserva literalmente su primer renglón «17. Respuesta: b»') && !iE.includes('texto de la opción correcta')
+    && iK.includes('seguido solo de la letra de la opción correcta') && iK.includes('«17. Respuesta:»'),
+    '23a. Solo explicación (T3 real): «Respuesta: b» → «b) 1/3» se rechaza (regla=renglon_modificado); con el renglón literal se ensambla byte a byte; la instrucción pide el renglón literal y, al corregir la respuesta, deriva el formato real (solo letra)')
+  const dV = planificarEdicion(V7, { cambios: [{ operacion: 'corregir', objetivo: ['R10'], aspectos: ['clave'] }] } as never)
+  const iV = dV.via === 'parches' ? zonasParaPrompt(V7, dV.plan).zonas.find((z) => z.id === 'R10.clave')!.indicacion : ''
+  verificar(iV.includes('seguido de la letra y el texto de la opción correcta') && iV.includes('«PREGUNTA 10 — Respuesta correcta:»'),
+    '23b. Documento cuya clave lleva letra y texto (v7): el formato derivado lo conserva')
 }
 
 console.info('')

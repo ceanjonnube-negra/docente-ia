@@ -21,7 +21,8 @@ insert into public.conversaciones_chat (id, docente_id, grupo_id) values (:'CA',
 insert into public.mensajes_chat (id, conversacion_id, docente_id, rol, texto) values
   (:'CA' || ':m1', :'CA', :'A', 'usuario', '¿Qué es la fotosíntesis?'),
   (:'CA' || ':m2', :'CA', :'A', 'usuario', 'Otra pregunta'),
-  (:'CA' || ':m3', :'CA', :'A', 'usuario', 'Sin fuentes');
+  (:'CA' || ':m3', :'CA', :'A', 'usuario', 'Sin fuentes'),
+  (:'CA' || ':m4', :'CA', :'A', 'usuario', 'Examen con distractor condicionado');
 
 -- Turnos del docente A (protocolo 1: el servidor materializa el mensaje).
 set role authenticated;
@@ -103,6 +104,25 @@ insert into resultados (nombre, ok) values ('4c. V4: permisos de completar_turno
   not has_function_privilege('authenticated', 'public.completar_turno_chat(uuid,uuid,text,text,boolean,jsonb,jsonb)', 'execute')
   and has_function_privilege('service_role', 'public.completar_turno_chat(uuid,uuid,text,text,boolean,jsonb,jsonb)', 'execute')
   and (select jsonb_array_length(contenido->'residuales') from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1') = 3);
+reset role;
+
+-- 20261228000000: distractor_condicionado se acepta; la lista sigue cerrada.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false) \gset
+select public.adquirir_turno_chat('req-r-0004', :'CA', :'CA' || ':m4', repeat('4', 64), 1::smallint, null, 210) as r4 \gset
+select :'r4'::jsonb->>'ejecucion_id' as e4, :'r4'::jsonb->'turno'->>'id' as t4 \gset
+reset role;
+set role service_role;
+select public.completar_turno_chat(:'t4', :'e4', 'crudo', 'Examen…', true, null, jsonb_build_object('residuales', '[{"reactivo":2,"defecto":"distractor_condicionado"},{"reactivo":5,"defecto":"opciones_equivalentes"}]'::jsonb)) as c4 \gset
+insert into resultados (nombre, ok) values ('5a. 20261228: distractor_condicionado se guarda junto a un residual anterior, en la MISMA inserción',
+  (:'c4'::jsonb->>'resultado') = 'completado'
+  and (select contenido->'residuales'->0->>'defecto' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t4') = 'distractor_condicionado'
+  and (select jsonb_array_length(contenido->'residuales') from public.mensajes_chat where id = :'CA' || ':turno-' || :'t4') = 2);
+insert into resultados (nombre, ok) values ('5b. 20261228: la lista sigue cerrada (tipo inventado rechazado) y los permisos no cambian',
+  not public.residuales_material_validos('[{"reactivo":1,"defecto":"error_semantico"}]'::jsonb)
+  and public.residuales_material_validos('[{"reactivo":7,"defecto":"texto_mezclado"},{"reactivo":null,"defecto":"puntaje_incoherente"}]'::jsonb)
+  and has_function_privilege('service_role', 'public.completar_turno_chat(uuid,uuid,text,text,boolean,jsonb,jsonb)', 'execute')
+  and not has_function_privilege('authenticated', 'public.completar_turno_chat(uuid,uuid,text,text,boolean,jsonb,jsonb)', 'execute'));
 reset role;
 
 \echo == Resultados

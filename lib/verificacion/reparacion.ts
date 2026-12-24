@@ -369,14 +369,33 @@ const quitarRenglones = (texto: string, renglones: { inicio: number; fin: number
 // excluidos los propios renglones de opción. Solo ese reactivo.
 const escapar = (t: string) => t.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s*\\?\/\s*/g, '\\s*\\/\\s*').replace(/\s+/g, '\\s+')
 export function referenciaObsoleta(antes: string, despues: string, numero: number): boolean {
+  return dependenciaDeSustitucion(antes, despues, numero) === 'obsoleta'
+}
+// Dependencia de la explicación respecto de las opciones SUSTITUIDAS:
+// - 'obsoleta' (comprobada): la explicación cita el contenido anterior de una
+//   opción sustituida como opción —con su letra, o en una oración que habla
+//   de las opciones («las otras opciones (3/4, 4/6, 2/3)…», «1/2 equivaldría
+//   a 8/16, 3/6 a 1/2» junto a «la única opción»)— o, sin clave escrita, cita
+//   su valor. La reparación crearía una incoherencia: se rechaza.
+// - 'dependiente' (revisión semántica): el contenido anterior aparece en la
+//   explicación sin hablar de las opciones; puede ser un resultado
+//   intermedio, un ejemplo o una conversión válidos. La reparación se acepta,
+//   pero el reactivo NO queda como completamente validado.
+// - null: la explicación no depende de lo sustituido.
+// Un valor que sigue en el enunciado o en otra opción vigente no cuenta.
+const HABLA_DE_OPCIONES = /\bopci[oó]n(?:es)?\b|\blas\s+(?:dem[aá]s|otras|restantes)\b|\bincorrect[ao]s?\b|\bdistractor(?:es)?\b|\bentre\s+las\s+presentadas\b/iu
+const oracionesDe = (linea: string) => linea.split(/(?<=[.!?])\s+(?=[¿¡A-ZÁÉÍÓÚÑ])/u)
+export function dependenciaDeSustitucion(antes: string, despues: string, numero: number): 'obsoleta' | 'dependiente' | null {
   const a = reactivosDe(antes).find((x) => x.numero === numero)
   const d = reactivosDe(despues).find((x) => x.numero === numero)
-  if (!a || !d) return false
+  if (!a || !d) return null
   const sustituidas = [...a.opciones].filter(([l, o]) => d.opciones.has(l) && d.opciones.get(l)!.texto.trim() !== o.texto.trim() && o.texto.trim())
-  if (!sustituidas.length) return false
+  if (!sustituidas.length) return null
   const renglonesOpcion = new Set((d.apariciones ?? [...d.opciones.values()]).map((o) => o.inicio))
   const sinClave = !a.claves.some((c) => c.letra)
+  const vigentes = new Set([...d.opciones.values()].map((o) => o.texto.trim().toLowerCase()))
   const zonas = zonasDeReactivos(despues).filter((z) => z.numero === numero)
+  let dependiente = false
   for (const z of zonas) {
     let pos = z.inicio
     for (const linea of despues.slice(z.inicio, z.fin).split('\n')) {
@@ -392,12 +411,18 @@ export function referenciaObsoleta(antes: string, despues: string, numero: numbe
         // 8/12»), aunque no nombre su letra, sustituirla podría quitar la
         // respuesta correcta. (Con clave, la opción de la clave nunca se toca
         // y un valor intermedio del procedimiento no la respalda.)
-        if (sinClave && racional(o.texto.trim()) && new RegExp(`(?<![\\d/.,])${viejo}(?![\\d/]|[.,]\\d)`, 'u').test(linea)) return true
-        if (new RegExp(`(?<![\\p{L}\\d])\\(?${letra}\\)\\s*[:=—–-]?\\s*${viejo}(?![\\d/])|\\bopci[oó]n\\s+\\(?${letra}\\)?[\\s:,—–-]{0,4}${viejo}(?![\\d/])`, 'iu').test(linea)) return true
+        if (sinClave && racional(o.texto.trim()) && new RegExp(`(?<![\\d/.,])${viejo}(?![\\d/]|[.,]\\d)`, 'u').test(linea)) return 'obsoleta'
+        if (new RegExp(`(?<![\\p{L}\\d])\\(?${letra}\\)\\s*[:=—–-]?\\s*${viejo}(?![\\d/])|\\bopci[oó]n\\s+\\(?${letra}\\)?[\\s:,—–-]{0,4}${viejo}(?![\\d/])`, 'iu').test(linea)) return 'obsoleta'
+        // Contenido anterior sin letra: comprobado solo si la oración habla
+        // de las opciones; si no, dependencia para revisión semántica.
+        const cita = new RegExp(`(?<![\\p{L}\\d/.,])${viejo}(?![\\p{L}\\d/]|[.,]\\d)`, 'iu')
+        if (!cita.test(linea) || cita.test(d.enunciado) || vigentes.has(o.texto.trim().toLowerCase())) continue
+        if (oracionesDe(linea).some((x) => cita.test(x) && HABLA_DE_OPCIONES.test(x))) return 'obsoleta'
+        dependiente = true
       }
     }
   }
-  return false
+  return dependiente ? 'dependiente' : null
 }
 
 // Una reparación estructural se acepta si resuelve su defecto, no crea
@@ -704,8 +729,11 @@ export async function repararMaterial(cliente: ClienteMensajes, texto: string, r
     const p = repararReactivoProgramatico(actual, s.numero, s.defectos, opciones.destino?.fase ?? null)
     const motivo = 'texto' in p ? aceptarReparacion(actual, p.texto, s.numero, { procedimientoRecortado: p.recortada }) : p.motivo
     if ('texto' in p && !motivo) {
+      // Una explicación que depende de lo sustituido sin poder comprobarlo
+      // deja el reactivo con revisión semántica pendiente (nunca «validado»).
+      const pendiente = p.semantica === 'pendiente' || dependenciaDeSustitucion(actual, p.texto, s.numero) === 'dependiente'
       actual = p.texto
-      reactivos.push({ numero: s.numero, resultado: 'aplicada', motivo: 'validada', via: 'programatica', ...(p.semantica === 'pendiente' ? { semantica: 'pendiente' as const } : {}) })
+      reactivos.push({ numero: s.numero, resultado: 'aplicada', motivo: 'validada', via: 'programatica', ...(pendiente ? { semantica: 'pendiente' as const } : {}) })
     } else if (motivo === 'explicacion_desactualizada') {
       // Sin reescribir explicaciones con otra llamada: se conserva el original
       // y el defecto queda como residual.

@@ -15,6 +15,10 @@ export const DEFECTOS_RESIDUALES = [
   'bloque_duplicado', 'letras_repetidas', 'opcion_vacia', 'denominador_cero', 'opcion_autocorregida', 'clave_sin_opcion', 'numeracion_duplicada', 'cantidad_opciones',
   'multiples_correctas', 'sin_opcion_correcta', 'clave_incorrecta', 'opciones_equivalentes', 'respuesta_incorrecta', 'procedimiento_incorrecto', 'operacion_incorrecta', 'respuesta_inconsistente_con_operacion',
   'puntaje_incoherente', 'escala_fuera_de_rango', 'escala_con_huecos', 'escala_traslapada', 'escala_incompleta',
+  // Distractor que repite la respuesta correcta con una condición añadida
+  // (migración 20261228000000). Solo lo CONFIRMA una verificación semántica:
+  // la capa determinista emite señales (senalesSemanticas), nunca el residual.
+  'distractor_condicionado',
   // V4 (migración 20261227000000): texto con alfabetos mezclados y afirmaciones
   // que la revisión semántica señaló sin que exista prueba (nunca «error»).
   'texto_mezclado', 'afirmacion_dudosa',
@@ -49,6 +53,7 @@ const DEL_REACTIVO: Partial<Record<DefectoResidual, string>> = {
   sin_opcion_correcta: 'no tiene ninguna opción correcta',
   clave_incorrecta: 'tiene la clave incorrecta',
   opciones_equivalentes: 'tiene opciones con el mismo valor',
+  distractor_condicionado: 'tiene una opción que repite la respuesta correcta con una condición añadida',
   respuesta_incorrecta: 'tiene una respuesta incorrecta',
   procedimiento_incorrecto: 'tiene un procedimiento incorrecto',
   operacion_incorrecta: 'tiene una operación incorrecta',

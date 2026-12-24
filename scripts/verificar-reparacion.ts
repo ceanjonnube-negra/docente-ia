@@ -263,6 +263,67 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
   verificar(msg.texto === '📝 EXAMEN\n\n1. ¿Cuánto es 1/4 + 1/4?' && JSON.stringify(msg.residuales) === JSON.stringify(resFalla) && !textoParaCopiar({ id: 'm', rol: 'asistente', texto: msg.texto, creadoEn: 0 } as never)?.includes('RESIDUALES') && marcadorResiduales([]) === '',
     '7e. El marcador [[RESIDUALES]] nunca queda en el texto, la vista previa ni lo copiado; convive con las fuentes')
 
+  // ---------- Ronda 19: coherencia de la reparación y distractores condicionados ----------
+  {
+    const { dependenciaDeSustitucion } = await import('../lib/verificacion/reparacion')
+    const { distractoresCondicionados, senalesSemanticas, polaridadDe } = await import('../lib/verificacion/reactivos')
+    const E = (n: string) => readFileSync(`scripts/fixtures/ediciones/${n}`, 'utf8')
+    const R19T1 = E('r19-t1-examen-15-reparado.txt'), R19T2 = E('r19-t2-anexo-20-reparado.txt')
+    const DESTINO = { nivel: 'primaria', grado: 4, fase: 4 } as never
+    const sinIA = { messages: { create: async () => { throw new Error('sin IA') } } }
+    // Texto previo a la reparación real: las opciones que la reparación sustituyó (sus explicaciones lo delatan).
+    const opcion = (t: string, k: number, l: string, actual: string, previa: string) => { const o = reactivosDe(t).find((x) => x.numero === k)!.opciones.get(l)!; if (o.texto.trim() !== actual) throw new Error(`R${k}${l}`); const i = t.indexOf(actual, o.inicio); return t.slice(0, i) + previa + t.slice(i + actual.length) }
+    const PRE1 = opcion(opcion(R19T1, 5, 'b', '1/3', '4/6'), 7, 'c', '4/6', '3/6')
+    const PRE2 = opcion(opcion(R19T2, 17, 'a', '2/3', '2/4'), 17, 'd', '3/7', '3/6')
+    const reparar = async (t: string) => { const c = corregirMaterial(t, { destino: DESTINO }); return repararMaterial(sinIA as never, c.texto, c.reparacion, { destino: DESTINO }) }
+    const r1 = await reparar(PRE1), r2 = await reparar(PRE2)
+    const estado = (r: Awaited<ReturnType<typeof reparar>>, n: number) => r.reactivos.find((x) => x.numero === n)
+    verificar(estado(r1, 5)?.motivo === 'explicacion_desactualizada' && estado(r1, 7)?.motivo === 'explicacion_desactualizada' && estado(r2, 17)?.motivo === 'explicacion_desactualizada'
+      && r1.texto.includes('(3/4, 4/6, 2/3)') && reactivosDe(r1.texto).find((x) => x.numero === 5)!.opciones.get('b')!.texto === '4/6'
+      && residualesDe(r1.texto).some((x) => x.reactivo === 5 && x.defecto === 'opciones_equivalentes') && residualesDe(r2.texto).some((x) => x.reactivo === 17 && x.defecto === 'opciones_equivalentes'),
+      '19a. Ronda 19 real (R5, R7, R17): la reparación que dejaría la explicación citando el valor sustituido SIN letra («las otras opciones (3/4, 4/6, 2/3)», «3/6 a 1/2», «2/4 y 3/6 equivalen») se rechaza; el original y su residual se conservan (ningún defecto nuevo)')
+    // Negativos: valores intermedios, letras solas, valor del enunciado.
+    const reactivo = (expl: string, enunciado = '¿Cuál fracción es equivalente a 6/12?') => `📝 EXAMEN\n\n✏️ REACTIVOS\n1. ${enunciado}\n\na) 1/2\nb) 3/4\nc) 2/3\nd) 1/5\n\n🔑 CLAVE DE RESPUESTAS\n1. Respuesta: a\n${expl}\n`
+    const cambiar = (t: string, de: string, a: string) => { const i = t.indexOf(`c) ${de}`); return t.slice(0, i) + `c) ${a}` + t.slice(i + 3 + de.length) }
+    const intermedio = reactivo('Se divide entre 2 y se obtiene 3/6; al dividir otra vez entre 3 queda 1/2.')
+    const soloLetras = reactivo('Al dividir entre 6 se obtiene 1/2. Las opciones b, c y d no son equivalentes.')
+    const citaOpciones = reactivo('Al dividir entre 6 se obtiene 1/2. Las demás opciones, como 3/6, no lo son.')
+    const enEnunciado = reactivo('6/12 se simplifica a 1/2.', '¿Cuál fracción es equivalente a 6/12? (Pista: 3/6 también lo es.)')
+    verificar(dependenciaDeSustitucion(cambiar(intermedio, '2/3', '3/6'), intermedio, 1) === 'dependiente' && dependenciaDeSustitucion(cambiar(soloLetras, '2/3', '3/6'), soloLetras, 1) === null
+      && dependenciaDeSustitucion(cambiar(enEnunciado, '2/3', '3/6'), enEnunciado, 1) === null && dependenciaDeSustitucion(cambiar(citaOpciones, '2/3', '3/6'), citaOpciones, 1) === 'obsoleta',
+      '19b. Sin falsos positivos: un valor intermedio del procedimiento es dependencia semántica (no defecto); letras solas o un valor que sigue en el enunciado no cuentan; el valor citado al hablar de las opciones sí es obsoleto')
+    // Distractores condicionados en varias materias (comprobado solo con valor puro igual a la clave).
+    const r = (bloque: string) => reactivosDe(`📝 EXAMEN\n\n✏️ REACTIVOS\n${bloque}\n`)[0]
+    const mat = reactivosDe(R19T1).find((x) => x.numero === 2)!
+    const historia = r('1. ¿En qué año inició la Independencia de México?\n\na) 1810\nb) 1821\nc) 1810, pero solo si se cuenta desde el Grito de Dolores\nd) 1910\n\nRespuesta: a')
+    const ciencias = r('1. ¿A qué temperatura hierve el agua al nivel del mar?\n\na) El agua hierve a 100 °C solo si la presión es de una atmósfera\nb) A 50 °C\nc) A 0 °C\nd) A 200 °C\n\nRespuesta: a')
+    const geografia = r('1. ¿Cuál es la capital de México?\n\na) Guadalajara\nb) La Ciudad de México\nc) La Ciudad de México, siempre que sea temporada de lluvias\nd) Monterrey\n\nRespuesta: b')
+    const espanol = r('1. ¿La palabra «árbol» lleva tilde?\n\na) Sí, porque es grave y no termina en n, s o vocal\nb) No, nunca\nc) Sí, pero solo si está al inicio de la oración\nd) No, porque es aguda\n\nRespuesta: a')
+    const negativa = r('1. ¿Cuál de estas fracciones NO es equivalente a 1/2?\n\na) 2/4\nb) 3/4\nc) 4/8, pero solo si el entero es igual\nd) 3/6\n\nRespuesta: b')
+    const legitima = r('1. ¿Cuándo son equivalentes a/b y c/d?\n\na) Solo si a×d = b×c\nb) Siempre\nc) Nunca\nd) Solo si a = c\n\nRespuesta: a')
+    const porcentaje = r('1. ¿Qué parte del terreno se sembró si se sembró la mitad?\n\na) 25 %\nb) 1/2\nc) 50 %, pero solo si el terreno es plano\nd) 75 %\n\nRespuesta: b')
+    const decimal = r('1. ¿Qué número equivale a 1/4?\n\na) 0.25\nb) 0.5\nc) 0.25 siempre que se redondee\nd) 0.75\n\nRespuesta: a')
+    const dc = (x: ReturnType<typeof r>) => distractoresCondicionados(x).map((y) => `${y.letra}:${y.tipo}`).join()
+    verificar(dc(mat) === 'd:valor_correcto' && dc(historia) === 'c:valor_correcto' && dc(porcentaje) === 'c:valor_correcto' && dc(decimal) === 'c:valor_correcto'
+      && dc(geografia) === 'c:misma_respuesta' && dc(espanol) === 'c:misma_respuesta' && dc(ciencias) === '' && dc(legitima) === ''
+      && polaridadDe(negativa.enunciado) !== 'afirmativa' && !senalesSemanticas('📝 EXAMEN\n\n✏️ REACTIVOS\n1. ¿Cuál de estas fracciones NO es equivalente a 1/2?\n\na) 2/4\nb) 3/4\nc) 4/8, pero solo si el entero es igual\nd) 3/6\n\nRespuesta: b\n').length
+      && ![mat, historia, porcentaje, decimal, geografia, espanol].some((x) => evaluarReactivo(x).problemas.some((p) => String(p) === 'distractor_condicionado')),
+      '19c. Distractor condicionado = SEÑAL semántica, nunca defecto por marcadores léxicos: valor igual a la clave con el comparador existente (fracción R2 real, año, porcentaje 50 % = 1/2, decimal) o misma respuesta (geografía, español); nada en la clave (ciencias, condición matemática legítima) ni en preguntas de excepción')
+    verificar(senalesSemanticas(R19T2).some((x) => x.reactivo === 16 && x.tipo === 'misma_respuesta') && senalesSemanticas(R19T1).some((x) => x.reactivo === 2 && x.tipo === 'valor_correcto') && senalesSemanticas(R19T1).some((x) => x.reactivo === 1)
+      && !residualesDe(R19T1).some((x) => x.defecto === 'distractor_condicionado') && !residualesDe(R19T2).length,
+      '19d. Ronda 19 real: R2 («4/8 — pero solo si…»), R1 y R16 quedan como señales semánticas tipificadas, sin residual ni advertencia visible')
+    // Una dependencia pendiente no cuenta como validación semántica.
+    const pendienteR = await reparar(cambiar(reactivo('Se divide entre 2 y se obtiene 3/6; al dividir otra vez entre 3 queda 1/2. La opción c) 3/6 vale lo mismo que a).'), '2/3', '3/6').replace('La opción c) 3/6 vale lo mismo que a).', ''))
+    const pr = pendienteR.reactivos.find((x) => x.numero === 1)
+    verificar(pr?.resultado === 'aplicada' && pr.semantica === 'pendiente' && /semantica_pendiente=1 semantica_respaldada=0 semantica_validada=0/.test(nivelesDeValidacion(pendienteR.texto, pendienteR.reactivos.filter((x) => x.semantica).length)),
+      '19f. Reparación con dependencia semántica (valor sustituido como resultado intermedio): se aplica con revisión semántica PENDIENTE y nunca suma como validación semántica')
+    // Catálogo persistido: la última migración acepta exactamente la lista cerrada del código.
+    const { DEFECTOS_RESIDUALES } = await import('../lib/verificacion/advertencia')
+    const sql = readFileSync('supabase/migrations/20261228000000_residuales_distractor_condicionado.sql', 'utf8')
+    const lista = [...(sql.match(/coalesce\(r->>'defecto', ''\) not in \(([\s\S]*?)\)\s*\n/)?.[1] ?? '').matchAll(/'([a-z_]+)'/g)].map((m) => m[1])
+    verificar(JSON.stringify([...lista].sort()) === JSON.stringify([...DEFECTOS_RESIDUALES].sort()) && advertenciaDeResiduales([{ reactivo: 2, defecto: 'distractor_condicionado' }])!.includes('condición añadida'),
+      '19e. Una sola fuente del catálogo: la migración local 20261228000000 acepta exactamente DEFECTOS_RESIDUALES (con distractor_condicionado) y el aviso lo nombra')
+  }
   // Costo con el tamaño real de las solicitudes de esta ronda.
   // Calibrado con el verificador real (22-dic): ~2,500 tokens fijos de esquema y
   // formato estructurado, ~3 caracteres por token y ~800 de razonamiento.

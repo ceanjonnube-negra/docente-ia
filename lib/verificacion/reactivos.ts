@@ -484,6 +484,49 @@ export function igualdadesDe(texto: string): { verificadas: number; incorrectas:
   return { verificadas, incorrectas }
 }
 
+// Distractores condicionados: una opción que NO es la clave formada por un
+// contenido + una cláusula restrictiva («— pero solo si…», «siempre que…»).
+// Nunca es un defecto comprobado por sí solo: la condición puede cambiar la
+// validez de la proposición completa y su irrelevancia no se demuestra con
+// marcadores léxicos. Son SEÑALES para la revisión semántica:
+// - valor_correcto: el contenido es un valor (fracción, decimal o porcentaje)
+//   igual a la respuesta correcta según el comparador de valores;
+// - misma_respuesta: repite literalmente la respuesta correcta o su misma
+//   respuesta polar («Sí, pero solo si…» frente a «Sí, porque…»).
+// La clave nunca se juzga; solo se evalúa en enunciados afirmativos (en los
+// de excepción las equivalencias son intencionales).
+const CONDICION_RESTRICTIVA = /^(.*?)[\s,;:—–-]*(?:\bpero\s+)?(?:\b(?:s[oó]lo|solamente|[uú]nicamente)\s+(?:si|cuando)\b|\bsiempre\s+(?:y\s+)?(?:que|cuando)\b|\ba\s+menos\s+que\b)/iu
+// Valor puro con el comparador existente (racional); el porcentaje es el
+// mismo valor entre 100 («50 %» = 1/2).
+const valorPuro = (t: string): Q | null => {
+  const m = t.trim().match(/^([-−]?\d+(?:[.,]\d+)?(?:\s*\/\s*\d+)?)\s*(%)?$/u)
+  if (!m) return null
+  const v = racional(m[1].replace('−', '-'))
+  return v && m[2] ? racional(`${v[0]}/${v[1] * 100}`) : v
+}
+const polarDe = (t: string) => /^(si|no)\b/.exec(t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim())?.[1] ?? null
+export type SenalCondicionada = { letra: string; tipo: 'valor_correcto' | 'misma_respuesta' }
+export function distractoresCondicionados(r: Reactivo): SenalCondicionada[] {
+  const letraClave = r.claves.find((c) => c.letra)?.letra
+  const correcta = letraClave ? r.opciones.get(letraClave)?.texto.trim() : undefined
+  if (!letraClave || !correcta) return []
+  const vCorrecta = valorPuro(correcta)
+  const salida: SenalCondicionada[] = []
+  for (const [letra, o] of r.opciones) {
+    if (letra === letraClave) continue
+    const previo = o.texto.trim().match(CONDICION_RESTRICTIVA)?.[1]?.trim().replace(/[\s,;:—–-]+$/u, '')
+    if (!previo) continue
+    if (vCorrecta && iguales(valorPuro(previo), vCorrecta)) salida.push({ letra, tipo: 'valor_correcto' })
+    else if (previo.toLowerCase() === correcta.toLowerCase().replace(/[.;,]\s*$/, '') || (polarDe(previo) && polarDe(previo) === polarDe(correcta))) salida.push({ letra, tipo: 'misma_respuesta' })
+  }
+  return salida
+}
+// Señales semánticas deterministas del material (NO son defectos comprobados
+// ni se muestran como advertencia): solo en enunciados afirmativos.
+export function senalesSemanticas(texto: string): { reactivo: number; senal: 'distractor_condicionado'; tipo: SenalCondicionada['tipo'] }[] {
+  return reactivosDe(texto).filter((r) => polaridadDe(r.enunciado) === 'afirmativa').flatMap((r) => distractoresCondicionados(r).map((x) => ({ reactivo: r.numero, senal: 'distractor_condicionado' as const, tipo: x.tipo })))
+}
+
 export type Problema = DefectoIntegridad | 'clave_incorrecta' | 'multiples_correctas' | 'sin_opcion_correcta' | 'opciones_equivalentes' | 'respuesta_incorrecta' | 'procedimiento_incorrecto' | 'operacion_incorrecta' | 'respuesta_inconsistente_con_operacion'
 export type EstadoReactivo = {
   numero: number

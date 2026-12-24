@@ -10,7 +10,7 @@ import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesd
 import { MENSAJE_AJUSTE_SIN_IDENTIDAD } from '@/lib/planeacion/aprobarAjuste'
 import { alcanceDeInstruccion, mencionaCurricular, baseVigente, construirBorradorAjustado, contextoParaAjuste, continuarAjuste, huellaBorrador, registrarAjuste, ETIQUETA_AJUSTE, type BaseAjuste } from '@/lib/planeacion/modificarPlaneacion'
 import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferenciaPlaneacion, pideModificar, resolverModificacionGuardada, ultimaRespuestaEsPregunta, versionConsultada } from '@/lib/planeacion/consultaPlaneaciones'
-import { detectarSolicitudVersion, referenciaDocumento, MARCADOR_DOCUMENTO_RECUPERADO, conIdentidadMaterial, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tipoMaterialDelTexto, tipoMaterialExplicito, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
+import { perfilDeMaterialSolicitado, detectarSolicitudVersion, referenciaDocumento, MARCADOR_DOCUMENTO_RECUPERADO, conIdentidadMaterial, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tipoMaterialDelTexto, tipoMaterialExplicito, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
 import { conTurnoDuradero } from '@/lib/chat/turnosChat'
 import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
@@ -29,7 +29,7 @@ import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, typ
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
-import { reactivosDe, zonasDeReactivos } from '@/lib/verificacion/reactivos'
+import { reactivosDe, senalesSemanticas, zonasDeReactivos } from '@/lib/verificacion/reactivos'
 import { huellaDe } from '@/lib/chat/parches'
 import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial, corregirPuntaje, lineaCorreccion } from '@/lib/verificacion/correccion'
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
@@ -1151,6 +1151,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   let contextoEducativoDelTurno: ContextoEducativo | null = null
   // Perfil semántico del contenido declarado por Nivel0 (regla 27).
   let perfilContenidoDelTurno: PerfilContenido | null = null
+  let origenPerfilDelTurno: 'modelo' | 'inferido' | '-' = '-'
   const presentarCitasAcervo = (citas: Cita[]): Set<string> => {
     if (!evidenciaAcervo?.piezas.length) return new Set()
     const { validas, descartadas } = validarCitas(citas, evidenciaAcervo.piezas)
@@ -1256,7 +1257,14 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       if (reactivos) {
         const generacion = residualesDe(original, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true })
         const entrega = o.residuales !== false && (correccionActiva() || reparacionActiva()) ? residuales : residualesDe(actual, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true })
-        console.log(`[CALIDAD] ruta=${ruta} criterios=${HUELLA_CRITERIOS} reactivos=${reactivos} generacion=${conteoPorCriterio(generacion)} entrega=${conteoPorCriterio(entrega)} defectos=${generacion.length}->${entrega.length}`)
+        // comprobados: defectos deterministas de lo generado; reparados: los que
+        // ya no están en lo entregado; pendientes: dependencias o señales que
+        // solo una revisión semántica puede juzgar; residuales: lo entregado.
+        // Cero comprobados NO es garantía semántica (semantica=no_verificada).
+        const clave = (r: { reactivo: number | null; defecto: string }) => `${r.reactivo}:${r.defecto}`
+        const reparados = generacion.filter((r) => !entrega.some((x) => clave(x) === clave(r))).length
+        const senales = senalesSemanticas(actual).length
+        console.log(`[CALIDAD] ruta=${ruta} criterios=${HUELLA_CRITERIOS} reactivos=${reactivos} comprobados=${conteoPorCriterio(generacion)} reparados=${reparados} pendientes=reparacion:${semanticaPendiente},senales:${senales} residuales=${conteoPorCriterio(entrega)} defectos=${generacion.length}->${entrega.length} semantica=${semanticaActiva() ? 'diferida' : 'no_verificada'}`)
       }
     } catch { /* solo registro */ }
     // Cambios por renglón (también si una reparación quitó renglones), para
@@ -1706,6 +1714,13 @@ ${partes.claves}` : partes.reactivos
       if (consultaCanonica) console.log(`[CONSULTA_CANONICA] ${consultaCanonica.tipo} — sin clasificador`)
       marcarTelemetria('intent:classification_finished')
       perfilContenidoDelTurno = clasificacion.perfil_contenido ?? null
+      // Perfil omitido por Nivel0 en un pedido de material: se infiere del
+      // mensaje solo con evidencia suficiente (sin IA); el del modelo manda.
+      origenPerfilDelTurno = perfilContenidoDelTurno ? 'modelo' : '-'
+      if (!perfilContenidoDelTurno && !clasificacion.fallo_tecnico && (clasificacion.intencion_principal === 'conversacion_general' || clasificacion.relacion_documento_activo === 'modifica')) {
+        const inferido = perfilDeMaterialSolicitado(String(mensaje ?? ''))
+        if (inferido) { perfilContenidoDelTurno = inferido; origenPerfilDelTurno = 'inferido' }
+      }
       telemetriaUso.fijarClasificacion(clasificacion.intencion_principal,
         clasificacion.fallo_tecnico ? 'fallback' : ajusteDelTurno || ordenAprobarPlaneacion || consultaPlaneacion || preguntaContenido || identidadContinuacion || consultaCanonica ? 'determinista' : 'modelo')
       // Fallo técnico del clasificador (no una conversación general válida):
@@ -1875,7 +1890,7 @@ ${partes.claves}` : partes.reactivos
       // viene null (el contexto activo del docente no tiene ciclo
       // escolar configurado), o si consultarAsistenciaAlumno falló.
       console.log(
-        `[NIVEL0] intencion=${clasificacion.intencion_principal} nivel=${clasificacion.nivel_ejecucion} alumno_resuelto=${!!clasificacion.entidades_resueltas.alumno_id} alumno_mencionado=${!!clasificacion.entidades_resueltas.alumno_nombre_detectado} alumno_ambiguo=${clasificacion.entidades_resueltas.alumno_ambiguo} datos_faltantes=${clasificacion.datos_faltantes.length} ciclo_activo=${!!sesion.ciclo_escolar_id}`
+        `[NIVEL0] intencion=${clasificacion.intencion_principal} nivel=${clasificacion.nivel_ejecucion} perfil=${perfilContenidoDelTurno ? `${perfilContenidoDelTurno.tipos.join('+')}:${perfilContenidoDelTurno.riesgo}` : '-'} perfil_origen=${origenPerfilDelTurno} alumno_resuelto=${!!clasificacion.entidades_resueltas.alumno_id} alumno_mencionado=${!!clasificacion.entidades_resueltas.alumno_nombre_detectado} alumno_ambiguo=${clasificacion.entidades_resueltas.alumno_ambiguo} datos_faltantes=${clasificacion.datos_faltantes.length} ciclo_activo=${!!sesion.ciclo_escolar_id}`
       )
 
       // Hito 4d-2 — fichas descriptivas y reportes de evaluación: los

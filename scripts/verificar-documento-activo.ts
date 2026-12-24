@@ -971,10 +971,34 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     await enviar('¿Qué opinas de las fracciones equivalentes?', { historial: [] })
     const regConv = [...registro]
     verificar(mensajeDeRespuesta(anexo18.texto)?.texto === V9 && JSON.stringify(mensajeDeRespuesta(anexo18.texto)?.residuales) === JSON.stringify([{ reactivo: 13, defecto: 'opciones_equivalentes' }])
-      && calidad(regAnexo18).some((l) => l.includes('ruta=anexo') && l.includes('reactivos=3') && l.includes('generacion=opciones_distintas:1') && l.includes('entrega=opciones_distintas:1') && l.includes('defectos=1->1'))
-      && !!huella && calidad(regExito).some((l) => l.includes(`criterios=${huella}`) && l.includes('generacion=-') && l.includes('entrega=-'))
+      && calidad(regAnexo18).some((l) => l.includes('ruta=anexo') && l.includes('reactivos=3') && l.includes('comprobados=opciones_distintas:1') && l.includes('reparados=0') && l.includes('residuales=opciones_distintas:1') && l.includes('defectos=1->1') && l.includes('semantica=no_verificada'))
+      && !!huella && calidad(regExito).some((l) => l.includes(`criterios=${huella}`) && l.includes('comprobados=-') && l.includes('residuales=-'))
       && !calidad(regConv).length && ![...calidad(regAnexo18), ...calidad(regExito)].some((l) => /harina|manzana|panader|kilo|uvas/i.test(l)),
       '17d. Anexo real de la ronda 18 (v8 + fragmento generado): mismo v9 byte a byte con el residual de R13; [CALIDAD] por criterio antes y después de la reparación, con la huella de los criterios, sin contenido; nada en la conversación general')
+    // ---------- Perfil de contenido: registro e inferencia determinista (ronda 19) ----------
+    const { perfilDeMaterialSolicitado } = await import('../lib/asistente/documentos')
+    const T1_19 = 'Elabora un examen de fracciones equivalentes para cuarto grado de primaria, con 15 preguntas de opción múltiple, cuatro opciones por pregunta, situaciones de la vida cotidiana, clave de respuestas con explicaciones, puntaje y escala de desempeño.'
+    const perfilTxt = (m: string) => { const p = perfilDeMaterialSolicitado(m); return p ? `${p.tipos.join('+')}:${p.riesgo}` : '-' }
+    verificar(perfilTxt(T1_19) === 'evaluacion_con_claves+operaciones_verificables:alto'
+      && perfilTxt('Haz un cuestionario de preguntas abiertas sobre la Revolución Mexicana para reflexionar') === '-'
+      && perfilTxt('Elabora una actividad para colorear animales de la granja') === '-'
+      && perfilTxt('Haz una actividad con 10 ejercicios de sumas y restas para segundo grado') === 'operaciones_verificables:alto'
+      && perfilTxt('Prepara un cuestionario de opción múltiple sobre los estados del agua') === 'evaluacion_con_claves:alto'
+      && perfilTxt('Explícame qué son las fracciones equivalentes') === '-',
+      '17e. Perfil inferido SOLO con evidencia: examen real de T1 (opción múltiple, clave, fracciones); cuestionario abierto, actividad sin respuesta cerrada y explicación sin material → ninguno; ejercicios de cálculo → operaciones; cuestionario de opción múltiple → con claves')
+    canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general' })]; generado = 'Claro.'
+    await enviar(T1_19, { historial: [] })
+    const regInferido = [...registro]
+    nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['conceptual'], riesgo: 'medio' } })]; generado = 'Claro.'
+    await enviar(T1_19, { historial: [] })
+    const regModelo = [...registro]
+    nivel0 = [clasif({ intencion_principal: 'conversacion_general' })]; generado = 'Claro.'
+    await enviar('¿Qué opinas del clima de hoy?', { historial: [] })
+    const regNada = [...registro]
+    const lineaN0 = (l: string[]) => l.find((x) => x.startsWith('[NIVEL0] intencion=')) ?? ''
+    verificar(lineaN0(regInferido).includes('perfil=evaluacion_con_claves+operaciones_verificables:alto perfil_origen=inferido')
+      && lineaN0(regModelo).includes('perfil=conceptual:medio perfil_origen=modelo') && lineaN0(regNada).includes('perfil=- perfil_origen=-'),
+      '17f. [NIVEL0] registra el perfil y su origen: inferido si Nivel0 lo omite en un pedido de material; el del modelo nunca se sustituye; sin material no se infiere')
     // Alcance: anexo y edición completa reciben el documento UNA vez (en la
     // instrucción); la conversación general conserva su historial tal cual.
     const veces = (t: string, sub: string) => t.split(sub).length - 1

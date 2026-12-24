@@ -66,6 +66,25 @@ export function tipoMaterialExplicito(mensaje: string, o: { modificacion?: boole
   return tipos.length === 1 ? tipos[0] : null
 }
 
+// Perfil de contenido de un material pedido explícitamente, cuando Nivel0 lo
+// omite (sin IA). Solo con evidencia en el mensaje: reactivos de respuesta
+// cerrada → evaluacion_con_claves; cálculos con resultado comprobable →
+// operaciones_verificables. Preguntas abiertas o sin evidencia → null (no se
+// supone: un cuestionario o una actividad no son evaluaciones con clave por
+// su nombre). Un perfil que ya dio Nivel0 nunca se sustituye.
+const EVIDENCIA_CLAVES = /\bopcion(?:es)? multiples?\b|\bincisos?\b|\b(?:cuatro|tres|cinco|\d) opciones\b|\brespuestas? correctas?\b|\bclaves?\b|\bverdadero (?:o|y) falso\b|\brelaciona(?:r)? (?:las )?columnas\b|\breactivos\b/
+const EVIDENCIA_OPERACIONES = /\boperaciones\b|\bcalcul|\bresuelv|\bsumas?\b|\brestas?\b|\bmultiplicacion|\bdivision|\bfracciones\b|\becuacion|\bproblemas? (?:de |matematic)/
+const EVIDENCIA_ABIERTA = /\bpreguntas abiertas\b|\bde desarrollo\b|\breflexi|\bopinion\b|\bargumenta|\bredacta(?:r)? (?:un|una) /
+export function perfilDeMaterialSolicitado(mensaje: string): { tipos: ('evaluacion_con_claves' | 'operaciones_verificables')[]; riesgo: 'alto' } | null {
+  if (!tipoMaterialExplicito(mensaje)) return null
+  const n = mensaje.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  const claves = EVIDENCIA_CLAVES.test(n)
+  const operaciones = EVIDENCIA_OPERACIONES.test(n)
+  if (!claves && (!operaciones || EVIDENCIA_ABIERTA.test(n))) return null
+  const tipos = [...(claves ? ['evaluacion_con_claves' as const] : []), ...(operaciones ? ['operaciones_verificables' as const] : [])]
+  return { tipos, riesgo: 'alto' }
+}
+
 // Tipo de material que declara el título de un documento («📝 CUESTIONARIO»).
 const TITULO_MATERIAL = /^(\s*📝\s*)(EXAMEN|CUESTIONARIO|ACTIVIDAD)\b/u
 export function tipoMaterialDelTexto(texto: string): TituloMaterial | null {
