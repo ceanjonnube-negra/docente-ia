@@ -143,6 +143,8 @@ async function main() {
   let fallaConsulta: null | 'plataforma404' | '401' | '503' | 'red' = null
   const encoder = new TextEncoder()
   const RESPUESTA = (n: number) => `Respuesta número ${n} del asistente.`
+  // Ancla de evidencia que calculó el servidor (lib/acervo/anclas.ts): el cliente solo la conserva.
+  const ANCLA_SIM = `1:${'ab'.repeat(32)}`
   function materializar(t: TurnoSim): void {
     const conv = String(t.cuerpo.conversacionId)
     const id = `${conv}:turno-sim-${++secuencia}`
@@ -217,7 +219,7 @@ async function main() {
         return new Response(flujo([a, b, tfc.marcadorTurno({ estado: 'completado', requestId, mensajeAsistenteId: t.mensajeId, creadoEn: t.creadoEn })], 'cerrar'), { status: 200 })
       case 'fuentes':
       case 'fuentes_sin_migracion': {
-        const FUENTE = { tipo: 'acervo', identidad: 'edu:sep:prueba', autoridad: 'factual', titulo: 'Libro — SEP', url: 'https://ejemplo.invalid', pagina: 12, ciclo: '2025-2026', edicionAnterior: false, nota: 'p. 12', consultadoEn: '2026-12-22T00:00:00Z' }
+        const FUENTE = { tipo: 'acervo', identidad: 'edu:sep:prueba', autoridad: 'factual', titulo: 'Libro — SEP', url: 'https://ejemplo.invalid', pagina: 12, ciclo: '2025-2026', edicionAnterior: false, nota: 'p. 12', consultadoEn: '2026-12-22T00:00:00Z', anclas: [ANCLA_SIM] }
         t.crudo = `${t.crudo}${tfc.marcadorFuentesConfirmadas([FUENTE as never])}`
         materializar(t)
         return new Response(flujo([t.crudo, tfc.marcadorTurno({ estado: 'completado', requestId, mensajeAsistenteId: t.mensajeId, creadoEn: t.creadoEn, ...(servidor.modo === 'fuentes' ? { fuentesGuardadas: true } : {}) })], 'cerrar'), { status: 200 })
@@ -833,6 +835,40 @@ async function main() {
     const conservados = p.sinRespuestasPendientesResueltas([u, historicoLocal, historicoCanon])
     verificar(conservados.length === 3 && p.turnosPorRecuperar([u, historicoLocal, historicoCanon]).length === 0 && !escrituras.some((e) => e.op === 'delete' && e.tabla === 'mensajes_chat'),
       '14i. Duplicados históricos (copia local sin identidad + canónica): se conservan, no se re-consultan y nada se borra de mensajes_chat')
+  }
+
+  // ============================================================
+  // 15. Anclas de evidencia: recorrido del cliente (sin calcularlas ni decidirlas)
+  // ============================================================
+  {
+    const anclas = (f: unknown) => JSON.stringify((f as { anclas?: unknown } | undefined)?.anclas ?? null)
+    const esperadas = JSON.stringify([ANCLA_SIM])
+    const resultados: string[] = []
+    for (const modo of ['fuentes', 'fuentes_sin_migracion'] as const) {
+      const x = await nueva(modo, '¿Qué es la evaporación?')
+      const conv = await x.conv()
+      chat.guardarInmediatamente()
+      await esperar(2400)
+      const enPantalla = asistentes()[asistentes().length - 1] as { fuentesConfirmadas?: unknown[] }
+      const fila = filasAsistente(conv)[0] as { contenido?: { fuentesConfirmadas?: unknown[] } } | undefined
+      // Otro dispositivo: la conversación desde Supabase (lectura de filas del cliente).
+      const local = chat.conversacionActivaId!
+      chat.nuevaConversacion()
+      chat.abrirConversacion(local)
+      await esperar(300)
+      const reabierta = asistentes()[asistentes().length - 1] as { fuentesConfirmadas?: unknown[] }
+      resultados.push(`${modo}:${anclas(enPantalla.fuentesConfirmadas?.[0]) === esperadas && anclas(fila?.contenido?.fuentesConfirmadas?.[0]) === esperadas && anclas(reabierta.fuentesConfirmadas?.[0]) === esperadas ? 'ok' : 'mal'}`)
+    }
+    // Recuperación: la procedencia del texto crudo del turno (mismo lector compartido).
+    const crudo = `Texto${tfc.marcadorFuentesConfirmadas([{ tipo: 'acervo', identidad: 'edu:sep:prueba', autoridad: 'factual', titulo: 'Libro — SEP', url: 'https://ejemplo.invalid', pagina: 12, ciclo: null, edicionAnterior: false, nota: null, consultadoEn: '2026-12-22T00:00:00Z', anclas: [ANCLA_SIM] } as never])}`
+    const recuperada = tfc.extraerFuentesConfirmadas(crudo).fuentesConfirmadas?.[0]
+    const fila = p.mensajeAFilaRemota('c', DOCENTE, { id: 'a', rol: 'asistente', texto: 'x', creadoEn: 1, fuentesConfirmadas: [recuperada] } as never) as { contenido: { fuentesConfirmadas?: unknown[] } }
+    verificar(resultados.every((r) => r.endsWith(':ok')) && anclas(recuperada) === esperadas && anclas(fila.contenido.fuentesConfirmadas?.[0]) === esperadas,
+      `15a. Las anclas del servidor recorren intactas: mensaje adoptado, fila canónica (también si la sincronización del cliente la completa), lectura desde Supabase, recuperación del turno y copia remota del cliente (${resultados.join(' ')})`)
+    const { readFileSync } = await import('node:fs')
+    const cliente = ['lib/asistente/AsistenteService.ts', 'lib/asistente/persistencia.ts', 'lib/asistente/textoFinalChat.ts', 'lib/asistente/fuentesConfirmadas.ts'].map((f) => readFileSync(f, 'utf8')).join('\n')
+    verificar(!/from ['"][^'"]*acervo\/anclas|import\(['"][^'"]*acervo\/anclas|createHash\(|anclasVigentes\(|anclasDeCitas\(|heredarFuentes\(/.test(cliente),
+      '15b. El cliente nunca calcula ni decide anclas (no importa el módulo del servidor ni calcula huellas)')
   }
 
   // ============================================================

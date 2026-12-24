@@ -41,7 +41,12 @@ export type FuenteConfirmada =
 // edición) son metadata del servidor, nunca del modelo.
 // heredada: verificada en la versión anterior del MISMO documento y conservada
 // porque su contenido sigue intacto (no se volvió a citar en esta edición).
-export type FuenteAcervo = { tipo: 'acervo'; identidad: string; autoridad: 'curricular' | 'factual'; titulo: string; url: string; pagina: number | null; ciclo: string | null; edicionAnterior: boolean; nota: string | null; consultadoEn: string; heredada?: true }
+// anclas: huellas de los renglones del contenido DEFINITIVO que esta fuente
+// respalda (citas aceptadas por el verificador; lib/acervo/anclas.ts). Solo
+// las calcula el servidor; el cliente las conserva tal cual. Sin el campo: una
+// fuente histórica (política de herencia de siempre); vacío: una fuente nueva
+// sin ancla válida (no se hereda).
+export type FuenteAcervo = { tipo: 'acervo'; identidad: string; autoridad: 'curricular' | 'factual'; titulo: string; url: string; pagina: number | null; ciclo: string | null; edicionAnterior: boolean; nota: string | null; consultadoEn: string; heredada?: true; anclas?: string[] }
 
 // Consulta normativa fundamentada (3B-3b): referencia a la evidencia usada
 // de la memoria normativa central. No depende de un grupo: la versión
@@ -305,7 +310,7 @@ export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
     if (typeof f.identidad !== 'string' || !/^(edu|ref):[a-z0-9:._-]{3,120}$/.test(f.identidad) || !['curricular', 'factual'].includes(f.autoridad as string) || !tituloSeguro(f.titulo) || !enlaceSeguro(f.url)
       || !(f.pagina === null || (Number.isInteger(f.pagina) && (f.pagina as number) > 0)) || !(f.ciclo === null || (typeof f.ciclo === 'string' && /^20\d{2}-20\d{2}$/.test(f.ciclo)))
       || typeof f.edicionAnterior !== 'boolean' || !(f.nota === null || (typeof f.nota === 'string' && f.nota.length <= 160)) || !esFecha(f.consultadoEn)) return null
-    return { tipo: 'acervo', identidad: f.identidad, autoridad: f.autoridad as FuenteAcervo['autoridad'], titulo: f.titulo, url: f.url, pagina: f.pagina as number | null, ciclo: f.ciclo as string | null, edicionAnterior: f.edicionAnterior, nota: f.nota as string | null, consultadoEn: f.consultadoEn, ...(f.heredada === true ? { heredada: true as const } : {}) }
+    return { tipo: 'acervo', identidad: f.identidad, autoridad: f.autoridad as FuenteAcervo['autoridad'], titulo: f.titulo, url: f.url, pagina: f.pagina as number | null, ciclo: f.ciclo as string | null, edicionAnterior: f.edicionAnterior, nota: f.nota as string | null, consultadoEn: f.consultadoEn, ...(f.heredada === true ? { heredada: true as const } : {}), ...(f.anclas !== undefined ? { anclas: anclasLeidas(f.anclas) } : {}) }
   }
   if (!esId(f.grupoId) || !esFecha(f.consultadoEn)) return null
   const base = { grupoId: f.grupoId, consultadoEn: f.consultadoEn }
@@ -340,6 +345,16 @@ export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
     return { tipo: 'incidencias_alumno', ...base, alumnoId: f.alumnoId, nombre: f.nombre, incidencias }
   }
   return null
+}
+
+// Anclas de evidencia (lib/acervo/anclas.ts): «1:» + SHA-256 completo. Una lista
+// con cualquier elemento inválido no prueba nada: queda vacía (sin derecho a
+// herencia), nunca se interpreta como fuente histórica.
+export const FORMATO_ANCLA = /^1:[0-9a-f]{64}$/
+export const MAXIMO_ANCLAS_POR_FUENTE = 12
+function anclasLeidas(valor: unknown): string[] {
+  if (!Array.isArray(valor) || valor.length > MAXIMO_ANCLAS_POR_FUENTE || !valor.every((a) => typeof a === 'string' && FORMATO_ANCLA.test(a))) return []
+  return [...new Set(valor as string[])]
 }
 
 export function leerFuentesConfirmadas(valor: unknown): FuenteConfirmada[] {

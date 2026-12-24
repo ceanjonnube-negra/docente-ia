@@ -128,16 +128,21 @@ export function validarCitas(citas: Cita[], piezas: PiezaEvidencia[]): { validas
   return { validas, descartadas }
 }
 
-export function fuentesDeCitas(validas: Map<string, PiezaEvidencia>, cicloVigente: string, consultadoEn: string): FuenteAcervo[] {
+// anclasPorClave (lib/acervo/anclas.ts): con él, cada fuente lleva las anclas
+// de TODAS sus claves aceptadas (lista vacía si ninguna pudo anclarse).
+export function fuentesDeCitas(validas: Map<string, PiezaEvidencia>, cicloVigente: string, consultadoEn: string, anclasPorClave?: Map<string, string[]>): FuenteAcervo[] {
   const vistas = new Map<string, FuenteAcervo>()
-  for (const { fragmento: f, complementaria } of [...validas.values()].sort((a, b) => a.clave.localeCompare(b.clave))) {
+  for (const { clave, fragmento: f, complementaria } of [...validas.values()].sort((a, b) => a.clave.localeCompare(b.clave))) {
     const k = `${f.identidad}|${f.pagina ?? ''}`
-    if (vistas.has(k)) continue
+    const propias = anclasPorClave?.get(clave) ?? []
+    const vista = vistas.get(k)
+    if (vista) { if (vista.anclas) for (const a of propias) if (!vista.anclas.includes(a)) vista.anclas.push(a); continue }
     const institucion = f.institucion.replace(/\s*\(.*\)$/, '')
     vistas.set(k, {
       tipo: 'acervo', identidad: f.identidad, autoridad: f.autoridad, titulo: `${f.titulo} — ${institucion}`.slice(0, 400), url: f.url,
       pagina: f.pagina, ciclo: f.ciclo, edicionAnterior: !!f.ciclo && f.ciclo < cicloVigente, nota: [f.pagina ? `p. ${f.pagina}` : '', rotuloEdicion(f.ciclo, cicloVigente), complementaria ? 'referencia complementaria de otro grado' : ''].filter(Boolean).join(' · ') || null,
       consultadoEn,
+      ...(anclasPorClave ? { anclas: [...propias] } : {}),
     })
   }
   return [...vistas.values()].slice(0, 6)

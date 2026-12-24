@@ -26,6 +26,8 @@ import { descargarSeguro, lookupSeguro, type RespuestaCruda } from '../lib/vigil
 import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, contextoDelGrupo, contextoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, datosVerificables } from '../lib/acervo/citas'
 import { fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
+import { anclasDeCitas, anclasVigentes, combinarFuentesAcervo, heredarFuentes, limitarFuentes, renglonesDe, normalizarRenglon, MAXIMO_FUENTES } from '../lib/acervo/anclas'
+import { planificarEdicion, ensamblarEdicion } from '../lib/chat/edicionParcial'
 
 let fallos = 0
 function verificar(ok: boolean, nombre: string) { console.log(`${ok ? '✓' : '✗'} ${nombre}`); if (!ok) fallos++ }
@@ -134,6 +136,110 @@ verificar(terminosPresentes('Caras planas iguales en un prisma', ['plan', 'igual
 const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
 verificar(/userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocumento\s*\n\s*&& generaContenidoEducativo\(/.test(ruta) && /if \(acervoActivo\(\) && contextoEducativoDelTurno && !soloEstructural\)/.test(ruta) && /const soloEstructural = !!parcialDelTurno && parcialDelTurno\.generar\.every\(\(g\) => g\.motivo === 'dependencia'\)/.test(ruta) && /filtroCitas = evidenciaAcervo\?\.piezas\.length \? new FiltroCitasAcervo\(\) : null/.test(ruta) && /quitarCitasAcervo\(textoModelo\)/.test(ruta) && /bloque\.replace\(\/\\s\*\\\[\[EC\]/.test(ruta),
   '8l. Ruta: evidencia en toda generación educativa, también ediciones con contenido (no normativa, imágenes, entregas sin cambios ni ediciones parciales solo estructurales); claves filtradas en stream, documentos y visuales')
+
+// ============================================================
+// 12. Anclas de evidencia (puro): identidad, creación, correspondencia, herencia y límites
+// ============================================================
+{
+  const V = readFileSync('scripts/fixtures/ediciones/r24-t2b-siete-reactivos-con-nota.txt', 'utf8')
+  const h1 = (t: string) => renglonesDe(t)[0].huella
+  const linea = (t: string, inicio: string) => t.split('\n').find((l) => l.startsWith(inicio))!
+  const huellaDe = (t: string, inicio: string) => renglonesDe(t).find((r) => r.visible === normalizarRenglon(linea(t, inicio)))!.huella!
+  // Identidad: SHA-256 completo versionado; normalización conservadora.
+  const base = 'El agua del río se evapora con el calor del Sol'
+  verificar(/^1:[0-9a-f]{64}$/.test(h1(base)!) && h1('El agua del río se evapora con el calor del Sol') === h1('El agua del rí́o'.replace('í́', 'í') + ' se evapora con el calor del Sol') && h1(base.normalize('NFD')) === h1(base)
+      && h1('El  agua del río\tse evapora con el calor del Sol [E1]') === h1(base) && h1('a) Condensación') === null,
+    '12a. Identidad «1:» + SHA-256 completo; NFC, espacios y marcas de cita equivalentes; un renglón con poco contenido no se ancla')
+  verificar(h1('El agua del rio se evapora con el calor del Sol') !== h1(base) && h1('El agua del río no se evapora con el calor del Sol') !== h1(base)
+      && h1('Multiplicar 3 por 4 da 12 como suma repetida') !== h1('Multiplicar 3 por 4 da 13 como suma repetida') && h1('Resultado de 3 × 4 es doce en total') !== h1('Resultado de 3 + 4 es doce en total')
+      && renglonesDe(V).some((r) => r.normal.includes('3 + 3 + 3 + 3 = 12')) && renglonesDe(V).some((r) => r.normal.startsWith('___ #. ¿Qué proceso ocurre')) && renglonesDe(V).some((r) => r.normal.startsWith('Pregunta # — Respuesta correcta: b) Condensación')),
+    '12b. Acentos, negaciones, cifras y operadores cambian la identidad; solo el número de cabecera del reactivo y de su clave se sustituye (las cifras del contenido se conservan)')
+  // Creación: solo citas aceptadas, con renglón único en el contenido definitivo.
+  const R1 = linea(V, '___ 1.'), K2 = linea(V, 'Cuando el vapor de agua caliente'), R3 = linea(V, '___ 3.')
+  const citas = [{ clave: 'E1', oracion: R1 }, { clave: 'E2', oracion: K2.slice(0, 120) }, { clave: 'E3', oracion: R3 }, { clave: 'E4', oracion: 'Un borrador que no quedó en el documento definitivo.' }, { clave: 'E5', oracion: 'Multiplicar 3 por 4 da como resultado 12' }]
+  const creadas = anclasDeCitas(citas, new Set(['E1', 'E2', 'E4', 'E5']), V)
+  verificar(creadas.get('E1')?.[0] === huellaDe(V, '___ 1.') && creadas.get('E2')?.[0] === huellaDe(V, 'Cuando el vapor de agua caliente') && !creadas.has('E3') && !creadas.has('E4') && !creadas.has('E5') && creadas.size === 2,
+    '12c. Anclas SOLO de citas aceptadas presentes en el definitivo: una cita rechazada, un borrador ausente o una oración que aparece en dos renglones no se anclan')
+  const hR1 = huellaDe(V, '___ 1.'), hK2 = huellaDe(V, 'Cuando el vapor de agua caliente'), hR3 = huellaDe(V, '___ 3.'), hR5 = huellaDe(V, '___ 5.'), hP = huellaDe(V, 'Que las alumnas'), hPts = huellaDe(V, 'Cada reactivo correcto vale'), hMax = huellaDe(V, 'Puntaje máximo')
+  const todas = [hR1, hK2, hR3, hR5, hP, hPts, hMax]
+  const vig = (anterior: string, nuevo: string, plan: Parameters<typeof anclasVigentes>[3] = null, a = todas) => anclasVigentes(a, anterior, nuevo, plan)
+  // Anexo (sin plan): el contenido original intacto conserva sus anclas; lo actualizado no.
+  const ANEXO = V.replace('\n📊 PUNTAJE', '___ 8. ¿Qué forma el vapor de agua al enfriarse en el cielo?\n\na) Nubes\nb) Piedras\nc) Arena\nd) Hojas\n\n📊 PUNTAJE').replace('Total de reactivos: 7', 'Total de reactivos: 8').replace('Puntaje máximo: 14 puntos', 'Puntaje máximo: 16 puntos')
+  const anexo = vig(V, ANEXO)
+  verificar(JSON.stringify(anexo.vigentes) === JSON.stringify([hR1, hK2, hR3, hR5, hP, hPts]) && anexo.invalidadas === 1,
+    '12d. Anexo: las anclas del contenido original intacto se conservan (reactivos, clave, propósito, valor por reactivo); el puntaje máximo actualizado se invalida')
+  // Eliminación del renglón citado y traslado a otro fragmento idéntico.
+  const sinR3 = V.replace(R3, '___ 3. ¿Cómo se llama el proceso por el que el agua de las nubes cae al suelo?')
+  const trasladado = V.replace(`${K2}\n`, '').replace('Pregunta 3 — Respuesta correcta: d) Precipitación\n', `Pregunta 3 — Respuesta correcta: d) Precipitación\n${K2}\n`)
+  const repetido = V.replace('a) Transpiración', `${R1.replace('___ 1. ', '')}`).replace(R1, R1)
+  const dupl = V.replace('📊 PUNTAJE', `${K2}\n\n📊 PUNTAJE`)
+  verificar(!vig(V, sinR3).vigentes.includes(hR3) && vig(V, sinR3).vigentes.includes(hR1) && !vig(V, trasladado).vigentes.includes(hK2) && vig(V, trasladado).vigentes.includes(hR1)
+      && vig(V, dupl).ambiguas === 1 && !vig(V, dupl).vigentes.includes(hK2) && !vig(V, repetido).vigentes.includes(hR3) && vig(V, repetido).vigentes.includes(hR1),
+    '12e. Renglón citado modificado → su ancla se invalida (las demás siguen); un renglón trasladado a OTRO reactivo no conserva el respaldo; un renglón idéntico en dos zonas es ambiguo y se invalida')
+  // Reordenamiento sin plan (edición completa que mueve un reactivo con el mismo contenido).
+  const bloque = (t: string, k: number) => t.slice(t.indexOf(`___ ${k}.`), t.indexOf(`___ ${k + 1}.`))
+  const clave = (t: string, k: number) => t.slice(t.indexOf(`Pregunta ${k} —`), t.indexOf(`Pregunta ${k + 1} —`))
+  const reordenado = V.replace(bloque(V, 1) + bloque(V, 2), bloque(V, 2).replace('___ 2.', '___ 1.') + bloque(V, 1).replace('___ 1.', '___ 2.'))
+    .replace(clave(V, 1) + clave(V, 2), clave(V, 2).replace('Pregunta 2 —', 'Pregunta 1 —') + clave(V, 1).replace('Pregunta 1 —', 'Pregunta 2 —'))
+  verificar(vig(V, reordenado).vigentes.includes(hR1) && vig(V, reordenado).vigentes.includes(hK2) && vig(V, reordenado).vigentes.includes(hR3), '12f. Edición completa que reordena reactivos: el mismo reactivo (por su enunciado) conserva sus anclas sin depender del número')
+  // Con el plan del motor de edición parcial: zonas y mapeo.
+  const plan = (alcance: unknown) => { const d = planificarEdicion(V, alcance as never); return d.via === 'parches' ? d.plan : null }
+  // (Sin la nota final, que menciona «el reactivo 7»: el motor rechaza renumerar referencias cruzadas.)
+  const VS = V.replace(/\n---\n\nMaestro[^\n]*\n/, '\n')
+  const dS = planificarEdicion(VS, { cambios: [{ operacion: 'eliminar', objetivo: ['R3'] }] } as never)
+  const ELIMINAR = dS.via === 'parches' ? dS.plan : null
+  const eliminado = ELIMINAR && ensamblarEdicion(VS, ELIMINAR, {})
+  const MOVER = plan({ cambios: [{ operacion: 'mover', objetivo: ['R5'], destino: { antesDe: 'R2' } }] })
+  const movido = MOVER && ensamblarEdicion(V, MOVER, {})
+  const CORREGIR = plan({ cambios: [{ operacion: 'corregir', objetivo: ['R2'], aspecto: 'explicacion' }] })
+  const zona = CORREGIR?.generar[0]
+  const corregido = CORREGIR && zona && ensamblarEdicion(V, CORREGIR, { [zona.unidad]: V.slice(zona.inicio, zona.fin) })
+  const ok = (x: unknown): x is { texto: string } => !!x && typeof x === 'object' && 'texto' in x
+  verificar(ok(eliminado) && !vig(VS, eliminado.texto, ELIMINAR).vigentes.includes(hR3) && vig(VS, eliminado.texto, ELIMINAR).vigentes.includes(hR5) && vig(VS, eliminado.texto, ELIMINAR).vigentes.includes(hK2) && eliminado.texto.includes('___ 4. El agua que cae como lluvia'),
+    '12g. Eliminación (plan): el ancla del reactivo eliminado se invalida; las de los reactivos renumerados (R5 → R4) y su clave se conservan')
+  verificar(ok(movido) && [hR1, hK2, hR3, hR5, hP].every((h) => vig(V, movido.texto, MOVER).vigentes.includes(h)) && movido.texto.indexOf('El agua que cae como lluvia') < movido.texto.indexOf('Las nubes se forman'),
+    '12h. Reordenamiento (mover R5 antes de R2): todas las anclas de los reactivos trasladados con su mismo contenido se conservan')
+  verificar(ok(corregido) && !vig(V, corregido.texto, CORREGIR).vigentes.includes(hK2) && vig(V, corregido.texto, CORREGIR).vigentes.includes(hR1) && corregido.texto === V
+      && vig(V, V, { ...CORREGIR!, huella: 'otra' }).vigentes.length === 0,
+    '12i. Zona regenerada: su ancla se invalida aunque el texto generado sea idéntico (nunca se traslada el respaldo); las demás siguen; un plan de otro snapshot no prueba nada')
+  // Dependencia contextual: un renglón intacto pierde su respaldo si cambió el contexto de su reactivo.
+  const R2 = linea(V, '___ 2.')
+  const enunciado = V.replace(R2, '___ 2. Cuando el vapor de agua se enfría en la atmósfera forma gotitas de agua. ¿Cómo se llama este proceso del ciclo?')
+  const respuesta = V.replace('Pregunta 2 — Respuesta correcta: b) Condensación', 'Pregunta 2 — Respuesta correcta: a) Evaporación')
+  const opcion = V.replace('d) Infiltración', 'd) Fusión')
+  const ENUNCIADO = plan({ cambios: [{ operacion: 'corregir', objetivo: ['R2'], aspecto: 'enunciado' }] })
+  const zE = ENUNCIADO?.generar.find((g) => g.unidad === 'R2')
+  // (El motor también regenera la clave como dependencia: se entrega idéntica, la explicación queda intacta.)
+  const zC = ENUNCIADO?.generar.find((g) => g.unidad === 'R2.clave')
+  const conEnunciado = ENUNCIADO && zE && ensamblarEdicion(V, ENUNCIADO, { R2: V.slice(zE.inicio, zE.fin).replace(R2, '___ 2. Cuando el vapor de agua se enfría en la atmósfera forma gotitas de agua. ¿Cómo se llama este proceso del ciclo?'), ...(zC ? { 'R2.clave': V.slice(zC.inicio, zC.fin) } : {}) })
+  const sinK2 = (nuevo: string, p: Parameters<typeof anclasVigentes>[3] = null) => !vig(V, nuevo, p, [hK2, hR1]).vigentes.includes(hK2) && vig(V, nuevo, p, [hK2, hR1]).vigentes.includes(hR1)
+  verificar(sinK2(enunciado) && sinK2(respuesta) && sinK2(opcion) && ok(conEnunciado) && conEnunciado.texto.includes(K2) && sinK2(conEnunciado.texto, ENUNCIADO),
+    '12n. Contexto: con la explicación de R2 INTACTA, su ancla se invalida si cambió el enunciado (edición completa y zona del motor), la respuesta correcta o una opción; los demás reactivos conservan las suyas')
+
+  // Herencia: históricas con la política de siempre; nuevas sin ancla sin derechos.
+  const F = (identidad: string, x: Record<string, unknown> = {}) => ({ tipo: 'acervo' as const, identidad, autoridad: 'factual' as const, titulo: `Fuente ${identidad}`, url: 'https://conocetuslibros.sep.gob.mx/x.pdf#page=3', pagina: 3, ciclo: null, edicionAnterior: false, nota: 'p. 3', consultadoEn: '2026-12-24T12:00:00.000Z', ...x })
+  const previas = [F('edu:a:historica'), F('edu:b:sin-ancla', { anclas: [] }), F('edu:c:anclada', { anclas: [hR1, hR3] }), F('edu:d:perdida', { anclas: [hR3] })]
+  const h = heredarFuentes(previas as never, V, sinR3, null, true)
+  const hNo = heredarFuentes(previas as never, V, sinR3, null, false)
+  verificar(h.heredadas.map((f) => `${f.identidad}:${f.anclas === undefined ? 'historica' : f.anclas.length}:${f.heredada}`).join() === 'edu:a:historica:historica:true,edu:c:anclada:1:true' && h.resumen.sinAncla === 1 && h.resumen.retiradas === 2
+      && hNo.heredadas.map((f) => f.identidad).join() === 'edu:c:anclada',
+    '12j. Herencia: la histórica sigue su política de siempre (sin inventarle anclas); la nueva sin ancla no hereda; la anclada conserva solo sus anclas vigentes; la que pierde todas se retira')
+  const nueva = F('edu:c:anclada', { anclas: ['1:' + 'a'.repeat(64)] })
+  const c = combinarFuentesAcervo([nueva] as never, h.heredadas)
+  verificar(c.fuentes.length === 2 && c.fusionadas === 1 && !c.fuentes[0].heredada && JSON.stringify(c.fuentes[0].anclas) === JSON.stringify(['1:' + 'a'.repeat(64), hR1]) && c.fuentes[1].identidad === 'edu:a:historica',
+    '12k. Fusión sin duplicar: la fuente citada de nuevo absorbe las anclas de su equivalente heredada; la histórica queda al final')
+  const muchas = Array.from({ length: 8 }, (_, i) => F(`edu:n:${i}`, { anclas: Array.from({ length: 14 }, (_, j) => `1:${(i * 100 + j).toString(16).padStart(64, '0')}`) }))
+  const comb = combinarFuentesAcervo(muchas as never, [F('edu:h:x', { anclas: [hR1], heredada: true })] as never)
+  const lim = limitarFuentes(comb.fuentes)
+  const grande = limitarFuentes(muchas.map((f) => ({ ...f, titulo: 'x'.repeat(2600), anclas: (f as unknown as { anclas: string[] }).anclas.slice(0, 12) })) as never)
+  verificar(comb.recorteAnclas === 8 * 2 && comb.fuentes.every((f) => (f.anclas?.length ?? 0) <= 12) && lim.recorteFuentes === 1 && lim.fuentes.length === MAXIMO_FUENTES && !lim.fuentes.some((f) => f.tipo === 'acervo' && f.heredada)
+      && JSON.stringify(lim.fuentes).length < 16_000 && grande.recorteAnclas > 0 && JSON.stringify(grande.fuentes).length <= 24_000 && grande.fuentes.every((f) => f.tipo !== 'acervo' || Array.isArray(f.anclas)),
+    '12l. Límites deterministas: 12 anclas por fuente, 8 fuentes (se retira primero la heredada) y tamaño acotado (se retiran anclas desde la última; la fuente queda sin derechos de herencia, nunca histórica)')
+  const conAnclas = leerFuenteConfirmada(JSON.parse(JSON.stringify(F('edu:c:anclada', { anclas: [hR1, hR1] }))))
+  verificar((conAnclas as { anclas?: string[] })?.anclas?.length === 1 && (leerFuenteConfirmada(F('edu:c:x', { anclas: [hR1, 'falsa'] })) as { anclas?: string[] })?.anclas?.length === 0
+      && (leerFuenteConfirmada(F('edu:c:x', { anclas: Array(13).fill(hR1) })) as { anclas?: string[] })?.anclas?.length === 0 && (leerFuenteConfirmada(F('edu:c:x')) as { anclas?: string[] }) !== null && !('anclas' in (leerFuenteConfirmada(F('edu:c:x')) as object)),
+    '12m. Lector compartido: conserva anclas válidas (sin duplicados); una lista inválida o excedida queda vacía (sin derechos), nunca histórica; sin el campo sigue siendo histórica')
+}
 
 // ============================================================
 // 10. Ajuste tras la prueba real en iPhone: normalización, unidades de cita

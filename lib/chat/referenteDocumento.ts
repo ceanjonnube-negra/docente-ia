@@ -32,6 +32,7 @@ import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { leerFuentesConfirmadas, type FuenteAcervo } from '../asistente/fuentesConfirmadas'
+import { extraerFuentesConfirmadas } from '../asistente/textoFinalChat'
 import { iguales, racionalDeLectura, escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 import { aplicarParches } from './parches'
 import { encabezadoDeMaterial, renglonDeEncabezado } from '../asistente/encabezadoMaterial'
@@ -122,12 +123,26 @@ export async function validarReferente(sb: SupabaseClient, conversacionSolicitad
   if (!conversacionSolicitada) return 'sin_conversacion'
   if (!conversacionPropia) return 'conversacion_no_verificada'
   try {
-    const { data, error } = await sb.from('mensajes_chat').select('rol, texto, contenido').eq('id', `${conversacionPropia}:${referente.id}`).maybeSingle()
+    // Mensaje canónico de un turno duradero: su procedencia AUTORITATIVA es la del
+    // turno (turnos_chat, que solo escribe el servidor; el cliente solo la lee),
+    // nunca la copia de la fila, que una sincronización desactualizada del
+    // cliente podría reescribir sin sus anclas. Misma espera (en paralelo).
+    const idCanonico = `${conversacionPropia}:${referente.id}`
+    const delTurno = fuentes && /^turno-[0-9a-f-]{36}$/.test(referente.id)
+      ? sb.from('turnos_chat').select('texto_crudo').eq('mensaje_asistente_id', idCanonico).maybeSingle()
+      : null
+    const [{ data, error }, turno] = await Promise.all([sb.from('mensajes_chat').select('rol, texto, contenido').eq('id', idCanonico).maybeSingle(), delTurno])
     if (error) return 'error'
     if (!data) return 'no_persistido'
     const documento = documentoDeFila(data as { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null })
     if (documento === null || normal(documento) !== normal(referente.texto)) return 'invalido'
-    fuentes?.push(...leerFuentesConfirmadas((data as { contenido?: { fuentesConfirmadas?: unknown } | null }).contenido?.fuentesConfirmadas ?? []).filter((f): f is FuenteAcervo => f.tipo === 'acervo'))
+    // Mensaje que no es de un turno duradero: la fila, como siempre. Mensaje
+    // canónico cuyo turno no se pudo leer (o no existe): no prueba nada, sin
+    // fuentes heredables (nunca la copia de la fila en su lugar).
+    const procedencia = !turno
+      ? leerFuentesConfirmadas((data as { contenido?: { fuentesConfirmadas?: unknown } | null }).contenido?.fuentesConfirmadas ?? [])
+      : turno.error || !turno.data ? [] : extraerFuentesConfirmadas((turno.data as { texto_crudo?: string | null }).texto_crudo ?? '').fuentesConfirmadas ?? []
+    fuentes?.push(...procedencia.filter((f): f is FuenteAcervo => f.tipo === 'acervo'))
     // Residuales persistidos del documento vigente (misma lectura).
     residuales?.push(...leerResiduales((data as { contenido?: { residuales?: unknown } | null }).contenido?.residuales ?? []))
     return 'valido'

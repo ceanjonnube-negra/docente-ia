@@ -999,6 +999,51 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       const nota = await parcial(B23, fragNota, 'Agrega dos preguntas al final sobre el ciclo del agua.', { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 2 }] })
       verificar(!nota.versionDe && registro.some((l) => l.startsWith('[ANEXO] puntaje_contenido_ajeno renglones=1')),
         '17ar. Sección de puntaje regenerada (con tabla) que incluye una nota al maestro: no es material de puntaje → rechazo seguro, sin versión (sin listas de frases: estructura del puntaje vigente)')
+      // ---------- Anclas de evidencia en las rutas reales de edición ----------
+      {
+        const { renglonesDe, normalizarRenglon } = await import('../lib/acervo/anclas')
+        const linea = (t: string, ini: string) => t.split('\n').find((l) => l.startsWith(ini))!
+        const hu = (t: string, ini: string) => renglonesDe(t).find((r) => r.visible === normalizarRenglon(linea(t, ini)))!.huella!
+        const VS = V7.replace(/\n---\n\nMaestro[^\n]*\n/, '\n')
+        const hR1 = hu(V7, '___ 1.'), hK2 = hu(V7, 'Cuando el vapor de agua caliente'), hR3 = hu(V7, '___ 3.'), hR5 = hu(V7, '___ 5.'), hMax = hu(V7, 'Puntaje máximo')
+        const FA = (anclas: string[] | undefined, x: Record<string, unknown> = {}) => ({ tipo: 'acervo', identidad: 'edu:sep:nuestros-saberes-3', autoridad: 'factual', titulo: 'Nuestros saberes — SEP', url: 'https://conocetuslibros.sep.gob.mx/x.pdf#page=99', pagina: 99, ciclo: null, edicionAnterior: false, nota: 'p. 99', consultadoEn: '2026-12-24T12:00:00.000Z', ...(anclas ? { anclas } : {}), ...x })
+        const conFuentes = async (fuentes: unknown[], base: string, fragmentos: string, msg: string, alcance: unknown) => {
+          canonico = base; contenidoCanonico = { fuentesConfirmadas: fuentes }; llamadasReparacion = []; reparacionRuta = null
+          nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: alcance })]
+          generado = fragmentos
+          const res = await enviar(msg, { historial: [{ role: 'user', content: 'Hazme un examen' }, { role: 'assistant', content: base }], documentoReferente: { id: 'msg-base', texto: base } })
+          return { ...res, generaciones: llamadas.filter((c) => c.stream).length, mensaje: mensajeDeRespuesta(res.texto), fuentes: (extraerFuentesConfirmadas(res.texto).fuentesConfirmadas ?? []) as { identidad?: string; heredada?: boolean; anclas?: string[] }[], reg: [...registro] }
+        }
+        const lineaAnclas = (reg: string[]) => reg.find((l) => l.startsWith('[FUENTES] ruta=') && l.includes('herencia=anclas')) ?? ''
+        // Edición LOCALIZADA (explicación de R2, zona regenerada).
+        const loc = await conFuentes([FA([hR1, hK2])], V7, '@@ZONA:R2.clave@@\nPregunta 2 — Respuesta correcta: b) Condensación\nAl subir, el vapor de agua se enfría y se condensa en gotitas que forman las nubes.', 'Mejora solo la explicación de la pregunta 2', { cambios: [{ operacion: 'corregir', objetivo: ['R2'], aspecto: 'explicacion' }] })
+        verificar(loc.versionDe === 'msg-base' && loc.fuentes.length === 1 && loc.fuentes[0].heredada === true && JSON.stringify(loc.fuentes[0].anclas) === JSON.stringify([hR1])
+            && / conservadas=1 retiradas=0 anclas_conservadas=1 anclas_invalidadas=1 /.test(lineaAnclas(loc.reg)) && !lineaAnclas(loc.reg).includes('Condens'),
+          '17as. Edición LOCALIZADA (explicación de R2): la fuente se conserva con su ancla de R1 intacta y pierde solo la de la explicación regenerada (antes: se perdía completa); registro sin contenido')
+        // ELIMINACIÓN del contenido citado y renumeración.
+        const elim = await conFuentes([FA([hR3]), FA([hR5], { pagina: 100, url: 'https://conocetuslibros.sep.gob.mx/x.pdf#page=100', nota: 'p. 100' })], VS, 'NO DEBE USARSE', 'Elimina la pregunta 3', { cambios: [{ operacion: 'eliminar', objetivo: ['R3'] }] })
+        verificar(elim.versionDe === 'msg-base' && elim.generaciones === 0 && elim.fuentes.length === 1 && (elim.fuentes[0] as { pagina?: number }).pagina === 100 && JSON.stringify(elim.fuentes[0].anclas) === JSON.stringify([hR5])
+            && elim.mensaje?.texto?.includes('___ 4. El agua que cae como lluvia') === true && / retiradas=1 /.test(lineaAnclas(elim.reg)),
+          '17at. ELIMINACIÓN: la fuente que respaldaba solo el reactivo eliminado se retira; la del reactivo renumerado (R5 → R4) se conserva con su ancla')
+        // REORDENAMIENTO (mover).
+        const mov = await conFuentes([FA([hR5, hR1])], V7, 'NO DEBE USARSE', 'Pasa la pregunta 5 antes de la 2', { cambios: [{ operacion: 'mover', objetivo: ['R5'], destino: { antesDe: 'R2' } }] })
+        verificar(mov.versionDe === 'msg-base' && mov.generaciones === 0 && mov.fuentes.length === 1 && JSON.stringify(mov.fuentes[0].anclas) === JSON.stringify([hR5, hR1]) && mov.mensaje?.texto?.includes('___ 2. El agua que cae como lluvia') === true,
+          '17au. REORDENAMIENTO (mover R5 antes de R2): las anclas siguen al reactivo trasladado, sin depender de su número')
+        // OPERACIÓN COMBINADA (modificación + ampliación de la ronda 24) por anexo.
+        const comb = await conFuentes([FA([hR1, hK2, hMax])], V7, gen7, M3, conValores())
+        verificar(comb.versionDe === 'msg-base' && comb.fuentes.length === 1 && JSON.stringify(comb.fuentes[0].anclas) === JSON.stringify([hR1, hK2]) && comb.mensaje?.texto?.includes('Puntaje máximo: 18 puntos') === true,
+          '17av. Operación COMBINADA (c) de R7 + dos reactivos, anexo): el contenido original intacto conserva sus anclas; la del puntaje máximo actualizado se invalida')
+        // Edición DESCARTADA (contradicción real): ni fuentes, ni anclas, ni versión.
+        const desc = await conFuentes([FA([hR1])], V7, gen7, M3.replace('en lugar de 12', 'en lugar de 13'), conValores({ valor_anterior: '13' }))
+        verificar(!desc.versionDe && desc.fuentes.length === 0 && !desc.reg.some((l) => l.startsWith('[FUENTES] ruta=')),
+          '17aw. Edición DESCARTADA: no altera fuentes ni anclas (sin herencia, sin versión; el documento vigente queda como estaba)')
+        // Fuentes HISTÓRICAS (sin anclas) y nueva sin ancla.
+        const hist = await conFuentes([FA(undefined), FA([], { pagina: 100, url: 'https://conocetuslibros.sep.gob.mx/x.pdf#page=100', nota: 'p. 100' })], V7, 'NO DEBE USARSE', 'Pasa la pregunta 5 antes de la 2', { cambios: [{ operacion: 'mover', objetivo: ['R5'], destino: { antesDe: 'R2' } }] })
+        const histLoc = await conFuentes([FA(undefined)], V7, '@@ZONA:R2.clave@@\nPregunta 2 — Respuesta correcta: b) Condensación\nAl subir, el vapor de agua se enfría y se condensa en gotitas que forman las nubes.', 'Mejora solo la explicación de la pregunta 2', { cambios: [{ operacion: 'corregir', objetivo: ['R2'], aspecto: 'explicacion' }] })
+        verificar(hist.fuentes.length === 1 && (hist.fuentes[0] as { pagina?: number }).pagina === 99 && hist.fuentes[0].anclas === undefined && hist.fuentes[0].heredada === true && / historicas=1 historicas_heredadas=1 sin_ancla=1 /.test(lineaAnclas(hist.reg))
+            && histLoc.fuentes.length === 0 && histLoc.reg.some((l) => l === '[FUENTES] ruta=parcial herencia=no motivo=contenido_modificado'),
+          '17ax. Históricas: misma política de siempre (un reordenamiento la conserva sin inventarle anclas; una modificación no); una fuente nueva sin ancla no adquiere derechos de herencia')
+      }
     }
     // Créditos agotados: mensaje profesional sin invitar a reintentar ni
     // exponer detalles; el diagnóstico queda en el registro; sin reintentos.
@@ -1116,6 +1161,15 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     verificar(exito17.mensaje?.texto === V7.slice(0, zs17[0].inicio) + R17 + V7.slice(zs17[0].fin, zs17[1].inicio) + K17.replace(' [E1]', '') + V7.slice(zs17[1].fin) && exito17.versionDe === 'msg-base'
       && exito17.fuentes.some((f) => 'identidad' in f && f.identidad === 'edu:sep:nuestros-saberes-3') && citado(regExito) && !regExito.some((l) => l.startsWith('[FUENTES] descartadas')),
       '17b. La misma edición ACEPTADA (v7, solicitud de las 14:17): ensamblado byte a byte, versión del referente y la fuente válida citada se conserva')
+    {
+      const { renglonesDe, normalizarRenglon } = await import('../lib/acervo/anclas')
+      const citada = exito17.fuentes.find((f) => 'identidad' in f && f.identidad === 'edu:sep:nuestros-saberes-3') as { anclas?: string[] } | undefined
+      // El renglón que lleva la cita [E1], tal como quedó en el documento definitivo.
+      const conCita = K17.split('\n').find((l) => l.includes('[E1]'))!
+      const renglon = renglonesDe(exito17.mensaje?.texto ?? '').find((r) => r.visible === normalizarRenglon(conCita))
+      verificar(citada?.anclas?.length === 1 && citada.anclas[0] === renglon?.huella && regExito.some((l) => /^\[ACERVO\] citas=1 claves_validas=E1 .* anclas=1 sin_ancla=0/.test(l)),
+        '17b2. Creación: la fuente citada lleva el ancla del renglón DEFINITIVO que respalda (cita aceptada); la edición rechazada (17a) no produjo fuentes ni anclas')
+    }
     verificar(mensajeDeRespuesta(anexo17.texto)?.texto?.startsWith('No pude agregar los reactivos') === true && fuentesDe(anexo17.texto).length === 0 && !anexo17.versionDe && !mensajeDeRespuesta(anexo17.texto)?.residuales
       && !regAnexo.some((l) => l.startsWith('[PRECISION]')) && regAnexo.some((l) => l.startsWith('[ANEXO] rechazado')),
       '17c. Anexo RECHAZADO que citó el acervo: sin fuentes, versión, residuales ni precisión del fragmento descartado')

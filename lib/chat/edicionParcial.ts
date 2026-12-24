@@ -225,7 +225,7 @@ const ASPECTOS: readonly Aspecto[] = ['enunciado', 'opciones', 'clave', 'explica
 // Número de cabecera de una zona de reactivo o de su clave agrupada
 // («7.», «Pregunta 7 —», «___ 7)»): posición exacta, o null.
 const CABEZA = /^(\s*(?:(?:_{2,}|\.{3,}|\(\s*\)|\[\s*\]|[☐□▢◻⬜])\s*)?(?:(?:pregunta|reactivo|ejercicio|problema)\s+)?)(\d{1,2})(?=\s*[—–\-.):]|\s)/i
-function cabezaDe(texto: string, z: Rango, numero: number): Rango | null {
+export function cabezaDe(texto: string, z: Rango, numero: number): Rango | null {
   const m = texto.slice(z.inicio, z.fin).match(CABEZA)
   if (!m || Number(m[2]) !== numero) return null
   const inicio = z.inicio + m[1].length

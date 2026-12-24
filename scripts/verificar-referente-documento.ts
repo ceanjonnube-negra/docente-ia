@@ -125,6 +125,28 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       '2d. Validación canónica explícita: mismo documento → válido; conversación propia sin copia todavía → no persistido; otra versión o mensaje ajeno → inválido; lectura fallida, sin conversación o conversación no confirmada → cada uno su estado')
     verificar(referentePermiteEditar('valido') && referentePermiteEditar('no_persistido') && !(['invalido', 'error', 'sin_conversacion', 'conversacion_no_verificada'] as const).some(referentePermiteEditar) && !referentePermiteEditar(null),
       '2e. Solo un referente válido o legítimamente nuevo permite editar')
+    // Autoridad de la procedencia de un mensaje canónico: la del turno (solo la
+    // escribe el servidor), nunca una copia de la fila que el cliente reescribió.
+    {
+      const { marcadorFuentesConfirmadas } = await import('../lib/asistente/textoFinalChat')
+      const ANCLA = `1:${'cd'.repeat(32)}`
+      const F = (x: Record<string, unknown> = {}) => ({ tipo: 'acervo', identidad: 'edu:sep:nuestros-saberes-3', autoridad: 'factual', titulo: 'Nuestros saberes — SEP', url: 'https://conocetuslibros.sep.gob.mx/x.pdf#page=99', pagina: 99, ciclo: null, edicionAnterior: false, nota: 'p. 99', consultadoEn: '2026-12-24T12:00:00.000Z', ...x })
+      const ID = 'turno-0f8594b7-feab-45f8-80ff-01c6309d3bb4'
+      const consultas: string[] = []
+      const sbTablas = (fila: unknown, turno: { data: unknown; error: unknown } | null) => ({ from: (tabla: string) => { consultas.push(tabla); return { select: () => ({ eq: () => ({ maybeSingle: async () => (tabla === 'turnos_chat' ? turno ?? { data: null, error: null } : { data: fila, error: null }) }) }) } } }) as never
+      // La fila quedó reescrita por una copia local desactualizada: sin anclas.
+      const filaDesactualizada = { rol: 'asistente', texto: DOC, contenido: { fuentesConfirmadas: [F()] } }
+      const leer = async (id: string, turno: { data: unknown; error: unknown } | null) => { const f: import('../lib/asistente/fuentesConfirmadas').FuenteAcervo[] = []; consultas.length = 0; const r = await validarReferente(sbTablas(filaDesactualizada, turno), CONV, CONV, { id, texto: DOC }, f); return { r, f, tablas: [...consultas] } }
+      const canonica = await leer(ID, { data: { texto_crudo: `Texto${marcadorFuentesConfirmadas([F({ anclas: [ANCLA] }) as never])}` }, error: null })
+      const sinMarcador = await leer(ID, { data: { texto_crudo: 'Texto sin procedencia' }, error: null })
+      const ilegible = await leer(ID, { data: null, error: { message: 'fallo de red' } })
+      const inexistente = await leer(ID, { data: null, error: null })
+      const historico = await leer('msg-1', null)
+      verificar(canonica.r === 'valido' && canonica.f.length === 1 && JSON.stringify(canonica.f[0].anclas) === JSON.stringify([ANCLA]) && canonica.tablas.includes('turnos_chat')
+          && sinMarcador.r === 'valido' && sinMarcador.f.length === 0 && ilegible.r === 'valido' && ilegible.f.length === 0 && inexistente.f.length === 0
+          && historico.r === 'valido' && historico.f.length === 1 && historico.f[0].anclas === undefined && !historico.tablas.includes('turnos_chat'),
+        '2f. Procedencia AUTORITATIVA de un mensaje canónico: la del turno (con sus anclas), aunque la fila quedó reescrita sin ellas por una copia local desactualizada; turno sin procedencia, ilegible o inexistente → sin fuentes heredables (nunca la copia de la fila); un mensaje que no es de turno sigue leyendo su fila (sin consulta extra)')
+    }
   }
 
   // 3. Nivel0: descriptor en el contexto, regla 24 en la parte cacheada.

@@ -26,6 +26,7 @@ import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
 import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, generaContenidoEducativo, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, type Cita } from '@/lib/acervo/citas'
+import { anclasDeCitas, combinarFuentesAcervo, heredarFuentes, limitarFuentes } from '@/lib/acervo/anclas'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
@@ -171,8 +172,11 @@ const SOLICITA_LISTA_ALUMNOS = /\b(lista(do)?|padr[oó]n)\s+(de\s+)?(mis\s+|los\
 // misma procedencia diferida para que completar_turno_chat la guarde con el
 // mensaje (fuente de verdad: lo que la ruta validó, no el texto).
 function marcarFuentesDelTurno(fuentes: FuenteConfirmada[]): string {
-  if (fuentes.length) diferirFuentesAlTurno(fuentes)
-  return marcadorFuentesConfirmadas(fuentes)
+  // Límites deterministas de persistencia (cantidad y tamaño); sin contenido en el registro.
+  const limite = limitarFuentes(fuentes)
+  if (limite.recorteFuentes || limite.recorteAnclas) console.log(`[FUENTES] recorte fuentes=${limite.recorteFuentes} anclas=${limite.recorteAnclas} total=${limite.fuentes.length}`)
+  if (limite.fuentes.length) diferirFuentesAlTurno(limite.fuentes)
+  return marcadorFuentesConfirmadas(limite.fuentes)
 }
 
 function respuestaTexto(texto: string, marcadorPresentacion = ''): Response {
@@ -1168,12 +1172,23 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Perfil semántico del contenido declarado por Nivel0 (regla 27).
   let perfilContenidoDelTurno: PerfilContenido | null = null
   let origenPerfilDelTurno: 'modelo' | 'inferido' | '-' = '-'
-  const presentarCitasAcervo = (citas: Cita[]): Set<string> => {
+  // Fuentes del acervo del turno fusionadas sin duplicar (misma identidad y
+  // página): `primero` conserva su lugar y absorbe las anclas de su equivalente.
+  const incorporarAcervo = (primero: FuenteAcervo[], despues: FuenteAcervo[]) => {
+    const c = combinarFuentesAcervo(primero, despues)
+    fuentesDelTurno = [...fuentesDelTurno.filter((f) => f.tipo !== 'acervo'), ...c.fuentes]
+    return c
+  }
+  const acervoDelTurno = () => fuentesDelTurno.filter((f): f is FuenteAcervo => f.tipo === 'acervo')
+  // textoFinal: el contenido DEFINITIVO consolidado; las anclas salen solo de
+  // citas aceptadas cuyo renglón está en él (lib/acervo/anclas.ts).
+  const presentarCitasAcervo = (citas: Cita[], textoFinal: string): Set<string> => {
     if (!evidenciaAcervo?.piezas.length) return new Set()
     const { validas, descartadas } = validarCitas(citas, evidenciaAcervo.piezas)
-    const fuentes = fuentesDeCitas(validas, evidenciaAcervo.cicloVigente, new Date().toISOString())
-    fuentesDelTurno = [...fuentesDelTurno, ...fuentes]
-    console.log(`[ACERVO] citas=${citas.length} claves_validas=${[...validas.keys()].join(',') || '-'} fuentes=${fuentes.length} descartadas=${descartadas.map((d) => `${d.clave}:${d.motivo}`).join(' | ') || '-'}`)
+    const anclas = anclasDeCitas(citas, new Set(validas.keys()), textoFinal)
+    const fuentes = fuentesDeCitas(validas, evidenciaAcervo.cicloVigente, new Date().toISOString(), anclas)
+    const c = incorporarAcervo(fuentes, acervoDelTurno())
+    console.log(`[ACERVO] citas=${citas.length} claves_validas=${[...validas.keys()].join(',') || '-'} fuentes=${fuentes.length} descartadas=${descartadas.map((d) => `${d.clave}:${d.motivo}`).join(' | ') || '-'} anclas=${fuentes.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${fuentes.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''}`)
     return new Set(validas.keys())
   }
   // Detector de riesgo factual (observación): solo métricas, sin cambiar la respuesta.
@@ -1621,22 +1636,27 @@ ${partes.claves}` : partes.reactivos
   // vuelven a validar sobre el texto definitivo (validación determinista).
   let cambiosDefinitivos: { antes: string; despues: string }[] = []
   const citasDefinitivas = (citas: Cita[]) => ajustarCitas(citas, cambiosDefinitivos)
-  // Continuidad de fuentes en una edición que conserva todo el contenido
-  // anterior: las fuentes del acervo de la versión anterior (fila canónica,
-  // RLS) siguen respaldándolo aunque no se vuelvan a citar; se marcan como
-  // heredadas. Sin correspondencia demostrable, la política segura de siempre.
-  // reordenado: el contenido es idéntico salvo el orden (edición parcial
-  // «mover», comprobada por el motor de parches).
-  const heredarFuentesDeEdicion = async (anterior: string, nuevo: string, ruta: string, reordenado = false) => {
+  // Continuidad de fuentes en una edición: las fuentes del acervo de la versión
+  // anterior (fila canónica, RLS) se conservan mientras quede intacto lo que
+  // respaldan (lib/acervo/anclas.ts): con anclas, solo las anclas con
+  // correspondencia demostrable (plan: el de la edición parcial, con sus zonas y
+  // su mapeo); sin anclas (históricas), la política de siempre: contenido
+  // conservado o reordenado («mover» de la edición parcial). Nunca se inventa
+  // una asociación ni se traslada a otro fragmento idéntico.
+  const heredarFuentesDeEdicion = async (anterior: string, nuevo: string, ruta: string, plan: PlanEdicion | null = null) => {
     if (!edicionDelReferente || !referente) return
     try {
-      if (!reordenado && !contenidoConservado(anterior, nuevo, contextoEducativoDelTurno)) { console.log(`[FUENTES] ruta=${ruta} herencia=no motivo=contenido_no_conservado`); return }
+      const historica = plan ? plan.cambios.every((c) => c.operacion === 'mover') : contenidoConservado(anterior, nuevo, contextoEducativoDelTurno)
+      const soloHistoricas = fuentesDelReferente.every((f) => f.anclas === undefined)
+      // Sin fuentes con anclas: exactamente la política (y la telemetría) de siempre.
+      if (soloHistoricas && !historica) { console.log(plan ? `[FUENTES] ruta=${ruta} herencia=no motivo=contenido_modificado` : `[FUENTES] ruta=${ruta} herencia=no motivo=contenido_no_conservado`); return }
       if ((await estadoReferentePromise) !== 'valido') { console.log(`[FUENTES] ruta=${ruta} herencia=no motivo=referente_no_valido`); return }
-      const previas = fuentesDelReferente
-      const presentes = new Set(fuentesDelTurno.flatMap((f) => (f.tipo === 'acervo' ? [`${f.identidad}@${f.pagina ?? ''}`] : [])))
-      const heredadas = previas.filter((f) => !presentes.has(`${f.identidad}@${f.pagina ?? ''}`)).map((f) => ({ ...f, heredada: true as const }))
-      if (heredadas.length) fuentesDelTurno = [...fuentesDelTurno, ...heredadas]
-      console.log(`[FUENTES] ruta=${ruta} herencia=si heredadas=${heredadas.length} nuevas=${presentes.size}`)
+      const nuevas = acervoDelTurno().length
+      const { heredadas, resumen: r } = heredarFuentes(fuentesDelReferente, anterior, nuevo, plan, historica)
+      const c = incorporarAcervo(acervoDelTurno(), heredadas)
+      const agregadas = c.fuentes.filter((f) => f.heredada).length
+      if (soloHistoricas) console.log(`[FUENTES] ruta=${ruta} herencia=si heredadas=${agregadas} nuevas=${nuevas}`)
+      else console.log(`[FUENTES] ruta=${ruta} herencia=anclas previas=${r.previas} con_ancla=${r.conAncla} conservadas=${r.conservadas} retiradas=${r.retiradas} anclas_conservadas=${r.anclasConservadas} anclas_invalidadas=${r.anclasInvalidadas} ambiguas=${r.anclasAmbiguas} historicas=${r.historicas} historicas_heredadas=${r.historicasHeredadas} sin_ancla=${r.sinAncla} nuevas=${nuevas} fusionadas=${c.fusionadas} heredadas=${agregadas}`)
     } catch {
       console.log(`[FUENTES] ruta=${ruta} herencia=no motivo=error`)
     }
@@ -3136,12 +3156,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           try { consolidadoDocumento.residuales = residualesDe(texto, { opcionesEsperadas: opcionesSolicitadas(String(mensaje ?? '')), textoMezclado: true }) } catch { consolidadoDocumento.residuales = [] }
           diferirResidualesAlTurno(consolidadoDocumento.residuales)
         }
-        observarPrecision(texto, citasDefinitivas(citasDocumento?.citas ?? []), citasDocumento ? presentarCitasAcervo(citasDefinitivas(citasDocumento.citas)) : new Set(), 'documento', edicionDelReferente && referente ? referente.texto : null)
-        if (edicionDelReferente && referente && parcialDelTurno) {
-          // Misma política conservadora que la edición parcial en el chat.
-          if (parcialDelTurno.cambios.every((c) => c.operacion === 'mover')) await heredarFuentesDeEdicion(referente.texto, texto, 'parcial', true)
-          else console.log('[FUENTES] ruta=parcial herencia=no motivo=contenido_modificado')
-        }
+        observarPrecision(texto, citasDefinitivas(citasDocumento?.citas ?? []), citasDocumento ? presentarCitasAcervo(citasDefinitivas(citasDocumento.citas), texto) : new Set(), 'documento', edicionDelReferente && referente ? referente.texto : null)
+        // Misma política que la edición parcial en el chat (anclas con el plan).
+        if (edicionDelReferente && referente && parcialDelTurno) await heredarFuentesDeEdicion(referente.texto, texto, 'parcial', parcialDelTurno)
         else if (edicionDelReferente && referente) await heredarFuentesDeEdicion(referente.texto, texto, 'documento')
         const marcaFuentesAcervo = fuentesDelTurno.some((f) => f.tipo === 'acervo') ? marcarFuentesDelTurno(fuentesDelTurno.filter((f) => f.tipo === 'acervo')) : ''
         // Documento nuevo con formato explícito, confirmado de forma
@@ -3747,13 +3764,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           if (retenido || !plan.generar.length) { definitivoEmitido = true; controller.enqueue(encoder.encode(textoEntregado)) }
           else controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(textoEntregado, 'utf-8').toString('base64')}]]`))
           if ('texto' in editado && editado.residuales.length) controller.enqueue(encoder.encode(marcadorResiduales(editado.residuales)))
-          // Política conservadora de fuentes: solo un reordenamiento (contenido
-          // idéntico) conserva las fuentes anteriores; cualquier contenido
-          // modificado, eliminado o generado no las hereda sin respaldo.
-          if ('texto' in editado) {
-            if (plan.cambios.every((c) => c.operacion === 'mover')) await heredarFuentesDeEdicion(referente.texto, textoEntregado, 'parcial', true)
-            else console.log('[FUENTES] ruta=parcial herencia=no motivo=contenido_modificado')
-          }
+          // Fuentes: con anclas, se conserva lo que respalda contenido intacto
+          // según las zonas y el mapeo del plan; sin anclas, solo un
+          // reordenamiento (contenido idéntico) las conserva.
+          if ('texto' in editado) await heredarFuentesDeEdicion(referente.texto, textoEntregado, 'parcial', plan)
         } else if (edicionDelReferente && referente && anexoDelTurno) {
           // Ampliación por anexo: el fragmento NUNCA se entrega ni se guarda
           // como documento; solo el documento completo ensamblado.
@@ -3829,7 +3843,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         } else {
         agregarReferenciasMencionadas(textoVisible)
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
-        observarPrecision(textoEntregado, citasDefinitivas(filtroCitas?.citas ?? []), filtroCitas ? presentarCitasAcervo(citasDefinitivas(filtroCitas.citas)) : new Set(), 'chat', edicionDelReferente && referente ? referente.texto : null)
+        observarPrecision(textoEntregado, citasDefinitivas(filtroCitas?.citas ?? []), filtroCitas ? presentarCitasAcervo(citasDefinitivas(filtroCitas.citas), textoEntregado) : new Set(), 'chat', edicionDelReferente && referente ? referente.texto : null)
         }
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcarFuentesDelTurno(fuentesDelTurno)))
         if (presentacionDelTurno && userId) {
