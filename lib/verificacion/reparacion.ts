@@ -795,11 +795,12 @@ export type LlamadaReparacion =
   | { datos: Record<string, unknown>; uso: { entrada: number; salida: number }; costoUsd: number | null }
   | { fallo: string; uso: { entrada: number; salida: number }; costoUsd: number | null }
   | { excepcion: string; cancelada: boolean }
-export async function llamarModeloReparacion(cliente: ClienteMensajes, p: { system: string; contenido: string; esquema: unknown; esfuerzo: 'low' | 'medium'; tokensSalida: number; tiempoMs: number; senal?: AbortSignal }): Promise<LlamadaReparacion> {
+// modelo: solo para evaluación controlada; el flujo operativo usa MODELO_REPARACION.
+export async function llamarModeloReparacion(cliente: ClienteMensajes, p: { system: string; contenido: string; esquema: unknown; esfuerzo: 'low' | 'medium'; tokensSalida: number; tiempoMs: number; senal?: AbortSignal; modelo?: string }): Promise<LlamadaReparacion> {
   let respuesta: RespuestaModelo
   try {
     respuesta = await cliente.messages.create({
-      model: MODELO_REPARACION,
+      model: p.modelo ?? MODELO_REPARACION,
       max_tokens: p.tokensSalida,
       system: p.system,
       output_config: { effort: p.esfuerzo, format: { type: 'json_schema', schema: p.esquema } },
@@ -809,7 +810,7 @@ export async function llamarModeloReparacion(cliente: ClienteMensajes, p: { syst
     return { excepcion: motivoErrorApi(e), cancelada: !!p.senal?.aborted }
   }
   const uso = { entrada: respuesta.usage?.input_tokens ?? 0, salida: respuesta.usage?.output_tokens ?? 0 }
-  const costoUsd = respuesta.usage ? costoEstimadoUsd(MODELO_REPARACION, { entrada: uso.entrada, salida: uso.salida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) : null
+  const costoUsd = respuesta.usage ? costoEstimadoUsd(p.modelo ?? MODELO_REPARACION, { entrada: uso.entrada, salida: uso.salida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) : null
   if (respuesta.stop_reason === 'max_tokens') return { fallo: 'truncado', uso, costoUsd }
   if (respuesta.stop_reason === 'refusal') return { fallo: 'negativa', uso, costoUsd }
   let datos: unknown

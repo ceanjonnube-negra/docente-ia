@@ -1406,8 +1406,50 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves', 'tecnico_cientifico'], riesgo: 'alto' } })]; generado = AGUA
     await enviar('Elabora un examen de 6 preguntas de opción múltiple sobre los estados del agua para tercer grado, con clave de respuestas', { historial: [] })
     const regAgua = [...registro]
-    verificar(llamadasRevision.length === 1 && /### Reactivo 3\n/.test(llamadasRevision[0]) && /### Reactivo 6\n/.test(llamadasRevision[0]) && /Revisión de precisión/.test(llamadasRevision[0]) && regAgua.some((l) => l.includes('via=semantica') && l.includes('r3.precision')),
-      '17o. Examen real de los estados del agua: R3 y R6 llegan a la revisión como candidaturas de precisión, en UNA sola llamada')
+    verificar(llamadasRevision.length === 1 && /### Reactivo 3\n/.test(llamadasRevision[0]) && /### Reactivo 6\n/.test(llamadasRevision[0]) && /Revisión conceptual \(candidatura del sistema, NO un defecto\)/.test(llamadasRevision[0])
+        && !/Evidencia verificada del turno/.test(llamadasRevision[0]) && regAgua.some((l) => l.includes('via=semantica') && l.includes('r3.conceptual')) && regAgua.some((l) => /^\[SELECCION_CONCEPTUAL\] ruta=chat .*seleccionadas=\d/.test(l)),
+      '17o. Examen real de los estados del agua: R3 y R6 llegan a la revisión como candidaturas CONCEPTUALES de la selección (contrato de la fase 2, antes candidaturas léxicas de precisión), en UNA sola llamada y sin el bloque global de evidencia')
+    // ---------- Fase 2: revisor conceptual con la selección (examen real de la Independencia, 24-dic) ----------
+    {
+      const IND = readFileSync('scripts/fixtures/ediciones/r27-t1-independencia.txt', 'utf8')
+      const lin = (ini: string) => IND.split('\n').find((l) => l.startsWith(ini))!
+      const E7 = lin('7. ¿Cómo se llaman los tratados'), X7 = lin("Iturbide e Juan O'Donojú se reunieron en Córdoba")
+      const E7n = "7. ¿Cómo se llaman los tratados que firmaron Agustín de Iturbide y Juan O'Donojú en 1821?"
+      const X7n = "Iturbide y Juan O'Donojú firmaron en Córdoba, Veracruz, los tratados que ratificaron el Plan de Iguala; el reconocimiento oficial de España llegó hasta 1836."
+      const generar = async (ruta: typeof revisionRuta) => {
+        llamadasRevision = []; revisionRuta = ruta
+        canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves', 'factual'], riesgo: 'alto' } })]; generado = IND
+        const r = await enviar('Elabora un examen de Historia para cuarto grado sobre la consumación de la Independencia, con clave de respuestas', { historial: [] })
+        return { m: mensajeDeRespuesta(r.texto)?.texto ?? '', reg: [...registro], prompt: llamadasRevision[0] ?? '', llamadas: llamadasRevision.length }
+      }
+      const base = await generar(() => ({ reactivos: [] }))
+      const coherente = await generar((zonas) => ({ reactivos: [{ numero: 7, veredicto: 'corregir', dimension: 'factual', motivo: 'premisa_incorrecta', problema: 'España no reconoció la independencia en Córdoba', resolucion: 'completa', impacto: 'aprendizaje', zonas: [{ id: 'R7', contenido: zonas.R7.replace(E7, E7n) }, { id: 'R7.clave', contenido: zonas['R7.clave'].replace(X7, X7n) }] }] }))
+      const aislada = await generar((zonas) => ({ reactivos: [{ numero: 7, veredicto: 'corregir', dimension: 'factual', motivo: 'premisa_incorrecta', problema: 'España no reconoció la independencia en Córdoba', resolucion: 'completa', impacto: 'aprendizaje', zonas: [{ id: 'R7', contenido: zonas.R7.replace(E7, E7n) }] }] }))
+      const incierto = await generar(() => ({ reactivos: [{ numero: 7, veredicto: 'incierto', dimension: 'factual', motivo: 'sin_defecto', zonas: [] }] }))
+      const resid = (t: string) => (mensajeDeRespuesta(t)?.residuales ?? []) as { reactivo: number; defecto: string }[]
+      verificar(base.llamadas === 1 && base.prompt.includes('### Reactivo 7\n') && base.prompt.includes('Revisión conceptual (candidatura del sistema, NO un defecto): el enunciado afirma una premisa') && /Zonas que puedes cambiar: R7, R7\.clave \(aspectos: enunciado, opciones, clave, explicacion\)/.test(base.prompt)
+          && !base.prompt.includes('Evidencia verificada del turno') && !base.prompt.includes(lin('Que el alumno')) && (base.prompt.match(/### Reactivo \d+\n/g) ?? []).length < 10 && base.reg.some((l) => /^\[SELECCION_CONCEPTUAL\] ruta=chat .*criticas=0/.test(l)),
+        '17bc. Fase 2: la revisión recibe SOLO las unidades seleccionadas con su contexto (el enunciado con premisa puede corregirse como unidad con su clave y explicación) y la evidencia por unidad: ni el material completo ni el bloque global de evidencia, en una sola llamada')
+      verificar(coherente.m.includes(E7n) && coherente.m.includes(X7n) && !coherente.m.includes(E7) && coherente.m.replace(E7n, E7).replace(X7n, X7) === base.m && coherente.reg.some((l) => l.includes('via=semantica') && l.includes('completas=1') && l.includes('r7.conceptual.completa.premisa_incorrecta')),
+        '17bd. Corrección conceptual COHERENTE (premisa del enunciado + su explicación, misma respuesta correcta): se acepta; todo lo demás queda byte a byte como sin corrección')
+      verificar(aislada.m === base.m && aislada.reg.some((l) => l.includes('r7.conceptual.rechazada.explicacion_sin_actualizar')) && resid(base.m).every((x) => !(x.reactivo === 7)) && aislada.reg.some((l) => /residuales_semanticos=1/.test(l)),
+        '17be. Corrección AISLADA (cambia el enunciado y deja la explicación contradiciéndolo): se rechaza como unidad incoherente; el contenido queda intacto y el defecto confirmado queda como observación (afirmación que conviene revisar)')
+      verificar(incierto.m === base.m && incierto.reg.some((l) => l.includes('r7.conceptual.descartada.incierto')) && !incierto.reg.some((l) => /residuales_semanticos=[1-9]/.test(l)),
+        '17bf. «incierto»: sin juicio seguro no se cambia ni se avisa nada (la ausencia de evidencia no es falsedad)')
+      // Fase 2B: autoevaluación estructurada (misma llamada) y duda relevante.
+      const parcial = await generar((zonas) => ({ reactivos: [{ numero: 7, veredicto: 'corregir', dimension: 'factual', motivo: 'premisa_incorrecta', problema: 'España no reconoció la independencia en Córdoba', resolucion: 'parcial', impacto: 'aprendizaje', zonas: [{ id: 'R7', contenido: zonas.R7.replace(E7, E7n) }, { id: 'R7.clave', contenido: zonas['R7.clave'].replace(X7, X7n) }] }] }))
+      const dudaRelevante = await generar(() => ({ reactivos: [{ numero: 5, veredicto: 'incierto', dimension: 'factual', motivo: 'certeza_injustificada', problema: 'presenta como indiscutible un hecho que los historiadores debaten', resolucion: 'no_aplica', impacto: 'aprendizaje', zonas: [] }] }))
+      const dudaGenerica = await generar(() => ({ reactivos: [{ numero: 5, veredicto: 'incierto', dimension: 'factual', motivo: 'sin_defecto', problema: '', resolucion: 'no_aplica', impacto: 'ninguno', zonas: [] }] }))
+      verificar(parcial.m === base.m && parcial.reg.some((l) => l.includes('r7.conceptual.rechazada.resolucion_parcial')) && parcial.reg.some((l) => /residuales_semanticos=1/.test(l)),
+        '17bg. Fase 2B: una corrección conceptual que el propio revisor declara PARCIAL no se aplica aunque supere los validadores estructurales: contenido intacto y observación visible')
+      verificar(dudaRelevante.m === base.m && dudaRelevante.reg.some((l) => l.includes('r5.conceptual.pendiente.incierto_relevante') && /residuales_semanticos=1/.test(l))
+          && dudaGenerica.m === base.m && dudaGenerica.reg.some((l) => l.includes('r5.conceptual.descartada.incierto') && /residuales_semanticos=0/.test(l)),
+        '17bh. Fase 2B: una incertidumbre RELEVANTE con motivo concreto (puede enseñar algo inexacto) deja la observación «afirmación que conviene revisar» sin tocar el contenido; una incertidumbre genérica no genera aviso')
+      const { instruccionesRevisionSemantica } = await import('../lib/chat/edicionParcial')
+      verificar(!/acatempan|c[oó]rdoba|iturbide|evapora|liofiliz|sublima|estaciones del a[nñ]o/i.test(instruccionesRevisionSemantica()) && /siembres dudas sobre hechos bien establecidos/.test(instruccionesRevisionSemantica()),
+        '17bi. Fase 2B: el criterio de certeza es general (ninguna regla de los casos de evaluación en las instrucciones) y prohíbe sembrar dudas sobre hechos bien establecidos')
+      revisionRuta = null
+    }
     // Dictado literal en una ampliación: el reactivo dictado no se modifica; su defecto comprobado queda como aviso.
     const dictado = '7. ¿Cuál es el planeta más cercano al Sol?\n\na) Mercurio\nb) Venus\nc) Mercurio\nd) Marte'
     llamadasRevision = []; revisionRuta = () => ({ reactivos: [{ numero: 7, veredicto: 'corregir', motivo: 'opciones_equivalentes', zonas: [{ id: 'R7', contenido: dictado.replace('c) Mercurio', 'c) Tierra') }] }] })
@@ -1595,7 +1637,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   }
 
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
-  verificar(/Una sola observación por material \(V4 o la anterior, nunca ambas\)/.test(ruta) && /if \(observacionActiva\(\) && !observacionDelTurno\)/.test(ruta) && !/\(observacionActiva\(\) \|\| semanticaActiva\(\)\)/.test(ruta), '14g. Una sola observación por material, solo con su propia bandera: CORRECCION_SEMANTICA ya no activa V4 (es el interruptor de la revisión localizada; nunca ambas)')
+  verificar(/Una sola observación por material, con la MISMA evidencia evaluada que el modo operativo/.test(ruta) && /if \(observacionActiva\(\) && !observacionDelTurno\)/.test(ruta) && !/\(observacionActiva\(\) \|\| semanticaActiva\(\)\)/.test(ruta), '14g. Una sola observación por material, solo con su propia bandera y con la misma evidencia evaluada que el modo operativo: CORRECCION_SEMANTICA es el interruptor del modo operativo (nunca ambas revisiones pagadas)')
   verificar(/generaContenidoEducativo\(\{ intencion: clasificacion\.intencion_principal/.test(ruta) && /observacionDelTurno = \{ texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo/.test(ruta) && !/if \(!evidenciaAcervo\) return\n/.test(ruta),
     '5d. La observación del verificador se programa en toda generación educativa (con o sin evidencia), no solo cuando hubo acervo')
   verificar(/perfil: perfilContenidoDelTurno/.test(ruta) && /perfilContenidoDelTurno = clasificacion\.perfil_contenido/.test(ruta), '5e. El perfil del contenido llega a la observación desde la misma clasificación')

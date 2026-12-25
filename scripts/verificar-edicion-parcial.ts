@@ -539,6 +539,18 @@ verificar(detalles.every((d) => d.ok), '21e. Claves inválidas → rechazo segur
   console.info(`   · bloque en la parte cacheable: ${BLOQUE_CALIDAD_VERIFICABLE.length} caracteres (≈ ${Math.round(BLOQUE_CALIDAD_VERIFICABLE.length / 4)} tokens estimados)`)
   verificar(veces === 1 && SISTEMA_CHAT_ESTATICO.indexOf(BLOQUE_CALIDAD_VERIFICABLE) > SISTEMA_CHAT_ESTATICO.indexOf('CUESTIONARIO (pidió un cuestionario)'),
     '22c. El bloque va UNA vez en el sistema estático (cacheable), junto a los formatos de examen, actividad y cuestionario')
+  // Fase 3: calidad preventiva del contenido dentro del MISMO bloque (sin otro sistema de instrucciones).
+  {
+    const contenido = CRITERIOS_CALIDAD.find((c) => c.id === 'contenido')!
+    const parteContenido = BLOQUE_CALIDAD_VERIFICABLE.slice(0, BLOQUE_CALIDAD_VERIFICABLE.indexOf('Reactivos —'))
+    verificar(!!contenido && criterioDeDefecto('afirmacion_dudosa') === contenido && conteoPorCriterio([{ defecto: 'afirmacion_dudosa' }]) === 'contenido:1' && !DEFECTOS_FUERA_DE_CRITERIOS.includes('afirmacion_dudosa')
+        && parteContenido.includes(contenido.texto) && /de preescolar a secundaria y en cualquier campo formativo/.test(parteContenido) && BLOQUE_CALIDAD_VERIFICABLE.split(contenido.texto).length === 2
+        && ['término preciso', 'acontecimientos relacionados', 'atribuyas un hecho a quien no lo hizo', 'causas son las correctas', 'generalización', 'interpretaciones e hipótesis', 'cambia con el tiempo', 'sin sembrar dudas sobre lo bien establecido', 'respalda datos, no su interpretación', 'simplificación para el grado', 'ortografía'].every((f) => contenido.texto.includes(f))
+        && /Cada distractor es plausible e inequívocamente incorrecto/.test(BLOQUE_CALIDAD_VERIFICABLE)
+        && !/acatempan|c[oó]rdoba|iturbide|evapora|liofiliz|sublima|colón|dinosaur|asteroide|5 de mayo|fracci[oó]n/i.test(contenido.texto),
+      '22g. Fase 3: el principio de contenido (exactitud, término, causalidad, hechos/interpretaciones/hipótesis, prudencia sin dudas artificiales, evidencia, grado, ortografía) va UNA vez en el bloque existente, para todo nivel y campo, ligado al defecto que señala la revisión (afirmacion_dudosa), sin reglas de los casos del corpus')
+    console.info(`   · bloque completo: ${BLOQUE_CALIDAD_VERIFICABLE.length} caracteres (contenido ${contenido.texto.length})`)
+  }
   const pAnexo = construirPromptAnexo(V7, 'Agrega tres', { existentes: 12, cantidad: 3, modo: 'agrupada', tituloClaves: '🔑 CLAVE DE RESPUESTAS CON EXPLICACIONES', tituloPuntaje: null })
   const pReactivo = construirPromptParcial('x', zonasParaPrompt(V7, ps))
   const dS = planificarEdicion(V7, { cambios: [{ operacion: 'reformular', objetivo: ['S3'] }] } as never)

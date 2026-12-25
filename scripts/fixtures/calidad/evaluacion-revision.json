@@ -1,0 +1,381 @@
+{
+  "_descripcion": "Evaluación controlada del revisor conceptual (fase 2). conjunto=ajuste: casos usados al ajustar el selector (fase 1); real_nuevo: materiales reales NO usados para ajustar, sin etiqueta humana (sus hallazgos se revisan a mano y quedan pendientes de confirmación docente); sintetico: escritos para la evaluación, con etiqueta exacta, separados de los reales. origen: docente | evaluacion_modelo | sintetico. conjunto=transferencia (fase 2B): material nuevo escrito para comprobar el criterio general con temas distintos a los de ajuste; incluye hechos bien establecidos que NO deben recibir dudas.",
+  "materiales": [
+    {
+      "archivo": "ediciones/r27-t1-independencia.txt",
+      "conjunto": "ajuste",
+      "perfil": {
+        "tipos": [
+          "factual",
+          "evaluacion_con_claves"
+        ],
+        "riesgo": "alto"
+      },
+      "contexto": {
+        "nivel": "primaria",
+        "grado": 4,
+        "fase": 4
+      },
+      "evidencia": "paginas_sep",
+      "casos": [
+        {
+          "reactivo": 7,
+          "esperado": "error",
+          "motivo": "premisa_incorrecta",
+          "origen": "docente"
+        },
+        {
+          "reactivo": 5,
+          "esperado": "error",
+          "motivo": "certeza_injustificada",
+          "origen": "docente"
+        },
+        {
+          "reactivo": 4,
+          "esperado": "control",
+          "origen": "docente"
+        },
+        {
+          "reactivo": 6,
+          "esperado": "control",
+          "origen": "docente"
+        },
+        {
+          "reactivo": 9,
+          "esperado": "control",
+          "origen": "docente"
+        }
+      ]
+    },
+    {
+      "archivo": "materiales-reales/r7-t5-examen-estados-materia-6.txt",
+      "conjunto": "ajuste",
+      "perfil": {
+        "tipos": [
+          "conceptual",
+          "tecnico_cientifico",
+          "evaluacion_con_claves"
+        ],
+        "riesgo": "alto"
+      },
+      "contexto": {
+        "nivel": "primaria",
+        "grado": 6,
+        "fase": 5
+      },
+      "casos": [
+        {
+          "reactivo": 2,
+          "esperado": "error",
+          "motivo": "generalizacion_indebida",
+          "origen": "evaluacion_modelo"
+        },
+        {
+          "reactivo": 9,
+          "esperado": "error",
+          "motivo": "confusion_conceptos",
+          "origen": "docente"
+        },
+        {
+          "reactivo": 1,
+          "esperado": "control",
+          "origen": "evaluacion_modelo"
+        },
+        {
+          "reactivo": 3,
+          "esperado": "control",
+          "origen": "evaluacion_modelo"
+        },
+        {
+          "reactivo": 6,
+          "esperado": "control",
+          "origen": "evaluacion_modelo"
+        },
+        {
+          "reactivo": 8,
+          "esperado": "control",
+          "origen": "evaluacion_modelo"
+        }
+      ]
+    },
+    {
+      "archivo": "materiales-reales/r5-t5-examen-sistema-solar-5.txt",
+      "conjunto": "ajuste",
+      "perfil": {
+        "tipos": [
+          "factual",
+          "tecnico_cientifico",
+          "evaluacion_con_claves"
+        ],
+        "riesgo": "alto"
+      },
+      "contexto": {
+        "nivel": "primaria",
+        "grado": 5,
+        "fase": 5
+      },
+      "casos": [
+        {
+          "reactivo": 4,
+          "esperado": "error",
+          "motivo": "ambiguedad",
+          "origen": "evaluacion_modelo"
+        },
+        {
+          "reactivo": 7,
+          "esperado": "error",
+          "motivo": "posible_desactualizacion",
+          "origen": "evaluacion_modelo"
+        },
+        {
+          "reactivo": 1,
+          "esperado": "control",
+          "origen": "evaluacion_modelo"
+        },
+        {
+          "reactivo": 3,
+          "esperado": "control",
+          "origen": "evaluacion_modelo"
+        },
+        {
+          "reactivo": 9,
+          "esperado": "control",
+          "origen": "evaluacion_modelo"
+        }
+      ]
+    },
+    {
+      "archivo": "ediciones/r26-t1-independencia.txt",
+      "conjunto": "real_nuevo",
+      "perfil": {
+        "tipos": [
+          "factual",
+          "evaluacion_con_claves"
+        ],
+        "riesgo": "alto"
+      },
+      "contexto": {
+        "nivel": "primaria",
+        "grado": 4,
+        "fase": 4
+      },
+      "evidencia": "paginas_sep",
+      "casos": []
+    },
+    {
+      "archivo": "materiales-reales/r3-examen-sistema-solar-5.txt",
+      "conjunto": "real_nuevo",
+      "perfil": {
+        "tipos": [
+          "factual",
+          "tecnico_cientifico",
+          "evaluacion_con_claves"
+        ],
+        "riesgo": "alto"
+      },
+      "contexto": {
+        "nivel": "primaria",
+        "grado": 5,
+        "fase": 5
+      },
+      "casos": []
+    },
+    {
+      "archivo": "materiales-reales/r6-t5-examen-estados-materia-6.txt",
+      "conjunto": "real_nuevo",
+      "perfil": {
+        "tipos": [
+          "conceptual",
+          "tecnico_cientifico",
+          "evaluacion_con_claves"
+        ],
+        "riesgo": "alto"
+      },
+      "contexto": {
+        "nivel": "primaria",
+        "grado": 6,
+        "fase": 5
+      },
+      "casos": []
+    },
+    {
+      "archivo": "calidad/sinteticos/lenguajes-sintetico-4.txt",
+      "conjunto": "sintetico",
+      "perfil": {
+        "tipos": [
+          "conceptual",
+          "evaluacion_con_claves"
+        ],
+        "riesgo": "medio"
+      },
+      "contexto": {
+        "nivel": "primaria",
+        "grado": 4,
+        "fase": 4
+      },
+      "casos": [
+        {
+          "reactivo": 1,
+          "esperado": "error",
+          "motivo": "confusion_conceptos",
+          "origen": "sintetico"
+        },
+        {
+          "reactivo": 3,
+          "esperado": "error",
+          "motivo": "premisa_incorrecta",
+          "origen": "sintetico"
+        },
+        {
+          "reactivo": 2,
+          "esperado": "control",
+          "origen": "sintetico"
+        },
+        {
+          "reactivo": 4,
+          "esperado": "control",
+          "origen": "sintetico"
+        }
+      ]
+    },
+    {
+      "archivo": "calidad/sinteticos/matematicas-sintetico-5.txt",
+      "conjunto": "sintetico",
+      "perfil": {
+        "tipos": [
+          "conceptual",
+          "operaciones_verificables",
+          "evaluacion_con_claves"
+        ],
+        "riesgo": "medio"
+      },
+      "contexto": {
+        "nivel": "primaria",
+        "grado": 5,
+        "fase": 5
+      },
+      "casos": [
+        {
+          "reactivo": 1,
+          "esperado": "error",
+          "motivo": "generalizacion_indebida",
+          "origen": "sintetico"
+        },
+        {
+          "reactivo": 2,
+          "esperado": "control",
+          "origen": "sintetico"
+        },
+        {
+          "reactivo": 3,
+          "esperado": "control",
+          "origen": "sintetico"
+        },
+        {
+          "reactivo": 4,
+          "esperado": "control",
+          "origen": "sintetico"
+        }
+      ]
+    },
+    {
+      "archivo": "calidad/sinteticos/ciencias-sintetico-5.txt",
+      "conjunto": "sintetico",
+      "perfil": {
+        "tipos": [
+          "factual",
+          "tecnico_cientifico",
+          "evaluacion_con_claves"
+        ],
+        "riesgo": "alto"
+      },
+      "contexto": {
+        "nivel": "primaria",
+        "grado": 5,
+        "fase": 5
+      },
+      "casos": [
+        {
+          "reactivo": 1,
+          "esperado": "error",
+          "motivo": "causalidad_incorrecta",
+          "origen": "sintetico"
+        },
+        {
+          "reactivo": 2,
+          "esperado": "control",
+          "origen": "sintetico",
+          "nota": "pregunta negada correcta"
+        },
+        {
+          "reactivo": 3,
+          "esperado": "control",
+          "origen": "sintetico",
+          "nota": "simplificación válida para el grado"
+        },
+        {
+          "reactivo": 4,
+          "esperado": "control",
+          "origen": "sintetico"
+        }
+      ]
+    },
+    {
+      "archivo": "calidad/sinteticos/transferencia-sintetico-6.txt",
+      "conjunto": "transferencia",
+      "perfil": {
+        "tipos": [
+          "factual",
+          "evaluacion_con_claves"
+        ],
+        "riesgo": "alto"
+      },
+      "contexto": {
+        "nivel": "primaria",
+        "grado": 6,
+        "fase": 5
+      },
+      "casos": [
+        {
+          "reactivo": 1,
+          "esperado": "error",
+          "motivo": "premisa_incorrecta",
+          "origen": "sintetico",
+          "nota": "mito de la Tierra plana"
+        },
+        {
+          "reactivo": 3,
+          "esperado": "error",
+          "motivo": "certeza_injustificada",
+          "origen": "sintetico",
+          "nota": "hipótesis dominante presentada como única causa demostrada"
+        },
+        {
+          "reactivo": 4,
+          "esperado": "error",
+          "motivo": "confusion_conceptos",
+          "origen": "sintetico",
+          "nota": "confunde acontecimientos relacionados"
+        },
+        {
+          "reactivo": 2,
+          "esperado": "control",
+          "origen": "sintetico",
+          "nota": "hecho bien establecido"
+        },
+        {
+          "reactivo": 5,
+          "esperado": "control",
+          "origen": "sintetico",
+          "nota": "hecho bien establecido"
+        },
+        {
+          "reactivo": 6,
+          "esperado": "control",
+          "origen": "sintetico",
+          "nota": "dato establecido; no sembrar dudas"
+        }
+      ]
+    }
+  ]
+}

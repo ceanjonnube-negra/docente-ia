@@ -129,13 +129,3 @@ export function senalesDeRevision(oracion: string): SenalRevision[] {
   const n = normalRevision(oracion)
   return PATRONES_REVISION.filter(([, r]) => r.test(n)).map(([k]) => k)
 }
-// Lista breve para el verificador: oraciones marcadas por zona de reactivo
-// (bloque + su explicación en la clave), con tope por reactivo y total.
-export function senalesParaRevision(zonas: { numero: number; texto: string }[], o: { porReactivo?: number; total?: number } = {}): string {
-  const lineas: string[] = []
-  for (const z of zonas) {
-    const marcadas = afirmacionesDe(z.texto).filter((x) => x.length > 25).map((x) => ({ x, s: senalesDeRevision(x) })).filter((y) => y.s.length).slice(0, o.porReactivo ?? 4)
-    for (const y of marcadas) lineas.push(`R${z.numero} [${y.s.join(', ')}] «${y.x.slice(0, 150)}»`)
-  }
-  return lineas.slice(0, o.total ?? 60).join('\n')
-}

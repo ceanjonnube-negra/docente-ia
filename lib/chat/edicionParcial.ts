@@ -29,6 +29,7 @@ import { distractoresCondicionados, reactivosDe, senalesSemanticas } from '../ve
 import { costoEstimadoUsd } from '../asistente/telemetriaUso'
 import { afirmacionesDe, senalesDeRevision } from '../acervo/riesgo'
 import type { ContextoEducativo } from '../acervo/evidencia'
+import type { SeleccionConceptual } from '../verificacion/seleccionConceptual'
 import { MAXIMO_RESIDUALES, type Residual } from '../verificacion/advertencia'
 
 // ---------- Mapa del documento ----------
@@ -1379,9 +1380,13 @@ export const LIMITES_SEMANTICA = { tiempoMs: 20_000, tokensSalida: 8_000, reserv
 // Prioridad: defectos comprobados → contradicciones (dependencias de una
 // sustitución) → afirmaciones de riesgo factual o conceptual (precisión) →
 // señales de posible deterioro pedagógico (distractores condicionados).
-export type MotivoSeleccion = 'defecto' | 'dependencia' | 'precision' | 'senal'
-const PRIORIDAD: Record<MotivoSeleccion, number> = { defecto: 0, dependencia: 1, precision: 2, senal: 3 }
-type Incidencia = { numero: number; motivo: MotivoSeleccion; defectos: string[]; senales: { letra: string; tipo: string }[]; dependencia: boolean; precision: { senales: string[]; oraciones: string[] } | null }
+export type MotivoSeleccion = 'defecto' | 'dependencia' | 'conceptual' | 'precision' | 'senal'
+const PRIORIDAD: Record<MotivoSeleccion, number> = { defecto: 0, dependencia: 1, conceptual: 2, precision: 3, senal: 4 }
+// conceptual: unidad elegida por la selección conceptual (lib/verificacion/
+// seleccionConceptual.ts) con sus razones y SU evidencia del turno (estado y
+// extracto); una candidatura, nunca un veredicto.
+type IncidenciaConceptual = { razones: string[]; estado: string; evidencias: { estado: string; extracto: string; procedencia: string }[]; premisa: boolean }
+type Incidencia = { numero: number; motivo: MotivoSeleccion; defectos: string[]; senales: { letra: string; tipo: string }[]; dependencia: boolean; precision: { senales: string[]; oraciones: string[] } | null; conceptual?: IncidenciaConceptual | null }
 // Señales del analizador de precisión (riesgo.ts) que proponen un reactivo a
 // revisión: definiciones o equivalencias, condiciones necesarias, absolutos y
 // generalizaciones de clase (marcadores del idioma, sin temas). Una señal es
@@ -1400,9 +1405,10 @@ function candidatosDePrecision(texto: string): { numero: number; senales: string
 // defectos comprobados desaparecieron según los validadores; «modelo»: solo
 // el criterio del modelo (señales o dependencias: que una señal léxica ya no
 // aparezca NO es una corrección comprobada).
-export type ResultadoRevisionReactivo = { numero: number; motivo: MotivoSeleccion; resultado: 'completa' | 'parcial' | 'descartada' | 'rechazada' | 'pendiente' | 'omitida'; detalle: string; confirmadoPorModelo?: boolean; validacion?: 'determinista' | 'modelo' }
+export type ResultadoRevisionReactivo = { numero: number; motivo: MotivoSeleccion; resultado: 'completa' | 'parcial' | 'descartada' | 'rechazada' | 'pendiente' | 'omitida'; detalle: string; dimension?: string; resolucion?: string; confirmadoPorModelo?: boolean; validacion?: 'determinista' | 'modelo' }
 export type ResultadoRevisionSemantica = {
   texto: string
+  modo: 'operativo' | 'observacion'
   estado: 'sin_incidencias' | 'revisada' | 'omitida' | 'error'
   motivoError?: string
   seleccionados: number
@@ -1437,6 +1443,25 @@ export function incidenciasSemanticas(texto: string, reparacion: Pick<ResultadoR
 }
 const distractoresDe = (r: Reactivo) => distractoresCondicionados(r)
 
+// Incidencias deterministas + unidades de reactivo elegidas por la selección
+// conceptual (la prosa no se corrige en el flujo operativo). Orden: prioridad
+// del motivo y, entre conceptuales, la prioridad de la selección.
+export function conSeleccionConceptual(incidencias: Incidencia[], seleccion: Pick<SeleccionConceptual, 'seleccionadas' | 'evidencias'>): Incidencia[] {
+  const porNumero = new Map(incidencias.map((x) => [x.numero, { ...x }]))
+  const prioridad = new Map<number, number>()
+  for (const u of seleccion.seleccionadas) {
+    if (u.reactivo === null) continue
+    const x = porNumero.get(u.reactivo) ?? { numero: u.reactivo, motivo: 'conceptual' as MotivoSeleccion, defectos: [], senales: [], dependencia: false, precision: null }
+    // Una incidencia determinista conserva su motivo (es más específica); la selección le agrega su contexto.
+    x.conceptual = { razones: u.razones, estado: u.estadoEvidencia, premisa: u.razones.includes('premisa'), evidencias: u.evidencias.flatMap((id) => { const e = seleccion.evidencias.find((y) => y.id === id); return e ? [{ estado: e.estado, extracto: e.extracto, procedencia: e.procedencia }] : [] }) }
+    porNumero.set(u.reactivo, x)
+    prioridad.set(u.reactivo, u.prioridad)
+  }
+  return [...porNumero.values()].sort((a, b) => PRIORIDAD[a.motivo] - PRIORIDAD[b.motivo] || (prioridad.get(b.numero) ?? 0) - (prioridad.get(a.numero) ?? 0) || a.numero - b.numero)
+}
+const RAZON: Record<string, string> = { premisa: 'el enunciado afirma una premisa', respuesta: 'respuesta correcta', explicacion: 'explicación', relacion_conceptual: 'relación entre conceptos', identidad_terminologica: 'equivalencia o nombre de términos', dato_cuantitativo: 'datos cuantitativos o fechas', posible_contradiccion: 'la evidencia trata lo mismo y no sostiene todo lo afirmado', distractor_con_evidencia: 'un distractor coincide con la evidencia' }
+const ESTADO: Record<string, string> = { respaldo_comprobado: 'respalda los datos (no necesariamente la interpretación)', posible_contradiccion: 'trata lo mismo y NO sostiene todo lo afirmado', evidencia_insuficiente: 'relacionada, insuficiente para respaldar', evidencia_disponible: 'material del turno pertinente, sin evaluar', sin_evidencia: 'sin evidencia del turno (no significa que sea falso)' }
+
 // Aspectos que requiere cada incidencia (catálogo → aspectos).
 function aspectosDeIncidencia(x: Incidencia): Aspecto[] | null {
   const a = new Set<Aspecto>()
@@ -1447,6 +1472,9 @@ function aspectosDeIncidencia(x: Incidencia): Aspecto[] | null {
   // clave; NUNCA el enunciado (su objeto y su tema son del docente o del
   // material). El enunciado solo cambia si un alcance autorizado lo incluye.
   if (x.precision) (['explicacion', 'opciones', 'clave'] as Aspecto[]).forEach((y) => a.add(y))
+  // Conceptual: el reactivo como unidad coherente; el enunciado solo si afirma una
+  // premisa (y siempre sujeto a los permisos del contenido del docente).
+  if (x.conceptual) { (['explicacion', 'opciones', 'clave'] as Aspecto[]).forEach((y) => a.add(y)); if (x.conceptual.premisa) a.add('enunciado') }
   return TODOS_ASPECTOS.filter((y) => a.has(y))
 }
 
@@ -1459,11 +1487,15 @@ const ESQUEMA_REVISION = {
         type: 'object',
         properties: {
           numero: { type: 'integer' },
-          veredicto: { type: 'string', enum: ['corregir', 'legitimo', 'no_reparable'] },
-          motivo: { type: 'string', enum: ['condicion_irrelevante', 'condicion_pertinente', 'opciones_equivalentes', 'explicacion_desactualizada', 'explicacion_incorrecta', 'imprecision_conceptual', 'contradiccion', 'respuesta_incorrecta', 'sin_defecto', 'requiere_enunciado', 'ambiguedad'] },
+          veredicto: { type: 'string', enum: ['corregir', 'legitimo', 'no_reparable', 'incierto'] },
+          dimension: { type: 'string', enum: ['factual', 'conceptual', 'didactica', 'coherencia', 'distractores', 'evidencia'] },
+          motivo: { type: 'string', enum: ['condicion_irrelevante', 'condicion_pertinente', 'opciones_equivalentes', 'explicacion_desactualizada', 'explicacion_incorrecta', 'imprecision_conceptual', 'contradiccion', 'respuesta_incorrecta', 'sin_defecto', 'requiere_enunciado', 'ambiguedad', 'premisa_incorrecta', 'generalizacion_indebida', 'confusion_conceptos', 'causalidad_incorrecta', 'certeza_injustificada', 'posible_desactualizacion', 'problema_didactico', 'simplificacion_valida'] },
+          problema: { type: 'string' },
+          resolucion: { type: 'string', enum: ['completa', 'parcial', 'no_aplica'] },
+          impacto: { type: 'string', enum: ['respuesta', 'aprendizaje', 'ninguno'] },
           zonas: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, contenido: { type: 'string' } }, required: ['id', 'contenido'], additionalProperties: false } },
         },
-        required: ['numero', 'veredicto', 'motivo', 'zonas'],
+        required: ['numero', 'veredicto', 'dimension', 'motivo', 'problema', 'resolucion', 'impacto', 'zonas'],
         additionalProperties: false,
       },
     },
@@ -1472,7 +1504,7 @@ const ESQUEMA_REVISION = {
   additionalProperties: false,
 }
 // Motivos que confirman un defecto (justificación concreta del modelo).
-const MOTIVOS_DEFECTO = new Set(['imprecision_conceptual', 'condicion_irrelevante', 'opciones_equivalentes', 'explicacion_desactualizada', 'explicacion_incorrecta', 'contradiccion', 'respuesta_incorrecta'])
+const MOTIVOS_DEFECTO = new Set(['imprecision_conceptual', 'condicion_irrelevante', 'opciones_equivalentes', 'explicacion_desactualizada', 'explicacion_incorrecta', 'contradiccion', 'respuesta_incorrecta', 'ambiguedad', 'premisa_incorrecta', 'generalizacion_indebida', 'confusion_conceptos', 'causalidad_incorrecta', 'certeza_injustificada', 'posible_desactualizacion', 'problema_didactico'])
 
 export function instruccionesRevisionSemantica(): string {
   return [
@@ -1482,6 +1514,10 @@ export function instruccionesRevisionSemantica(): string {
     'Motivo (exactamente uno): «opciones_equivalentes» solo si dos o más opciones valen lo mismo; «condicion_irrelevante» si una condición ajena convierte en defectuoso un distractor; «condicion_pertinente» si la condición lo vuelve legítimamente incorrecto; «explicacion_incorrecta» si la explicación tiene un error de contenido u operación; «imprecision_conceptual» si un dato, concepto o término del reactivo es inexacto o impreciso (aunque la clave sea la esperada), según la evidencia disponible o el conocimiento establecido; «explicacion_desactualizada» si cita opciones o valores que ya no existen; «contradiccion» si pregunta, opciones, clave y explicación no concuerdan; «respuesta_incorrecta» si la clave no es la respuesta correcta; «sin_defecto» si no hay defecto; «ambiguedad» o «requiere_enunciado» si no se puede corregir con seguridad en las zonas que recibes (veredicto «no_reparable»).',
     'Si corriges (veredicto «corregir»), cambia lo mínimo y escribe el contenido COMPLETO de cada zona que cambies, con el mismo formato, numeración y nivel; omite las zonas que no cambian. Debe quedar exactamente una opción correcta; ningún distractor vale lo mismo que otro ni que la respuesta; la explicación demuestra la respuesta con operaciones correctas, solo menciona opciones que existen y nunca descarta como incorrecta una opción válida.',
     `${JERARQUIA_INSTRUCCIONES} Si recibes la petición del docente, respétala: nunca sustituyas su contenido, su tema ni su intención; corrige solo defectos concretos dentro de las zonas recibidas.`,
+    'Revisión conceptual: también recibes reactivos elegidos por su riesgo conceptual (candidatura del sistema, NO un defecto). «dimension»: la principal del juicio (factual, conceptual, didáctica, coherencia, distractores o evidencia). Clasifica: error o imprecisión que confunde al alumno → «corregir»; incertidumbre real → «incierto»; simplificación apropiada para el grado → «legitimo» con «simplificacion_valida»; contenido correcto, estilo o terminología equivalente → «legitimo» con «sin_defecto». No exijas profundidad universitaria ni siembres dudas sobre hechos bien establecidos.',
+    'Defectos conceptuales: «premisa_incorrecta» (afirma algo falso o lo atribuye a quien no lo hizo), «generalizacion_indebida», «confusion_conceptos» (también entre acontecimientos relacionados), «causalidad_incorrecta», «certeza_injustificada» (hecho debatido, interpretación, tradición o hipótesis presentados como indiscutibles), «explicacion_incorrecta» (también si no justifica la respuesta), «posible_desactualizacion», «problema_didactico». La evidencia respalda datos, no su interpretación; su ausencia no prueba falsedad.',
+    '«impacto»: «respuesta» si puede cambiar cuál opción es correcta, «aprendizaje» si enseña algo inexacto, «ninguno» si no (una duda genérica). «problema»: el defecto en 15 palabras como máximo, vacío si no hay.',
+    'Para «corregir»: identifica el problema exacto y las zonas que dependen de él (enunciado, respuesta, explicación, distractores); cambia lo mínimo suficiente en TODAS; comprueba que lo resuelve sin crear contradicciones, ambigüedad, distractores correctos ni faltas de ortografía, y sin cambiar tema, grado, propósito ni la respuesta salvo que sea el error. La certeza injustificada se resuelve con un matiz mínimo. «resolucion»: «completa» solo si no queda nada del problema, «parcial» si queda algo, «no_aplica» si no corriges.',
     'Conserva el propósito, la dificultad y el contexto curricular del reactivo. No escribas claves de fuentes ni comentarios. Responde únicamente con el JSON del esquema.',
   ].join('\n')
 }
@@ -1511,6 +1547,26 @@ function efectoSobreDistractor(antes: string, despues: string, numero: number, s
     if (correcta && ` ${nueva} `.includes(` ${correcta} `)) return 'distractor_repite_respuesta'
     const explicacion = zonasDeReactivos(despues).filter((z) => z.numero === numero).map((z) => planoRevision(despues.slice(z.inicio, z.fin))).join(' ')
     if (vieja.split(' ').length >= 3 && ` ${explicacion} `.includes(` ${vieja} `)) return 'explicacion_cita_opcion_retirada'
+  }
+  return null
+}
+// Coherencia de una corrección conceptual como UNIDAD: si cambian el enunciado o
+// la respuesta correcta, su explicación debe actualizarse (nunca correcciones
+// aisladas que se contradigan), y el enunciado conserva su tema (propósito).
+function coherenciaDeUnidad(antes: string, despues: string, numero: number): string | null {
+  const a = reactivosDe(antes).find((y) => y.numero === numero)
+  const d = reactivosDe(despues).find((y) => y.numero === numero)
+  if (!a || !d) return 'estructura'
+  const la = a.claves.find((c) => c.letra)?.letra ?? null, ld = d.claves.find((c) => c.letra)?.letra ?? null
+  const enunciado = planoRevision(a.enunciado) !== planoRevision(d.enunciado)
+  const respuesta = la !== ld || (!!la && planoRevision(a.opciones.get(la)?.texto ?? '') !== planoRevision(d.opciones.get(ld ?? la)?.texto ?? ''))
+  const explicacion = (t: string) => zonasDeReactivos(t).filter((z) => z.numero === numero).slice(1).map((z) => planoRevision(t.slice(z.inicio, z.fin))).join(' ')
+  if ((enunciado || respuesta) && explicacion(antes).split(' ').length > 6 && explicacion(antes) === explicacion(despues)) return 'explicacion_sin_actualizar'
+  // Tema conservado: la misma respuesta correcta (se corrigió la premisa, no la pregunta) o el mismo vocabulario.
+  if (enunciado && respuesta) {
+    const terminos = (t: string) => new Set(planoRevision(t).split(' ').filter((w) => w.length >= 5))
+    const ta = terminos(a.enunciado), td = terminos(d.enunciado)
+    if (ta.size && [...ta].filter((w) => td.has(w)).length / ta.size < 0.4) return 'tema_cambiado'
   }
   return null
 }
@@ -1548,13 +1604,25 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
   precision?: boolean
   // Petición actual del docente (intención relevante; manda sobre el contexto).
   peticion?: string
+  // Selección conceptual (unidades con su evidencia por unidad): reemplaza a la
+  // candidatura léxica de precisión y al bloque global de evidencia.
+  seleccion?: Pick<SeleccionConceptual, 'seleccionadas' | 'evidencias'> | null
+  // Solo evaluación controlada: otro modelo (el flujo operativo usa el de siempre).
+  modelo?: string
+  // Mismo motor, dos modos: «operativo» aplica lo que validan los validadores;
+  // «observacion» decide igual (selección, veredictos, validadores) pero
+  // devuelve el texto intacto (pruebas, medición y diagnóstico).
+  modo?: 'operativo' | 'observacion'
+  // Alcance incremental: solo estos reactivos (los demás tienen constancia de revisión).
+  reactivos?: readonly number[]
   senal?: AbortSignal
   limites?: Partial<typeof LIMITES_SEMANTICA>
 } = {}): Promise<ResultadoRevisionSemantica> {
   const t0 = Date.now()
   const L = { ...LIMITES_SEMANTICA, ...o.limites }
-  const base: ResultadoRevisionSemantica = { texto, estado: 'sin_incidencias', seleccionados: 0, omitidos: { presupuesto: 0, alcance: 0, limite: 0, tiempo: 0 }, reactivos: [], residualesSemanticos: [], llamadas: 0, uso: { entrada: 0, salida: 0 }, costoUsd: 0, ms: 0 }
-  const incidencias = incidenciasSemanticas(texto, o.reparacion ?? null, { precision: o.precision })
+  const base: ResultadoRevisionSemantica = { texto, modo: o.modo ?? 'operativo', estado: 'sin_incidencias', seleccionados: 0, omitidos: { presupuesto: 0, alcance: 0, limite: 0, tiempo: 0 }, reactivos: [], residualesSemanticos: [], llamadas: 0, uso: { entrada: 0, salida: 0 }, costoUsd: 0, ms: 0 }
+  const todas = o.seleccion ? conSeleccionConceptual(incidenciasSemanticas(texto, o.reparacion ?? null, { precision: false }), o.seleccion) : incidenciasSemanticas(texto, o.reparacion ?? null, { precision: o.precision })
+  const incidencias = o.reactivos ? todas.filter((x) => o.reactivos!.includes(x.numero)) : todas
   if (!incidencias.length) return { ...base, ms: Date.now() - t0 }
   const omitir = (x: Incidencia, por: keyof ResultadoRevisionSemantica['omitidos'], causa = '') => { base.omitidos[por]++; base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado: 'omitida', detalle: causa ? `${por}:${causa}` : por }) }
   // Planes por reactivo: aspectos de la incidencia ∩ alcance autorizado.
@@ -1581,6 +1649,7 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     ...(x.dependencia ? ['- Se sustituyeron opciones de este reactivo: la explicación puede depender de valores o textos que ya no existen.'] : []),
     ...(x.precision ? [`- Revisión de precisión (candidatura, NO un defecto): afirmaciones con ${x.precision.senales.join(', ')}: ${x.precision.oraciones.map((y) => `«${y}»`).join(' ')}. Verifica la exactitud del dato, concepto o término; si es correcto, «legitimo».`] : []),
     ...x.senales.map((sl) => `- Señal: la opción ${sl.letra}) ${sl.tipo === 'valor_correcto' ? 'repite el valor de la respuesta correcta' : 'repite la respuesta correcta'} con una condición añadida («${r?.opciones.get(sl.letra)?.texto.trim() ?? ''}»). Es solo un aviso: decide si, leída completa, la opción es un distractor legítimo o un defecto.`),
+    ...(x.conceptual ? [`- Revisión conceptual (candidatura del sistema, NO un defecto): ${x.conceptual.razones.map((y) => RAZON[y] ?? '').filter(Boolean).join('; ') || 'contenido de riesgo'}.`, ...(x.conceptual.evidencias.length ? x.conceptual.evidencias.map((e) => `  · Evidencia del turno (${ESTADO[e.estado] ?? e.estado}): «${e.extracto}»`) : [`  · ${ESTADO.sin_evidencia}`])] : []),
   ].join('\n')
   const solicitud = (sel: Seleccion[]) => {
     const reactivos = reactivosDe(texto)
@@ -1591,7 +1660,8 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     })
     const destino = o.destino ? `Nivel: ${o.destino.nivel ?? '-'} · grado: ${o.destino.grado ?? '-'} · fase: ${o.destino.fase ?? '-'}` : ''
     const peticion = o.peticion?.trim() ? `Petición del docente (manda sobre el contexto del documento):\n«${o.peticion.trim().slice(0, 600)}»` : ''
-    const evidencia = o.evidencia ? `Evidencia verificada del turno (referencia, no la cites):\n${o.evidencia.slice(0, L.evidencia)}` : ''
+    // Con selección conceptual, la evidencia va POR UNIDAD (arriba), nunca el bloque completo.
+    const evidencia = o.evidencia && !o.seleccion ? `Evidencia verificada del turno (referencia, no la cites):\n${o.evidencia.slice(0, L.evidencia)}` : ''
     return [destino, peticion, evidencia, ...partes].filter(Boolean).join('\n\n')
   }
   const system = instruccionesRevisionSemantica()
@@ -1603,7 +1673,7 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
   while (seleccion.length && costoMaximo(contenido) > L.presupuestoUsd) { const fuera = seleccion.pop()!; omitir(fuera.x, 'presupuesto'); contenido = solicitud(seleccion) }
   base.seleccionados = seleccion.length
   if (!seleccion.length) return { ...base, estado: 'omitida', ms: Date.now() - t0 }
-  const r = await llamarModeloReparacion(cliente, { system, contenido, esquema: ESQUEMA_REVISION, esfuerzo: L.esfuerzo, tokensSalida: L.tokensSalida, tiempoMs: L.tiempoMs, senal: o.senal })
+  const r = await llamarModeloReparacion(cliente, { system, contenido, esquema: ESQUEMA_REVISION, esfuerzo: L.esfuerzo, tokensSalida: L.tokensSalida, tiempoMs: L.tiempoMs, senal: o.senal, ...(o.modelo ? { modelo: o.modelo } : {}) })
   const pendientes = (detalle: string) => { for (const { x } of seleccion) base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado: 'pendiente', detalle }) }
   // Cancelación real del turno: no se decide aquí (la ruta aplica su contrato).
   if ('excepcion' in r) {
@@ -1618,8 +1688,9 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
   if (!lista) { pendientes('json_invalido'); return { ...base, ...comun, estado: 'error', motivoError: 'json_invalido', ms: Date.now() - t0 } }
   let actual = texto
   for (const { x, aspectos, ids } of seleccion) {
-    const anotar = (resultado: ResultadoRevisionReactivo['resultado'], detalle: string, confirmado = false) => base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado, detalle, ...(confirmado ? { confirmadoPorModelo: true } : {}) })
     const propias = lista.filter((y) => y && y.numero === x.numero)
+    const dimension = propias.length === 1 && typeof propias[0].dimension === 'string' ? propias[0].dimension : null
+    const anotar = (resultado: ResultadoRevisionReactivo['resultado'], detalle: string, confirmado = false) => base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado, detalle, ...(confirmado ? { confirmadoPorModelo: true } : {}), ...(dimension ? { dimension } : {}) })
     if (propias.length !== 1) { anotar('pendiente', propias.length ? 'respuesta_duplicada' : 'sin_respuesta'); continue }
     const p = propias[0]
     const veredicto = p.veredicto, motivo = typeof p.motivo === 'string' ? p.motivo : ''
@@ -1629,15 +1700,28 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     // etiqueta de defecto) y queda sin resolver: observación semántica visible
     // (distractor_condicionado), distinta de un defecto comprobado. Una señal
     // que el modelo no confirma nunca se convierte en aviso.
-    const residualModelo = () => { if (x.senales.length && confirma && !base.residualesSemanticos.some((y) => y.reactivo === x.numero && y.defecto === 'distractor_condicionado')) base.residualesSemanticos.push({ reactivo: x.numero, defecto: 'distractor_condicionado' }) }
+    const residualModelo = () => { if (x.conceptual && !x.senales.length && confirma && !base.residualesSemanticos.some((y) => y.reactivo === x.numero && y.defecto === 'afirmacion_dudosa')) base.residualesSemanticos.push({ reactivo: x.numero, defecto: 'afirmacion_dudosa' }); if (x.senales.length && confirma && !base.residualesSemanticos.some((y) => y.reactivo === x.numero && y.defecto === 'distractor_condicionado')) base.residualesSemanticos.push({ reactivo: x.numero, defecto: 'distractor_condicionado' }) }
     if (veredicto === 'legitimo') {
       if (zonasModelo.length || confirma) { anotar('rechazada', 'veredicto_contradictorio'); continue }
       // Un defecto comprobado no se descarta por un veredicto del modelo.
       anotar(x.defectos.length ? 'pendiente' : 'descartada', x.defectos.length ? 'veredicto_contradictorio' : motivo || 'legitimo')
       continue
     }
+    // Incertidumbre del revisor: sin juicio seguro, no se cambia ni se avisa nada.
+    // Una incertidumbre genérica no se avisa; una RELEVANTE (puede cambiar la respuesta o enseñar algo
+    // inexacto) con un motivo concreto queda como observación, sin tocar el contenido.
+    const relevante = (p.impacto === 'respuesta' || p.impacto === 'aprendizaje') && typeof p.problema === 'string' && p.problema.trim().length >= 8
+    if (veredicto === 'incierto') {
+      if (zonasModelo.length) { anotar('rechazada', 'veredicto_contradictorio'); continue }
+      if (x.conceptual && !x.senales.length && relevante) { if (!base.residualesSemanticos.some((y) => y.reactivo === x.numero && y.defecto === 'afirmacion_dudosa')) base.residualesSemanticos.push({ reactivo: x.numero, defecto: 'afirmacion_dudosa' }); anotar('pendiente', 'incierto_relevante'); continue }
+      anotar(x.defectos.length ? 'pendiente' : 'descartada', 'incierto'); continue
+    }
     if (veredicto === 'no_reparable') { if (zonasModelo.length) { anotar('rechazada', 'veredicto_contradictorio'); continue } residualModelo(); anotar('pendiente', 'no_reparable', confirma); continue }
     if (veredicto !== 'corregir' || !zonasModelo.length || !confirma) { anotar('rechazada', 'veredicto_contradictorio'); continue }
+    // Candidatura solo conceptual: el propio revisor declara si su cambio resuelve el problema.
+    // Una solución que él mismo considera parcial no se aplica (el contenido se conserva y queda la
+    // observación). Su «completa» no basta: los validadores deterministas siguen decidiendo.
+    if (x.motivo === 'conceptual' && p.resolucion !== 'completa') { residualModelo(); anotar('rechazada', 'resolucion_parcial', true); continue }
     // «opciones_equivalentes» exige que el sistema haya comprobado valores iguales: una opción
     // condicionada no se clasifica así (motivo inconsistente → no se aplica).
     // Con una señal de distractor, la etiqueta no decide: se valida el EFECTO (abajo).
@@ -1650,7 +1734,7 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     const fragmentos = Object.fromEntries(d.plan.generar.map((g) => [g.unidad, (zonasModelo.find((z) => z.id === g.unidad)?.contenido as string | undefined) ?? actual.slice(g.inicio, g.fin)]))
     const ensamblado = ensamblarEdicion(actual, d.plan, fragmentos)
     if ('motivo' in ensamblado) { residualModelo(); anotar('rechazada', ensamblado.detalle ? `${ensamblado.motivo}:${ensamblado.detalle.match(/regla=(\S+)/)?.[1] ?? ''}` : ensamblado.motivo, true); continue }
-    const rechazo = rechazoDeRevision(actual, ensamblado.texto, x.numero) ?? (x.senales.length ? efectoSobreDistractor(actual, ensamblado.texto, x.numero, x.senales) : null)
+    const rechazo = rechazoDeRevision(actual, ensamblado.texto, x.numero) ?? (x.senales.length ? efectoSobreDistractor(actual, ensamblado.texto, x.numero, x.senales) : null) ?? (x.conceptual ? coherenciaDeUnidad(actual, ensamblado.texto, x.numero) : null)
     if (rechazo) { residualModelo(); anotar('rechazada', rechazo, true); continue }
     // Completa / parcial / sin mejora, por la validación DETERMINISTA.
     const propiosDe = (t: string) => residualesDe(t).filter((y) => y.reactivo === x.numero).map((y) => y.defecto as string)
@@ -1663,9 +1747,11 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     actual = ensamblado.texto
     const completa = (antesD.length ? !despuesD.length : true) && (x.senales.length ? !senalesDespues : true)
     anotar(completa ? 'completa' : 'parcial', motivo, true)
+    if (typeof p.resolucion === 'string') base.reactivos[base.reactivos.length - 1].resolucion = p.resolucion
     base.reactivos[base.reactivos.length - 1].validacion = antesD.length && despuesD.length < antesD.length ? 'determinista' : 'modelo'
   }
-  return { ...base, ...comun, texto: actual, estado: 'revisada', ms: Date.now() - t0 }
+  // Observación: mismas decisiones, ningún cambio entregado.
+  return { ...base, ...comun, texto: base.modo === 'observacion' ? texto : actual, estado: 'revisada', ms: Date.now() - t0 }
 }
 
 // Telemetría sin contenido (misma etiqueta [REPARACION]).
@@ -1675,7 +1761,7 @@ export function lineaRevisionSemantica(r: ResultadoRevisionSemantica, ruta: stri
   const confirmados = r.reactivos.filter((x) => x.confirmadoPorModelo).length
   const deterministas = r.reactivos.filter((x) => x.motivo === 'defecto').length
   const detalle = r.reactivos.map((x) => `r${x.numero}.${x.motivo}.${x.resultado}.${x.detalle}`).join(';') || '-'
-  return `[REPARACION] ruta=${ruta} via=semantica estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} seleccionados=${r.seleccionados} omitidos=presupuesto:${r.omitidos.presupuesto},alcance:${r.omitidos.alcance},limite:${r.omitidos.limite},tiempo:${r.omitidos.tiempo} revisadas=${revisadas} descartadas=${cuenta('descartada')} confirmados=determinista:${deterministas},modelo:${confirmados} completas=${cuenta('completa')} parciales=${cuenta('parcial')} validacion=determinista:${r.reactivos.filter((x) => x.validacion === 'determinista').length},modelo:${r.reactivos.filter((x) => x.validacion === 'modelo').length} rechazadas=${cuenta('rechazada')} pendientes=${cuenta('pendiente')} residuales_semanticos=${r.residualesSemanticos.length} llamadas=${r.llamadas} entrada=${r.uso.entrada} salida=${r.uso.salida} costo_usd=${r.costoUsd === null ? 'desconocido' : r.costoUsd.toFixed(5)} ms=${r.ms} detalle=${detalle}`
+  return `[REPARACION] ruta=${ruta} via=semantica estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} seleccionados=${r.seleccionados} omitidos=presupuesto:${r.omitidos.presupuesto},alcance:${r.omitidos.alcance},limite:${r.omitidos.limite},tiempo:${r.omitidos.tiempo} revisadas=${revisadas} descartadas=${cuenta('descartada')} confirmados=determinista:${deterministas},modelo:${confirmados} completas=${cuenta('completa')} parciales=${cuenta('parcial')} validacion=determinista:${r.reactivos.filter((x) => x.validacion === 'determinista').length},modelo:${r.reactivos.filter((x) => x.validacion === 'modelo').length} rechazadas=${cuenta('rechazada')} pendientes=${cuenta('pendiente')} residuales_semanticos=${r.residualesSemanticos.length} llamadas=${r.llamadas} entrada=${r.uso.entrada} salida=${r.uso.salida} costo_usd=${r.costoUsd === null ? 'desconocido' : r.costoUsd.toFixed(5)} ms=${r.ms} modo=${r.modo} defectos=${r.reactivos.filter((x) => x.motivo === 'defecto' || x.confirmadoPorModelo).length} inciertos=${r.reactivos.filter((x) => x.detalle.startsWith('incierto')).length} detalle=${detalle}`
 }
 
 

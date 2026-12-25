@@ -26,7 +26,8 @@ import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
 import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, generaContenidoEducativo, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, type Cita } from '@/lib/acervo/citas'
-import { anclasPorFuente, combinarFuentes, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, resumenDeEvidencias, type BloqueCitado } from '@/lib/acervo/anclas'
+import { anclasPorFuente, combinarFuentes, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, resumenDeEvidencias, type BloqueCitado, type EvidenciaCitada } from '@/lib/acervo/anclas'
+import { lineaSeleccionConceptual, seleccionConceptual } from '@/lib/verificacion/seleccionConceptual'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
@@ -1184,11 +1185,23 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // textoFinal: el contenido DEFINITIVO consolidado; las anclas salen solo de
   // citas aceptadas cuyo renglón está en él. Contrato de evidencia único
   // (evaluarEvidencias): mismas reglas del verificador para el acervo y la web.
+  // Evidencias del turno en el contrato único: citas del acervo (con su
+  // fragmento) y web oficial (citas declaradas + páginas ya inspeccionadas, en
+  // memoria). Reutilizadas por la presentación de fuentes, las anclas y la
+  // selección conceptual de la revisión.
+  const evidenciasDelAcervo = (citas: Cita[]): EvidenciaCitada[] => {
+    if (!evidenciaAcervo?.piezas.length) return []
+    const piezas = new Map(evidenciaAcervo.piezas.map((p) => [p.clave, p]))
+    return citas.map((c) => { const p = piezas.get(c.clave); return { clave: c.clave, fuente: p ? `${p.fragmento.identidad}@${p.fragmento.pagina ?? ''}` : c.clave, procedencia: 'acervo' as const, oracion: c.oracion, respaldo: p ? `${p.fragmento.encabezado} ${p.fragmento.texto}` : '' } })
+  }
+  const evidenciasWebDelTurno = (urls: ReadonlySet<string>, texto: string): EvidenciaCitada[] => {
+    const paginas = [...urls].flatMap((url) => { const i = inspecciones.get(url); return i?.legible ? [{ url, legible: i.legible }] : [] })
+    return [...evidenciasWeb([...bloquesWeb.values()].filter((b) => b.citas.length), urls), ...evidenciasDeInspeccion(paginas, texto)]
+  }
   const presentarCitasAcervo = (citas: Cita[], textoFinal: string): Set<string> => {
     if (!evidenciaAcervo?.piezas.length) return new Set()
     const piezas = new Map(evidenciaAcervo.piezas.map((p) => [p.clave, p]))
-    const fuenteDe = (p: { fragmento: { identidad: string; pagina: number | null } }) => `${p.fragmento.identidad}@${p.fragmento.pagina ?? ''}`
-    const { evaluadas, anclasPorClave: anclas } = evaluarEvidencias(citas.map((c) => { const p = piezas.get(c.clave); return { clave: c.clave, fuente: p ? fuenteDe(p) : c.clave, procedencia: 'acervo' as const, oracion: c.oracion, respaldo: p ? `${p.fragmento.encabezado} ${p.fragmento.texto}` : '' } }), textoFinal)
+    const { evaluadas, anclasPorClave: anclas } = evaluarEvidencias(evidenciasDelAcervo(citas), textoFinal)
     const validas = new Map([...new Set(evaluadas.filter((e) => e.valida).map((e) => e.clave))].map((k) => [k, piezas.get(k)!]))
     const descartadas = [...new Map(evaluadas.filter((e) => !e.valida).map((e) => [e.clave, e.motivo ?? 'sin_respaldo'])).entries()].map(([clave, motivo]) => ({ clave, motivo }))
     const fuentes = fuentesDeCitas(validas, evidenciaAcervo.cicloVigente, new Date().toISOString(), anclas)
@@ -1208,8 +1221,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     if (!urls.size) return
     // Citas declaradas por la API y pasajes de las páginas que la inspección ya
     // descargó (en memoria): el mismo contrato de evidencia y el mismo verificador.
-    const paginas = [...urls].flatMap((url) => { const i = inspecciones.get(url); return i?.legible ? [{ url, legible: i.legible }] : [] })
-    const { evaluadas, anclasPorClave } = evaluarEvidencias([...evidenciasWeb([...bloquesWeb.values()].filter((b) => b.citas.length), urls), ...evidenciasDeInspeccion(paginas, textoFinal)], textoFinal)
+    const paginas = [...urls].filter((url) => !!inspecciones.get(url)?.legible)
+    const { evaluadas, anclasPorClave } = evaluarEvidencias(evidenciasWebDelTurno(urls, textoFinal), textoFinal)
     const porFuente = anclasPorFuente(evaluadas, anclasPorClave)
     const externas = fuentesDelTurno.filter((f): f is FuenteOficialExterna => f.tipo === 'oficial_externa' && !f.heredada).map((f) => ({ ...f, anclas: porFuente.get(f.url) ?? [] }))
     const c = incorporarEvidencia(externas, evidenciaDelTurno().filter((f) => !(f.tipo === 'oficial_externa' && !f.heredada)))
@@ -1254,7 +1267,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // ¿El docente autorizó corregir lo que proporcionó? Sin autorización, su
   // contenido queda PROTEGIDO por defecto (no hace falta pedirlo «tal cual»).
   const autorizacionDelTurno = autorizacionDeCorreccion(String(mensaje ?? ''))
-  const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion' | 'anexo' | 'parcial', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void; residuales?: boolean; permitidos?: (numero: number) => Aspecto[] | null; docente?: number[] | 'buscar' }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; residuales: Residual[] ; residualesSemanticos?: Residual[]; docenteSinAplicar?: number }> => {
+  const consolidarMaterial = async (texto: string, ruta: 'chat' | 'documento' | 'edicion' | 'anexo' | 'parcial', o: { tipo: ReturnType<typeof tipoMaterialExplicito>; reparar: boolean; latir?: () => void; antesDeReparar?: () => void; residuales?: boolean; permitidos?: (numero: number) => Aspecto[] | null; docente?: number[] | 'buscar'; citas?: Cita[] }): Promise<{ texto: string; cambio: boolean; cambios: { antes: string; despues: string }[]; residuales: Residual[] ; residualesSemanticos?: Residual[]; docenteSinAplicar?: number }> => {
     const original = texto
     // Contenido del docente (fuente de verdad, COMÚN a todas las rutas): sus
     // reactivos, leídos de su mensaje, se aplican sobre este material en su
@@ -1349,10 +1362,17 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         const delDocenteAplicados = aplicacion?.aplicados ?? []
         const permitidos = dictados.length || delDocenteAplicados.length ? (n: number): Aspecto[] | null => (dictados.includes(n) ? (incompatibles.includes(n) ? ['explicacion'] : []) : delDocenteAplicados.includes(n) ? (o.permitidos?.(n) ?? ['opciones', 'clave', 'explicacion']).filter((a) => a !== 'enunciado') : o.permitidos ? o.permitidos(n) : null) : o.permitidos
         // Precisión: afirmaciones de riesgo factual o conceptual, si el perfil del turno las tiene.
-        const precision = !!perfilContenidoDelTurno?.tipos.some((t) => t === 'factual' || t === 'conceptual' || t === 'tecnico_cientifico')
+        // Selección conceptual (sin IA): unidades por riesgo con SU evidencia del turno
+        // (acervo citado o recuperado, web citada o inspeccionada; aceptada o no).
+        // La prosa no se corrige en el flujo operativo (solo reactivos).
+        let evaluadasRevision: ReturnType<typeof evaluarEvidencias>['evaluadas'] = []
+        try { evaluadasRevision = evaluarEvidencias([...evidenciasDelAcervo(o.citas ?? []), ...evidenciasWebDelTurno(new Set(resultadosOficiales.keys()), actual)], actual).evaluadas } catch { /* sin evidencia evaluada: la selección sigue */ }
+        const seleccionTurno = seleccionConceptual(actual, { perfil: perfilContenidoDelTurno, evaluadas: evaluadasRevision, piezas: evidenciaAcervo?.piezas })
+        console.log(lineaSeleccionConceptual(seleccionTurno, ruta))
+        const seleccion = { ...seleccionTurno, seleccionadas: seleccionTurno.seleccionadas.filter((u) => u.reactivo !== null) }
         // Explicaciones generadas para otro enunciado (contenido del docente insertado): dependencias para la revisión.
         const reparacionRevision = incompatibles.length ? { reactivos: [...(resultadoReparacion?.reactivos ?? []), ...incompatibles.map((numero) => ({ numero, resultado: 'aplicada' as const, motivo: 'contenido_docente', semantica: 'pendiente' as const }))] } : resultadoReparacion
-        revision = await revisionSemanticaLocalizada(medirCliente(client, telemetriaUso, 'herramienta'), actual, { reparacion: reparacionRevision, destino: contextoEducativoDelTurno, evidencia: evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : '', permitidos, precision, peticion: String(mensaje ?? ''), senal: cancelacion.señal })
+        revision = await revisionSemanticaLocalizada(medirCliente(client, telemetriaUso, 'herramienta'), actual, { reparacion: reparacionRevision, destino: contextoEducativoDelTurno, permitidos, seleccion, peticion: String(mensaje ?? ''), senal: cancelacion.señal })
         if (revision.estado !== 'sin_incidencias') console.log(lineaRevisionSemantica(revision, ruta))
         actual = revision.texto
         // Las dependencias revisadas (corregidas o descartadas) dejan de estar pendientes.
@@ -1708,8 +1728,8 @@ ${partes.claves}` : partes.reactivos
     if (evidenciaAcervo) {
       try { console.log(lineaPrecision(metricasPrecision(analizarRiesgo(texto, citas, aceptadas)), { ruta, evidencia: evidenciaAcervo.piezas.length })) } catch { /* observación: nunca afecta el turno */ }
     }
-    // Una sola observación por material (V4 o la anterior, nunca ambas).
-    if (observacionActiva() && !observacionDelTurno) observacionDelTurno = { texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo, perfil: perfilContenidoDelTurno, citas, aceptadas, turno: identidadTurno ? { turnoId: identidadTurno.turnoId, ejecucionId: identidadTurno.ejecucionId } : null, anterior }
+    // Una sola observación por material, con la MISMA evidencia evaluada que el modo operativo.
+    if (observacionActiva() && !observacionDelTurno) observacionDelTurno = { texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo, perfil: perfilContenidoDelTurno, citas, aceptadas, evaluadas: (() => { try { return evaluarEvidencias([...evidenciasDelAcervo(citas), ...evidenciasWebDelTurno(new Set(resultadosOficiales.keys()), texto)], texto).evaluadas } catch { return [] } })(), turno: identidadTurno ? { turnoId: identidadTurno.turnoId, ejecucionId: identidadTurno.ejecucionId } : null, anterior }
   }
   // Presentación de la evidencia canónica en que se basa una respuesta del
   // modelo (continuidad u orientación): se emite al cierre, tras las fuentes.
@@ -3173,7 +3193,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         if (textoGenerado === null) return MENSAJE_CONSERVACION_NO_SEGURA
         // (La edición parcial ya pasó por su consolidación de zonas: el
         // documento completo nunca se corrige ni se repara aquí.)
-        const consolidadoDocumento = parcialCaso3 ? { texto: parcialCaso3.texto, cambio: false, cambios: [], residuales: parcialCaso3.residuales } : await consolidarMaterial(textoGenerado, 'documento', { tipo: edicionDelReferente && referente ? tipoMaterialExplicito(String(mensaje ?? ''), { modificacion: true }) ?? tipoMaterialDelTexto(referente.texto) : tipoMaterialExplicito(String(mensaje ?? '')), reparar: true, antesDeReparar: () => progreso('redaccion', LIMITES_REPARACION.tiempoMs) })
+        const consolidadoDocumento = parcialCaso3 ? { texto: parcialCaso3.texto, cambio: false, cambios: [], residuales: parcialCaso3.residuales } : await consolidarMaterial(textoGenerado, 'documento', { tipo: edicionDelReferente && referente ? tipoMaterialExplicito(String(mensaje ?? ''), { modificacion: true }) ?? tipoMaterialDelTexto(referente.texto) : tipoMaterialExplicito(String(mensaje ?? '')), reparar: true, antesDeReparar: () => progreso('redaccion', LIMITES_REPARACION.tiempoMs), citas: citasDocumento?.citas })
         cambiosDefinitivos = consolidadoDocumento.cambios
         const texto = parcialCaso3 ? parcialCaso3.texto : protegerConservacion(consolidadoDocumento.texto, 'documento', 'consolidado')
         if (texto === null) { diferirResidualesAlTurno([]); return MENSAJE_CONSERVACION_NO_SEGURA }
@@ -3757,7 +3777,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // recuperación y archivos posteriores salen de aquí).
           const baseDefinitiva = documentoSinPreambulo ?? materialCanonico ?? textoVisible
           const materialPedido = tipoMaterialExplicito(String(mensaje ?? ''))
-          const consolidado = await consolidarMaterial(baseDefinitiva, 'chat', { tipo: materialPedido, reparar: retenido, latir: latirRetenido, docente: reactivosDelDocente && materialPedido ? 'buscar' : undefined })
+          const consolidado = await consolidarMaterial(baseDefinitiva, 'chat', { tipo: materialPedido, reparar: retenido, latir: latirRetenido, docente: reactivosDelDocente && materialPedido ? 'buscar' : undefined, citas: filtroCitas?.citas })
           // El docente escribió reactivos completos y el material generado no los
           // contiene con seguridad (omitido o distinto): no se entrega un material
           // que incumple su petición; aviso transparente, sin regenerar ni más llamadas.

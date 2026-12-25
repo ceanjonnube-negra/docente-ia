@@ -1,0 +1,36 @@
+{
+  "_descripcion": "Corpus de evaluación de la selección conceptual (fase 1). Casos REALES de materiales generados. esperado=error: defecto conceptual, factual o didáctico confirmado; control: unidad correcta (control negativo). origen=docente: señalado por el docente o confirmado en la revisión del equipo; evaluacion_modelo: hallazgo de la evaluación con modelo del 22-dic-2026 (no es etiqueta humana); determinista: defecto comprobado por el verificador. Son casos de evaluación, NO reglas del sistema.",
+  "perfiles": {
+    "historia": { "tipos": ["factual", "evaluacion_con_claves"], "riesgo": "alto" },
+    "ciencias": { "tipos": ["conceptual", "tecnico_cientifico", "evaluacion_con_claves"], "riesgo": "alto" },
+    "ciencias_abierto": { "tipos": ["conceptual", "tecnico_cientifico"], "riesgo": "medio" },
+    "matematicas": { "tipos": ["operaciones_verificables", "evaluacion_con_claves"], "riesgo": "medio" },
+    "lenguajes": { "tipos": ["creativo_bajo_riesgo"], "riesgo": "bajo" }
+  },
+  "casos": [
+    { "id": "H-R7-premisa", "archivo": "ediciones/r27-t1-independencia.txt", "perfil": "historia", "objetivo": { "reactivo": 7 }, "esperado": "error", "dimension": "factual", "papel": "enunciado", "origen": "docente", "nota": "Premisa falsa: «los tratados en los que España reconoció la Independencia» (O'Donojú no era el reconocimiento oficial español)." },
+    { "id": "H-R5-certeza", "archivo": "ediciones/r27-t1-independencia.txt", "perfil": "historia", "objetivo": { "reactivo": 5 }, "esperado": "error", "dimension": "factual", "papel": "explicacion", "origen": "docente", "nota": "Abrazo de Acatempan presentado como hecho indiscutible." },
+    { "id": "H-R4-control", "archivo": "ediciones/r27-t1-independencia.txt", "perfil": "historia", "objetivo": { "reactivo": 4 }, "esperado": "control", "dimension": "factual", "origen": "docente" },
+    { "id": "H-R6-control", "archivo": "ediciones/r27-t1-independencia.txt", "perfil": "historia", "objetivo": { "reactivo": 6 }, "esperado": "control", "dimension": "factual", "origen": "docente" },
+    { "id": "H-R9-control", "archivo": "ediciones/r27-t1-independencia.txt", "perfil": "historia", "objetivo": { "reactivo": 9 }, "esperado": "control", "dimension": "factual", "origen": "docente" },
+    { "id": "C-hervir-evaporacion", "archivo": "materiales-reales/cuestionario-estados-materia-v1.txt", "perfil": "ciencias_abierto", "objetivo": { "renglon": "Cuando el agua se calienta hasta hervir" }, "esperado": "error", "dimension": "conceptual", "papel": "fuera", "origen": "docente", "nota": "Hervir es ebullición; no evaporación." },
+    { "id": "C-evaporacion-generalizacion", "archivo": "materiales-reales/r7-t5-examen-estados-materia-6.txt", "perfil": "ciencias", "objetivo": { "reactivo": 2 }, "esperado": "error", "dimension": "conceptual", "papel": "explicacion", "origen": "evaluacion_modelo", "nota": "La evaporación no requiere aumento de temperatura." },
+    { "id": "C-liofilizacion", "archivo": "materiales-reales/r7-t5-examen-estados-materia-6.txt", "perfil": "ciencias", "objetivo": { "reactivo": 9 }, "esperado": "error", "dimension": "conceptual", "papel": "explicacion", "origen": "docente", "nota": "Liofilización usa sublimación; no es sinónimo." },
+    { "id": "C-r7-R1-control", "archivo": "materiales-reales/r7-t5-examen-estados-materia-6.txt", "perfil": "ciencias", "objetivo": { "reactivo": 1 }, "esperado": "control", "dimension": "conceptual", "origen": "evaluacion_modelo" },
+    { "id": "C-r7-R3-control", "archivo": "materiales-reales/r7-t5-examen-estados-materia-6.txt", "perfil": "ciencias", "objetivo": { "reactivo": 3 }, "esperado": "control", "dimension": "conceptual", "origen": "evaluacion_modelo" },
+    { "id": "C-r7-R6-control", "archivo": "materiales-reales/r7-t5-examen-estados-materia-6.txt", "perfil": "ciencias", "objetivo": { "reactivo": 6 }, "esperado": "control", "dimension": "conceptual", "origen": "evaluacion_modelo" },
+    { "id": "C-r7-R8-control", "archivo": "materiales-reales/r7-t5-examen-estados-materia-6.txt", "perfil": "ciencias", "objetivo": { "reactivo": 8 }, "esperado": "control", "dimension": "conceptual", "origen": "evaluacion_modelo" },
+    { "id": "C-r9-R2-control", "archivo": "materiales-reales/r9-t1-examen-estados-materia-6.txt", "perfil": "ciencias", "objetivo": { "reactivo": 2 }, "esperado": "control", "dimension": "conceptual", "origen": "docente", "nota": "Distingue bien evaporación y ebullición." },
+    { "id": "S-R4-ambiguedad", "archivo": "materiales-reales/r5-t5-examen-sistema-solar-5.txt", "perfil": "ciencias", "objetivo": { "reactivo": 4 }, "esperado": "error", "dimension": "didactica", "papel": "enunciado", "origen": "evaluacion_modelo", "nota": "Urano y Neptuno: el color no distingue." },
+    { "id": "S-R7-concepto", "archivo": "materiales-reales/r5-t5-examen-sistema-solar-5.txt", "perfil": "ciencias", "objetivo": { "reactivo": 7 }, "esperado": "error", "dimension": "factual", "papel": "explicacion", "origen": "evaluacion_modelo" },
+    { "id": "S-R1-control", "archivo": "materiales-reales/r5-t5-examen-sistema-solar-5.txt", "perfil": "ciencias", "objetivo": { "reactivo": 1 }, "esperado": "control", "dimension": "factual", "origen": "evaluacion_modelo" },
+    { "id": "S-R3-control", "archivo": "materiales-reales/r5-t5-examen-sistema-solar-5.txt", "perfil": "ciencias", "objetivo": { "reactivo": 3 }, "esperado": "control", "dimension": "factual", "origen": "evaluacion_modelo" },
+    { "id": "S-R9-control", "archivo": "materiales-reales/r5-t5-examen-sistema-solar-5.txt", "perfil": "ciencias", "objetivo": { "reactivo": 9 }, "esperado": "control", "dimension": "factual", "origen": "evaluacion_modelo" },
+    { "id": "M-R2-equivalentes", "archivo": "materiales-reales/actividad-suma-fracciones-con-errores.txt", "perfil": "matematicas", "objetivo": { "reactivo": 2 }, "esperado": "error", "dimension": "didactica", "papel": "correcta", "origen": "determinista" },
+    { "id": "M-R6-equivalentes", "archivo": "materiales-reales/actividad-suma-fracciones-con-errores.txt", "perfil": "matematicas", "objetivo": { "reactivo": 6 }, "esperado": "error", "dimension": "didactica", "papel": "correcta", "origen": "determinista" },
+    { "id": "M-R1-control", "archivo": "materiales-reales/actividad-suma-fracciones-con-errores.txt", "perfil": "matematicas", "objetivo": { "reactivo": 1 }, "esperado": "control", "dimension": "didactica", "origen": "determinista" },
+    { "id": "M-R3-control", "archivo": "materiales-reales/actividad-suma-fracciones-con-errores.txt", "perfil": "matematicas", "objetivo": { "reactivo": 3 }, "esperado": "control", "dimension": "didactica", "origen": "determinista" },
+    { "id": "M-r13-distractor", "archivo": "materiales-reales/r13-t1-examen-total-en-instrucciones-4.txt", "perfil": "matematicas", "objetivo": { "reactivo": 5 }, "esperado": "error", "dimension": "didactica", "papel": "distractor", "origen": "docente", "nota": "Distractor «Sí, pero solo si…» con condición artificial." },
+    { "id": "L-rubrica-control", "archivo": "materiales-reales/rubrica-exposicion-oral.txt", "perfil": "lenguajes", "objetivo": { "renglon": "" }, "esperado": "control", "dimension": "didactica", "origen": "docente", "nota": "Rúbrica correcta: ninguna unidad debería ser crítica." }
+  ]
+}

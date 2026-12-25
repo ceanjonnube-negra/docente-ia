@@ -285,7 +285,7 @@ async function main() {
     && compararContexto('📝 EXAMEN\nFase: Fase 4\n\n' + Array.from({ length: 15 }, (_, i) => `${i + 1}. Pregunta`).join('\n') + '\nEste examen es para tercero de secundaria.', destino4).discrepancias.join() === 'contenido_posiblemente_incompatible',
     '14f. Contexto: escala de la rúbrica y encabezado de otra fase; metadatos ausentes; contenido que menciona otro nivel (sin confundir «Fase 5 (5° y 6°)» con un grado)')
 
-  // 10. V2: observación en el Chat IA (bandera, una ejecución, sin cambiar lo entregado)
+  // 10. Observación en el Chat IA sobre el motor único (bandera, una ejecución, sin cambiar lo entregado)
   const PREVIEW = { VERIFICACION_OBSERVACION: '1', VERCEL_ENV: 'preview' } as unknown as NodeJS.ProcessEnv
   const evidencia = { piezas: [], terminos: [], fase: 5, contexto: { nivel: 'primaria', grado: 5, fase: 5 }, cicloVigente: '2026-2027', ms: 0, recuperados: 0 } as EvidenciaAcervo
   const material = '1. ¿Cuánto es 3/4 + 1/4?\na) 4/8\nb) 1\nRespuesta correcta: a)\n\n2. ¿Quién proclamó el Plan de Iguala?\nRespuesta esperada: Miguel Hidalgo'
@@ -299,19 +299,19 @@ async function main() {
   let llamadasObs = 0
   const rpcs: string[] = []
   const sbFalso = { rpc: async (nombre: string) => { rpcs.push(nombre); return { data: [], error: null } } } as never
-  const clienteObs = cliente(async (p) => { llamadasObs++; return { content: [{ type: 'text', text: JSON.stringify({ correcciones: [c('Respuesta correcta: a)', 'Respuesta correcta: b)'), c('Respuesta esperada: Miguel Hidalgo', 'Respuesta esperada: Agustín de Iturbide', { consulta: 'Plan Iguala Iturbide proclamó' })], abstenciones: [] }) }], stop_reason: 'end_turn', usage: { input_tokens: 2000, output_tokens: 400 }, model: p.model } })
+  const clienteObs = cliente(async () => { llamadasObs++; return { content: [{ type: 'text', text: JSON.stringify({ reactivos: [] }) }], usage: { input_tokens: 2000, output_tokens: 100 }, stop_reason: 'end_turn' } })
   const entrada = solicitud()
   const lineaObs = await observarVerificacion(clienteObs, sbFalso, entrada, PREVIEW)
   const repetida = await observarVerificacion(clienteObs, sbFalso, solicitud(), PREVIEW)
-  verificar(entrada.texto === material && /^\[VERIFICACION\] ruta=documento modelo=claude-haiku-5-5 regla=sin_perfil estado=corregido propuestas=2 aplicadas=1 .*motivos=clave_sin_respaldo:1 .* llamadas=1 costo_usd=0\.0004 turno=t-1$/.test(lineaObs)
-    && !/Iguala|Hidalgo|Iturbide|3\/4/.test(lineaObs) && llamadasObs === 1 && rpcs.join() === 'buscar_acervo',
-    '10c. Observación: una llamada, búsqueda en el acervo, consumo y motivos registrados SIN contenido; lo entregado no cambia')
+  verificar(entrada.texto === material && /^\[SELECCION_CONCEPTUAL\] ruta=documento .*criticas=1/.test(lineaObs) && /\[REPARACION\] ruta=documento via=semantica estado=revisada seleccionados=1 .* llamadas=1 .*modo=observacion/.test(lineaObs) && /alcance=completo perfil=- contexto=destino:F5\.primaria\.5/.test(lineaObs)
+    && !/Iguala|Hidalgo|Iturbide|3\/4/.test(lineaObs) && llamadasObs === 1 && !rpcs.length,
+    '10c. Observación sobre el motor único: sin perfil solo entra lo crítico (el defecto determinista de R1), una llamada, sin búsquedas nuevas en el acervo, consumo y decisiones SIN contenido; lo entregado no cambia')
   verificar(/^\[VERIFICACION\] ruta=documento omitido=ya_observado perfil=- contexto=destino:F5\.primaria\.5,declarado:[^ ]+,discrepancias:[^ ]+ turno=t-1$/.test(repetida) && llamadasObs === 1, '10d. Una sola ejecución por turno y ejecución (reintento o reconexión en la misma instancia → omitido)')
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   const usos = ruta.match(/observarVerificacion\([^)]*\)/g) ?? []
   verificar(/import \{ observacionActiva, observarVerificacion, type SolicitudObservacion \} from '@\/lib\/verificacion\/observacion'/.test(ruta) && /import \{ semanticaActiva \} from '@\/lib\/verificacion\/verificador'/.test(ruta) && !/verificarContenido|verificarMaterial|verificarSemantico/.test(ruta)
     && usos.length === 1 && /after\(async \(\) => \{\s*if \(!observacionDelTurno\) return\s*const linea = await observarVerificacion\(client, supabaseRAG, observacionDelTurno\)\s*if \(linea\) console\.log\(linea\)/.test(ruta),
-    '10e. La observación (anterior o V4) solo entra dentro de after() y solo se registra; la ruta no llama a ningún verificador')
+    '10e. La observación (motor único, modo observación) solo entra dentro de after() y solo se registra; la ruta no llama a V2 ni a V4')
 
   console.log('')
   if (fallos) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }

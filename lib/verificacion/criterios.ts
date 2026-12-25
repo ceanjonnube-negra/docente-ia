@@ -20,7 +20,7 @@ export const CRITERIOS_CALIDAD: readonly CriterioCalidad[] = [
   {
     id: 'una_correcta',
     defectos: ['multiples_correctas', 'sin_opcion_correcta', 'clave_sin_opcion', 'clave_incorrecta', 'distractor_condicionado'],
-    texto: 'Exactamente una opción correcta cuando el reactivo pide elegir una; la clave señala esa opción con su letra y su texto exactos. Ningún distractor repite la respuesta correcta con una condición añadida ajena al problema («4/8, pero solo si…»).',
+    texto: 'Exactamente una opción correcta cuando el reactivo pide elegir una; la clave señala esa opción con su letra y su texto exactos. Cada distractor es plausible e inequívocamente incorrecto; ninguno repite la respuesta correcta con una condición añadida ajena al problema («4/8, pero solo si…»).',
   },
   {
     id: 'coherencia',
@@ -37,21 +37,31 @@ export const CRITERIOS_CALIDAD: readonly CriterioCalidad[] = [
     defectos: ['numeracion_duplicada', 'puntaje_incoherente', 'escala_fuera_de_rango', 'escala_con_huecos', 'escala_traslapada', 'escala_incompleta'],
     texto: 'Numeración consecutiva. Si hay puntaje, usa valores exactos y sencillos (sin indicación del docente, 1 punto por reactivo): el valor por reactivo multiplicado por la cantidad da EXACTAMENTE el total, sin redondeos, y toda equivalencia o escala coincide con él (de 0 al total, sin huecos ni traslapes). Si se pide una calificación sobre 10 y la división no es exacta, conserva el puntaje bruto y agrega aparte la conversión proporcional (aciertos × 10 ÷ reactivos). Nunca cambies una escala que pidió el docente.',
   },
+  {
+    // Contenido de TODO material educativo; su defecto lo señala la revisión conceptual (afirmacion_dudosa).
+    id: 'contenido',
+    defectos: ['afirmacion_dudosa'],
+    texto: 'Cada afirmación es exacta y usa el término preciso; no confundas conceptos ni acontecimientos relacionados ni atribuyas un hecho a quien no lo hizo; las causas son las correctas y ninguna generalización va más allá de lo que se sabe. Distingue hechos de interpretaciones e hipótesis; presenta lo debatido o lo que cambia con el tiempo con la cautela justa, sin sembrar dudas sobre lo bien establecido. La evidencia del turno respalda datos, no su interpretación. Una simplificación para el grado es válida si no enseña algo falso. Redacción clara y ortografía correcta.',
+  },
 ]
 
 // Defectos del catálogo que NO son criterios de generación: los señala otra
-// capa (alfabetos mezclados, afirmaciones de la revisión semántica).
-export const DEFECTOS_FUERA_DE_CRITERIOS: readonly DefectoResidual[] = ['texto_mezclado', 'afirmacion_dudosa']
+// capa (alfabetos mezclados).
+export const DEFECTOS_FUERA_DE_CRITERIOS: readonly DefectoResidual[] = ['texto_mezclado']
 
 // Jerarquía común de instrucciones (generación, anexo, edición parcial y
 // revisión): el contexto complementa la petición, nunca la contradice.
 export const JERARQUIA_INSTRUCCIONES = 'JERARQUÍA DE INSTRUCCIONES — 1) la instrucción explícita actual del docente; 2) las restricciones de conservación y alcance; 3) el contexto del documento vigente; 4) las preferencias y criterios pedagógicos predeterminados. El contexto anterior complementa la petición, nunca la contradice: si el docente indica el contenido, el tema o la materia de un reactivo, eso manda aunque difiera del resto del documento. Si el docente escribió reactivos completos (enunciado, opciones y respuesta), cópialos tal cual en su lugar y genera solo lo que falte, como su explicación, que debe corresponder a ESE reactivo.'
 
-// Bloque ESTABLE (va en la parte cacheable del sistema). Aplica solo a lo que
-// el sistema puede comprobar; las preguntas abiertas, rúbricas, planeaciones
-// y demás recursos conservan sus propias reglas.
-export const BLOQUE_CALIDAD_VERIFICABLE = `CALIDAD VERIFICABLE — aplica SOLO a reactivos de respuesta cerrada (opción múltiple, respuesta única, operaciones) y a materiales con puntaje o escala: exámenes, cuestionarios y actividades con respuesta cerrada, también al agregar o modificar reactivos. No la impongas a preguntas abiertas, rúbricas, planeaciones ni otros recursos. El sistema comprueba en lo que entregas:
-${CRITERIOS_CALIDAD.map((c) => `- ${c.texto}`).join('\n')}
+// Bloque ESTABLE (va en la parte cacheable del sistema). El contenido aplica a
+// todo material educativo; la parte comprobable, solo a lo que el sistema
+// puede comprobar (las preguntas abiertas, rúbricas, planeaciones y demás
+// recursos conservan sus propias reglas).
+const CONTENIDO = CRITERIOS_CALIDAD.find((c) => c.id === 'contenido')!
+export const BLOQUE_CALIDAD_VERIFICABLE = `CALIDAD VERIFICABLE
+Contenido — en todo material educativo, de preescolar a secundaria y en cualquier campo formativo: ${CONTENIDO.texto}
+Reactivos — aplica SOLO a reactivos de respuesta cerrada (opción múltiple, respuesta única, operaciones) y a materiales con puntaje o escala: exámenes, cuestionarios y actividades con respuesta cerrada, también al agregar o modificar reactivos. No la impongas a preguntas abiertas, rúbricas, planeaciones ni otros recursos. El sistema comprueba en lo que entregas:
+${CRITERIOS_CALIDAD.filter((c) => c !== CONTENIDO).map((c) => `- ${c.texto}`).join('\n')}
 Siempre con el nivel, grado, fase, propósito y contexto curricular del material.`
 
 // Criterio que corresponde a un defecto (corrección por zona y reparación).

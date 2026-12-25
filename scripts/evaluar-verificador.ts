@@ -6,6 +6,8 @@
 // latencia. Prueba de viabilidad, no garantía estadística.
 //
 // Uso: npx tsx scripts/evaluar-verificador.ts <evidencia.json> <salida.json> <modelo>[,<modelo>…]
+//      npx tsx scripts/evaluar-verificador.ts revision <salida.json> <modelo>[,<modelo>…] [gasto_previo] [--simulado]
+//      (revisor conceptual de la fase 2 sobre scripts/fixtures/calidad/evaluacion-revision.json; tope US$0.50)
 // La clave de la API debe llegar al proceso por un mecanismo aislado y
 // autorizado (nunca .env.local de Production). Tope de gasto: US$0.20.
 
@@ -19,6 +21,61 @@ const TARIFAS: Record<string, { entrada: number; salida: number }> = {
   'claude-sonnet-5-5': { entrada: 2 / 1e6, salida: 10 / 1e6 },
 }
 const PRESUPUESTO_USD = 0.20
+
+// ---------- Modo «revision»: revisor conceptual (fase 2), una corrida controlada ----------
+if (process.argv[2] === 'revision') {
+  void (async () => {
+    const { revisionSemanticaLocalizada, instruccionesRevisionSemantica, LIMITES_SEMANTICA } = await import('../lib/chat/edicionParcial')
+    const { seleccionConceptual } = await import('../lib/verificacion/seleccionConceptual')
+    const { evaluarEvidencias, evidenciasDeInspeccion } = await import('../lib/acervo/anclas')
+    const { zonasDeReactivos } = await import('../lib/verificacion/reactivos')
+    const [, , , salidaRuta, modelosArg2, gastoArg] = process.argv
+    const simulado = process.argv.includes('--simulado')
+    const PRESUPUESTO_REVISION = 0.50
+    const B = 'scripts/fixtures/'
+    const corpus = JSON.parse(readFileSync(`${B}calidad/evaluacion-revision.json`, 'utf8')) as { materiales: { archivo: string; conjunto: string; perfil: never; contexto: never; evidencia?: string; casos: { reactivo: number; esperado: 'error' | 'control'; motivo?: string; origen: string }[] }[] }
+    const paginas = readFileSync(`${B}fuentes/sep-consumacion-independencia.txt`, 'utf8').split(/^### /m).filter(Boolean).map((b) => { const [url, ...r] = b.split('\n'); return { url: url.trim(), legible: r.join('\n') } })
+    const cliente = simulado
+      ? { messages: { create: async () => ({ content: [{ type: 'text', text: JSON.stringify({ reactivos: [] }) }], usage: { input_tokens: 1000, output_tokens: 50 }, stop_reason: 'end_turn' }) } }
+      : new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+    let gastado = Number(gastoArg ?? 0)
+    const registro: unknown[] = []
+    const zonasDe = (t: string, n: number) => zonasDeReactivos(t).filter((z) => z.numero === n).map((z) => t.slice(z.inicio, z.fin)).join('\n')
+    const fueraDeReactivos = (t: string) => { let x = t; for (const z of [...zonasDeReactivos(t)].sort((a, b) => b.inicio - a.inicio)) x = x.slice(0, z.inicio) + x.slice(z.fin); return x }
+    for (const modelo of (modelosArg2 ?? 'claude-haiku-5-5').split(',')) {
+      const tarifa = TARIFAS[modelo]
+      if (!tarifa) throw new Error(`sin tarifa registrada para ${modelo}`)
+      const limites = modelo === 'claude-haiku-5-5' ? {} : { presupuestoUsd: 0.12 }
+      const solo = process.argv.find((a) => a.startsWith('--solo='))?.slice(7).split(',') ?? null
+      for (const m of corpus.materiales.filter((x) => !solo || solo.some((n) => x.archivo.endsWith(n)))) {
+        // Sonnet: comparación limitada a los materiales con etiquetas confirmadas por el docente.
+        if (modelo !== 'claude-haiku-5-5' && !m.casos.some((c) => c.origen === 'docente')) continue
+        const texto = readFileSync(`${B}${m.archivo}`, 'utf8')
+        const evaluadas = m.evidencia === 'paginas_sep' ? evaluarEvidencias(evidenciasDeInspeccion(paginas, texto), texto).evaluadas : []
+        const sel = seleccionConceptual(texto, { perfil: m.perfil, evaluadas })
+        const seleccion = { ...sel, seleccionadas: sel.seleccionadas.filter((u) => u.reactivo !== null) }
+        // Protección previa: costo MÁXIMO de la siguiente llamada (entrada estimada + salida máxima).
+        const entradaEstimada = Math.ceil(((instruccionesRevisionSemantica().length + seleccion.seleccionadas.reduce((t, u) => t + u.tokens * 3.5, 0) * 1.6) / 3) * 1.3)
+        const maximo = entradaEstimada * tarifa.entrada + LIMITES_SEMANTICA.tokensSalida * tarifa.salida
+        if (gastado + maximo > PRESUPUESTO_REVISION) { console.log(`DETENIDO por presupuesto antes de ${modelo}/${m.archivo} (acumulado US$${gastado.toFixed(4)}, siguiente máx. US$${maximo.toFixed(4)})`); break }
+        const r = await revisionSemanticaLocalizada(cliente as never, texto, { seleccion, destino: m.contexto, modelo, limites })
+        const costo = r.uso.entrada * tarifa.entrada + r.uso.salida * tarifa.salida
+        gastado += costo
+        const porNumero = new Map(r.reactivos.map((x) => [x.numero, x]))
+        const aceptadas = r.reactivos.filter((x) => x.resultado === 'completa' || x.resultado === 'parcial').map((x) => x.numero)
+        const conservacion = fueraDeReactivos(texto) === fueraDeReactivos(r.texto) && [...new Set(zonasDeReactivos(texto).map((z) => z.numero))].every((n) => aceptadas.includes(n) || zonasDe(texto, n) === zonasDe(r.texto, n))
+        const casos = m.casos.map((c) => { const x = porNumero.get(c.reactivo); return { ...c, resolucion: x?.resolucion ?? null, seleccionado: seleccion.seleccionadas.some((u) => u.reactivo === c.reactivo) || !!x, resultado: x?.resultado ?? 'no_revisado', detalle: x?.detalle ?? null, dimension: x?.dimension ?? null, confirmado: !!x?.confirmadoPorModelo } })
+        const fila = { modelo, archivo: m.archivo, conjunto: m.conjunto, estado: r.estado, ms: r.ms, uso: r.uso, costo, seleccionados: seleccion.seleccionadas.map((u) => u.reactivo), revisados: r.reactivos.map((x) => ({ n: x.numero, resultado: x.resultado, detalle: x.detalle, dimension: x.dimension ?? null, confirmado: !!x.confirmadoPorModelo })), residuales: r.residualesSemanticos, conservacion,
+          cambios: aceptadas.map((n) => ({ reactivo: n, antes: zonasDe(texto, n), despues: zonasDe(r.texto, n) })), casos }
+        registro.push(fila)
+        console.log(`${modelo} ${m.conjunto} ${m.archivo.split('/').pop()}: estado=${r.estado} ms=${r.ms} costo=US$${costo.toFixed(5)} acumulado=US$${gastado.toFixed(4)} seleccionados=${fila.seleccionados.join(',')} revisados=${fila.revisados.map((x) => `R${x.n}:${x.resultado}:${x.detalle}`).join(' ')} conservacion=${conservacion}`)
+      }
+    }
+    writeFileSync(salidaRuta, JSON.stringify({ gastadoUsd: gastado, registro }, null, 2))
+    console.log(`\nTOTAL gastado US$${gastado.toFixed(4)} (tope US$${PRESUPUESTO_REVISION})`)
+    process.exit(0)
+  })()
+} else {
 const [rutaEvidencia, rutaSalida, modelosArg, gastoPrevioArg] = process.argv.slice(2)
 const MODELOS = (modelosArg ?? MODELO_VERIFICADOR).split(',')
 const ev = JSON.parse(readFileSync(rutaEvidencia, 'utf8')) as Record<string, string>
@@ -124,3 +181,4 @@ const solapa = (a: string, b: string) => a.includes(b) || b.includes(a) || (a.le
   writeFileSync(rutaSalida, JSON.stringify({ costoTotalUsd: Number(costoTotal.toFixed(5)), ...salida }, null, 2))
   console.log(`costo total US$${costoTotal.toFixed(5)}`)
 })().catch((e) => { console.error('fallo:', (e as Error).name, String((e as { status?: number }).status ?? ''), (e as Error).message.slice(0, 200)); process.exit(1) })
+}
