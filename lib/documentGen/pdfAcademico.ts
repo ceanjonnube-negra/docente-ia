@@ -9,7 +9,7 @@
 import { rgb, type PDFPage } from 'pdf-lib'
 import { envolver, paginarCompacto, type Caja, type Fragmento, type Token } from './paginacion'
 import { COLORES, ESPACIOS, NIVELES_COMPACTACION, NIVEL_DOCUMENTO, TIPOGRAFIA, type NivelCompactacion } from './estiloDocumento'
-import { ALTO, ANCHO, ANCHO_UTIL, MARGEN_X, color, crearLienzoPdf, paraPdf, type Panel } from './pdfBase'
+import { ALTO, ANCHO, ANCHO_UTIL, MARGEN_X, color, crearLienzoPdf, type Panel } from './pdfBase'
 import { ETIQUETA_NIVEL_CANONICO, ORDEN_NIVELES_CANONICOS, type NivelTextoCanonico } from '../seguimiento/conversionCalificacion'
 import type { BloqueAcademico, Celda, ColumnaTabla, DocumentoAcademico } from './maquetaAcademica'
 import type { EncabezadoDocumento } from './encabezadoDocumento'
@@ -40,7 +40,7 @@ type Meta =
 export type ResultadoPdfAcademico = { bytes: Uint8Array; paginas: Fragmento<Meta>[][]; nivel: NivelCompactacion }
 
 export async function generarPdfAcademico(doc: DocumentoAcademico, enc: EncabezadoDocumento): Promise<ResultadoPdfAcademico> {
-  const { pdf, fuentes, medir, componerPanel, altoUtil, dibujarTokens, anchoTokens, dibujarEncabezado, dibujarPanel, dibujarPie, docente } = await crearLienzoPdf(enc, { sinKerning: true })
+  const { pdf, medir, dibujarTexto, componerPanel, altoUtil, dibujarTokens, anchoTokens, dibujarEncabezado, dibujarPanel, dibujarPie, docente } = await crearLienzoPdf(enc, { sinKerning: true })
 
   const construirCajas = (nivel: NivelCompactacion): Caja<Meta>[] => {
     const linea = (tam: number) => tam * nivel.interlineado
@@ -221,9 +221,8 @@ export async function generarPdfAcademico(doc: DocumentoAcademico, enc: Encabeza
                 let cx = x + (w - anchoTokens(ln, TAM_TABLA)) / 2
                 ln.forEach((t, q) => {
                   if (q) cx += medir(' ', 'negrita', TAM_TABLA)
-                  const txt = paraPdf(t.texto)
-                  pg.drawText(txt, { x: cx, y: yArriba - RELLENO_CELDA - TAM_TABLA - j * m.lineaAlto, size: TAM_TABLA, font: fuentes.negrita, color: hexRgb(n.texto) })
-                  cx += medir(txt, 'negrita', TAM_TABLA)
+                  dibujarTexto(pg, t.texto, { x: cx, y: yArriba - RELLENO_CELDA - TAM_TABLA - j * m.lineaAlto, size: TAM_TABLA, fuente: 'negrita', color: hexRgb(n.texto) })
+                  cx += medir(t.texto, 'negrita', TAM_TABLA)
                 })
               })
             } else {

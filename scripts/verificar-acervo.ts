@@ -23,7 +23,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { FuentesVerificadas, filasDeEnlaces } from '../components/Asistente/FuentesVerificadas'
 import { afirmacionesDe, analizarRiesgo, lineaPrecision, metricasPrecision, senalesDe } from '../lib/acervo/riesgo'
 import { descargarSeguro, lookupSeguro, type RespuestaCruda } from '../lib/vigilancia/descargaSegura'
-import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, contextoDelGrupo, contextoExplicito, contextoDeDestino, esPropio, gradoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
+import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, contextoDelGrupo, contextoExplicito, contextoDeDestino, esPropio, gradoExplicito, grupoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, datosVerificables } from '../lib/acervo/citas'
 import { claseDeFuente as claseDeFuente17, fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
 import { anclasDeCitas, anclasPorFuente, anclasVigentes, combinarFuentes, datosLocalizados, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, renglonesDe, renglonesEstructurales, resumenDeEvidencias, normalizarRenglon, MAXIMO_FUENTES } from '../lib/acervo/anclas'
@@ -626,6 +626,13 @@ verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejec
     '16e. Caso real (grupo de 3.º, «para 5.º grado»): destino 5.º/fase 5 explícito; Nuestros saberes 3 deja de ser propio (complementaria) y uno de 5.º va primero')
   verificar(igual(destino('Hazme un examen sobre la fotosíntesis'), { ...g3, origen: 'grupo' }) && destino('examen para 2.º', { nivel: 'secundaria', grado: 1, fase: 6 }).grado === 2 && destino('examen para 6.º', { nivel: 'secundaria', grado: 1, fase: 6 }).origen === 'grupo' && destino('examen para 5.º', { nivel: null, grado: null, fase: null }).nivel === 'primaria',
     '16f. Prioridad intacta: sin grado manda el grupo activo; el grado sin nivel toma el del grupo solo si existe en él')
+  // Grupo explícito: la misma lectura del grado, más la letra pegada a él.
+  const conLetra: [string, string][] = [['examen para 5.º B', 'B'], ['para quinto A', 'A'], ['de 5°A', 'A'], ['5° grado grupo c', 'C'], ['para 5° de primaria B', 'B'], ['Quinto grado grupo B', 'B'], ['para sexto grado D', 'D']]
+  const sinLetra = ['Hazme un examen para 5.º grado', 'para 5.º a partir de la lectura', 'para 5.º grado, A ver qué tal', 'examen de 5 preguntas A y B', 'Hazme un examen B sobre la fotosíntesis', 'para el grupo B']
+  verificar(conLetra.every(([m, l]) => grupoExplicito(m) === l) && sinLetra.every((m) => grupoExplicito(m) === null),
+    '16g. Grupo explícito junto al grado («5.º B», «quinto A», «grupo C»); sin falsos positivos con la preposición «a», sin grado o con otra letra suelta')
+  verificar(igual(destino('examen de fotosíntesis para 5.º B'), { nivel: 'primaria', grado: 5, fase: 5, origen: 'explicito', grupo: 'B' }) && igual(destino(t), { nivel: 'primaria', grado: 5, fase: 5, origen: 'explicito' }) && !('grupo' in destino('Hazme un examen sobre la fotosíntesis')),
+    '16h. El contexto canónico lleva el grupo solo cuando el docente lo indica con el grado')
 }
 
 // ============================================================

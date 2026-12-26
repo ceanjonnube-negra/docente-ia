@@ -17,6 +17,7 @@ import { inflateSync } from 'node:zlib'
 import JSZip from 'jszip'
 import { PDFDocument, PDFArray, PDFName, PDFRawStream, type PDFStream } from 'pdf-lib'
 import { perfilConGrupoAcademico, prepararEncabezado } from '../lib/documentGen/encabezadoDocumento'
+import { contextoDeDestino, declararGradoDelMaterial, grupoDelMaterial } from '../lib/acervo/evidencia'
 import { generarWordBuffer } from '../lib/documentGen/generarWordServidor'
 import { generarPdfBuffer } from '../lib/documentGen/generarPdfServidor'
 import { generarHojaSeguimientoPdfBuffer } from '../lib/documentGen/generarHojaSeguimientoPdf'
@@ -150,8 +151,8 @@ async function main() {
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   verificar(/ejecutarHerramientaDocumento\(tipoHerramientaSolicitado, textoLista, perfilConGrupoAcademico\(perfilLista, sesion\.grupo_activo_datos \?\? \{ grado: null, grupo: null \}\)/.test(ruta), '6a. Lista en Word/PDF: grupo efectivo de la sesión (incompleto → vacío, nunca el perfil)')
   verificar((ruta.match(/ejecutarHerramientaDocumento\(tipoHerramientaSolicitado, (documentoTexto|texto), perfil,/g) ?? []).length === 2, '6b. Convertir y combinado generan con el perfil documental')
-  verificar(/const perfil = perfilConGrupoAcademico\(perfilDocente, sesionConversion\?\.grupo_activo_datos \?\? \{ grado: null, grupo: null \}\)/.test(ruta), '6b1. Convertir: grupo efectivo de la conversación (sin grupo → vacío, nunca el perfil)')
-  verificar(/const perfil = perfilConGrupoAcademico\(perfilDocente, sesion\?\.grupo_activo_datos \?\? \{ grado: null, grupo: null \}\)/.test(ruta), '6b2. Documento combinado: grupo efectivo de la sesión (sin grupo → vacío, nunca el perfil)')
+  verificar(/const perfil = perfilConGrupoAcademico\(perfilDocente, grupoDelMaterial\(documentoTexto, sesionConversion\?\.grupo_activo_datos \?\? \{ grado: null, grupo: null \}\)\)/.test(ruta), '6b1. Convertir: grupo efectivo de la conversación (sin grupo → vacío, nunca el perfil)')
+  verificar(/const perfil = perfilConGrupoAcademico\(perfilDocente, grupoDelMaterial\(texto, sesion\?\.grupo_activo_datos \?\? \{ grado: null, grupo: null \}\)\)/.test(ruta) && /perfilConGrupoAcademico\(perfilDocente, grupoDelMaterial\(referente\.texto, sesion\?\.grupo_activo_datos/.test(ruta), '6b2. Documento combinado: grupo efectivo de la sesión (sin grupo → vacío, nunca el perfil)')
   verificar(!/ejecutarHerramientaDocumento\(tipoHerramientaSolicitado, \w+, perfil(Docente|Lista),/.test(ruta), '6b3. Ningún documento del Chat se genera con el perfil sin resolver el grupo')
   verificar(/grupoId: sesion\.grupo_activo_id \}/.test(ruta), '6c. El enlace de vista previa de la planeación lleva el grupo de la sesión')
   const aprobar = readFileSync('lib/planeacion/aprobarBorrador.ts', 'utf8')
@@ -164,6 +165,32 @@ async function main() {
     const c = readFileSync(f, 'utf8')
     verificar(/leerGrupoDelDocente\(supabase, grupoId, docenteId\)/.test(c) && /grupo === 'ajeno'.*403/.test(c) && /perfilConGrupoAcademico\(perfilDocente, grupo\)/.test(c), `6g. ${f.split('/').at(-2)}: grupo verificado contra el docente; ajeno → 403; sin grupoId → perfil`)
   }
+
+  // 8. Contexto canónico del material (grupoDelMaterial): el examen real R31
+  // («para 5.º grado», grupo activo 3.º A) declara su grado y los archivos lo
+  // respetan sin inventar grupo; los datos institucionales del docente no cambian.
+  const R31 = readFileSync('scripts/fixtures/estructura/r31-t1-examen-fotosintesis-formulas-5.txt', 'utf8')
+  const A3 = { grado: '3', grupo: 'A' }
+  const PERFIL_INST = { ...PERFIL, escuela: 'Escuela Benito Juárez', nombre: 'Mtra. Prueba' }
+  const destino = (mensaje: string) => contextoDeDestino({ mensaje, documentoEditado: null, grupo: { nivel: 'primaria', grado: 3, fase: 4 } })
+  const r31Grado = declararGradoDelMaterial(R31, destino('Hazme un examen de 5 preguntas de opción múltiple sobre la fotosíntesis para 5.º grado, con fuentes oficiales.'))
+  verificar(r31Grado.split('\n')[2] === 'Grado: 5.º' && r31Grado.split('\n').filter((l) => l !== 'Grado: 5.º').join('\n') === R31, '8a. Grado explícito: el material declara «Grado: 5.º» tras la fase y nada más cambia')
+  verificar(declararGradoDelMaterial(R31, destino('Hazme un examen sobre la fotosíntesis')) === R31 && declararGradoDelMaterial(r31Grado, destino('para 6.º grado')) === r31Grado, '8b. Sin grado explícito (grupo activo) o con grado ya declarado: el material no cambia')
+  const r31GradoGrupo = declararGradoDelMaterial(R31, destino('examen de fotosíntesis para 5.º B'))
+  verificar(r31GradoGrupo.split('\n')[2] === 'Grado y grupo: 5.º B', '8c. Grado y grupo explícitos: «Grado y grupo: 5.º B»')
+  for (const [formato, gen, leer] of [['Word', generarWordBuffer, textoWord], ['PDF', generarPdfBuffer, textoPdf]] as const) {
+    const t5 = sinEspacios(await leer(await gen(r31Grado, perfilConGrupoAcademico(PERFIL_INST, grupoDelMaterial(r31Grado, A3)), null)))
+    verificar(/Grado: 5° +Grupo:(\s|$)/.test(t5) && !tieneGrupo(t5, '3°', 'A') && t5.includes('Escuela Benito Juárez') && t5.includes('Mtra. Prueba'), `8d. ${formato}: grado explícito 5.º con grupo activo 3.º A → «Grado: 5°», sin grupo inventado; escuela y docente intactos`)
+    const t5b = sinEspacios(await leer(await gen(r31GradoGrupo, perfilConGrupoAcademico(PERFIL_INST, grupoDelMaterial(r31GradoGrupo, A3)), null)))
+    verificar(tieneGrupo(t5b, '5°', 'B') && !tieneGrupo(t5b, '3°', 'A'), `8e. ${formato}: grado y grupo explícitos → «Grado: 5° Grupo: B»`)
+  }
+  verificar(JSON.stringify(grupoDelMaterial('📝 EXAMEN\nFase: Fase 4\nTema: x', A3)) === JSON.stringify(A3) && JSON.stringify(grupoDelMaterial('Oficio de prueba\n\nTexto.', A3)) === JSON.stringify(A3), '8f. Sin grado explícito (fase compatible o documento general): el grado y grupo activos, como siempre')
+  verificar(JSON.stringify(grupoDelMaterial(declararGradoDelMaterial('📝 EXAMEN\nFase: Fase 4\nTema: x', destino('para 3.º grado')), A3)) === JSON.stringify(A3), '8g. Grado declarado igual al del grupo activo: se conserva su letra')
+  verificar(JSON.stringify(grupoDelMaterial(R31, A3)) === JSON.stringify({ grado: null, grupo: null }), '8h. Material anterior sin «Grado:» con fase incompatible (Fase 5 frente a 3.º): sin grado ni grupo, nunca 3.º A')
+  // Conversiones, ediciones y ampliaciones: el contexto viaja en el encabezado.
+  const ampliado = r31Grado.replace('📋 INSTRUCCIONES', '📋 INSTRUCCIONES\nResponde con lápiz.')
+  verificar(JSON.stringify(grupoDelMaterial(ampliado, A3)) === JSON.stringify({ grado: '5', grupo: null }) && JSON.stringify(grupoDelMaterial(r31GradoGrupo, { grado: '5', grupo: 'C' })) === JSON.stringify({ grado: '5', grupo: 'B' }), '8i. Ediciones y conversiones conservan el contexto declarado, aunque cambie el grupo activo')
+  verificar(PERFIL.grado === '4°' && PERFIL.grupo === 'A' && A3.grado === '3' && A3.grupo === 'A', '8j. El perfil y el grupo activo no se modifican')
 
   if (fallos > 0) {
     console.error(`${fallos} prueba(s) fallaron.`)

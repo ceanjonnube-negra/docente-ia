@@ -98,6 +98,20 @@ export function contextoExplicito(mensaje: string): ContextoEducativo {
 // sexto», «de 4to», «quinto grado», «grado 5»). Misma lectura que
 // contextoExplicito.
 export const gradoExplicito = (mensaje: string): number | null => leerGrado(mensaje).grado
+
+// Grupo que el docente indica junto al grado explícito («para 5.º B», «de
+// quinto A», «5° grado grupo C»). Solo con grado explícito y letra mayúscula
+// pegada al grado (una «a» minúscula es una preposición: «para 5.º a partir
+// de…»); con la palabra «grupo», en cualquier caso. null si no lo indica.
+export function grupoExplicito(mensaje: string): string | null {
+  const g = gradoExplicito(mensaje)
+  if (!g) return null
+  const palabras = Object.keys(ORDINALES).filter((p) => ORDINALES[p] === g).map((p) => `[${p[0]}${p[0].toUpperCase()}]${p.slice(1)}`).join('|')
+  const grado = `(?:^|[^\\d.,/])(?:${g}\\s*(?:\\.?\\s*[º°]|\\.?(?:o|to|er|ro|do)\\b)?|(?:${palabras})\\b)\\s*(?:[Gg]rado\\s+)?(?:(?:de\\s+)?(?:[Pp]rimaria|[Ss]ecundaria|[Pp]reescolar)\\s+)?`
+  const letra = mensaje.match(new RegExp(`${grado}(?:[Gg]rupo\\s+)?["“«]?([A-H])(?![\\p{L}\\d])`, 'u'))?.[1]
+    ?? mensaje.match(new RegExp(`${grado}[Gg]rupo\\s+["“«]?([a-h])(?![\\p{L}\\d])`, 'u'))?.[1]
+  return letra ? letra.toUpperCase() : null
+}
 const faseDe = (nivel: 'preescolar' | 'primaria' | 'secundaria', g: number) => (nivel === 'preescolar' ? 2 : nivel === 'secundaria' ? 6 : g <= 2 ? 3 : g <= 4 ? 4 : 5)
 
 // Contexto declarado por un documento (su encabezado: «Fase: Fase 4»,
@@ -122,16 +136,74 @@ export function contextoDelDocumento(texto: string): ContextoEducativo | null {
 // activo solo si el grado existe en ese nivel (6° no existe en secundaria);
 // sin nivel del grupo, 4° a 6° solo pueden ser de primaria. Si no es
 // compatible, no se adivina: sigue la prioridad (documento, grupo).
-export type ContextoDestino = ContextoEducativo & { origen: 'explicito' | 'documento' | 'grupo' }
+// grupo: la letra que el docente indica junto al grado («para 5.º B»); solo
+// con origen explícito y si la indica.
+export type ContextoDestino = ContextoEducativo & { origen: 'explicito' | 'documento' | 'grupo'; grupo?: string }
 export function contextoDeDestino(t: { mensaje: string; documentoEditado: string | null; grupo: ContextoEducativo }): ContextoDestino {
   const explicito = contextoExplicito(t.mensaje)
-  if (explicito.nivel || explicito.fase) return { ...explicito, origen: 'explicito' }
+  const letra = grupoExplicito(t.mensaje)
+  const conGrupo = letra ? { grupo: letra } : {}
+  if (explicito.nivel || explicito.fase) return { ...explicito, origen: 'explicito', ...(explicito.grado ? conGrupo : {}) }
   const grado = gradoExplicito(t.mensaje)
   const nivel = grado ? (t.grupo.nivel ? (grado <= GRADOS_DEL_NIVEL[t.grupo.nivel] ? t.grupo.nivel : null) : grado >= 4 ? 'primaria' : null) : null
-  if (grado && nivel) return { nivel, grado, fase: faseDe(nivel, grado), origen: 'explicito' }
+  if (grado && nivel) return { nivel, grado, fase: faseDe(nivel, grado), origen: 'explicito', ...conGrupo }
   const documento = t.documentoEditado ? contextoDelDocumento(t.documentoEditado) : null
   if (documento) return { ...documento, origen: 'documento' }
   return { ...t.grupo, origen: 'grupo' }
+}
+
+// --- Grado y grupo declarados por el material ---
+// El material declara su propio contexto en su encabezado: así lo conservan
+// sin depender de la conversación las conversiones a Word, PDF o PowerPoint,
+// las ediciones y ampliaciones (heredan el encabezado), las recargas y otros
+// dispositivos. Misma lectura del grado que el mensaje del docente.
+const LINEA_GRADO = /^\s*(?:\*\*)?\s*grado(?:\s+y\s+grupo)?\s*(?:\*\*)?\s*:\s*(.+)$/i
+const LINEA_FASE = /^\s*(?:\*\*)?\s*fase\s*(?:\*\*)?\s*:/i
+export function gradoDelDocumento(texto: string): { grado: number; grupo: string | null } | null {
+  const valor = texto.split('\n').slice(0, 15).map((l) => l.match(LINEA_GRADO)?.[1]).find(Boolean)?.replace(/\*\*/g, '').trim()
+  const grado = valor ? gradoExplicito(`${valor} grado`) : null
+  return grado ? { grado, grupo: grupoExplicito(valor!) } : null
+}
+
+// Material NUEVO para un grado que el docente pidió explícitamente: si su
+// encabezado (con «Fase:», el de las plantillas de material) no declara el
+// grado, se agrega «Grado: 5.º» (o «Grado y grupo: 5.º B») después de la
+// fase. Determinista; no cambia nada más. Sin grado explícito, el material
+// es del grupo activo y no se agrega nada.
+export function declararGradoDelMaterial(texto: string, destino: ContextoDestino | null): string {
+  if (!destino || destino.origen !== 'explicito' || !destino.grado) return texto
+  const lineas = texto.split('\n')
+  const encabezado = lineas.slice(0, 15)
+  if (encabezado.some((l) => LINEA_GRADO.test(l))) return texto
+  const fase = encabezado.findIndex((l) => LINEA_FASE.test(l))
+  if (fase < 0) return texto
+  lineas.splice(fase + 1, 0, destino.grupo ? `Grado y grupo: ${destino.grado}.º ${destino.grupo}` : `Grado: ${destino.grado}.º`)
+  return lineas.join('\n')
+}
+
+// Grado y grupo del ENCABEZADO INSTITUCIONAL de un archivo (Word, PDF…) del
+// material: el contexto que el propio material declara, con los datos
+// institucionales del docente intactos (los pone perfilConGrupoAcademico):
+//   - declara un grado: el grupo activo si es ese mismo grado (y letra, si
+//     la declara); si no, el grado declarado con su letra o sin grupo (nunca
+//     se inventa uno);
+//   - declara solo nivel o fase incompatible con el grado del grupo activo:
+//     sin grado ni grupo (no se atribuye a un grupo ajeno);
+//   - no declara nada (o es compatible): el grupo activo, como siempre.
+// No modifica el perfil, el grupo activo ni el historial de nadie.
+type GradoGrupo = { grado: string | null; grupo: string | null }
+export function grupoDelMaterial(texto: string, grupo: GradoGrupo): GradoGrupo {
+  const declarado = gradoDelDocumento(texto)
+  const documento = contextoDelDocumento(texto)
+  const grado = declarado?.grado ?? documento?.grado ?? null
+  const activo = Number(String(grupo.grado ?? '').match(/[1-6]/)?.[0]) || null
+  if (grado) {
+    const letra = declarado?.grupo ?? null
+    if (activo === grado && (!letra || letra === (grupo.grupo ?? '').trim().toUpperCase())) return grupo
+    return { grado: String(grado), grupo: letra }
+  }
+  if (documento?.fase && documento.nivel && activo && faseDe(documento.nivel, activo) !== documento.fase) return { grado: null, grupo: null }
+  return grupo
 }
 
 // Comprobación determinista del contexto generado contra el canónico de

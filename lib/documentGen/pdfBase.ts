@@ -10,7 +10,7 @@
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib'
 import { envolver, type Fuente, type Medidor, type Token } from './paginacion'
 import { COLORES, TIPOGRAFIA, type ColorRGB } from './estiloDocumento'
-import { sanearParaWinAnsi } from './textoPdf'
+import { anchoTextoPdf, dibujarTextoPdf, type FuentesTexto } from './textoPdf'
 import type { EncabezadoDocumento } from './encabezadoDocumento'
 
 export const ANCHO = 612
@@ -25,9 +25,10 @@ export const PANEL_FILAS = 6
 
 export type Panel = { filas: { etiqueta: string; valor: Token[][]; ancho: number }[][]; altos: number[]; alturaValor: number; alturaEtiqueta: number; alto: number }
 
-// Las flechas no existen en WinAnsi: se escriben con ASCII en lugar de
-// perderse (p. ej. «causa → efecto»).
-export const paraPdf = (t: string) => sanearParaWinAnsi(t.replace(/[→⇒]/g, '->').replace(/[←⇐]/g, '<-').replace(/[↔⇔]/g, '<->'))
+// Las flechas se escriben con ASCII (p. ej. «causa -> efecto»), formato ya
+// aprobado. El resto del texto (subíndices, superíndices, símbolos) lo dibuja
+// dibujarTextoPdf con fidelidad (ver textoPdf.ts).
+export const paraPdf = (t: string) => t.replace(/[→⇒]/g, '->').replace(/[←⇐]/g, '<-').replace(/[↔⇔]/g, '<->')
 export const color = (c: ColorRGB) => rgb(c[0], c[1], c[2])
 export const TONOS: Record<string, ColorRGB> = { acento: COLORES.acento, suave: COLORES.suave, tenue: COLORES.tenue, titulo: COLORES.titulo }
 
@@ -49,9 +50,11 @@ export async function crearLienzoPdf(enc: EncabezadoDocumento, opciones: { sinKe
     negrita: await pdf.embedFont(StandardFonts.HelveticaBold),
     cursiva: await pdf.embedFont(StandardFonts.HelveticaOblique),
   }
-  const medir: Medidor = opciones.sinKerning
-    ? (t, f, tam) => [...paraPdf(t)].reduce((w, ch) => w + fuentes[f].widthOfTextAtSize(ch, tam), 0)
-    : (t, f, tam) => fuentes[f].widthOfTextAtSize(paraPdf(t), tam)
+  const textoFuentes: FuentesTexto = { simbolo: await pdf.embedFont(StandardFonts.Symbol) }
+  const medir: Medidor = (t, f, tam) => anchoTextoPdf(paraPdf(t), fuentes[f], textoFuentes, tam, opciones)
+  // Texto con la misma medida que medir (subíndices y símbolos incluidos).
+  const dibujarTexto = (pg: PDFPage, texto: string, o: { x: number; y: number; size: number; fuente: Fuente; color: ReturnType<typeof rgb> }) =>
+    dibujarTextoPdf(pg, paraPdf(texto), { x: o.x, y: o.y, size: o.size, font: fuentes[o.fuente], color: o.color, fuentes: textoFuentes, sinKerning: opciones.sinKerning })
   const linea = (tam: number) => tam * TIPOGRAFIA.interlineado // encabezado y pie (fijos)
   const escuela = real(enc.escuela, 'Escuela')
   const docente = real(enc.docente, 'Docente')
@@ -95,16 +98,14 @@ export async function crearLienzoPdf(enc: EncabezadoDocumento, opciones: { sinKe
   const dibujarTokens = (pg: PDFPage, tokens: Token[], x: number, yBase: number, tam: number) => {
     let cx = x
     tokens.forEach((t, i) => {
-      const txt = paraPdf(t.texto)
       if (i > 0) cx += medir(' ', t.fuente, tam)
-      pg.drawText(txt, { x: cx, y: yBase, size: tam, font: fuentes[t.fuente], color: color(t.tono ? TONOS[t.tono] ?? COLORES.texto : COLORES.texto) })
-      cx += medir(txt, t.fuente, tam)
+      dibujarTexto(pg, t.texto, { x: cx, y: yBase, size: tam, fuente: t.fuente, color: color(t.tono ? TONOS[t.tono] ?? COLORES.texto : COLORES.texto) })
+      cx += medir(t.texto, t.fuente, tam)
     })
   }
   const anchoTokens = (tokens: Token[], tam: number) => tokens.reduce((w, t, i) => w + (i ? medir(' ', t.fuente, tam) : 0) + medir(t.texto, t.fuente, tam), 0)
   const centrado = (pg: PDFPage, texto: string, fuente: Fuente, tam: number, y: number, c: ColorRGB) => {
-    const t = paraPdf(texto)
-    pg.drawText(t, { x: (ANCHO - medir(t, fuente, tam)) / 2, y, size: tam, font: fuentes[fuente], color: color(c) })
+    dibujarTexto(pg, texto, { x: (ANCHO - medir(texto, fuente, tam)) / 2, y, size: tam, fuente, color: color(c) })
   }
 
   // Encabezado de la página p; devuelve el tope desde el que se dibuja el contenido.
@@ -161,5 +162,5 @@ export async function crearLienzoPdf(enc: EncabezadoDocumento, opciones: { sinKe
     dibujarTokens(pg, [{ texto: numero, fuente: 'regular', tono: 'tenue' }], ANCHO - MARGEN_X - medir(numero, 'regular', TIPOGRAFIA.pie), yPie, TIPOGRAFIA.pie)
   }
 
-  return { pdf, fuentes, medir, linea, escuela, docente, grado, grupo, componerPanel, altoUtil, dibujarTokens, anchoTokens, dibujarEncabezado, dibujarPanel, dibujarPie }
+  return { pdf, fuentes, medir, dibujarTexto, linea, escuela, docente, grado, grupo, componerPanel, altoUtil, dibujarTokens, anchoTokens, dibujarEncabezado, dibujarPanel, dibujarPie }
 }

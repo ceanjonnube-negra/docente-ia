@@ -24,7 +24,7 @@ import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presen
 import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentacion/bloqueModelo'
 import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
-import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, generaContenidoEducativo, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, declararGradoDelMaterial, generaContenidoEducativo, grupoDelMaterial, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoDestino, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, respaldoDeDatos, type Cita } from '@/lib/acervo/citas'
 import { anclasPorFuente, combinarFuentes, datosLocalizados, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, resumenDeEvidencias, type BloqueCitado, type EvidenciaCitada } from '@/lib/acervo/anclas'
 import { lineaSeleccionConceptual, seleccionConceptual } from '@/lib/verificacion/seleccionConceptual'
@@ -928,7 +928,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
             return null
           }),
         ])
-        const perfil = perfilConGrupoAcademico(perfilDocente, sesionConversion?.grupo_activo_datos ?? { grado: null, grupo: null })
+        // El contexto que declara el propio documento manda (grupoDelMaterial).
+        const perfil = perfilConGrupoAcademico(perfilDocente, grupoDelMaterial(documentoTexto, sesionConversion?.grupo_activo_datos ?? { grado: null, grupo: null }))
         // Storage necesita el cliente de service role: el bucket
         // documentos-generados-ia se creó sin políticas RLS explícitas
         // (no hay acceso a SQL/migraciones desde este proyecto — ver
@@ -1190,7 +1191,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // etiqueta): material o explicación nuevos, planeación, documento o una
   // edición que cambia contenido; nunca una entrega o conversión sin cambios.
   // Con ella: evidencia (si la hay), precisión y observación del verificador.
-  let contextoEducativoDelTurno: ContextoEducativo | null = null
+  let contextoEducativoDelTurno: ContextoDestino | null = null
   // Perfil semántico del contenido declarado por Nivel0 (regla 27).
   let perfilContenidoDelTurno: PerfilContenido | null = null
   let origenPerfilDelTurno: 'modelo' | 'inferido' | '-' = '-'
@@ -1379,6 +1380,13 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     if ((ruta === 'chat' || (ruta === 'documento' && !edicionDelReferente)) && tipoMaterialDelTexto(actual) === 'EXAMEN' && !literalDelTurno && !pideClavesIntercaladas(String(mensaje ?? ''))) {
       const agrupado = agruparClavesDelExamen(actual)
       if (agrupado) { actual = agrupado; console.log(`[EXAMEN] claves agrupadas en la sección del docente · ruta=${ruta} reactivos=${reactivosDe(agrupado).length}`) }
+    }
+    // Material NUEVO para un grado pedido explícitamente: su encabezado declara
+    // ese grado (y grupo, si lo indicó), para que los archivos, las ediciones y
+    // las conversiones conserven su contexto sin tomar el del grupo activo.
+    if ((ruta === 'chat' || (ruta === 'documento' && !edicionDelReferente)) && !literalDelTurno) {
+      const declarado = declararGradoDelMaterial(actual, contextoEducativoDelTurno)
+      if (declarado !== actual) { actual = declarado; console.log(`[CONTEXTO_EDUCATIVO] grado declarado en el material · ruta=${ruta} grado=${contextoEducativoDelTurno.grado}${contextoEducativoDelTurno.grupo ? ` grupo=${contextoEducativoDelTurno.grupo}` : ''}`) }
     }
     // Revisión semántica localizada (CORRECCION_SEMANTICA): UNA llamada como
     // máximo, solo con incidencias (defectos sin reparar, dependencias
@@ -2198,7 +2206,7 @@ ${partes.claves}` : partes.reactivos
               archivo = { tipo: formato, nombre: enlaces.nombre, url: enlaces.url, urlVer: enlaces.urlVer, archivoId: existente }
             } else {
               const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
-              const perfil = perfilConGrupoAcademico(perfilDocente, sesion?.grupo_activo_datos ?? { grado: null, grupo: null })
+              const perfil = perfilConGrupoAcademico(perfilDocente, grupoDelMaterial(referente.texto, sesion?.grupo_activo_datos ?? { grado: null, grupo: null }))
               archivo = await conReintento(() => ejecutarHerramientaDocumento(formato, referente.texto, perfil, zonaHoraria, supabaseRAG, userId), 'generar-archivo-referente', cancelacion.señal)
             }
             console.log(`[REFERENTE] entrega decidida por Nivel0 · formato=${formato} · referente=${estado} · reutilizado=${Boolean(existente && enlaces)}`)
@@ -3279,9 +3287,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         if (texto && esDocumento) {
           console.log(`[PIPELINE ${etiquetaCaso3}:contenido] OK — ${texto.length} caracteres redactados por Claude — ${Date.now() - inicioContenido}ms`)
           const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
-          // Grado y grupo: el grupo efectivo de la sesión (vacíos sin grupo
+          // Grado y grupo: los que declara el material (grupoDelMaterial); si no
+          // declara otros, el grupo efectivo de la sesión (vacíos sin grupo
           // confirmado, nunca los del perfil) — mismo criterio que Lista.
-          const perfil = perfilConGrupoAcademico(perfilDocente, sesion?.grupo_activo_datos ?? { grado: null, grupo: null })
+          const perfil = perfilConGrupoAcademico(perfilDocente, grupoDelMaterial(texto, sesion?.grupo_activo_datos ?? { grado: null, grupo: null }))
           // Ver nota en el CASO 1/2 arriba: Storage necesita service role.
           // PowerPoint nuevo: la cantidad pedida también la respeta el
           // generador (secciones de más se integran en la última).

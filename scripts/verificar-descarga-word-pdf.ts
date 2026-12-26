@@ -18,6 +18,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { generarWordBuffer } from '../lib/documentGen/generarWordServidor'
 import { generarPdfBuffer } from '../lib/documentGen/generarPdfServidor'
+import JSZip from 'jszip'
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 
 let fallos = 0
 function verificar(condicion: boolean, mensaje: string) {
@@ -196,6 +198,38 @@ async function main() {
     const iFinCompartir = rutaPanel.indexOf('\n// AJUSTE AISLADO', iCompartir)
     const cuerpoCompartir = rutaPanel.slice(iCompartir, iFinCompartir === -1 ? iCompartir + 1500 : iFinCompartir)
     verificar(!cuerpoCompartir.includes('AsistenteService') && !cuerpoCompartir.includes('enviarMensaje') && !cuerpoCompartir.includes("rol: 'usuario'"), '20. compartirArchivo no toca AsistenteService, enviarMensaje ni crea mensajes role:user en ninguna forma')
+  }
+
+  // ============================================================
+  // 21. Fidelidad de caracteres científicos y matemáticos (examen real R31,
+  //     sin generación nueva): Word conserva el texto Unicode tal cual; el
+  //     PDF dibuja subíndices y superíndices como caracteres reducidos bajo o
+  //     sobre la línea y los símbolos con la fuente estándar Symbol. Ninguna
+  //     regla por fórmula.
+  // ============================================================
+  {
+    const R31 = readFileSync(join(RAIZ, 'scripts/fixtures/estructura/r31-t1-examen-fotosintesis-formulas-5.txt'), 'utf8')
+    const SIMBOLOS = 'Si x ≤ 3 y y ≥ 1, x ≠ y; π r²; 10⁻³; √2; Δt → ∞; α + β = 90°; ±5 %; H⁺ y x₁; ﬁn'
+    const material = `${R31}\n${SIMBOLOS}`
+    const zip = await JSZip.loadAsync(await generarWordBuffer(material, PERFIL_FALSO, null))
+    const xml = await zip.file('word/document.xml')!.async('string')
+    verificar(['CO₂', 'O₂', 'N₂', 'H₂O', 'C₆H₁₂O₆', SIMBOLOS].every((f) => xml.includes(f)), '21a. Word: CO₂, O₂, N₂, H₂O, C₆H₁₂O₆ y los símbolos (≤ ≥ ≠ π ² ⁻³ √ Δ → ∞ α β ° ± ⁺ ₁) se conservan exactos')
+    const items = async (buffer: Buffer) => {
+      const doc = await getDocument({ data: new Uint8Array(buffer), useSystemFonts: false, verbosity: 0 }).promise
+      const todos: { str: string; tam: number; y: number }[] = []
+      for (let i = 1; i <= doc.numPages; i++) for (const it of (await (await doc.getPage(i)).getTextContent()).items) if ('str' in it && it.str) todos.push({ str: it.str, tam: it.transform[0], y: it.transform[5] })
+      return todos
+    }
+    const pdf = await items(await generarPdfBuffer(material, PERFIL_FALSO, null))
+    const plano = pdf.map((i) => i.str).join('')
+    verificar(['(CO2)', '(O2)', '(N2)', '(C6H12O6)', 'CO2, H2O y luz solar', 'el CO2 y el agua en glucosa y O2'].every((f) => plano.includes(f)), '21b. PDF: ninguna fórmula pierde sus subíndices (antes CO₂ → CO, C₆H₁₂O₆ → CHO)')
+    const i6 = pdf.findIndex((x, k) => x.str.endsWith('(C') && pdf[k + 1]?.str === '6')
+    verificar(i6 >= 0 && pdf[i6 + 1].tam < pdf[i6].tam && pdf[i6 + 1].y < pdf[i6].y && pdf[i6 + 2].str === 'H' && pdf[i6 + 3].str === '12' && pdf[i6 + 3].y < pdf[i6 + 2].y, '21c. PDF: los subíndices se dibujan reducidos y bajo la línea (C₆H₁₂O₆)')
+    const i3 = pdf.findIndex((x, k) => x.str.endsWith('10') && pdf[k + 1]?.str === '−' && pdf[k + 2]?.str === '3')
+    verificar(i3 >= 0 && pdf[i3 + 2].y > pdf[i3].y && pdf[i3 + 2].tam < pdf[i3].tam, '21d. PDF: los superíndices se dibujan reducidos y sobre la línea (10⁻³)')
+    verificar(['≤', '≥', '≠', 'π', '√', '∆', '→', '∞', 'α', 'β', '°', '±'].every((c) => plano.includes(c)) && plano.includes('fin'), '21e. PDF: símbolos matemáticos y letras griegas con la fuente estándar Symbol; ligaduras por su forma compatible')
+    const plan = await items(await generarPdfBuffer(TEXTO_PLANEACION.replace('Características comunes', 'Características comunes: respiran O₂ y liberan CO₂ (x ≤ 2)'), PERFIL_FALSO, null))
+    verificar(plan.map((i) => i.str).join('').includes('respiran O2 y liberan CO2 (x ≤ 2)'), '21f. PDF de planeación (motor editorial): misma fidelidad')
   }
 
   console.log('')

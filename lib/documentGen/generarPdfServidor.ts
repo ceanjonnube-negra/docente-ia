@@ -19,7 +19,7 @@
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib'
 import { esTituloClaveDocente } from '../verificacion/reactivos'
 import { analizarContenido } from './parseContenido'
-import { quitarEmoji, sanearParaWinAnsi } from './textoPdf'
+import { anchoTextoPdf, dibujarTextoPdf, quitarEmoji, type FuentesTexto } from './textoPdf'
 import { esPlaneacionDidactica } from './maquetaDocumento'
 import { generarPdfPlaneacion } from './pdfPlaneacion'
 import { agregarFirmaAutomatica, prepararEncabezado, quitarDuplicadosInstitucionales } from './encabezadoDocumento'
@@ -43,19 +43,19 @@ const COLOR_TEXTO = rgb(0.216, 0.255, 0.318) // #374151
 const COLOR_TEXTO_SUAVE = rgb(0.42, 0.447, 0.502) // #6B7280
 const COLOR_BORDE = rgb(0.82, 0.835, 0.859) // #D1D5DB
 
-type Fuentes = { regular: PDFFont; negrita: PDFFont }
+type Fuentes = { regular: PDFFont; negrita: PDFFont } & FuentesTexto
 
 // Envuelve una línea larga en varias que quepan dentro de anchoMax,
 // midiendo con el ancho real de la fuente (no una heurística de
 // caracteres por línea) — necesario para que la paginación por altura
 // (asegurarEspacio) sea exacta.
-function envolverTexto(texto: string, font: PDFFont, tamano: number, anchoMax: number): string[] {
+function envolverTexto(texto: string, font: PDFFont, fuentes: FuentesTexto, tamano: number, anchoMax: number): string[] {
   const palabras = texto.split(' ')
   const lineas: string[] = []
   let actual = ''
   for (const palabra of palabras) {
     const prueba = actual ? `${actual} ${palabra}` : palabra
-    if (font.widthOfTextAtSize(prueba, tamano) > anchoMax && actual) {
+    if (anchoTextoPdf(prueba, font, fuentes, tamano) > anchoMax && actual) {
       lineas.push(actual)
       actual = palabra
     } else {
@@ -79,6 +79,7 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
   const fuentes: Fuentes = {
     regular: await pdfDoc.embedFont(StandardFonts.Helvetica),
     negrita: await pdfDoc.embedFont(StandardFonts.HelveticaBold),
+    simbolo: await pdfDoc.embedFont(StandardFonts.Symbol),
   }
 
   let pagina: PDFPage = pdfDoc.addPage([ANCHO_PAGINA, ALTO_PAGINA])
@@ -97,34 +98,31 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
   }
 
   function dibujarLineaCentrada(texto: string, font: PDFFont, tamano: number, color = COLOR_TEXTO) {
-    const limpio = sanearParaWinAnsi(texto)
     asegurarEspacio(tamano * 1.4)
-    const ancho = font.widthOfTextAtSize(limpio, tamano)
-    pagina.drawText(limpio, { x: (ANCHO_PAGINA - ancho) / 2, y: y - tamano, size: tamano, font, color })
+    const ancho = anchoTextoPdf(texto, font, fuentes, tamano)
+    dibujarTextoPdf(pagina, texto, { x: (ANCHO_PAGINA - ancho) / 2, y: y - tamano, size: tamano, font, color, fuentes })
     y -= tamano * 1.4
   }
 
   function dibujarParrafo(texto: string, font: PDFFont, tamano: number, color: ReturnType<typeof rgb>, x = MARGEN, anchoMax = ANCHO_CONTENIDO) {
-    const limpio = sanearParaWinAnsi(texto)
     const interlineado = tamano * 1.4
-    for (const linea of envolverTexto(limpio, font, tamano, anchoMax)) {
+    for (const linea of envolverTexto(texto, font, fuentes, tamano, anchoMax)) {
       asegurarEspacio(interlineado)
-      pagina.drawText(linea, { x, y: y - tamano, size: tamano, font, color })
+      dibujarTextoPdf(pagina, linea, { x, y: y - tamano, size: tamano, font, color, fuentes })
       y -= interlineado
     }
   }
 
   function dibujarBullet(texto: string, tamano = 11) {
-    const limpio = sanearParaWinAnsi(texto)
     const interlineado = tamano * 1.4
     const xTexto = MARGEN + 14
-    const lineas = envolverTexto(limpio, fuentes.regular, tamano, ANCHO_CONTENIDO - 14)
+    const lineas = envolverTexto(texto, fuentes.regular, fuentes, tamano, ANCHO_CONTENIDO - 14)
     lineas.forEach((linea, i) => {
       asegurarEspacio(interlineado)
       if (i === 0) {
         pagina.drawCircle({ x: MARGEN + 3, y: y - tamano + 3, size: 1.6, color: COLOR_TEXTO })
       }
-      pagina.drawText(linea, { x: xTexto, y: y - tamano, size: tamano, font: fuentes.regular, color: COLOR_TEXTO })
+      dibujarTextoPdf(pagina, linea, { x: xTexto, y: y - tamano, size: tamano, font: fuentes.regular, color: COLOR_TEXTO, fuentes })
       y -= interlineado
     })
   }

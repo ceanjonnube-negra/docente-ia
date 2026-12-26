@@ -145,6 +145,8 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const { conciliarDocumentoActivo, clasificarNivel0, normalizarClasificacion } = await import('../lib/clasificadorNivel0')
   const { agruparClavesDelExamen, conservaIdentidad, resultadoEdicionReferente, temaDelDocumento } = await import('../lib/chat/referenteDocumento')
   const { contextoDelDocumento, contextoDeDestino, generaContenidoEducativo, priorizarPorNivel } = await import('../lib/acervo/evidencia')
+  // Material nuevo con grado explícito: su encabezado declara «Grado: N.º» tras la fase.
+  const conGrado = (t: string, g: number) => t.replace(/^(Fase:[^\n]*)$/m, `$1\nGrado: ${g}.º`)
   const { fuentesDeCitas } = await import('../lib/acervo/citas')
   const { esPedidoDocumentoNuevo, documentoTrasPreambulo, esDocumentoFormal } = await import('../lib/asistente/documentos')
   const { extraerResiduales, extraerTextoFinal, mensajeDeRespuesta } = await import('../lib/asistente/textoFinalChat')
@@ -493,7 +495,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
   generado = T5; reparacionRuta = { reparaciones: [] }; llamadasReparacion = []
   r = await enviar('Hazme una actividad de 6 ejercicios de resta de fracciones con respuestas para 4°.', { documentoReferente: undefined })
-  verificar(llamadasReparacion.length === 0 && (mensajeDeRespuesta(r.texto)?.texto ?? '').trim() === T5.trim() && registro.some((l) => l.includes('[CONTEXTO_EDUCATIVO] origen=explicito nivel=primaria grado=4 fase=4')),
+  verificar(llamadasReparacion.length === 0 && (mensajeDeRespuesta(r.texto)?.texto ?? '').trim() === conGrado(T5, 4).trim() && registro.some((l) => l.includes('[CONTEXTO_EDUCATIVO] origen=explicito nivel=primaria grado=4 fase=4')),
     '13e. T5 (correcto): intacto y CERO llamadas de reparación; «para 4°» → 4°/F4')
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
   generado = T1R5; reparacionRuta = null; llamadasReparacion = []
@@ -550,7 +552,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
   generado = T1; reparacionRuta = null; llamadasReparacion = []
   r = await enviar('Hazme un examen de 8 preguntas de suma de fracciones para 5° de primaria', { documentoReferente: undefined })
-  verificar(llamadasReparacion.length === 0 && (mensajeDeRespuesta(r.texto)?.texto ?? '').trim() === (agruparClavesDelExamen(T1) ?? T1).trim() && !registro.some((l) => l.includes('[REPARACION]')), '13g. V3-B apagado: ninguna llamada de reparación (comportamiento de V3-A; el examen nuevo solo cambia a su estructura canónica con la clave del docente al final)')
+  verificar(llamadasReparacion.length === 0 && (mensajeDeRespuesta(r.texto)?.texto ?? '').trim() === conGrado(agruparClavesDelExamen(T1) ?? T1, 5).trim() && !registro.some((l) => l.includes('[REPARACION]')), '13g. V3-B apagado: ninguna llamada de reparación (comportamiento de V3-A; el examen nuevo solo cambia a su estructura canónica con la clave del docente al final)')
   delete process.env.CORRECCION_DETERMINISTA
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
   generado = T1
@@ -576,13 +578,13 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     }
     r = await pedir(R7S, 'Hazme un examen de estados de la materia para 6°', CIENCIA)
     const m7 = mensajeDeRespuesta(r.texto)
-    verificar(llamadasSemantica.length === 0 && m7?.texto.trim() === R7S.trim() && JSON.stringify(m7?.residuales) === JSON.stringify([{ reactivo: 7, defecto: 'texto_mezclado' }]) && !registro.some((l) => l.includes('[SEMANTICA]')),
+    verificar(llamadasSemantica.length === 0 && m7?.texto.trim() === conGrado(R7S, 6).trim() && JSON.stringify(m7?.residuales) === JSON.stringify([{ reactivo: 7, defecto: 'texto_mezclado' }]) && !registro.some((l) => l.includes('[SEMANTICA]')),
       '14a. Con V4 activo, la entrega NO espera al verificador (ninguna llamada durante la solicitud); material intacto; aviso determinista texto_mezclado')
     r = await pedir(R5S, 'Hazme un examen del Sistema Solar para 5°', CIENCIA)
     verificar(llamadasSemantica.length === 0 && !mensajeDeRespuesta(r.texto)?.residuales && !r.texto.includes('afirmacion_dudosa'), '14b. Ningún aviso nace solo del juicio del modelo (sin afirmacion_dudosa)')
     r = await pedir(T4R8, 'Hazme un examen de fracciones equivalentes para 4°', OPS)
     const m14 = mensajeDeRespuesta(r.texto)
-    verificar(JSON.stringify(m14?.residuales) === JSON.stringify([{ reactivo: 14, defecto: 'operacion_incorrecta' }]) && m14?.texto.trim() === (agruparClavesDelExamen(T4R8) ?? T4R8).trim(),
+    verificar(JSON.stringify(m14?.residuales) === JSON.stringify([{ reactivo: 14, defecto: 'operacion_incorrecta' }]) && m14?.texto.trim() === conGrado(agruparClavesDelExamen(T4R8) ?? T4R8, 4).trim(),
       '14c. Ronda 8 R14: igualdades falsas → aviso determinista operacion_incorrecta, persistido con el mensaje; el texto no se reescribe')
     delete process.env.CORRECCION_SEMANTICA
     r = await pedir(R7S, 'Hazme un examen de estados de la materia para 6°', CIENCIA)
@@ -1513,7 +1515,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       generado = '@@REACTIVOS_NUEVOS@@\n6. ¿En qué parte de la planta ocurre principalmente la fotosíntesis?\n\na) En la raíz\nb) En las hojas\nc) En el tallo\nd) En la flor\n\nRespuesta correcta: b) En las hojas\n@@PUNTAJE@@\n📊 PUNTAJE\nCada pregunta vale 2 puntos.\nTotal: 12 puntos.'
       const ampliado = mensajeDeRespuesta((await enviar('Agrega una pregunta más al final', { historial: [], documentoReferente: { id: 'msg-r30', texto: R30 } })).texto)?.texto ?? ''
       canonico = ''
-      verificar(nuevo.trim() === agrupado.trim() && regNuevo.some((l) => l.startsWith('[EXAMEN] claves agrupadas') && l.includes('reactivos=5')) && intercalado.trim() === R30.trim()
+      verificar(nuevo.trim() === conGrado(agrupado, 5).trim() && regNuevo.some((l) => l.startsWith('[EXAMEN] claves agrupadas') && l.includes('reactivos=5')) && intercalado.trim() === conGrado(R30, 5).trim()
           && !ampliado.includes(TITULO_CLAVE_DOCENTE) && ampliado.includes('6. ¿En qué parte de la planta') && (ampliado.match(/Respuesta correcta:/g) ?? []).length === 6,
         '17br. En la ruta: el examen nuevo se entrega (y se guarda) con la clave del docente al final; si el docente pide la respuesta debajo de cada pregunta se respeta; la ampliación de un examen existente conserva su formato')
     }
