@@ -17,6 +17,7 @@
 // mano y se agrega una página nueva cuando el contenido no cabe.
 
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib'
+import { esTituloClaveDocente } from '../verificacion/reactivos'
 import { analizarContenido } from './parseContenido'
 import { quitarEmoji, sanearParaWinAnsi } from './textoPdf'
 import { esPlaneacionDidactica } from './maquetaDocumento'
@@ -177,6 +178,8 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
       y -= 8
       primerTitulo = false
     } else if (l.tipo === 'seccion') {
+      // La clave del docente empieza en una página propia.
+      if (esTituloClaveDocente(l.texto) && y < ALTO_PAGINA - MARGEN) nuevaPagina()
       y -= 6
       dibujarParrafo(contenido, fuentes.negrita, 13, COLOR_TITULO)
       y -= 6

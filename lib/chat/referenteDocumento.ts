@@ -1152,6 +1152,57 @@ export function normalizarAnexo(generado: string, plan: PlanAnexo, documento: st
   return { reactivos, claves: entradas.join(sep), puntaje }
 }
 
+// ESTRUCTURA CANÓNICA DEL EXAMEN: el examen del alumno y, al final, la clave del
+// docente (página aparte al exportar: lib/documentGen). Un examen NUEVO con
+// las claves intercaladas se normaliza de forma determinista: cada respuesta
+// (con su explicación u operación) se traslada, tal cual y con el número de su
+// reactivo, a la sección final. Solo si es inequívoco (lectura confiable, una
+// respuesta por reactivo, sin sección de claves previa) y se comprueba que no
+// se perdió, duplicó ni cambió nada; si no, null (se conserva lo generado).
+export const TITULO_CLAVE_DOCENTE = '🔑 CLAVE DE RESPUESTAS (PARA EL DOCENTE)'
+// El docente pidió expresamente las respuestas junto a cada pregunta.
+export const pideClavesIntercaladas = (mensaje: string) =>
+  /\b(?:respuestas?|claves?|soluci[oó]n(?:es)?)\s+(?:correctas?\s+)?(?:debajo|abajo|despu[eé]s|junto|al\s+lado|dentro|en\s+cada)\b|\b(?:debajo|despu[eé]s|abajo)\s+de\s+cada\s+(?:pregunta|reactivo|ejercicio)|\bintercalad[oa]s?\b/i.test(mensaje)
+export function agruparClavesDelExamen(texto: string): string | null {
+  const e = estructuraDe(texto)
+  const rs = e.reactivos
+  if (!e.confiable || !rs.length || e.secciones.some((x) => x.tipo === 'claves') || texto.split('\n').some((l) => esTituloDeClaves(l))) return null
+  const tramos: { numero: number; inicio: number; fin: number }[] = []
+  for (const r of rs) {
+    const enLinea = r.claves.filter((c) => c.seccion === 'respuesta')
+    if (enLinea.length !== 1 || r.claves.length !== 1 || (enLinea[0].letra && !r.opciones.has(enLinea[0].letra))) return null
+    const ultimaOpcion = Math.max(r.inicio, ...[...r.opciones.values()].map((o) => o.fin))
+    const explicacionPrevia = (r.partes ?? []).filter((x) => x.papel === 'explicacion' && x.inicio > ultimaOpcion && x.inicio < enLinea[0].inicio).map((x) => x.inicio)
+    const desde = Math.min(enLinea[0].inicio, ...explicacionPrevia)
+    const inicio = texto.lastIndexOf('\n', desde - 1) + 1
+    if (inicio <= ultimaOpcion || inicio <= r.inicio) return null
+    tramos.push({ numero: r.numero, inicio, fin: inicio + texto.slice(inicio, r.fin).trimEnd().length })
+  }
+  const entradas = tramos.map((t) => { const [primero, ...resto] = texto.slice(t.inicio, t.fin).trim().split('\n'); return [`${t.numero}. ${primero.trim()}`, ...resto.map((l) => l.trimEnd())].join('\n') })
+  const sinClaves = [...tramos].sort((a, b) => b.inicio - a.inicio).reduce((t, x) => t.slice(0, x.inicio).trimEnd() + t.slice(x.fin), texto)
+  // La clave va al final del examen: después del puntaje (o de los reactivos).
+  const s2 = estructuraDe(sinClaves).secciones
+  const ancla = [...s2].reverse().find((x) => x.tipo === 'puntaje') ?? [...s2].reverse().find((x) => x.tipo === 'reactivos')
+  if (!ancla) return null
+  const corte = sinClaves.slice(0, ancla.fin).trimEnd().length
+  const resultado = `${sinClaves.slice(0, corte)}\n\n${TITULO_CLAVE_DOCENTE}\n${entradas.join('\n\n')}${sinClaves.slice(corte).replace(/^\s*\n/, '\n\n') || '\n'}`.replace(/\n+$/, texto.endsWith('\n') ? '\n' : '')
+  // Comprobación: mismos reactivos, opciones y claves (ahora en la sección), y
+  // los mismos renglones (solo se agregan el título y el número de cada clave).
+  const f = estructuraDe(resultado)
+  if (!f.confiable || f.reactivos.length !== rs.length) return null
+  for (const [i, r] of rs.entries()) {
+    const n = f.reactivos[i]
+    const c = n.claves.filter((x) => x.seccion === 'clave')
+    if (n.numero !== r.numero || c.length !== 1 || n.claves.length !== 1 || c[0].letra !== r.claves[0].letra || c[0].valor !== r.claves[0].valor) return null
+    if (JSON.stringify([...n.opciones].map(([k, o]) => [k, o.texto])) !== JSON.stringify([...r.opciones].map(([k, o]) => [k, o.texto]))) return null
+  }
+  const renglones = (t: string) => t.split('\n').map((l) => l.trim()).filter(Boolean).sort()
+  const esperados = renglones(texto)
+  for (const t of tramos) { const primero = texto.slice(t.inicio, t.fin).trim().split('\n')[0].trim(); const k = esperados.indexOf(primero); if (k < 0) return null; esperados[k] = `${t.numero}. ${primero}` }
+  if (JSON.stringify([...esperados, TITULO_CLAVE_DOCENTE].sort()) !== JSON.stringify(renglones(resultado))) return null
+  return resultado
+}
+
 // Ensamblado puro: inserta lo nuevo en el documento canónico (de la posición
 // mayor a la menor, sin tocar nada más) y sustituye la sección de puntaje.
 export function ensamblarAnexo(documento: string, plan: PlanAnexo, partes: PartesAnexo): string {

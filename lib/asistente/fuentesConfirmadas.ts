@@ -46,7 +46,7 @@ export type FuenteConfirmada =
 // las calcula el servidor; el cliente las conserva tal cual. Sin el campo: una
 // fuente histórica (política de herencia de siempre); vacío: una fuente nueva
 // sin ancla válida (no se hereda).
-export type FuenteAcervo = { tipo: 'acervo'; identidad: string; autoridad: 'curricular' | 'factual'; titulo: string; url: string; pagina: number | null; ciclo: string | null; edicionAnterior: boolean; nota: string | null; consultadoEn: string; heredada?: true; anclas?: string[]; respaldo?: 'datos' }
+export type FuenteAcervo = { tipo: 'acervo'; identidad: string; autoridad: 'curricular' | 'factual'; titulo: string; url: string; pagina: number | null; ciclo: string | null; edicionAnterior: boolean; nota: string | null; consultadoEn: string; heredada?: true; anclas?: string[] } & RespaldoDeDatos
 
 // Consulta normativa fundamentada (3B-3b): referencia a la evidencia usada
 // de la memoria normativa central. No depende de un grupo: la versión
@@ -59,9 +59,14 @@ export type FuenteNormativa = { tipo: 'normativa'; novedadId: string | null; doc
 // Fuente oficial externa confirmada por la búsqueda oficial del turno
 // (resultado real de la herramienta, dominio oficial), nunca escrita por el modelo.
 // heredada / anclas: mismo contrato de evidencia que FuenteAcervo (lib/acervo/anclas.ts).
-// respaldo «datos»: alguna afirmación concreta del contenido quedó respaldada por
-// un dato que la fuente contiene (no solo por coincidencia de vocabulario).
-export type FuenteOficialExterna = { tipo: 'oficial_externa'; titulo: string; url: string; consultadoEn: string; heredada?: true; anclas?: string[]; respaldo?: 'datos' }
+// respaldo «datos»: un dato concreto del contenido (cifra, fecha…) aparece en la
+// misma oración de la fuente (coincidencia TEXTUAL comprobada, nunca validación
+// científica ni garantía del material completo; una coincidencia de vocabulario
+// no cuenta). anclasConDato: SOLO las anclas cuyo renglón tiene ese dato (las
+// demás anclas son referencia consultada); datosEn: sus reactivos en el texto
+// vigente. Sin estos dos campos (fuentes históricas): un dato sin ubicar.
+export type RespaldoDeDatos = { respaldo?: 'datos'; anclasConDato?: string[]; datosEn?: number[] }
+export type FuenteOficialExterna = { tipo: 'oficial_externa'; titulo: string; url: string; consultadoEn: string; heredada?: true; anclas?: string[] } & RespaldoDeDatos
 // Documento oficial de REFERENCIA (catálogo verificado, lib/vigilancia/
 // referencias). consultada=true: sus fragmentos (unidades) se recuperaron
 // antes de generar y respaldan la respuesta; false: solo se identificó por su
@@ -89,7 +94,7 @@ export function leerFuenteOficialExterna(v: unknown): FuenteOficialExterna | nul
   if (!v || typeof v !== 'object') return null
   const f = v as Record<string, unknown>
   if (f.tipo !== 'oficial_externa' || !tituloSeguro(f.titulo) || !enlaceSeguro(f.url) || !esDominioOficial(f.url) || typeof f.consultadoEn !== 'string' || Number.isNaN(Date.parse(f.consultadoEn))) return null
-  return { tipo: 'oficial_externa', titulo: f.titulo.trim(), url: f.url, consultadoEn: f.consultadoEn, ...(f.heredada === true ? { heredada: true as const } : {}), ...(f.anclas !== undefined ? { anclas: anclasLeidas(f.anclas) } : {}), ...(f.respaldo === 'datos' ? { respaldo: 'datos' as const } : {}) }
+  return { tipo: 'oficial_externa', titulo: f.titulo.trim(), url: f.url, consultadoEn: f.consultadoEn, ...(f.heredada === true ? { heredada: true as const } : {}), ...(f.anclas !== undefined ? { anclas: anclasLeidas(f.anclas) } : {}), ...respaldoLeido(f) }
 }
 export function leerFuenteOpciones(v: unknown): FuenteOpcionesNormativas | null {
   if (!v || typeof v !== 'object') return null
@@ -223,11 +228,16 @@ export function quitarBloqueFuentes(texto: string): string {
 // solo título y un enlace por página (etiqueta).
 export type EnlaceFuente = { titulo: string; url: string; clase: 'consultada' | 'mencionada'; nota?: string; sucesor?: { titulo: string; url: string }; grupo?: { clave: string; nota?: string }; etiqueta?: string }
 const NOTA_VIGENCIA: Partial<Record<FuenteReferenciaOficial['vigencia'], string>> = { en_uso: 'reconocido oficialmente; vigencia integral no confirmada', derogada: 'derogado', modificada: 'con modificaciones', desconocida: 'vigencia no confirmada', por_entrar_en_vigor: 'por entrar en vigor' }
-// Clase de una fuente con evidencia: respalda datos concretos del material
-// (respaldo demostrado y anclado), referencia curricular (programas, planes) o
-// referencia consultada. La complementaria de otro grado ya lo dice su nota.
+// Clase de una fuente con evidencia: un dato concreto localizado en ella (dicho
+// por reactivo; es coincidencia textual, no validación científica ni del
+// material completo), referencia curricular (programas, planes) o referencia
+// consultada. La complementaria de otro grado ya lo dice su nota.
+const enumerar = (ns: number[]) => (ns.length === 1 ? `${ns[0]}` : `${ns.slice(0, -1).join(', ')} y ${ns[ns.length - 1]}`)
 export function claseDeFuente(f: FuenteAcervo | FuenteOficialExterna): string {
-  if (f.respaldo === 'datos' && (f.anclas?.length ?? 0) > 0) return 'respalda datos del material'
+  if (f.respaldo === 'datos' && (f.anclas?.length ?? 0) > 0 && (f.anclasConDato === undefined || f.anclasConDato.length > 0)) {
+    const r = f.datosEn ?? []
+    return r.length === 1 ? `el dato del reactivo ${r[0]} aparece en esta fuente` : r.length ? `los datos de los reactivos ${enumerar(r)} aparecen en esta fuente` : 'un dato concreto del contenido aparece en esta fuente'
+  }
   return f.tipo === 'acervo' && f.autoridad === 'curricular' ? 'referencia curricular' : 'referencia consultada'
 }
 export function fuentesConEnlace(fuentes: FuenteConfirmada[] | undefined): EnlaceFuente[] {
@@ -321,7 +331,7 @@ export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
     if (typeof f.identidad !== 'string' || !/^(edu|ref):[a-z0-9:._-]{3,120}$/.test(f.identidad) || !['curricular', 'factual'].includes(f.autoridad as string) || !tituloSeguro(f.titulo) || !enlaceSeguro(f.url)
       || !(f.pagina === null || (Number.isInteger(f.pagina) && (f.pagina as number) > 0)) || !(f.ciclo === null || (typeof f.ciclo === 'string' && /^20\d{2}-20\d{2}$/.test(f.ciclo)))
       || typeof f.edicionAnterior !== 'boolean' || !(f.nota === null || (typeof f.nota === 'string' && f.nota.length <= 160)) || !esFecha(f.consultadoEn)) return null
-    return { tipo: 'acervo', identidad: f.identidad, autoridad: f.autoridad as FuenteAcervo['autoridad'], titulo: f.titulo, url: f.url, pagina: f.pagina as number | null, ciclo: f.ciclo as string | null, edicionAnterior: f.edicionAnterior, nota: f.nota as string | null, consultadoEn: f.consultadoEn, ...(f.heredada === true ? { heredada: true as const } : {}), ...(f.anclas !== undefined ? { anclas: anclasLeidas(f.anclas) } : {}), ...(f.respaldo === 'datos' ? { respaldo: 'datos' as const } : {}) }
+    return { tipo: 'acervo', identidad: f.identidad, autoridad: f.autoridad as FuenteAcervo['autoridad'], titulo: f.titulo, url: f.url, pagina: f.pagina as number | null, ciclo: f.ciclo as string | null, edicionAnterior: f.edicionAnterior, nota: f.nota as string | null, consultadoEn: f.consultadoEn, ...(f.heredada === true ? { heredada: true as const } : {}), ...(f.anclas !== undefined ? { anclas: anclasLeidas(f.anclas) } : {}), ...respaldoLeido(f) }
   }
   if (!esId(f.grupoId) || !esFecha(f.consultadoEn)) return null
   const base = { grupoId: f.grupoId, consultadoEn: f.consultadoEn }
@@ -368,6 +378,12 @@ export const FORMATO_ANCLA = /^1:[0-9a-f]{64}$/
 export type FuenteConEvidencia = FuenteAcervo | FuenteOficialExterna
 export const conEvidencia = (f: FuenteConfirmada): f is FuenteConEvidencia => f.tipo === 'acervo' || f.tipo === 'oficial_externa'
 export const MAXIMO_ANCLAS_POR_FUENTE = 12
+// Respaldo de datos leído de forma defensiva (mismos límites que las anclas).
+function respaldoLeido(f: Record<string, unknown>): RespaldoDeDatos {
+  if (f.respaldo !== 'datos') return {}
+  const reactivos = Array.isArray(f.datosEn) ? [...new Set(f.datosEn.filter((n): n is number => Number.isInteger(n) && n >= 1 && n <= 99))].sort((a, b) => a - b).slice(0, 30) : []
+  return { respaldo: 'datos', ...(f.anclasConDato !== undefined ? { anclasConDato: anclasLeidas(f.anclasConDato) } : {}), ...(reactivos.length ? { datosEn: reactivos } : {}) }
+}
 function anclasLeidas(valor: unknown): string[] {
   if (!Array.isArray(valor) || valor.length > MAXIMO_ANCLAS_POR_FUENTE || !valor.every((a) => typeof a === 'string' && FORMATO_ANCLA.test(a))) return []
   return [...new Set(valor as string[])]

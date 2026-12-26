@@ -261,6 +261,9 @@ const EXPLICACION = /^\s*(?:explicaci[oó]n|justificaci[oó]n|retroalimentaci[o�
 const RENGLON_CLAVE = new RegExp(String.raw`^\s*${PREFIJO}(\d{1,2})\s*(?:[—–\-.):]\s*|\s+)(.+?)\s*$`, 'i')
 const esTitulo = (l: string) => /^\s*(?:#{1,6}\s|[\p{Extended_Pictographic}])/u.test(l) || (/[A-ZÁÉÍÓÚÑ]{4}/.test(l) && l.trim() === l.trim().toUpperCase() && !/[?¿]/.test(l) && l.trim().length < 70)
 export const esTituloDeClaves = (l: string) => esTitulo(l) && /respuestas?|claves?|soluci[oó]n|solucionario/i.test(l)
+// Clave del docente separada del examen del alumno («🔑 CLAVE DE RESPUESTAS»,
+// «SOLUCIONARIO»): al exportar a Word o PDF empieza en una página propia.
+export const esTituloClaveDocente = (l: string) => esTituloDeClaves(l) && /\bclaves?\s+de\s+respuestas?\b|\bsolucionario\b/i.test(l)
 // Título de sección (no un reactivo numerado): delimita reactivos, claves y puntaje.
 export const esTituloDeSeccion = (l: string) => esTitulo(l) && !NUMERADO.test(l)
 

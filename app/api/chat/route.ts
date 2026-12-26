@@ -25,8 +25,8 @@ import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentaci
 import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
 import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, generaContenidoEducativo, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
-import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, type Cita } from '@/lib/acervo/citas'
-import { anclasPorFuente, combinarFuentes, conRespaldoDeDatos, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, resumenDeEvidencias, type BloqueCitado, type EvidenciaCitada } from '@/lib/acervo/anclas'
+import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, respaldoDeDatos, type Cita } from '@/lib/acervo/citas'
+import { anclasPorFuente, combinarFuentes, datosLocalizados, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, resumenDeEvidencias, type BloqueCitado, type EvidenciaCitada } from '@/lib/acervo/anclas'
 import { lineaSeleccionConceptual, seleccionConceptual } from '@/lib/verificacion/seleccionConceptual'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
@@ -70,7 +70,7 @@ import { marcadorCalidad, marcadorDerivadoDe, marcadorFuentesConfirmadas, marcad
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
 import { lineaPoliticaFuentes, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
-import { archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
+import { agruparClavesDelExamen, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { ensamblarEdicion, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
@@ -1225,7 +1225,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     const { evaluadas, anclasPorClave: anclas } = evaluarEvidencias(evidenciasDelAcervo(citas), textoFinal)
     const validas = new Map([...new Set(evaluadas.filter((e) => e.valida).map((e) => e.clave))].map((k) => [k, piezas.get(k)!]))
     const descartadas = [...new Map(evaluadas.filter((e) => !e.valida).map((e) => [e.clave, e.motivo ?? 'sin_respaldo'])).entries()].map(([clave, motivo]) => ({ clave, motivo }))
-    const fuentes = fuentesDeCitas(validas, evidenciaAcervo.cicloVigente, new Date().toISOString(), anclas, conRespaldoDeDatos(evaluadas, 'clave'))
+    const fuentes = fuentesDeCitas(validas, evidenciaAcervo.cicloVigente, new Date().toISOString(), anclas, datosLocalizados(evaluadas, 'clave'))
     const c = incorporarEvidencia(fuentes, evidenciaDelTurno())
     // Transparencia (registro): el docente pidió fuentes oficiales y cuántas quedaron como respaldo con anclas.
     const pidioFuentes = /\bfuentes?\s+(?:oficial|verificad|confiable|de la sep)/i.test(String(mensaje ?? ''))
@@ -1247,8 +1247,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     const paginas = [...urls].filter((url) => !!inspecciones.get(url)?.legible)
     const { evaluadas, anclasPorClave } = evaluarEvidencias(evidenciasWebDelTurno(urls, textoFinal), textoFinal)
     const porFuente = anclasPorFuente(evaluadas, anclasPorClave)
-    const conDatos = conRespaldoDeDatos(evaluadas, 'fuente')
-    const externas = fuentesDelTurno.filter((f): f is FuenteOficialExterna => f.tipo === 'oficial_externa' && !f.heredada).map((f) => ({ ...f, anclas: porFuente.get(f.url) ?? [], ...(conDatos.has(f.url) && (porFuente.get(f.url) ?? []).length ? { respaldo: 'datos' as const } : {}) }))
+    const conDatos = datosLocalizados(evaluadas, 'fuente')
+    const externas = fuentesDelTurno.filter((f): f is FuenteOficialExterna => f.tipo === 'oficial_externa' && !f.heredada).map((f) => ({ ...f, anclas: porFuente.get(f.url) ?? [], ...respaldoDeDatos(conDatos.get(f.url), porFuente.get(f.url) ?? []) }))
     const c = incorporarEvidencia(externas, evidenciaDelTurno().filter((f) => !(f.tipo === 'oficial_externa' && !f.heredada)))
     console.log(`[FUENTES_EXTERNAS] evidencias=${evaluadas.length} validas=${evaluadas.filter((e) => e.valida).length} anclas=${externas.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${externas.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''} paginas=${paginas.length} ${resumenDeEvidencias(evaluadas)}`)
   }
@@ -1369,6 +1369,16 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
           if (latido) clearInterval(latido)
         }
       }
+    }
+    // Estructura canónica de un examen NUEVO: la clave del docente en su sección
+    // final. Después de las reparaciones deterministas (que actúan sobre el
+    // formato generado) y ANTES de la revisión semántica, los residuales, las
+    // anclas y la persistencia: todo lo que se valida y se guarda es lo entregado.
+    // Se respeta la petición expresa de respuestas intercaladas, el contenido
+    // literal del docente y el formato de un documento que se edita.
+    if ((ruta === 'chat' || (ruta === 'documento' && !edicionDelReferente)) && tipoMaterialDelTexto(actual) === 'EXAMEN' && !literalDelTurno && !pideClavesIntercaladas(String(mensaje ?? ''))) {
+      const agrupado = agruparClavesDelExamen(actual)
+      if (agrupado) { actual = agrupado; console.log(`[EXAMEN] claves agrupadas en la sección del docente · ruta=${ruta} reactivos=${reactivosDe(agrupado).length}`) }
     }
     // Revisión semántica localizada (CORRECCION_SEMANTICA): UNA llamada como
     // máximo, solo con incidencias (defectos sin reparar, dependencias

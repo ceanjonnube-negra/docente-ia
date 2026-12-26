@@ -130,9 +130,19 @@ export function validarCitas(citas: Cita[], piezas: PiezaEvidencia[]): { validas
   return { validas, descartadas }
 }
 
+// Datos LOCALIZADOS (lib/acervo/anclas.ts, datosLocalizados): anclas cuyo
+// renglón tiene el dato y sus reactivos.
+export type DatosLocalizados = { anclas: string[]; reactivos: number[] }
+// Campos de respaldo de una fuente a partir de sus datos localizados (vacío: sin respaldo).
+export function respaldoDeDatos(d: DatosLocalizados | undefined, anclas: string[]): { respaldo?: 'datos'; anclasConDato?: string[]; datosEn?: number[] } {
+  const propias = (d?.anclas ?? []).filter((a) => anclas.includes(a))
+  if (!propias.length) return {}
+  return { respaldo: 'datos', anclasConDato: propias, ...(d!.reactivos.length ? { datosEn: [...d!.reactivos].sort((a, b) => a - b) } : {}) }
+}
+
 // anclasPorClave (lib/acervo/anclas.ts): con él, cada fuente lleva las anclas
 // de TODAS sus claves aceptadas (lista vacía si ninguna pudo anclarse).
-export function fuentesDeCitas(validas: Map<string, PiezaEvidencia>, cicloVigente: string, consultadoEn: string, anclasPorClave?: Map<string, string[]>, respaldoDeDatos?: ReadonlySet<string>): FuenteAcervo[] {
+export function fuentesDeCitas(validas: Map<string, PiezaEvidencia>, cicloVigente: string, consultadoEn: string, anclasPorClave?: Map<string, string[]>, datosPorClave?: ReadonlyMap<string, DatosLocalizados>): FuenteAcervo[] {
   const vistas = new Map<string, FuenteAcervo>()
   for (const { clave, fragmento: f, complementaria } of [...validas.values()].sort((a, b) => a.clave.localeCompare(b.clave))) {
     const k = `${f.identidad}|${f.pagina ?? ''}`
@@ -140,15 +150,20 @@ export function fuentesDeCitas(validas: Map<string, PiezaEvidencia>, cicloVigent
     // específico: se presenta sin anclas (no respalda un renglón ni se hereda).
     const propias = complementaria ? [] : anclasPorClave?.get(clave) ?? []
     const vista = vistas.get(k)
-    const datos = !complementaria && !!respaldoDeDatos?.has(clave) && propias.length > 0
-    if (vista) { if (vista.anclas) for (const a of propias) if (!vista.anclas.includes(a)) vista.anclas.push(a); if (datos) vista.respaldo = 'datos'; continue }
+    // Respaldo SOLO de las anclas cuyo renglón tiene el dato (no de toda la fuente).
+    const datos = complementaria ? {} : respaldoDeDatos(datosPorClave?.get(clave), propias)
+    if (vista) {
+      if (vista.anclas) for (const a of propias) if (!vista.anclas.includes(a)) vista.anclas.push(a)
+      if (datos.respaldo) { vista.respaldo = 'datos'; vista.anclasConDato = [...new Set([...(vista.anclasConDato ?? []), ...datos.anclasConDato!])]; const rs = [...new Set([...(vista.datosEn ?? []), ...(datos.datosEn ?? [])])].sort((a, b) => a - b); if (rs.length) vista.datosEn = rs }
+      continue
+    }
     const institucion = f.institucion.replace(/\s*\(.*\)$/, '')
     vistas.set(k, {
       tipo: 'acervo', identidad: f.identidad, autoridad: f.autoridad, titulo: `${f.titulo} — ${institucion}`.slice(0, 400), url: f.url,
       pagina: f.pagina, ciclo: f.ciclo, edicionAnterior: !!f.ciclo && f.ciclo < cicloVigente, nota: [f.pagina ? `p. ${f.pagina}` : '', rotuloEdicion(f.ciclo, cicloVigente), complementaria ? 'referencia complementaria de otro grado (no respalda afirmaciones concretas)' : ''].filter(Boolean).join(' · ') || null,
       consultadoEn,
       ...(anclasPorClave ? { anclas: [...propias] } : {}),
-      ...(datos ? { respaldo: 'datos' as const } : {}),
+      ...datos,
     })
   }
   return [...vistas.values()].slice(0, 6)

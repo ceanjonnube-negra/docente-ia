@@ -181,6 +181,11 @@ Fecha: [dejar en blanco para llenar]
 📊 PUNTAJE
 [distribución de puntos por reactivo o sección]
 
+🔑 CLAVE DE RESPUESTAS (PARA EL DOCENTE)
+1. Respuesta correcta: [letra]) [texto exacto de la opción]
+[explicación breve, solo si aporta]
+(una entrada por reactivo, en el mismo orden; el examen del alumno nunca lleva la respuesta debajo de cada pregunta, salvo que el docente lo pida expresamente)
+
 ACTIVIDAD (pidió una actividad, ejercicios, práctica u hoja de trabajo) — usa este formato. No es un examen: no lleva puntaje, calificación, valor por reactivo ni total de puntos, salvo que el maestro pida expresamente que sea evaluable o con puntaje (entonces agrega al final 📊 CRITERIOS DE EVALUACIÓN con lo que pidió):
 📝 ACTIVIDAD
 Fase: [fase según el grado, ver MARCO CURRICULAR VIGENTE]

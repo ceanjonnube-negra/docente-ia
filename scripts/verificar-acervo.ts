@@ -25,8 +25,8 @@ import { afirmacionesDe, analizarRiesgo, lineaPrecision, metricasPrecision, sena
 import { descargarSeguro, lookupSeguro, type RespuestaCruda } from '../lib/vigilancia/descargaSegura'
 import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, contextoDelGrupo, contextoExplicito, contextoDeDestino, esPropio, gradoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, datosVerificables } from '../lib/acervo/citas'
-import { fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
-import { anclasDeCitas, anclasPorFuente, anclasVigentes, combinarFuentes, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, renglonesDe, renglonesEstructurales, resumenDeEvidencias, normalizarRenglon, MAXIMO_FUENTES } from '../lib/acervo/anclas'
+import { claseDeFuente as claseDeFuente17, fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
+import { anclasDeCitas, anclasPorFuente, anclasVigentes, combinarFuentes, datosLocalizados, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, renglonesDe, renglonesEstructurales, resumenDeEvidencias, normalizarRenglon, MAXIMO_FUENTES } from '../lib/acervo/anclas'
 import { leerFuenteOficialExterna } from '../lib/asistente/fuentesConfirmadas'
 import { planificarEdicion, ensamblarEdicion } from '../lib/chat/edicionParcial'
 
@@ -547,16 +547,17 @@ verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejec
   const frag = { identidad: 'edu:sep:nuestros-saberes-5', titulo: 'Nuestros saberes 5', institucion: 'SEP', url: 'https://conocetuslibros.sep.gob.mx/x.pdf', pagina: 12, ciclo: '2026-2027', autoridad: 'factual', encabezado: '', texto: '' }
   const validas = (complementaria: boolean, autoridad = 'factual') => new Map([['E1', { clave: 'E1', extracto: '', complementaria, fragmento: { ...frag, autoridad } }]]) as never
   const anclas = new Map([['E1', ['1:abc']]])
-  const [conDatos] = fuentesDeCitas(validas(false), '2026-2027', '2026-12-25T10:00:00.000Z', anclas, new Set(['E1']))
+  const datosE1 = new Map([['E1', { anclas: ['1:abc'], reactivos: [5] }]])
+  const [conDatos] = fuentesDeCitas(validas(false), '2026-2027', '2026-12-25T10:00:00.000Z', anclas, datosE1)
   const [lexica] = fuentesDeCitas(validas(false), '2026-2027', 'hoy', anclas)
-  const [complementaria] = fuentesDeCitas(validas(true), '2026-2027', 'hoy', anclas, new Set(['E1']))
+  const [complementaria] = fuentesDeCitas(validas(true), '2026-2027', 'hoy', anclas, datosE1)
   const [curricular] = fuentesDeCitas(validas(false, 'curricular'), '2026-2027', 'hoy', new Map())
-  verificar(conDatos.respaldo === 'datos' && claseDeFuente(conDatos) === 'respalda datos del material' && !lexica.respaldo && claseDeFuente(lexica) === 'referencia consultada'
+  verificar(conDatos.respaldo === 'datos' && claseDeFuente(conDatos) === 'el dato del reactivo 5 aparece en esta fuente' && !lexica.respaldo && claseDeFuente(lexica) === 'referencia consultada'
       && JSON.stringify(complementaria.anclas) === '[]' && !complementaria.respaldo && claseDeFuente(curricular) === 'referencia curricular'
       && leerFuenteConfirmada(JSON.parse(JSON.stringify(conDatos)))?.tipo === 'acervo' && (leerFuenteConfirmada(JSON.parse(JSON.stringify(conDatos))) as { respaldo?: string }).respaldo === 'datos',
-    '10d. Clases de fuente: respalda datos solo con un dato demostrado y anclado; una coincidencia léxica es referencia consultada; la complementaria de otro grado nunca recibe anclas ni respaldo; programas y planes son referencia curricular; el respaldo se conserva al leer la fuente guardada')
+    '10d. Clases de fuente: un dato localizado (por reactivo) solo con un dato demostrado y anclado; una coincidencia léxica es referencia consultada; la complementaria de otro grado nunca recibe anclas ni respaldo; programas y planes son referencia curricular; el respaldo se conserva al leer la fuente guardada')
   const notas = fuentesConEnlace([lexica, complementaria]).map((e) => e.grupo?.nota ?? '')
-  verificar(notas[0].includes('referencia consultada') && !notas.some((n) => /verificad|respalda datos/.test(n)) && fuentesConEnlace([conDatos])[0].grupo?.nota?.includes('respalda datos del material') === true && fuentesConEnlace([conDatos])[0].url === frag.url,
+  verificar(notas[0].includes('referencia consultada') && !notas.some((n) => /verificad|respalda datos/.test(n)) && fuentesConEnlace([conDatos])[0].grupo?.nota?.includes('el dato del reactivo 5 aparece en esta fuente') === true && fuentesConEnlace([conDatos])[0].url === frag.url,
     '10e. La lista de fuentes muestra la clase de cada una con su enlace oficial clicable; ninguna coincidencia léxica se presenta como verificación')
   // Respaldo de datos demostrado frente a coincidencia léxica (mismo verificador).
   const MAT = '✏️ REACTIVOS\n\n1. ¿En qué año inició la Revolución Mexicana?\na) 1810\nb) 1910\nc) 1917\nRespuesta: b\nExplicación: La Revolución Mexicana inició en 1910 con el llamado de Madero a levantarse en armas.'
@@ -625,6 +626,39 @@ verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejec
     '16e. Caso real (grupo de 3.º, «para 5.º grado»): destino 5.º/fase 5 explícito; Nuestros saberes 3 deja de ser propio (complementaria) y uno de 5.º va primero')
   verificar(igual(destino('Hazme un examen sobre la fotosíntesis'), { ...g3, origen: 'grupo' }) && destino('examen para 2.º', { nivel: 'secundaria', grado: 1, fase: 6 }).grado === 2 && destino('examen para 6.º', { nivel: 'secundaria', grado: 1, fase: 6 }).origen === 'grupo' && destino('examen para 5.º', { nivel: null, grado: null, fase: null }).nivel === 'primaria',
     '16f. Prioridad intacta: sin grado manda el grupo activo; el grado sin nivel toma el del grupo solo si existe en él')
+}
+
+// ============================================================
+// 17. Granularidad del respaldo: datos localizados por reactivo (ronda 30)
+// ============================================================
+{
+  const { agruparClavesDelExamen } = await import('../lib/chat/referenteDocumento')
+  const R30 = agruparClavesDelExamen(readFileSync('scripts/fixtures/estructura/r30-t1-examen-fotosintesis-5.txt', 'utf8'))!
+  const P122 = 'Producción de oxígeno Forma parte del ciclo del oxígeno. Es un subproducto de la fotosíntesis. Se produce oxígeno a partir de la unión (y reacción) del dióxido carbono, CO2 (producto de la respiración), y agua, H2O, en presencia de la energía solar. Por esta reacción, se produce glucosa, C6H12O6 (azúcar de alta energía) y el oxígeno gas, O2, que va a la atmósfera. Las algas microscópicas unicelulares y las multicelulares son grandes productoras de oxígeno. En conjunto, producen alrededor de 70% del oxígeno del planeta; el resto es producido por las plantas terrestres superiores.'
+  const citas = ['Respuesta correcta: b) Dióxido de carbono y agua', 'Respuesta correcta: c) Energía solar', 'Respuesta correcta: d) Glucosa', 'Respuesta correcta: c) Las algas microscópicas unicelulares y multicelulares']
+  const { evaluadas, anclasPorClave } = evaluarEvidencias(citas.map((oracion) => ({ clave: 'E1', fuente: 'edu:sep:nuestros-saberes-5@122', procedencia: 'acervo' as const, oracion, respaldo: P122 })), R30)
+  const datos = datosLocalizados(evaluadas, 'clave')
+  const frag = { identidad: 'edu:sep:nuestros-saberes-5', titulo: 'Nuestros saberes 5', institucion: 'SEP', url: 'https://conocetuslibros.sep.gob.mx/x.pdf#page=122', pagina: 122, ciclo: '2023-2024', autoridad: 'factual', encabezado: '', texto: P122 }
+  const [f] = fuentesDeCitas(new Map([['E1', { clave: 'E1', extracto: '', fragmento: frag }]]) as never, '2026-2027', '2026-12-26T16:17:48.000Z', anclasPorClave, datos)
+  const nota = fuentesConEnlace([f])[0]?.grupo?.nota ?? ''
+  verificar(!!f && (f.anclas?.length ?? 0) >= 2 && JSON.stringify(f.datosEn) === '[5]' && f.anclasConDato?.length === 1 && f.anclas!.includes(f.anclasConDato[0]) && claseDeFuente17(f) === 'el dato del reactivo 5 aparece en esta fuente'
+      && nota.includes('el dato del reactivo 5 aparece en esta fuente') && !/respalda|verificad|valid|correct/i.test(nota),
+    '17a. Ronda 30: varias anclas en la misma fuente, solo el reactivo 5 tiene un dato localizado (70 %): la fuente dice «El dato del reactivo 5 aparece en esta fuente»; las demás anclas no se elevan y nada se presenta como verificación ni validación')
+  const leida = leerFuenteConfirmada(JSON.parse(JSON.stringify(f))) as typeof f
+  const historica = leerFuenteConfirmada(JSON.parse(JSON.stringify({ ...f, anclasConDato: undefined, datosEn: undefined }))) as typeof f
+  const sinDato = leerFuenteConfirmada(JSON.parse(JSON.stringify({ ...f, respaldo: undefined, anclasConDato: undefined, datosEn: undefined }))) as typeof f
+  verificar(JSON.stringify(leida.datosEn) === '[5]' && JSON.stringify(leida.anclasConDato) === JSON.stringify(f.anclasConDato) && claseDeFuente17(historica) === 'un dato concreto del contenido aparece en esta fuente' && claseDeFuente17(sinDato) === 'referencia consultada'
+      && claseDeFuente17({ ...f, datosEn: [2, 5] }) === 'los datos de los reactivos 2 y 5 aparecen en esta fuente' && !(leerFuenteConfirmada({ ...JSON.parse(JSON.stringify(f)), datosEn: [0, 'x', 5] }) as typeof f).datosEn!.includes(0),
+    '17b. Persistencia y compatibilidad: el dato localizado se conserva al leer la fuente guardada; una fuente histórica con respaldo sin ubicar dice «un dato concreto del contenido…» (sin reactivo); sin dato es referencia consultada; valores inválidos se descartan')
+  // Herencia: una edición que inserta un reactivo antes renumera el dato (sigue el ancla, no el número).
+  const nuevoR = R30.replace('✏️ REACTIVOS\n\n', '✏️ REACTIVOS\n\n1. ¿Qué gas toman las plantas del aire para la fotosíntesis?\n\na) Oxígeno\nb) Dióxido de carbono\nc) Nitrógeno\n\n').replace('🔑 CLAVE DE RESPUESTAS (PARA EL DOCENTE)\n', '🔑 CLAVE DE RESPUESTAS (PARA EL DOCENTE)\n1. Respuesta correcta: b) Dióxido de carbono\n\n')
+  const renum = (t: string) => { let n = 0; let k = 0; let enClave = false; return t.split('\n').map((l) => { if (l.startsWith('🔑')) enClave = true; return /^\d+\. /.test(l) ? l.replace(/^\d+/, String(enClave ? ++k : ++n)) : l }).join('\n') }
+  const editado = renum(nuevoR)
+  const { heredadas } = heredarFuentes([f] as never, R30, editado, null, false)
+  const h = heredadas[0] as typeof f
+  const conCorte = combinarFuentes([{ ...f, anclas: [...(f.anclas ?? [])] }] as never, [{ ...f, anclasConDato: undefined, datosEn: undefined }] as never).fuentes[0] as typeof f
+  verificar(!!h && JSON.stringify(h.datosEn) === '[6]' && h.anclasConDato?.length === 1 && claseDeFuente17(h) === 'el dato del reactivo 6 aparece en esta fuente' && claseDeFuente17(conCorte) === 'un dato concreto del contenido aparece en esta fuente',
+    '17c. Ediciones: la fuente heredada conserva el dato con su ancla y lo renumera (el reactivo 5 pasa a ser el 6); al fusionarse con una versión histórica sin ubicación, el dato deja de atribuirse a un reactivo')
 }
 
 console.log('')

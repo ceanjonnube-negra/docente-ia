@@ -143,7 +143,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
 ;(async () => {
   const { extraerVersionDe } = await import('../lib/asistente/textoFinalChat')
   const { conciliarDocumentoActivo, clasificarNivel0, normalizarClasificacion } = await import('../lib/clasificadorNivel0')
-  const { conservaIdentidad, resultadoEdicionReferente, temaDelDocumento } = await import('../lib/chat/referenteDocumento')
+  const { agruparClavesDelExamen, conservaIdentidad, resultadoEdicionReferente, temaDelDocumento } = await import('../lib/chat/referenteDocumento')
   const { contextoDelDocumento, contextoDeDestino, generaContenidoEducativo, priorizarPorNivel } = await import('../lib/acervo/evidencia')
   const { fuentesDeCitas } = await import('../lib/acervo/citas')
   const { esPedidoDocumentoNuevo, documentoTrasPreambulo, esDocumentoFormal } = await import('../lib/asistente/documentos')
@@ -550,7 +550,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
   generado = T1; reparacionRuta = null; llamadasReparacion = []
   r = await enviar('Hazme un examen de 8 preguntas de suma de fracciones para 5° de primaria', { documentoReferente: undefined })
-  verificar(llamadasReparacion.length === 0 && (mensajeDeRespuesta(r.texto)?.texto ?? '').trim() === T1.trim() && !registro.some((l) => l.includes('[REPARACION]')), '13g. V3-B apagado: ninguna llamada de reparación (comportamiento de V3-A)')
+  verificar(llamadasReparacion.length === 0 && (mensajeDeRespuesta(r.texto)?.texto ?? '').trim() === (agruparClavesDelExamen(T1) ?? T1).trim() && !registro.some((l) => l.includes('[REPARACION]')), '13g. V3-B apagado: ninguna llamada de reparación (comportamiento de V3-A; el examen nuevo solo cambia a su estructura canónica con la clave del docente al final)')
   delete process.env.CORRECCION_DETERMINISTA
   nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: MATERIAL })]
   generado = T1
@@ -582,7 +582,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     verificar(llamadasSemantica.length === 0 && !mensajeDeRespuesta(r.texto)?.residuales && !r.texto.includes('afirmacion_dudosa'), '14b. Ningún aviso nace solo del juicio del modelo (sin afirmacion_dudosa)')
     r = await pedir(T4R8, 'Hazme un examen de fracciones equivalentes para 4°', OPS)
     const m14 = mensajeDeRespuesta(r.texto)
-    verificar(JSON.stringify(m14?.residuales) === JSON.stringify([{ reactivo: 14, defecto: 'operacion_incorrecta' }]) && m14?.texto.trim() === T4R8.trim(),
+    verificar(JSON.stringify(m14?.residuales) === JSON.stringify([{ reactivo: 14, defecto: 'operacion_incorrecta' }]) && m14?.texto.trim() === (agruparClavesDelExamen(T4R8) ?? T4R8).trim(),
       '14c. Ronda 8 R14: igualdades falsas → aviso determinista operacion_incorrecta, persistido con el mensaje; el texto no se reescribe')
     delete process.env.CORRECCION_SEMANTICA
     r = await pedir(R7S, 'Hazme un examen de estados de la materia para 6°', CIENCIA)
@@ -1473,6 +1473,49 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
           '17bm. Política única de recuperación: dos solicitudes equivalentes de material con fuentes oficiales siguen el mismo camino aunque Nivel0 las marque distinto (sin consulta oficial disparada solo por la marca); ninguna llamada adicional de IA')
       }
       revisionRuta = null
+    }
+    // ---------- Estructura canónica del examen: la clave del docente al final (ronda 30) ----------
+    {
+      const { agruparClavesDelExamen: agrupar, planDeAnexo: planAnexo, TITULO_CLAVE_DOCENTE } = await import('../lib/chat/referenteDocumento')
+      const { mapaDelDocumento } = await import('../lib/chat/edicionParcial')
+      const { estructuraDe } = await import('../lib/verificacion/reactivos')
+      const R30 = readFileSync('scripts/fixtures/estructura/r30-t1-examen-fotosintesis-5.txt', 'utf8')
+      const agrupado = agrupar(R30)!
+      const ea = estructuraDe(R30), eb = estructuraDe(agrupado ?? '')
+      const alumno = (agrupado ?? '').slice(0, (agrupado ?? '').indexOf(TITULO_CLAVE_DOCENTE))
+      const textos = (r: { opciones: Map<string, { texto: string }> }) => JSON.stringify([...r.opciones].map(([k, o]) => [k, o.texto]))
+      verificar(!!agrupado && eb.confiable && eb.reactivos.length === 5 && eb.reactivos.every((r, i) => r.numero === ea.reactivos[i].numero && r.claves.length === 1 && r.claves[0].seccion === 'clave' && r.claves[0].letra === ea.reactivos[i].claves[0].letra && r.claves[0].valor === ea.reactivos[i].claves[0].valor && textos(r) === textos(ea.reactivos[i]))
+          && !/Respuesta correcta/.test(alumno) && alumno.includes('📊 PUNTAJE\nCada pregunta vale 2 puntos.\nTotal: 10 puntos.') && agrupado.trimEnd().endsWith('5. Respuesta correcta: c) Las algas microscópicas unicelulares y multicelulares')
+          && agrupar(agrupado) === null && agrupado.split('\n').filter((l) => l.trim()).length === R30.split('\n').filter((l) => l.trim()).length + 1,
+        '17bn. Examen real (ronda 30) con la respuesta tras cada reactivo: el examen del alumno queda sin respuestas y la clave del docente al final; reactivos, opciones, respuestas, numeración y puntaje intactos; sin pérdidas ni duplicados (solo se agrega el título); idempotente')
+      const MIXTO = '📝 EXAMEN\nTema: Fracciones\n\n✏️ REACTIVOS\n\n1. ¿Cuánto es 3/4 − 1/4?\na) 1/2\nb) 1/4\nc) 3/4\nRespuesta: a\nExplicación: 3/4 − 1/4 = 2/4, que simplificado es 1/2.\n\n2. ¿Cuánto es 2 × 3?\na) 5\nb) 6\nc) 8\nRespuesta correcta: b) 6\n\n📊 PUNTAJE\nCada reactivo vale 5 puntos.\nTotal: 10 puntos.'
+      const mixto = agrupar(MIXTO)
+      verificar(!!mixto && mixto.endsWith(`${TITULO_CLAVE_DOCENTE}\n1. Respuesta: a\nExplicación: 3/4 − 1/4 = 2/4, que simplificado es 1/2.\n\n2. Respuesta correcta: b) 6`) && !mixto.slice(0, mixto.indexOf(TITULO_CLAVE_DOCENTE)).includes('Explicación')
+          && agrupar(MIXTO.replace('Respuesta correcta: b) 6\n', '')) === null && agrupar(MIXTO.replace('📝 EXAMEN', '📝 EXAMEN').replace('\n\n📊 PUNTAJE', '\n\n🔑 CLAVE DE RESPUESTAS\n1. a\n2. b\n\n📊 PUNTAJE')) === null,
+        '17bo. La explicación acompaña a su respuesta en la clave; si algún reactivo no tiene respuesta o ya existe una sección de claves, no se toca nada (solo lo inequívoco)')
+      verificar(planAnexo(agrupado)?.modo === 'agrupada' && planAnexo(R30)?.modo === 'intercalada' && mapaDelDocumento(agrupado).modoClaves === 'agrupada' && (mapaDelDocumento(agrupado).unidades.find((u) => u.numero === 5)?.zonas?.length ?? 0) === 2 && mapaDelDocumento(agrupado).confiable,
+        '17bp. Compatibilidad: ampliaciones y correcciones leen la estructura nueva como claves agrupadas (el reactivo y su clave, dos zonas); un documento intercalado existente sigue leyéndose como tal')
+      const { Packer } = await import('docx')
+      const { construirDocumentoWord } = await import('../lib/documentGen/construirDocumentoWord')
+      const { generarPdfBuffer } = await import('../lib/documentGen/generarPdfServidor')
+      const { PDFDocument } = await import('pdf-lib')
+      const JSZip = (await import('jszip')).default
+      const xml = async (t: string) => (await (await JSZip.loadAsync(await Packer.toBuffer(construirDocumentoWord(t, {}, null)))).file('word/document.xml')!.async('string'))
+      const paginas = async (t: string) => (await PDFDocument.load(await generarPdfBuffer(t, {}, null))).getPageCount()
+      verificar(((await xml(agrupado)).match(/<w:pageBreakBefore\/>/g) ?? []).length === 1 && !(await xml(R30)).includes('pageBreakBefore') && (await paginas(agrupado)) === (await paginas(R30)) + 1,
+        '17bq. Word y PDF: la clave del docente empieza en una página propia (el examen del alumno se imprime sin ella); los demás documentos no cambian')
+      nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves', 'factual'], riesgo: 'medio' } })]; canonico = ''; generado = R30
+      const nuevo = mensajeDeRespuesta((await enviar('Hazme un examen de 5 preguntas de opción múltiple sobre la fotosíntesis para 5.º grado', { historial: [] })).texto)?.texto ?? ''
+      const regNuevo = [...registro]
+      nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves', 'factual'], riesgo: 'medio' } })]; generado = R30
+      const intercalado = mensajeDeRespuesta((await enviar('Hazme un examen de 5 preguntas sobre la fotosíntesis para 5.º grado con la respuesta debajo de cada pregunta', { historial: [] })).texto)?.texto ?? ''
+      canonico = R30; nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: OPS, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'], cantidad: 1 }] } })]
+      generado = '@@REACTIVOS_NUEVOS@@\n6. ¿En qué parte de la planta ocurre principalmente la fotosíntesis?\n\na) En la raíz\nb) En las hojas\nc) En el tallo\nd) En la flor\n\nRespuesta correcta: b) En las hojas\n@@PUNTAJE@@\n📊 PUNTAJE\nCada pregunta vale 2 puntos.\nTotal: 12 puntos.'
+      const ampliado = mensajeDeRespuesta((await enviar('Agrega una pregunta más al final', { historial: [], documentoReferente: { id: 'msg-r30', texto: R30 } })).texto)?.texto ?? ''
+      canonico = ''
+      verificar(nuevo.trim() === agrupado.trim() && regNuevo.some((l) => l.startsWith('[EXAMEN] claves agrupadas') && l.includes('reactivos=5')) && intercalado.trim() === R30.trim()
+          && !ampliado.includes(TITULO_CLAVE_DOCENTE) && ampliado.includes('6. ¿En qué parte de la planta') && (ampliado.match(/Respuesta correcta:/g) ?? []).length === 6,
+        '17br. En la ruta: el examen nuevo se entrega (y se guarda) con la clave del docente al final; si el docente pide la respuesta debajo de cada pregunta se respeta; la ampliación de un examen existente conserva su formato')
     }
     // Dictado literal en una ampliación: el reactivo dictado no se modifica; su defecto comprobado queda como aviso.
     const dictado = '7. ¿Cuál es el planeta más cercano al Sol?\n\na) Mercurio\nb) Venus\nc) Mercurio\nd) Marte'

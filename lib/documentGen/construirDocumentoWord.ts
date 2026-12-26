@@ -12,6 +12,7 @@ import { Document, Paragraph, TextRun, Header, AlignmentType, ShadingType, Borde
 import { agregarFirmaAutomatica, prepararEncabezado } from './encabezadoDocumento'
 import { esPlaneacionDidactica } from './maquetaDocumento'
 import { construirWordPlaneacion } from './wordPlaneacion'
+import { esTituloClaveDocente } from '../verificacion/reactivos'
 
 const preprocesarTexto = (texto: string): string[] => {
   return texto
@@ -151,9 +152,11 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
           }))
           tituloPrincipalUsado = true
         } else {
+          // La clave del docente empieza en una página propia (el examen del alumno se imprime sin ella).
           elementos.push(new Paragraph({
             children: [new TextRun({ text: linea, bold: true, size: 24, color: COLOR_TITULO })],
-            spacing: { before: 320, after: 160 }
+            spacing: { before: 320, after: 160 },
+            ...(esTituloClaveDocente(linea) ? { pageBreakBefore: true } : {})
           }))
         }
       } else if (esBullet(linea)) {

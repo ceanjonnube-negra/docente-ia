@@ -29,7 +29,7 @@ import { conEvidencia, MAXIMO_ANCLAS_POR_FUENTE, type FuenteConEvidencia, type F
 import { cabezaDe, type PlanEdicion } from '../chat/edicionParcial'
 import { huellaDe, type Rango } from '../chat/parches'
 import { estructuraDe, zonasDeReactivos } from '../verificacion/reactivos'
-import { datosVerificables, palabras, validarCitas, type Cita } from './citas'
+import { datosVerificables, palabras, respaldoDeDatos, validarCitas, type Cita, type DatosLocalizados } from './citas'
 import { normalizarParaPasajes, pasajesComunes } from '../asistente/fuentesExternas'
 import type { PiezaEvidencia } from './evidencia'
 
@@ -106,7 +106,7 @@ export type Papel = 'enunciado' | 'correcta' | 'distractor' | 'opcion' | 'clave'
 // datos: la cita aceptada contiene un dato verificable (fecha, cifra, nombre con
 // número) que no es del ejercicio y que la fuente contiene en la misma oración:
 // única evidencia que RESPALDA una afirmación concreta (una coincidencia léxica no).
-export type EvidenciaEvaluada = EvidenciaCitada & { valida: boolean; motivo: string | null; ancla: string | null; papel: Papel | null; datos?: boolean }
+export type EvidenciaEvaluada = EvidenciaCitada & { valida: boolean; motivo: string | null; ancla: string | null; papel: Papel | null; datos?: boolean; reactivo?: number | null }
 
 // Negaciones y preguntas que invierten o niegan lo afirmado: con ellas no hay
 // proposición verificable de forma determinista (se conserva lo conservador).
@@ -221,7 +221,7 @@ export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: str
     if (ancla) { const l = anclasPorClave.get(e.clave) ?? []; if (!l.includes(ancla)) l.push(ancla); anclasPorClave.set(e.clave, l) }
     const razon = valida ? null : motivo ?? (!r && e.procedencia === 'web_inspeccion' ? 'sin_renglon' : polaridad ? 'polaridad' : descartadas.find((d) => d.clave === e.clave)?.motivo ?? (fallidas.has(e.clave) ? 'clave_con_cita_sin_respaldo' : 'sin_respaldo'))
     const conDatos = valida && datosVerificables(unidad({ e, r })).some((d) => !(r?.reactivo != null && propiosDe.get(r.reactivo)?.includes(d)))
-    return { ...e, valida, motivo: razon, ancla, papel: r?.papel ?? null, ...(conDatos ? { datos: true } : {}) }
+    return { ...e, valida, motivo: razon, ancla, papel: r?.papel ?? null, reactivo: r?.reactivo ?? null, ...(conDatos ? { datos: true } : {}) }
   })
   // Una clave con alguna afirmación sin respaldo no se presenta (sin anclas).
   for (const k of fallidas) anclasPorClave.delete(k)
@@ -230,7 +230,22 @@ export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: str
 
 // Anclas por fuente de las evidencias válidas (una fuente reúne las de todas sus claves).
 // Claves (acervo) o fuentes (web) con respaldo de DATOS demostrado y ancla.
-export const conRespaldoDeDatos = (evaluadas: EvidenciaEvaluada[], por: 'clave' | 'fuente') => new Set(evaluadas.filter((e) => e.valida && e.datos && e.ancla).map((e) => (por === 'clave' ? e.clave : e.fuente)))
+// Datos LOCALIZADOS por clave o fuente: solo las anclas cuyo renglón tiene el
+// dato y sus reactivos (las demás anclas de la misma fuente siguen siendo
+// referencia consultada; un dato no eleva a toda la fuente).
+export function datosLocalizados(evaluadas: EvidenciaEvaluada[], por: 'clave' | 'fuente'): Map<string, DatosLocalizados> {
+  const m = new Map<string, DatosLocalizados>()
+  for (const e of evaluadas) {
+    if (!e.valida || !e.datos || !e.ancla) continue
+    const k = por === 'clave' ? e.clave : e.fuente
+    const d = m.get(k) ?? { anclas: [], reactivos: [] }
+    if (!d.anclas.includes(e.ancla)) d.anclas.push(e.ancla)
+    if (e.reactivo != null && !d.reactivos.includes(e.reactivo)) d.reactivos.push(e.reactivo)
+    m.set(k, d)
+  }
+  return m
+}
+export const conRespaldoDeDatos = (evaluadas: EvidenciaEvaluada[], por: 'clave' | 'fuente') => new Set(datosLocalizados(evaluadas, por).keys())
 export function anclasPorFuente(evaluadas: EvidenciaEvaluada[], anclasPorClave: Map<string, string[]>): Map<string, string[]> {
   const m = new Map<string, string[]>()
   for (const e of evaluadas) {
@@ -389,7 +404,7 @@ export function heredarFuentes(previas: FuenteConEvidencia[], anterior: string, 
     // Fuente nueva que no pudo recibir un ancla válida: sin derechos de herencia.
     if (!f.anclas.length) {
       resumen.sinAncla++
-      if (f.tipo === 'acervo' && pertinentes?.has(`${f.identidad}@${f.pagina ?? ''}`)) { const referencia = { ...f, anclas: [], heredada: true as const }; delete referencia.respaldo; heredadas.push(referencia); resumen.conservadas++ } else resumen.retiradas++
+      if (f.tipo === 'acervo' && pertinentes?.has(`${f.identidad}@${f.pagina ?? ''}`)) { const referencia = { ...f, anclas: [], heredada: true as const }; delete referencia.respaldo; delete referencia.anclasConDato; delete referencia.datosEn; heredadas.push(referencia); resumen.conservadas++ } else resumen.retiradas++
       continue
     }
     resumen.conAncla++
@@ -397,10 +412,15 @@ export function heredarFuentes(previas: FuenteConEvidencia[], anterior: string, 
     resumen.anclasConservadas += r.vigentes.length
     resumen.anclasInvalidadas += r.invalidadas
     resumen.anclasAmbiguas += r.ambiguas
-    // El respaldo de datos solo se conserva si TODAS sus anclas siguen vigentes (no se
-    // sabe cuál lo demostraba); sin anclas, una fuente pertinente queda como referencia.
-    const { respaldo, ...sinRespaldo } = f
-    if (r.vigentes.length) { heredadas.push({ ...sinRespaldo, ...(respaldo && r.vigentes.length === f.anclas.length ? { respaldo } : {}), heredada: true, anclas: r.vigentes }); resumen.conservadas++ }
+    // El respaldo de datos sigue SOLO con las anclas que lo demostraban y siguen
+    // vigentes (renumeradas a su reactivo en el texto nuevo); una fuente histórica
+    // con respaldo sin ubicar lo conserva solo si TODAS sus anclas siguen vigentes.
+    // Sin anclas, una fuente pertinente queda como referencia.
+    const { respaldo, anclasConDato, datosEn: _datosEn, ...sinRespaldo } = f
+    void _datosEn
+    const conDato = anclasConDato ? anclasConDato.filter((a) => r.vigentes.includes(a)) : null
+    const datos = !respaldo ? {} : conDato ? respaldoDeDatos({ anclas: conDato, reactivos: [...new Set(renglonesDe(nuevo).filter((x) => x.huella && conDato.includes(x.huella) && x.reactivo !== null).map((x) => x.reactivo!))] }, r.vigentes) : r.vigentes.length === f.anclas.length ? { respaldo } : {}
+    if (r.vigentes.length) { heredadas.push({ ...sinRespaldo, ...datos, heredada: true, anclas: r.vigentes }); resumen.conservadas++ }
     else if (f.tipo === 'acervo' && pertinentes?.has(`${f.identidad}@${f.pagina ?? ''}`)) { heredadas.push({ ...sinRespaldo, heredada: true, anclas: [] }); resumen.conservadas++ }
     else resumen.retiradas++
   }
@@ -428,13 +448,24 @@ export function combinarFuentes(primero: FuenteConEvidencia[], despues: FuenteCo
     fusionadas++
     const anclas = unir(igual.anclas, d.anclas)
     if (anclas !== undefined) igual.anclas = anclas
-    if (d.respaldo === 'datos') igual.respaldo = 'datos'
+    if (d.respaldo === 'datos') {
+      // Datos localizados de ambas (sin ubicar si alguna es histórica sin ubicación).
+      const ubicados = (igual.respaldo !== 'datos' || igual.anclasConDato) && d.anclasConDato
+      igual.respaldo = 'datos'
+      if (ubicados) { igual.anclasConDato = [...new Set([...(igual.anclasConDato ?? []), ...d.anclasConDato!])]; const rs = [...new Set([...(igual.datosEn ?? []), ...(d.datosEn ?? [])])].sort((a, b) => a - b); if (rs.length) igual.datosEn = rs } else { delete igual.anclasConDato; delete igual.datosEn }
+    }
   }
   const heredadas = restantes.filter((f) => f.heredada).map((f, i) => ({ f, i })).sort((a, b) => (b.f.anclas?.length ?? -1) - (a.f.anclas?.length ?? -1) || a.i - b.i).map((x) => x.f)
   const fuentes = [...salida, ...restantes.filter((f) => !f.heredada), ...heredadas].map((f) => {
     if (!f.anclas || f.anclas.length <= MAXIMO_ANCLAS_POR_FUENTE) return f
     recorteAnclas += f.anclas.length - MAXIMO_ANCLAS_POR_FUENTE
-    return { ...f, anclas: f.anclas.slice(0, MAXIMO_ANCLAS_POR_FUENTE) }
+    const anclas = f.anclas.slice(0, MAXIMO_ANCLAS_POR_FUENTE)
+    // El dato localizado sigue solo con sus anclas conservadas.
+    if (!f.anclasConDato) return { ...f, anclas }
+    const { respaldo: _r, anclasConDato: _a, datosEn: _d, ...resto } = f
+    void _r; void _a; void _d
+    const conDato = f.anclasConDato.filter((a) => anclas.includes(a))
+    return conDato.length ? { ...resto, anclas, respaldo: 'datos' as const, anclasConDato: conDato, ...(f.datosEn && conDato.length === f.anclasConDato.length ? { datosEn: f.datosEn } : {}) } : { ...resto, anclas }
   })
   return { fuentes, fusionadas, recorteAnclas }
 }
