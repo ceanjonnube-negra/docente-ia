@@ -44,36 +44,60 @@ export const acervoActivo = (env = process.env) => env.ACERVO_EDUCATIVO !== '0' 
 const normal = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 const ORDINALES: Record<string, number> = { primer: 1, primero: 1, segundo: 2, tercer: 3, tercero: 3, cuarto: 4, quinto: 5, sexto: 6 }
 
+// Lectura ÚNICA del grado escolar del mensaje (la comparten contextoExplicito,
+// gradoExplicito y faseExplicita). Primero lleva a una forma canónica «Nº» las
+// escrituras habituales, también las del dictado por voz: «5.º», «5.°», «5 º»,
+// «5º», «5°», «5.o», «5o», «5to», «5.to», «1.er», «1er», «1ro», «2do»;
+// «quinto grado», «quinto año», «grado 5», «tercero de preescolar». Solo con
+// contexto inequívoco de grado: la marca ordinal pegada al número (o tras un
+// punto o un espacio), la palabra «grado/año» o el nivel. Nunca decimales
+// («2.5°»), temperaturas («5 °C»), fracciones («3/4», «un quinto»), fechas
+// («1ro de mayo», «el 22 de diciembre»), cantidades («6 o 7 ejercicios»),
+// ángulos («5 grados») ni numeración de reactivos («el 2do reactivo»).
+const ORDINAL_PALABRA = 'primer|primero|segundo|tercer|tercero|cuarto|quinto|sexto'
+const NIVEL_PALABRA = 'primaria|secundaria|preescolar|kinder'
+const MESES = 'enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre'
+const NO_ES_GRADO = `(?!\\s*(?:\\/|[cf]\\b|de\\s+(?:litro|hora|metro|kilo|taza|pastel|${MESES})|(?:lugar|puesto|parte|vez|reactivo|pregunta|ejercicio|item|inciso|opcion|paso|dia|semana|mes|bimestre|trimestre|periodo|parcial|unidad|tema|sesion|clase|bloque|renglon|parrafo|punto)))`
+const SIN_CIFRA_ANTES = '(^|[^\\d.,/])'
+export function textoDeGrado(mensaje: string): string {
+  return normal(mensaje)
+    .replace(new RegExp(`${SIN_CIFRA_ANTES}([1-6])\\s*\\.?\\s*[º°]`, 'g'), '$1$2º')
+    .replace(new RegExp(`${SIN_CIFRA_ANTES}([1-6])\\.?(?:o|to|er|ro|do)\\b`, 'g'), '$1$2º')
+    .replace(new RegExp(`\\b(${ORDINAL_PALABRA})\\s+(?:grado|ano)\\b`, 'g'), (_m, o: string) => `${ORDINALES[o]}º grado`)
+    .replace(new RegExp(`\\b(${ORDINAL_PALABRA})\\s+(?:de\\s+)?(${NIVEL_PALABRA})\\b`, 'g'), (_m, o: string, nivel: string) => `${ORDINALES[o]}º de ${nivel}`)
+    .replace(/\bgrado\s*:?\s*([1-6])\b(?![.,]?\d|\s*\/)/g, '$1º grado')
+}
+const GRADOS_DEL_NIVEL: Record<'preescolar' | 'primaria' | 'secundaria', number> = { preescolar: 3, primaria: 6, secundaria: 3 }
+type LecturaGrado = { nivel: 'preescolar' | 'primaria' | 'secundaria' | null; grado: number | null }
+function leerGrado(mensaje: string): LecturaGrado & { conNivel: boolean; preescolar: boolean } {
+  const n = textoDeGrado(mensaje)
+  const preescolar = /\bpreescolar\b|\bkinder\b|\bjardin de ninos\b/.test(n)
+  const m = n.match(new RegExp(`${SIN_CIFRA_ANTES}([1-6])º?\\s*(?:grado\\s*)?(?:de\\s+)?(${NIVEL_PALABRA})\\b`))
+  if (m) {
+    const nivel = m[3] === 'secundaria' ? 'secundaria' : m[3] === 'primaria' ? 'primaria' : 'preescolar'
+    const g = Number(m[2])
+    return { nivel, grado: g <= GRADOS_DEL_NIVEL[nivel] ? g : null, conNivel: true, preescolar }
+  }
+  const s = n.match(new RegExp(`${SIN_CIFRA_ANTES}([1-6])º${NO_ES_GRADO}`)) ?? n.match(new RegExp(`${SIN_CIFRA_ANTES}([1-6])\\s+grado\\b`))
+  const p = s ? null : n.match(new RegExp(`\\b(?:para|de|en)\\s+(?:el\\s+|los\\s+de\\s+)?(${ORDINAL_PALABRA})\\b(?!\\s+de\\s)(?!\\s+(?:parte|lugar|litro|hora|metro|dia|semana|mes|periodo|bimestre|trimestre))`))
+  return { nivel: null, grado: s ? Number(s[2]) : p ? ORDINALES[p[1]] : null, conNivel: false, preescolar }
+}
+
 // Nivel, grado y fase que el docente indica en el mensaje (prioridad sobre
 // el grupo activo). Campos null si no los menciona.
 export function contextoExplicito(mensaje: string): ContextoEducativo {
+  const l = leerGrado(mensaje)
+  if (l.preescolar) return { nivel: 'preescolar', grado: l.nivel === 'preescolar' ? l.grado : null, fase: 2 }
+  if (l.conNivel && l.nivel === 'secundaria') return { nivel: 'secundaria', grado: l.grado, fase: 6 }
+  if (l.conNivel && l.nivel === 'primaria' && l.grado) return { nivel: 'primaria', grado: l.grado, fase: faseDe('primaria', l.grado) }
   const n = normal(mensaje)
-  if (/\bpreescolar\b|\bkinder\b|\bjardin de ninos\b/.test(n)) {
-    const g = n.match(/\b([1-3])\s*(?:°|º|o|er|ro|do)?\s*(?:grado\s*)?(?:de\s+)?preescolar\b/)
-    return { nivel: 'preescolar', grado: g ? Number(g[1]) : null, fase: 2 }
-  }
-  const m = n.match(/\b([1-6])\s*(?:°|º|o|er|ro|do|to)?\s*(?:grado\s*)?(?:de\s+)?(primaria|secundaria)\b/) ?? n.match(/\b(primer|primero|segundo|tercer|tercero|cuarto|quinto|sexto)\s+(?:grado\s+)?(?:de\s+)?(primaria|secundaria)\b/)
-  if (!m) return /\bsecundaria\b/.test(n) ? { nivel: 'secundaria', grado: null, fase: 6 } : /\bprimaria\b/.test(n) ? { nivel: 'primaria', grado: null, fase: null } : { nivel: null, grado: null, fase: null }
-  const g = /^\d$/.test(m[1]) ? Number(m[1]) : ORDINALES[m[1]]
-  if (m[2] === 'secundaria') return { nivel: 'secundaria', grado: g <= 3 ? g : null, fase: 6 }
-  return { nivel: 'primaria', grado: g, fase: g <= 2 ? 3 : g <= 4 ? 4 : 5 }
+  return /\bsecundaria\b/.test(n) ? { nivel: 'secundaria', grado: null, fase: 6 } : /\bprimaria\b/.test(n) ? { nivel: 'primaria', grado: null, fase: null } : { nivel: null, grado: null, fase: null }
 }
 
-// Grado que el docente indica SIN nivel («para 6°», «para sexto», «de 4to»,
-// «quinto grado»). Solo formas inequívocas de grado: número con marca de
-// ordinal pegada (6°, 4to, 3er, 5o) o seguido de «grado», u ordinal en letra
-// tras «para/de/en» o seguido de «grado». Nunca cantidades («6 ejercicios»),
-// números de reactivo («pregunta 5»), fracciones («un cuarto») ni fechas.
-export function gradoExplicito(mensaje: string): number | null {
-  const n = normal(mensaje)
-  const m = n.match(/(?:^|[^\d/])([1-6])(?:\s*(?:°|º)|(?:o|to|er|ro|do)\b)(?!\s*(?:\/|lugar|puesto|parte|de\s+(?:litro|hora|metro|kilo|taza|pastel)))/)
-    ?? n.match(/(?:^|[^\d/])([1-6])\s+grado\b/)
-    ?? n.match(/\b(?:para|de|en)\s+(?:el\s+|los\s+de\s+)?(primer|primero|segundo|tercer|tercero|cuarto|quinto|sexto)\b(?!\s+de\s)(?!\s+(?:parte|lugar|litro|hora|metro|dia|semana|mes|periodo|bimestre|trimestre))/)
-    ?? n.match(/\b(primer|primero|segundo|tercer|tercero|cuarto|quinto|sexto)\s+grado\b/)
-  if (!m) return null
-  return /^\d$/.test(m[1]) ? Number(m[1]) : ORDINALES[m[1]]
-}
-const GRADOS_DEL_NIVEL: Record<'preescolar' | 'primaria' | 'secundaria', number> = { preescolar: 3, primaria: 6, secundaria: 3 }
+// Grado que el docente indica SIN nivel («para 6°», «para 5.º grado», «para
+// sexto», «de 4to», «quinto grado», «grado 5»). Misma lectura que
+// contextoExplicito.
+export const gradoExplicito = (mensaje: string): number | null => leerGrado(mensaje).grado
 const faseDe = (nivel: 'preescolar' | 'primaria' | 'secundaria', g: number) => (nivel === 'preescolar' ? 2 : nivel === 'secundaria' ? 6 : g <= 2 ? 3 : g <= 4 ? 4 : 5)
 
 // Contexto declarado por un documento (su encabezado: «Fase: Fase 4»,
@@ -146,16 +170,9 @@ export function contextoDelGrupo(niveles: string[], grado: string | null | undef
   return { nivel: n.length === 1 ? n[0] as ContextoEducativo['nivel'] : null, grado: n.length === 1 ? g : null, fase }
 }
 
-// Fase que el docente indica en el mensaje (prioridad sobre la del grupo).
-export function faseExplicita(mensaje: string): number | null {
-  const n = normal(mensaje)
-  if (/\bpreescolar\b|\bkinder\b|\bjardin de ninos\b/.test(n)) return 2
-  const m = n.match(/\b([1-6])\s*(?:°|º|o|er|ro|do|to)?\s*(?:grado\s*)?(?:de\s+)?(primaria|secundaria)\b/) ?? n.match(/\b(primer|primero|segundo|tercer|tercero|cuarto|quinto|sexto)\s+(?:grado\s+)?(?:de\s+)?(primaria|secundaria)\b/)
-  if (!m) return /\bsecundaria\b/.test(n) ? 6 : null
-  if (m[2] === 'secundaria') return 6
-  const g = /^\d$/.test(m[1]) ? Number(m[1]) : ORDINALES[m[1]]
-  return g <= 2 ? 3 : g <= 4 ? 4 : 5
-}
+// Fase que el docente indica en el mensaje (prioridad sobre la del grupo):
+// la misma lectura que contextoExplicito.
+export const faseExplicita = (mensaje: string): number | null => contextoExplicito(mensaje).fase
 
 // Ciclo escolar vigente (agosto a julio).
 export function cicloEscolarVigente(fecha = new Date()): string {

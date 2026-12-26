@@ -23,7 +23,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { FuentesVerificadas, filasDeEnlaces } from '../components/Asistente/FuentesVerificadas'
 import { afirmacionesDe, analizarRiesgo, lineaPrecision, metricasPrecision, senalesDe } from '../lib/acervo/riesgo'
 import { descargarSeguro, lookupSeguro, type RespuestaCruda } from '../lib/vigilancia/descargaSegura'
-import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, contextoDelGrupo, contextoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
+import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, contextoDelGrupo, contextoExplicito, contextoDeDestino, esPropio, gradoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, datosVerificables } from '../lib/acervo/citas'
 import { fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
 import { anclasDeCitas, anclasPorFuente, anclasVigentes, combinarFuentes, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, renglonesDe, renglonesEstructurales, resumenDeEvidencias, normalizarRenglon, MAXIMO_FUENTES } from '../lib/acervo/anclas'
@@ -591,6 +591,40 @@ verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejec
   const panel = readFileSync('components/Asistente/AsistentePanel.tsx', 'utf8')
   verificar(/avisosDeCalidad\(m\.calidad\)/.test(panel) && /advertenciaDeResiduales\(m\.residuales\)/.test(panel),
     '10k. El aviso de calidad se presenta en el mismo lugar que la advertencia existente (sin paneles, botones ni flujos nuevos)')
+}
+
+// ============================================================
+// 16. Lectura única del grado escolar (ordinales, dictado por voz)
+// ============================================================
+{
+  const g3 = { nivel: 'primaria' as const, grado: 3, fase: 4 }
+  const destino = (m: string, grupo: { nivel: 'preescolar' | 'primaria' | 'secundaria' | null; grado: number | null; fase: number | null } = g3) => contextoDeDestino({ mensaje: m, documentoEditado: null, grupo })
+  const igual = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const formas = (g: number) => [`${g}.º`, `${g}.°`, `${g} º`, `${g}º`, `${g}°`, `${g}.o`, `${g}o`]
+  const palabras = ['primero', 'segundo', 'tercero', 'cuarto', 'quinto', 'sexto']
+  const fasePrimaria = (g: number) => (g <= 2 ? 3 : g <= 4 ? 4 : 5)
+  verificar([1, 2, 3, 4, 5, 6].every((g) => formas(g).every((f) => igual(contextoExplicito(`Examen para ${f} de primaria`), { nivel: 'primaria', grado: g, fase: fasePrimaria(g) }) && faseExplicita(`para ${f} grado de primaria`) === fasePrimaria(g)))
+    && [1, 2, 3, 4, 5, 6].every((g) => igual(contextoExplicito(`para ${palabras[g - 1]} de primaria`), { nivel: 'primaria', grado: g, fase: fasePrimaria(g) })),
+    '16a. Primaria 1.º a 6.º en todas las escrituras («5.º», «5.°», «5 º», «5º», «5°», «5.o», «5o», «quinto»): nivel, grado y fase iguales en los tres lectores')
+  verificar([1, 2, 3].every((g) => formas(g).every((f) => igual(contextoExplicito(`para ${f} de secundaria`), { nivel: 'secundaria', grado: g, fase: 6 }) && igual(contextoExplicito(`para ${f} de preescolar`), { nivel: 'preescolar', grado: g, fase: 2 }) && igual(contextoExplicito(`${f} de kinder`), { nivel: 'preescolar', grado: g, fase: 2 })))
+    && [1, 2, 3].every((g) => igual(contextoExplicito(`${palabras[g - 1]} de secundaria`), { nivel: 'secundaria', grado: g, fase: 6 }) && igual(contextoExplicito(`${palabras[g - 1]} de preescolar`), { nivel: 'preescolar', grado: g, fase: 2 }))
+    && igual(contextoExplicito('1.er grado de secundaria'), { nivel: 'secundaria', grado: 1, fase: 6 }) && igual(contextoExplicito('4.º de secundaria'), { nivel: 'secundaria', grado: null, fase: 6 }),
+    '16b. Secundaria y preescolar 1.º a 3.º (cifra con cualquier marca, ordinal en letra, «1.er», «kinder»); un grado que no existe en el nivel no se adivina')
+  verificar(['para 5.º grado', 'para 5.°', 'de 5.to', 'para 5to', 'quinto grado', 'quinto año', 'grado 5', 'Grado: 5', 'para quinto', 'para 5 grado'].every((m) => gradoExplicito(m) === 5) && gradoExplicito('para 1.er grado') === 1 && gradoExplicito('del 1ro') === 1 && gradoExplicito('2do grado') === 2,
+    '16c. Grado sin nivel en escrituras de teclado y de dictado por voz')
+  verificar(['1ro de septiembre', 'el 5 de mayo', 'el 22 de diciembre', 'el 2do reactivo', 'la 3.ª pregunta', 'del 2.º parcial', 'el 1er bimestre', 'a 5 °C', '2.5° de inclinación', 'un ángulo de 5 grados', '3/4 de pastel', 'un quinto de pastel', 'resta un cuarto de litro', 'quita la pregunta 5.', 'Hazme 6 ejercicios', '6 o 7 ejercicios', 'quedó en 1° lugar', 'el 4to lugar', 'divide 2.5 entre 5'].every((m) => gradoExplicito(m) === null && contextoExplicito(m).nivel === null),
+    '16d. Sin falsos positivos: fechas, numeración de reactivos y periodos, temperaturas, decimales, ángulos, fracciones, cantidades y lugares')
+  const t = 'Hazme un examen de 5 preguntas de opción múltiple sobre la fotosíntesis para 5.º grado, con fuentes oficiales.'
+  const ctx = destino(t)
+  const ns3 = fr2('edu:sep:nuestros-saberes-3', ['primaria'], [3], [4], 'La fotosíntesis ocurre en las hojas de las plantas.', 30)
+  const ns5 = fr2('edu:sep:nuestros-saberes-5', ['primaria'], [5], [5], 'Las plantas hacen fotosíntesis con energía luminosa.', 9)
+  const terminosT = ['fotosintesis', 'plantas']
+  verificar(igual(ctx, { nivel: 'primaria', grado: 5, fase: 5, origen: 'explicito' }) && !esPropio(ns3, ctx) && esPropio(ns5, ctx)
+    && priorizarPorNivel([ns3, ns5], ['fotosintesis'], ctx, 4)[0].identidad === 'edu:sep:nuestros-saberes-5'
+    && priorizarPorNivel([ns3], terminosT, ctx, 4).length === 1 && !esPropio(priorizarPorNivel([ns3], terminosT, ctx, 4)[0], ctx),
+    '16e. Caso real (grupo de 3.º, «para 5.º grado»): destino 5.º/fase 5 explícito; Nuestros saberes 3 deja de ser propio (complementaria) y uno de 5.º va primero')
+  verificar(igual(destino('Hazme un examen sobre la fotosíntesis'), { ...g3, origen: 'grupo' }) && destino('examen para 2.º', { nivel: 'secundaria', grado: 1, fase: 6 }).grado === 2 && destino('examen para 6.º', { nivel: 'secundaria', grado: 1, fase: 6 }).origen === 'grupo' && destino('examen para 5.º', { nivel: null, grado: null, fase: null }).nivel === 'primaria',
+    '16f. Prioridad intacta: sin grado manda el grupo activo; el grado sin nivel toma el del grupo solo si existe en él')
 }
 
 console.log('')
