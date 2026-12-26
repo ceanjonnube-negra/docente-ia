@@ -8,16 +8,23 @@
 // en ambos lados — la única diferencia es cómo se empaqueta y entrega el
 // resultado, que SÍ es específico de cada entorno (navegador vs Node).
 
-import { Document, Paragraph, TextRun, Header, AlignmentType, ShadingType, BorderStyle, Table, TableRow, TableCell, WidthType } from 'docx'
+import { Document, Paragraph, TextRun, AlignmentType, ShadingType, BorderStyle, Table, TableRow, TableCell, WidthType, ExternalHyperlink } from 'docx'
 import { agregarFirmaAutomatica, prepararEncabezado } from './encabezadoDocumento'
+import { FUENTE, documentoWord } from './wordBase'
+import { quitarEmoji } from './textoPdf'
+import { unidadesPorRenglon } from './unidadesDocumento'
+import { NOTA_COINCIDENCIA, ROTULO_AVISOS, ROTULO_FUENTES, TITULO_ANEXO_DOCENTE, conDatoLocalizado, type AnexoDocente } from './anexoDocente'
+import { etiquetaDelDocumento } from './parseContenido'
 import { esPlaneacionDidactica } from './maquetaDocumento'
 import { construirWordPlaneacion } from './wordPlaneacion'
 import { esTituloClaveDocente } from '../verificacion/reactivos'
 
-const preprocesarTexto = (texto: string): string[] => {
+// n: renglón del texto original, para ubicar la línea en su unidad estructural.
+const preprocesarTexto = (texto: string): { l: string; n: number }[] => {
   return texto
     .split('\n')
-    .filter(linea => {
+    .map((linea, n) => ({ linea, n }))
+    .filter(({ linea }) => {
       const l = linea.trim()
       if (!l) return false
       if (l.startsWith('|')) return false
@@ -26,19 +33,21 @@ const preprocesarTexto = (texto: string): string[] => {
       if (/^-{2,}$/.test(l)) return false
       return true
     })
-    .map(linea =>
-      linea
+    .map(({ linea, n }) => ({
+      l: linea
         .replace(/\*\*(.*?)\*\*/g, '$1')
         .replace(/\*(.*?)\*/g, '$1')
         .replace(/^#{1,6}\s+/, '')
         .replace(/^>\s+/, '')
-        .trim()
-    )
-    .filter(l => l.length > 0)
+        .trim(),
+      n,
+    }))
+    .filter(({ l }) => l.length > 0)
 }
 
 const esTitulo = (linea: string): boolean => {
-  return linea === linea.toUpperCase() && linea.length > 3
+  // Un título tiene letras: «( ___ )» (espacio de respuesta) no lo es.
+  return linea === linea.toUpperCase() && linea.length > 3 && /\p{L}/u.test(linea)
 }
 
 const esBullet = (linea: string): boolean => {
@@ -61,6 +70,7 @@ const COLOR_TITULO = '1F2937' // gris oscuro, casi negro — nunca verde brillan
 const COLOR_TEXTO = '374151'
 const COLOR_TEXTO_SUAVE = '6B7280'
 const COLOR_BORDE = 'D1D5DB' // gris claro, discreto
+const COLOR_ENLACE = '1D4ED8'
 
 const CURP_REGEX = /[A-Z]{4}\d{6}[A-Z]{6}[A-Z0-9]\d/i
 const esListaConCurp = (lineas: string[]): boolean => {
@@ -73,8 +83,8 @@ const generarTablaAlumnos = (lineas: string[]): Table => {
 
   filas.push(new TableRow({
     children: [
-      new TableCell({ width: { size: 70, type: WidthType.PERCENTAGE }, children: [new Paragraph({ children: [new TextRun({ text: 'Nombre', bold: true, size: 20, color: COLOR_TITULO })] })], shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F3F4F6' } }),
-      new TableCell({ width: { size: 30, type: WidthType.PERCENTAGE }, children: [new Paragraph({ children: [new TextRun({ text: 'CURP', bold: true, size: 20, color: COLOR_TITULO })] })], shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F3F4F6' } }),
+      new TableCell({ width: { size: 70, type: WidthType.PERCENTAGE }, children: [new Paragraph({ children: [new TextRun({ font: FUENTE, text: 'Nombre', bold: true, size: 20, color: COLOR_TITULO })] })], shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F3F4F6' } }),
+      new TableCell({ width: { size: 30, type: WidthType.PERCENTAGE }, children: [new Paragraph({ children: [new TextRun({ font: FUENTE, text: 'CURP', bold: true, size: 20, color: COLOR_TITULO })] })], shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F3F4F6' } }),
     ]
   }))
 
@@ -87,8 +97,8 @@ const generarTablaAlumnos = (lineas: string[]): Table => {
     resto = resto.replace(/^\d+\s*/, '').replace(/[|—:-]/g, ' ').replace(/\s+/g, ' ').trim()
     filas.push(new TableRow({
       children: [
-        new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: resto, size: 20, color: COLOR_TEXTO })] })] }),
-        new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: curp, size: 20, color: COLOR_TEXTO })] })] }),
+        new TableCell({ children: [new Paragraph({ children: [new TextRun({ font: FUENTE, text: resto, size: 20, color: COLOR_TEXTO })] })] }),
+        new TableCell({ children: [new Paragraph({ children: [new TextRun({ font: FUENTE, text: curp, size: 20, color: COLOR_TEXTO })] })] }),
       ]
     }))
   }
@@ -96,28 +106,25 @@ const generarTablaAlumnos = (lineas: string[]): Table => {
   return new Table({ rows: filas, width: { size: 100, type: WidthType.PERCENTAGE } })
 }
 
+// anexo: fuentes y avisos del material (anexoDocente.ts), al final del documento.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?: string | null): Document {
+export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?: string | null, opciones: { anexo?: AnexoDocente | null } = {}): Document {
   const enc = prepararEncabezado(perfil, zonaHoraria)
   // Planeación didáctica: misma maqueta e identidad visual que el PDF.
   // Los demás documentos siguen exactamente igual.
   if (esPlaneacionDidactica(texto)) return construirWordPlaneacion(texto, enc, agregarFirmaAutomatica(texto, enc))
 
-  // Encabezado institucional — UNO solo, siempre igual, nunca lo
-  // escribe la IA en el cuerpo (ver regla 9 de MODO DOCUMENTO en
-  // app/api/chat/route.ts). Cada dato en su propia línea, centrado,
-  // para que nunca se vea partido a la mitad ni desalineado.
-  const encabezado = new Header({
-    children: [
-      new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: enc.escuela, bold: true, size: 22, color: COLOR_TITULO })] }),
-      new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: `Docente: ${enc.docente}`, size: 18, color: COLOR_TEXTO_SUAVE })] }),
-      new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: `Grado: ${enc.grado}    Grupo: ${enc.grupo}`, size: 18, color: COLOR_TEXTO_SUAVE })] }),
-      new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: `${enc.lugar ? enc.lugar + '   ·   ' : ''}Fecha: ${enc.fecha}`, size: 18, color: COLOR_TEXTO_SUAVE })] }),
-      new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: `Ciclo Escolar: ${enc.cicloEscolar}`, size: 18, color: COLOR_TEXTO_SUAVE })], spacing: { after: 160 } }),
-    ]
-  })
-
-  const lineas = preprocesarTexto(texto)
+  const renglones = preprocesarTexto(texto)
+  const lineas = renglones.map(({ l }) => l)
+  // Unidades estructurales (reactivos y entradas de la clave): se mantienen
+  // juntas en una página (keepNext/keepLines de Word); una unidad más larga
+  // que una página la divide Word donde haga falta.
+  const unidades = unidadesPorRenglon(texto)
+  const unidadDe = (k: number) => (renglones[k] ? unidades[renglones[k].n] ?? null : null)
+  const juntas = (k: number) => {
+    const u = unidadDe(k)
+    return u === null ? {} : { keepLines: true, ...(unidadDe(k + 1) === u ? { keepNext: true } : {}) }
+  }
   const elementos: (Paragraph | Table)[] = []
   let tituloPrincipalUsado = false
 
@@ -131,13 +138,13 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
   if (esListaConCurp(lineas)) {
     elementos.push(generarTablaAlumnos(lineas))
   } else {
-    for (const linea of lineas) {
+    for (const [k, linea] of lineas.entries()) {
       const matchEquipo = esEquipo(linea)
       if (matchEquipo) {
         equipoActual = { numero: matchEquipo[1], total: 0 }
         integrantesPorEquipo.push(equipoActual)
         elementos.push(new Paragraph({
-          children: [new TextRun({ text: linea, bold: true, size: 24, color: COLOR_TITULO })],
+          children: [new TextRun({ font: FUENTE, text: linea, bold: true, size: 24, color: COLOR_TITULO })],
           spacing: { before: primerEquipo ? 320 : 400, after: 160 },
           border: { top: { color: COLOR_BORDE, space: 8, style: BorderStyle.SINGLE, size: 6 } }
         }))
@@ -146,7 +153,7 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
         if (!tituloPrincipalUsado) {
           elementos.push(new Paragraph({
             alignment: AlignmentType.CENTER,
-            children: [new TextRun({ text: linea, bold: true, size: 32, color: COLOR_TITULO })],
+            children: [new TextRun({ font: FUENTE, text: quitarEmoji(linea) || linea, bold: true, size: 32, color: COLOR_TITULO })],
             spacing: { before: 120, after: 280 },
             border: { bottom: { color: COLOR_BORDE, space: 6, style: BorderStyle.SINGLE, size: 8 } }
           }))
@@ -154,7 +161,7 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
         } else {
           // La clave del docente empieza en una página propia (el examen del alumno se imprime sin ella).
           elementos.push(new Paragraph({
-            children: [new TextRun({ text: linea, bold: true, size: 24, color: COLOR_TITULO })],
+            children: [new TextRun({ font: FUENTE, text: quitarEmoji(linea) || linea, bold: true, size: 24, color: COLOR_TITULO })],
             spacing: { before: 320, after: 160 },
             ...(esTituloClaveDocente(linea) ? { pageBreakBefore: true } : {})
           }))
@@ -162,15 +169,17 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
       } else if (esBullet(linea)) {
         if (equipoActual) equipoActual.total += 1
         elementos.push(new Paragraph({
-          children: [new TextRun({ text: linea.trim().replace(/^-\s+/, ''), size: 22, color: COLOR_TEXTO })],
+          children: [new TextRun({ font: FUENTE, text: linea.trim().replace(/^-\s+/, ''), size: 22, color: COLOR_TEXTO })],
           bullet: { level: 0 },
-          spacing: { after: 80 }
+          spacing: { after: 80 },
+          ...juntas(k)
         }))
       } else {
         elementos.push(new Paragraph({
           alignment: AlignmentType.JUSTIFIED,
-          children: [new TextRun({ text: linea, size: 22, color: COLOR_TEXTO })],
-          spacing: { after: 120 }
+          children: [new TextRun({ font: FUENTE, text: linea, size: 22, color: COLOR_TEXTO })],
+          spacing: { after: unidadDe(k) !== null && unidadDe(k + 1) === unidadDe(k) ? 40 : 120 },
+          ...juntas(k)
         }))
       }
     }
@@ -181,38 +190,66 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
   // la IA haya escrito por su cuenta.
   if (integrantesPorEquipo.length > 0) {
     elementos.push(new Paragraph({
-      children: [new TextRun({ text: 'RESUMEN', bold: true, size: 24, color: COLOR_TITULO })],
+      children: [new TextRun({ font: FUENTE, text: 'RESUMEN', bold: true, size: 24, color: COLOR_TITULO })],
       spacing: { before: 400, after: 160 },
       border: { top: { color: COLOR_BORDE, space: 8, style: BorderStyle.SINGLE, size: 6 } }
     }))
     elementos.push(new Paragraph({
-      children: [new TextRun({ text: `Total de equipos: ${integrantesPorEquipo.length}`, size: 22, color: COLOR_TEXTO })],
+      children: [new TextRun({ font: FUENTE, text: `Total de equipos: ${integrantesPorEquipo.length}`, size: 22, color: COLOR_TEXTO })],
       spacing: { after: 80 }
     }))
     for (const eq of integrantesPorEquipo) {
       elementos.push(new Paragraph({
-        children: [new TextRun({ text: `Equipo ${eq.numero}: ${eq.total} integrante(s)`, size: 22, color: COLOR_TEXTO })],
+        children: [new TextRun({ font: FUENTE, text: `Equipo ${eq.numero}: ${eq.total} integrante(s)`, size: 22, color: COLOR_TEXTO })],
         spacing: { after: 60 }
       }))
     }
   }
 
+  if (opciones.anexo) elementos.push(...anexoWord(opciones.anexo))
+
   // Firma automática solo si el texto no termina ya con una firma propia
   // (ver agregarFirmaAutomatica en encabezadoDocumento.ts).
   const piePagina = !agregarFirmaAutomatica(texto, enc) ? [] : [
     new Paragraph({ children: [new TextRun('')], spacing: { before: 480 } }),
-    new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: '______________________________', size: 20, color: COLOR_TEXTO_SUAVE })] }),
-    new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: enc.docente, bold: true, size: 20, color: COLOR_TEXTO })], spacing: { before: 80 } }),
-    new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: 'Docente de grupo', size: 18, color: COLOR_TEXTO_SUAVE })] }),
+    new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ font: FUENTE, text: '______________________________', size: 20, color: COLOR_TEXTO_SUAVE })] }),
+    new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ font: FUENTE, text: enc.docente, bold: true, size: 20, color: COLOR_TEXTO })], spacing: { before: 80 } }),
+    new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ font: FUENTE, text: 'Docente de grupo', size: 18, color: COLOR_TEXTO_SUAVE })] }),
   ]
 
-  return new Document({
-    sections: [{
-      headers: { default: encabezado },
-      properties: { page: { margin: { top: 1400, right: 900, bottom: 900, left: 900 } } },
-      children: [...elementos, ...piePagina]
-    }]
-  })
+  // Encabezado institucional — UNO solo, nunca lo escribe la IA en el cuerpo
+  // (ver regla 9 de MODO DOCUMENTO en app/api/chat/route.ts): el mismo
+  // criterio que el PDF y las planeaciones (wordBase.ts), completo en la
+  // primera página, compacto en las demás, con pie numerado.
+  const etiqueta = etiquetaDelDocumento(texto)
+  return documentoWord(enc, { etiquetaCompacta: etiqueta, etiquetaPie: etiqueta, cuerpo: [...elementos, ...piePagina] })
+}
+
+// Anexo del docente: fuentes (título, edición y ciclo, página con enlace
+// directo y el reactivo cuyo dato aparece en ella) y avisos pendientes.
+function anexoWord(a: AnexoDocente): Paragraph[] {
+  const p: Paragraph[] = [new Paragraph({ children: [new TextRun({ font: FUENTE, text: quitarEmoji(TITULO_ANEXO_DOCENTE), bold: true, size: 24, color: COLOR_TITULO })], spacing: { before: 400, after: 160 }, keepNext: true })]
+  if (a.fuentes.length) {
+    p.push(new Paragraph({ children: [new TextRun({ font: FUENTE, text: ROTULO_FUENTES, bold: true, size: 22, color: COLOR_TITULO })], spacing: { before: 120, after: 80 }, keepNext: true }))
+    for (const f of a.fuentes) {
+      p.push(new Paragraph({ children: [new TextRun({ font: FUENTE, text: f.titulo, bold: true, size: 21, color: COLOR_TEXTO })], spacing: { before: 120, after: 20 }, keepNext: true, keepLines: true }))
+      if (f.edicion) p.push(new Paragraph({ children: [new TextRun({ font: FUENTE, text: f.edicion, size: 18, color: COLOR_TEXTO_SUAVE })], spacing: { after: 20 }, keepNext: true }))
+      f.enlaces.forEach((e, i) => p.push(new Paragraph({
+        children: [
+          new ExternalHyperlink({ link: e.url, children: [new TextRun({ font: FUENTE, text: e.etiqueta, size: 20, color: COLOR_ENLACE, underline: {} })] }),
+          ...(e.detalle ? [new TextRun({ font: FUENTE, text: ` — ${e.detalle}`, size: 20, color: COLOR_TEXTO })] : []),
+        ],
+        spacing: { after: 40 },
+        keepNext: i < f.enlaces.length - 1,
+      })))
+    }
+    if (conDatoLocalizado(a)) p.push(new Paragraph({ children: [new TextRun({ font: FUENTE, text: NOTA_COINCIDENCIA, italics: true, size: 18, color: COLOR_TEXTO_SUAVE })], spacing: { before: 80, after: 120 } }))
+  }
+  if (a.avisos.length) {
+    p.push(new Paragraph({ children: [new TextRun({ font: FUENTE, text: ROTULO_AVISOS, bold: true, size: 22, color: COLOR_TITULO })], spacing: { before: 160, after: 80 }, keepNext: true }))
+    for (const aviso of a.avisos) p.push(new Paragraph({ children: [new TextRun({ font: FUENTE, text: aviso, size: 20, color: COLOR_TEXTO })], spacing: { after: 60 } }))
+  }
+  return p
 }
 
 // Nombre de archivo consistente entre cliente y servidor.

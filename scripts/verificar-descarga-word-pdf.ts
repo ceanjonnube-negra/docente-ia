@@ -19,6 +19,8 @@ import { join } from 'node:path'
 import { generarWordBuffer } from '../lib/documentGen/generarWordServidor'
 import { generarPdfBuffer } from '../lib/documentGen/generarPdfServidor'
 import JSZip from 'jszip'
+import { anexoDocente } from '../lib/documentGen/anexoDocente'
+import { reactivosDe } from '../lib/verificacion/reactivos'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 
 let fallos = 0
@@ -230,6 +232,68 @@ async function main() {
     verificar(['≤', '≥', '≠', 'π', '√', '∆', '→', '∞', 'α', 'β', '°', '±'].every((c) => plano.includes(c)) && plano.includes('fin'), '21e. PDF: símbolos matemáticos y letras griegas con la fuente estándar Symbol; ligaduras por su forma compatible')
     const plan = await items(await generarPdfBuffer(TEXTO_PLANEACION.replace('Características comunes', 'Características comunes: respiran O₂ y liberan CO₂ (x ≤ 2)'), PERFIL_FALSO, null))
     verificar(plan.map((i) => i.str).join('').includes('respiran O2 y liberan CO2 (x ≤ 2)'), '21f. PDF de planeación (motor editorial): misma fidelidad')
+  }
+
+  // ============================================================
+  // 22. Exportación del examen real de las 13:02 (R32, sin generación nueva):
+  //     paginación por unidades estructurales, anexo del docente con fuentes y
+  //     avisos canónicos, y encabezado institucional unificado en Word y PDF.
+  // ============================================================
+  {
+    const R32 = readFileSync(join(RAIZ, 'scripts/fixtures/estructura/r32-t1-examen-fotosintesis-5-clave.txt'), 'utf8')
+    const PROC = JSON.parse(readFileSync(join(RAIZ, 'scripts/fixtures/estructura/r32-t1-procedencia.json'), 'utf8'))
+    const URL_P122 = PROC.fuentesConfirmadas[0].url as string
+    const anexo = anexoDocente({ fuentes: PROC.fuentesConfirmadas, residuales: PROC.residuales })
+    const PERFIL_R32 = { nombre: 'Docente de prueba', escuela: 'Escuela de prueba', grado: '5°', grupo: '', municipio: 'Hermosillo', estado: 'Sonora' }
+    const paginasPdf = async (buffer: Buffer) => {
+      const doc = await getDocument({ data: new Uint8Array(buffer), useSystemFonts: false, verbosity: 0 }).promise
+      const r: { texto: string; enlaces: string[] }[] = []
+      for (let i = 1; i <= doc.numPages; i++) {
+        const pg = await doc.getPage(i)
+        r.push({ texto: (await pg.getTextContent()).items.map((it) => ('str' in it ? it.str : '')).join(''), enlaces: (await pg.getAnnotations()).map((x: { url?: string }) => x.url ?? '').filter(Boolean) })
+      }
+      return r
+    }
+    const pdf = await paginasPdf(await generarPdfBuffer(R32, PERFIL_R32, null, { anexo }))
+    const paginaDe = (frag: string) => pdf.findIndex((p) => p.texto.includes(frag))
+    const reactivos = reactivosDe(R32)
+    const alumno = pdf.slice(0, paginaDe('CLAVE DE RESPUESTAS')).map((p) => p.texto)
+    const enteros = reactivos.every((r) => { const ini = alumno.findIndex((t) => t.includes(r.enunciado.slice(0, 40))); return ini >= 0 && [...r.opciones].every(([l, o]) => alumno[ini].includes(`${l}) ${o.texto}`)) && alumno[ini].slice(alumno[ini].indexOf(r.enunciado.slice(0, 40))).includes('( ___ )') })
+    verificar(reactivos.length === 5 && enteros && pdf.length >= 2, '22a. PDF: ningún reactivo queda dividido (enunciado, opciones y espacio de respuesta en la misma página)')
+    // Reactivo más largo que una página: división controlada, sin desbordes ni páginas vacías.
+    const largo = R32.replace('5. ¿Qué función cumple', `5. ${'Contexto de lectura muy extenso para el reactivo. '.repeat(260)}¿Qué función cumple`)
+    const pdfLargo = await paginasPdf(await generarPdfBuffer(largo, PERFIL_R32, null))
+    verificar(pdfLargo.length >= 4 && pdfLargo.every((p) => p.texto.replace(/Página \d+ de \d+|Examen|Escuela de prueba · 5°/g, '').trim().length > 40), '22b. PDF: un reactivo que supera una página se divide sin páginas vacías ni desbordes')
+    const iClave = paginaDe('CLAVE DE RESPUESTAS')
+    verificar(iClave > paginaDe('Total: 10 puntos') && !pdf[iClave].texto.includes('Total: 10 puntos'), '22c. PDF: la clave del docente conserva su página propia')
+    const iAnexo = paginaDe('FUENTES Y AVISOS (PARA EL DOCENTE)')
+    const tAnexo = pdf.slice(iClave).map((p) => p.texto).join('')
+    verificar(iAnexo >= iClave && tAnexo.indexOf('FUENTES Y AVISOS') > tAnexo.indexOf('5. Respuesta correcta')
+        && ['Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado', 'edición del ciclo 2023-2024 (anterior al ciclo vigente 2026-2027)', 'p. 122', 'el dato del reactivo 4 aparece en esta fuente', 'no certifica la exactitud científica', 'Conviene verificar una afirmación del reactivo 4: no pude confirmar su exactitud.'].every((f) => tAnexo.includes(f))
+        && !tAnexo.includes('Puedes pedirme'),
+      '22d. PDF: después de la clave, fuentes con título oficial, edición y ciclo, página, reactivo cuyo dato aparece y avisos pendientes; la coincidencia no se presenta como certificación')
+    verificar(pdf.flatMap((p) => p.enlaces).includes(URL_P122), '22e. PDF: el enlace directo a la página de la fuente es clicable (anotación URI)')
+    const zipR = await JSZip.loadAsync(await generarWordBuffer(R32, PERFIL_R32, null, { anexo }))
+    const docR = await zipR.file('word/document.xml')!.async('string')
+    const rels = await zipR.file('word/_rels/document.xml.rels')!.async('string')
+    const textoW = docR.replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&')
+    verificar(rels.includes(`Target="${URL_P122.replace(/&/g, '&amp;')}"`) && /<w:hyperlink [^>]*r:id=/.test(docR) && textoW.indexOf('FUENTES Y AVISOS') > textoW.indexOf('5. Respuesta correcta')
+        && ['edición del ciclo 2023-2024', 'p. 122', 'el dato del reactivo 4 aparece en esta fuente', 'Conviene verificar una afirmación del reactivo 4'].every((f) => textoW.includes(f)),
+      '22f. Word: el mismo anexo después de la clave, con el enlace directo clicable')
+    // Unidades en Word: cada renglón de un reactivo (salvo el último) se mantiene con el siguiente.
+    const parrafos = docR.split('</w:p>')
+    const conTexto = (f: string) => parrafos.find((x) => x.replace(/<[^>]+>/g, '').includes(f)) ?? ''
+    verificar(/<w:keepNext\/>/.test(conTexto('1. ¿Cuáles son los dos')) && /<w:keepNext\/>/.test(conTexto('d) Oxígeno y vapor de agua')) && /<w:keepLines\/>/.test(conTexto('d) Oxígeno y vapor de agua'))
+        && /<w:keepNext\/>/.test(conTexto('4. Respuesta correcta')) && (docR.match(/<w:pageBreakBefore\/>/g) ?? []).length === 1,
+      '22g. Word: cada reactivo y cada entrada de la clave se mantienen juntos (keepNext/keepLines); la clave conserva su página propia')
+    const partes = await Promise.all(Object.keys(zipR.files).filter((n) => /^word\/header\d*\.xml$/.test(n)).map((n) => zipR.file(n)!.async('string')))
+    const encs = partes.map((x) => x.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '))
+    verificar(/<w:titlePg\/>/.test(docR) && encs.some((t) => t.includes('Docente: Docente de prueba') && t.includes('Grado: 5°')) && encs.some((t) => !t.includes('Docente:') && t.includes('Escuela de prueba · 5°'))
+        && !encs.some((t) => /Grupo:\s*$|Grupo: ·/.test(t)) && pdf[0].texto.includes('Docente: Docente de prueba') && !pdf[1].texto.includes('Docente:') && pdf[1].texto.includes('Escuela de prueba · 5°') && pdf.every((p, i) => p.texto.includes(`Página ${i + 1} de ${pdf.length}`)),
+      '22h. Encabezado unificado en Word y PDF: completo solo en la primera página, compacto en las demás, pie numerado; sin rótulos vacíos')
+    verificar(anexoDocente(null) === null && anexoDocente({ fuentes: [], residuales: [] }) === null && !(await zipR.file('word/document.xml')!.async('string')).includes('Puedes pedirme')
+        && !(await JSZip.loadAsync(await generarWordBuffer(R32, PERFIL_R32, null)).then((z) => z.file('word/document.xml')!.async('string'))).includes('FUENTES Y AVISOS'),
+      '22i. Sin procedencia canónica no se inventa ningún anexo; el texto del material no cambia')
   }
 
   console.log('')

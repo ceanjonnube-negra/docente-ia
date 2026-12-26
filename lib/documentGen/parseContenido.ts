@@ -8,26 +8,30 @@ import { encabezadoDeMaterial, lineaVisibleDeEncabezado } from '../asistente/enc
 // y Excel (Word tiene su propio parseo más rico en
 // construirDocumentoWord.ts, con detección de tablas de alumnos/CURP).
 
+// n: renglón del texto original (texto.split('\n')) del que sale la línea,
+// para ubicarla en su unidad estructural (ver unidadesDocumento.ts).
 export type LineaDocumento =
-  | { tipo: 'titulo'; texto: string }
-  | { tipo: 'seccion'; texto: string }
-  | { tipo: 'bullet'; texto: string }
-  | { tipo: 'parrafo'; texto: string }
+  | { tipo: 'titulo'; texto: string; n?: number }
+  | { tipo: 'seccion'; texto: string; n?: number }
+  | { tipo: 'bullet'; texto: string; n?: number }
+  | { tipo: 'parrafo'; texto: string; n?: number }
 
 export function analizarContenido(texto: string): LineaDocumento[] {
-  const lineas = texto
+  const conIndice = texto
     .split('\n')
-    .map(l => l.trim())
-    .filter(l => l.length > 0 && !l.startsWith('|') && !/^[-|:\s]+$/.test(l) && l !== '---' && !/^-{2,}$/.test(l))
-    .map(l =>
-      l
+    .map((l, n) => ({ l: l.trim(), n }))
+    .filter(({ l }) => l.length > 0 && !l.startsWith('|') && !/^[-|:\s]+$/.test(l) && l !== '---' && !/^-{2,}$/.test(l))
+    .map(({ l, n }) => ({
+      l: l
         .replace(/\*\*(.*?)\*\*/g, '$1')
         .replace(/\*(.*?)\*/g, '$1')
         .replace(/^#{1,6}\s+/, '')
         .replace(/^>\s+/, '')
-        .trim()
-    )
-    .filter(l => l.length > 0)
+        .trim(),
+      n,
+    }))
+    .filter(({ l }) => l.length > 0)
+  const lineas = conIndice.map(({ l }) => l)
 
   // Algunos encabezados del formato real (ver MODO DOCUMENTO en
   // app/api/chat/route.ts) no son 100% mayúsculas porque incluyen un
@@ -40,23 +44,25 @@ export function analizarContenido(texto: string): LineaDocumento[] {
   const resultado: LineaDocumento[] = []
   let tituloUsado = false
   let esPrimeraLinea = true
-  for (const linea of lineas) {
+  for (const [k, linea] of lineas.entries()) {
+    const n = conIndice[k].n
     // La primera línea del documento siempre es su encabezado principal
     // (📋/📊/📝/📨/📄/📖 + título) aunque el título en sí —como el de un
     // cuento o fábula generado por el modelo— no venga en mayúsculas.
-    const esTitulo = esPrimeraLinea || (linea === linea.toUpperCase() && linea.length > 3) || PATRON_SECCION_MIXTA.test(linea)
+    // Un título tiene letras: «( ___ )» (espacio de respuesta) no lo es.
+    const esTitulo = esPrimeraLinea || (linea === linea.toUpperCase() && linea.length > 3 && /\p{L}/u.test(linea)) || PATRON_SECCION_MIXTA.test(linea)
     const esBullet = /^-\s+/.test(linea)
     // Encabezado de material con título propio («📝 EXAMEN · …»): se presenta
     // el título (el tipo lo identifica la tarjeta); sin él, la línea de siempre.
     const presentada = esPrimeraLinea ? lineaVisibleDeEncabezado(linea) : linea
     esPrimeraLinea = false
     if (esTitulo) {
-      resultado.push({ tipo: tituloUsado ? 'seccion' : 'titulo', texto: presentada })
+      resultado.push({ tipo: tituloUsado ? 'seccion' : 'titulo', texto: presentada, n })
       tituloUsado = true
     } else if (esBullet) {
-      resultado.push({ tipo: 'bullet', texto: linea.replace(/^-\s+/, '') })
+      resultado.push({ tipo: 'bullet', texto: linea.replace(/^-\s+/, ''), n })
     } else {
-      resultado.push({ tipo: 'parrafo', texto: linea })
+      resultado.push({ tipo: 'parrafo', texto: linea, n })
     }
   }
   return resultado
@@ -108,4 +114,13 @@ export function extraerTitulo(texto: string): string {
 export function etiquetaDeVistaPrevia(texto: string): string {
   const e = encabezadoDeMaterial(texto)
   return e?.titulo ? e.tipo : extraerTitulo(texto)
+}
+
+// Etiqueta breve del documento para su encabezado compacto y su pie
+// («Examen», «Rúbrica de evaluación»…): el título visible, sin emoji y, si
+// está todo en mayúsculas, con mayúscula inicial.
+export function etiquetaDelDocumento(texto: string): string {
+  const t = extraerTitulo(texto).replace(/\p{Extended_Pictographic}️?/gu, '').replace(/\s+/g, ' ').trim() || 'Documento'
+  const e = t === t.toUpperCase() ? t.charAt(0) + t.slice(1).toLocaleLowerCase('es') : t
+  return e.length > 60 ? `${e.slice(0, 57).trimEnd()}…` : e
 }

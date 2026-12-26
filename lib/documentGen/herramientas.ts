@@ -26,6 +26,7 @@
 // que ese buffer sea un archivo válido (tamaño y firma binaria
 // correctos) antes de gastar una subida con algo corrupto.
 
+import { anexoDocente, type ProcedenciaDocumento } from './anexoDocente'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { TipoHerramienta } from '../asistente/documentos'
 import { generarWordBuffer, nombreArchivoWordServidor } from './generarWordServidor'
@@ -125,7 +126,9 @@ export async function ejecutarHerramientaDocumento(
   // sufijoNombre: se agrega al nombre del archivo antes de su extensión
   // (p. ej. 'version_4' para el Word/PDF de una versión de planeación).
   // origenVersion: identidad de la ejecución que lo produce (ver registroArchivos).
-  opciones?: { seccionesEsperadas?: number; registro?: RegistroArchivoSolicitado; sufijoNombre?: string; origenVersion?: OrigenVersion }
+  // procedencia: fuentes, residuales y calidad CANÓNICOS del documento (los
+  // guardados con su mensaje): Word y PDF los presentan en su anexo docente.
+  opciones?: { seccionesEsperadas?: number; registro?: RegistroArchivoSolicitado; sufijoNombre?: string; origenVersion?: OrigenVersion; procedencia?: ProcedenciaDocumento | null }
 ): Promise<ArchivoGenerado> {
   // Etapa 1 (detección de la intención) ya ocurrió antes de llegar aquí
   // — ver detectarHerramientaDocumento / FINALIZAR ARCHIVO en
@@ -142,9 +145,10 @@ export async function ejecutarHerramientaDocumento(
 
   const etiqueta = ETIQUETA_MODULO[tipo]
   const titulo = extraerTitulo(texto)
+  const anexo = anexoDocente(opciones?.procedencia)
   const generadores = {
-    word: async () => ({ buffer: await generarWordBuffer(texto, perfil, zonaHoraria), nombre: nombreArchivoWordServidor(titulo) }),
-    pdf: async () => ({ buffer: await generarPdfBuffer(texto, perfil, zonaHoraria), nombre: nombreArchivoPdf(titulo) }),
+    word: async () => ({ buffer: await generarWordBuffer(texto, perfil, zonaHoraria, { anexo }), nombre: nombreArchivoWordServidor(titulo) }),
+    pdf: async () => ({ buffer: await generarPdfBuffer(texto, perfil, zonaHoraria, { anexo }), nombre: nombreArchivoPdf(titulo) }),
     powerpoint: async () => ({ buffer: await generarPptxBuffer(texto, perfil, zonaHoraria, opciones?.seccionesEsperadas), nombre: nombreArchivoPptx(titulo) }),
     excel: async () => ({ buffer: await generarXlsxBuffer(texto, perfil, zonaHoraria), nombre: nombreArchivoXlsx(titulo) }),
   } as const

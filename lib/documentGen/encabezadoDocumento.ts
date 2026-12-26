@@ -57,6 +57,29 @@ export function prepararEncabezado(perfil: any, zonaHoraria: string | null | und
   }
 }
 
+// Composición ÚNICA del encabezado institucional para Word y PDF (planeaciones,
+// fichas, reportes y documentos generales): completo en la primera página
+// (escuela y una línea por grupo de datos) y compacto en las demás (escuela ·
+// grado y grupo). Solo datos reales: sin escuela o docente confirmados, sin
+// grado o grupo, el dato se omite en lugar de dejar un rótulo vacío.
+const datoReal = (valor: string | null | undefined, marcador?: string): string | null => {
+  const v = (valor ?? '').trim()
+  return v && v !== marcador ? v : null
+}
+export type LineasEncabezado = { escuela: string | null; datos: string[]; compacto: string }
+export function lineasDelEncabezado(enc: EncabezadoDocumento): LineasEncabezado {
+  const escuela = datoReal(enc.escuela, 'Escuela')
+  const docente = datoReal(enc.docente, 'Docente')
+  const grado = datoReal(enc.grado)
+  const grupo = datoReal(enc.grupo)
+  const datos = [
+    docente ? `Docente: ${docente}` : '',
+    [grado ? `Grado: ${grado}` : null, grupo ? `Grupo: ${grupo}` : null, datoReal(enc.cicloEscolar) ? `Ciclo escolar: ${enc.cicloEscolar}` : null].filter(Boolean).join('   ·   '),
+    [datoReal(enc.lugar), datoReal(enc.fecha) ? `Fecha: ${enc.fecha}` : null].filter(Boolean).join('   ·   '),
+  ].filter(Boolean)
+  return { escuela, datos, compacto: [escuela, [grado, grupo].filter(Boolean).join(' ')].filter(Boolean).join('  ·  ') }
+}
+
 // --- Encabezado institucional duplicado en el cuerpo ---
 // Word y PDF ya agregan el encabezado institucional (construirDocumentoWord.ts,
 // generarPdfServidor.ts). Si el texto redactado también lo trae, se repite.

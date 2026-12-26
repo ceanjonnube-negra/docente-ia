@@ -142,7 +142,7 @@ type Llamada = { params: { model: string; max_tokens: number; system: string; ou
     && !contenidoConservado(T3R8.replace(/^Fase:.*\n/m, ''), T4R8.replace(/^Fase:.*\n/m, ''), CTX4),
     '7c. Texto idéntico NO basta: si el contexto canónico del turno cambió, o no se puede demostrar que coincide con el del documento, no se hereda')
   const heredada = leerFuentesConfirmadas([{ tipo: 'acervo', identidad: 'ref:sep:programa-sintetico-fase-4', autoridad: 'curricular', titulo: 'Programa sintético', url: 'https://www.gob.mx/sep', pagina: 12, ciclo: null, edicionAnterior: false, nota: null, consultadoEn: '2026-12-22T00:00:00Z', heredada: true }])
-  verificar(heredada.length === 1 && (heredada[0] as { heredada?: boolean }).heredada === true && /heredarFuentesDeEdicion\(referente\.texto, consolidadoEdicion\.texto, 'edicion'\)/.test(ruta) && ruta.includes("conversacionPropia() : null, referente, fuentesDelReferente, residualesDelReferente)"),
+  verificar(heredada.length === 1 && (heredada[0] as { heredada?: boolean }).heredada === true && /heredarFuentesDeEdicion\(referente\.texto, consolidadoEdicion\.texto, 'edicion'\)/.test(ruta) && ruta.includes("conversacionPropia() : null, referente, fuentesDelReferente, residualesDelReferente, procedenciaDelReferente)"),
     '7b. La fuente heredada (y los residuales vigentes) se leen de la fila canónica del servidor (RLS) en la misma lectura, nunca del cliente')
 
   // 8. Niveles de la entrega (sin semántica declarada)

@@ -1,0 +1,36 @@
+{
+  "fuentesConfirmadas": [
+    {
+      "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=122",
+      "nota": "p. 122 · edición del ciclo 2023-2024 (anterior al ciclo vigente 2026-2027)",
+      "tipo": "acervo",
+      "ciclo": "2023-2024",
+      "anclas": [
+        "1:a22d3fba4c8a9fc273a9c733144284e636778f772096820c262027a94c9390f5",
+        "1:f2d0278f55a2222db02098ad6c62034d94e3f57d99ae6471d908f32961474705",
+        "1:75f5849d1380bb215650296bc7a57ab13f608a0a8861a2afbe4143603765f8d1",
+        "1:9ecc2548da0111398bbf95ca0d5b9556e444167810b1fe8bd386eae7e0081823",
+        "1:e8e8aad652ce20ec96b8b546bc8b74a1f4289cee1b89ecb01b4662cf863fa0df"
+      ],
+      "pagina": 122,
+      "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado — Secretaría de Educación Pública",
+      "datosEn": [
+        4
+      ],
+      "respaldo": "datos",
+      "autoridad": "factual",
+      "identidad": "edu:sep:nuestros-saberes-5",
+      "consultadoEn": "2026-12-26T19:43:36.240Z",
+      "anclasConDato": [
+        "1:9ecc2548da0111398bbf95ca0d5b9556e444167810b1fe8bd386eae7e0081823"
+      ],
+      "edicionAnterior": true
+    }
+  ],
+  "residuales": [
+    {
+      "defecto": "afirmacion_dudosa",
+      "reactivo": 4
+    }
+  ]
+}

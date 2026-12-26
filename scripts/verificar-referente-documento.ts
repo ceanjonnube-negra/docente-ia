@@ -146,6 +146,19 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
           && sinMarcador.r === 'valido' && sinMarcador.f.length === 0 && ilegible.r === 'valido' && ilegible.f.length === 0 && inexistente.f.length === 0
           && historico.r === 'valido' && historico.f.length === 1 && historico.f[0].anclas === undefined && !historico.tablas.includes('turnos_chat'),
         '2f. Procedencia AUTORITATIVA de un mensaje canónico: la del turno (con sus anclas), aunque la fila quedó reescrita sin ellas por una copia local desactualizada; turno sin procedencia, ilegible o inexistente → sin fuentes heredables (nunca la copia de la fila); un mensaje que no es de turno sigue leyendo su fila (sin consulta extra)')
+      // Procedencia para el anexo de sus archivos: TODAS las fuentes confirmadas,
+      // los residuales y el estado de calidad guardados con el documento válido;
+      // un referente inválido no aporta nada.
+      const EXT = { tipo: 'oficial_externa', titulo: 'Programa sintético — SEP', url: 'https://www.gob.mx/sep/programa.pdf', consultadoEn: '2026-12-26T00:00:00.000Z' }
+      const filaCompleta = { rol: 'asistente', texto: DOC, contenido: { fuentesConfirmadas: [F(), EXT], residuales: [{ reactivo: 4, defecto: 'afirmacion_dudosa' }], calidad: { fuentes: 'solo_referencias' } } }
+      const proc = { fuentes: [] as import('../lib/asistente/fuentesConfirmadas').FuenteConfirmada[], calidad: null as import('../lib/verificacion/avisosCalidad').CalidadEntrega | null }
+      const res: import('../lib/verificacion/advertencia').Residual[] = []
+      const okProc = await validarReferente(sbTablas(filaCompleta, null), CONV, CONV, { id: 'msg-1', texto: DOC }, undefined, res, proc)
+      const procInv = { fuentes: [] as import('../lib/asistente/fuentesConfirmadas').FuenteConfirmada[], calidad: null as import('../lib/verificacion/avisosCalidad').CalidadEntrega | null }
+      const inv = await validarReferente(sbTablas({ ...filaCompleta, texto: `${DOC}\nOtra versión.` }, null), CONV, CONV, { id: 'msg-1', texto: DOC }, undefined, [], procInv)
+      verificar(okProc === 'valido' && proc.fuentes.length === 2 && proc.fuentes.some((f) => f.tipo === 'oficial_externa') && proc.calidad?.fuentes === 'solo_referencias' && res.length === 1
+          && inv === 'invalido' && procInv.fuentes.length === 0 && procInv.calidad === null,
+        '2g. Procedencia de los archivos: todas las fuentes confirmadas, residuales y calidad del documento válido (misma lectura canónica); un referente inválido no aporta ninguna')
     }
   }
 

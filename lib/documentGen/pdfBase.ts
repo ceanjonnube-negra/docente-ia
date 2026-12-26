@@ -11,7 +11,7 @@ import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib'
 import { envolver, type Fuente, type Medidor, type Token } from './paginacion'
 import { COLORES, TIPOGRAFIA, type ColorRGB } from './estiloDocumento'
 import { anchoTextoPdf, dibujarTextoPdf, type FuentesTexto } from './textoPdf'
-import type { EncabezadoDocumento } from './encabezadoDocumento'
+import { lineasDelEncabezado, type EncabezadoDocumento } from './encabezadoDocumento'
 
 export const ANCHO = 612
 export const ALTO = 792
@@ -79,11 +79,7 @@ export async function crearLienzoPdf(enc: EncabezadoDocumento, opciones: { sinKe
     return { filas, altos, alturaValor: lv, alturaEtiqueta: le, alto: PANEL_RELLENO * 2 + altos.reduce((a, x) => a + x, 0) + PANEL_FILAS * (filas.length - 1) }
   }
 
-  const lineasEscuela = [
-    [docente ? `Docente: ${docente}` : null].filter(Boolean).join(''),
-    [grado ? `Grado: ${grado}` : null, grupo ? `Grupo: ${grupo}` : null, real(enc.cicloEscolar) ? `Ciclo escolar: ${enc.cicloEscolar}` : null].filter(Boolean).join('   ·   '),
-    [real(enc.lugar), real(enc.fecha) ? `Fecha: ${enc.fecha}` : null].filter(Boolean).join('   ·   '),
-  ].filter(Boolean)
+  const lineasEscuela = lineasDelEncabezado(enc).datos
   // Datos largos (p. ej. el nombre oficial de la escuela) se reparten en
   // varias líneas centradas en lugar de salirse de la página; con datos
   // normales es una sola línea, como siempre.

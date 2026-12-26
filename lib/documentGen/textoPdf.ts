@@ -9,7 +9,7 @@ import type { Color, PDFFont, PDFPage } from 'pdf-lib'
 // (📋, 🎯, 📅...) no tienen glifo en las fuentes estándar — se quitan
 // del texto visible antes de dibujar nada.
 export function quitarEmoji(texto: string): string {
-  return texto.replace(/\p{Extended_Pictographic}/gu, '').replace(/\s{2,}/g, ' ').trim()
+  return texto.replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/\s{2,}/g, ' ').trim()
 }
 
 // Las fuentes estándar de pdf-lib codifican con WinAnsi (cp1252), que

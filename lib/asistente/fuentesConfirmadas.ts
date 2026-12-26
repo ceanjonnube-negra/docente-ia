@@ -226,7 +226,9 @@ export function quitarBloqueFuentes(texto: string): string {
 // 'mencionada' (documento de referencia solo identificado por su nombre).
 // grupo: fuentes del mismo documento y edición (acervo), presentadas con un
 // solo título y un enlace por página (etiqueta).
-export type EnlaceFuente = { titulo: string; url: string; clase: 'consultada' | 'mencionada'; nota?: string; sucesor?: { titulo: string; url: string }; grupo?: { clave: string; nota?: string }; etiqueta?: string }
+// detalle (acervo): la clase de ESTA página (claseDeFuente), p. ej. el reactivo
+// cuyo dato aparece en ella; los archivos la presentan junto a su enlace.
+export type EnlaceFuente = { titulo: string; url: string; clase: 'consultada' | 'mencionada'; nota?: string; sucesor?: { titulo: string; url: string }; grupo?: { clave: string; nota?: string }; etiqueta?: string; detalle?: string }
 const NOTA_VIGENCIA: Partial<Record<FuenteReferenciaOficial['vigencia'], string>> = { en_uso: 'reconocido oficialmente; vigencia integral no confirmada', derogada: 'derogado', modificada: 'con modificaciones', desconocida: 'vigencia no confirmada', por_entrar_en_vigor: 'por entrar en vigor' }
 // Clase de una fuente con evidencia: un dato concreto localizado en ella (dicho
 // por reactivo; es coincidencia textual, no validación científica ni del
@@ -248,8 +250,9 @@ export function fuentesConEnlace(fuentes: FuenteConfirmada[] | undefined): Enlac
     if (f.tipo === 'referencia_oficial') return [{ titulo: f.titulo, url: f.url, clase: f.consultada ? 'consultada' : 'mencionada', ...(NOTA_VIGENCIA[f.vigencia] ? { nota: NOTA_VIGENCIA[f.vigencia] } : {}), ...(f.sucesor ? { sucesor: f.sucesor } : {}) }]
     if (f.tipo === 'acervo') {
       // La edición es del documento (va en el grupo); la página, del enlace.
-      const edicion = [...(f.nota ?? '').split(' · ').filter((x) => x && !/^p\. \d+$/.test(x)), ...(/referencia complementaria/.test(f.nota ?? '') ? [] : [claseDeFuente(f)])].join(' · ')
-      return [{ titulo: f.titulo, url: f.url, clase: 'consultada', ...(f.nota ? { nota: f.nota } : {}), grupo: { clave: `${f.identidad}|${f.ciclo ?? ''}`, ...(edicion ? { nota: edicion } : {}) }, etiqueta: f.pagina ? `p. ${f.pagina}` : 'documento' }]
+      const complementaria = /referencia complementaria/.test(f.nota ?? '')
+      const edicion = [...(f.nota ?? '').split(' · ').filter((x) => x && !/^p\. \d+$/.test(x)), ...(complementaria ? [] : [claseDeFuente(f)])].join(' · ')
+      return [{ titulo: f.titulo, url: f.url, clase: 'consultada', ...(f.nota ? { nota: f.nota } : {}), grupo: { clave: `${f.identidad}|${f.ciclo ?? ''}`, ...(edicion ? { nota: edicion } : {}) }, etiqueta: f.pagina ? `p. ${f.pagina}` : 'documento', ...(complementaria ? {} : { detalle: claseDeFuente(f) }) }]
     }
     return []
   })

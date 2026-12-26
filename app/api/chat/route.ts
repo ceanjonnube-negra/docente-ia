@@ -38,6 +38,7 @@ import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial,
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
 import { cambiosPorRenglon, LIMITES_REPARACION, lineaIntegridad, lineaReparacion, nivelesDeValidacion, opcionesSolicitadas, repararIntegridad, repararMaterial, reparacionActiva, residualesDe } from '@/lib/verificacion/reparacion'
 import { leerResiduales, type Residual } from '@/lib/verificacion/advertencia'
+import type { CalidadEntrega } from '@/lib/verificacion/avisosCalidad'
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -708,8 +709,10 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   const fuentesDelReferente: FuenteConEvidencia[] = []
   // Residuales persistidos del documento vigente (misma lectura de validarReferente).
   const residualesDelReferente: Residual[] = []
+  // Todas sus fuentes confirmadas y su estado de calidad (anexo de sus archivos).
+  const procedenciaDelReferente: { fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null } = { fuentes: [], calidad: null }
   const estadoReferentePromise = referente && supabaseUser
-    ? (async () => validarReferente(supabaseUser, conversacionIdSolicitada, conversacionIdSolicitada ? await conversacionPropia() : null, referente, fuentesDelReferente, residualesDelReferente))()
+    ? (async () => validarReferente(supabaseUser, conversacionIdSolicitada, conversacionIdSolicitada ? await conversacionPropia() : null, referente, fuentesDelReferente, residualesDelReferente, procedenciaDelReferente))()
     : Promise.resolve(null)
   // Edición del referente decidida por Nivel0: id del documento del que la
   // respuesta es versión ([[VERSION_DE]] al terminar bien).
@@ -938,7 +941,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         // para escribir ahí. supabaseRAG (service role) sí — causa raíz
         // real confirmada en producción: "new row violates row-level
         // security policy" en la etapa de subida.
-        const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoHerramientaSolicitado, documentoTexto, perfil, zonaHoraria, supabaseRAG, userId), 'generar-archivo')
+        // Fuentes y avisos: solo los canónicos del referente validado, y solo si
+        // es ESTE mismo documento (nunca procedencia del cliente).
+        const mismoDocumento = !!referente && referente.texto.replace(/\r/g, '').trim() === documentoTexto.replace(/\r/g, '').trim()
+        const procedencia = mismoDocumento && (await estadoReferentePromise) === 'valido' ? { fuentes: procedenciaDelReferente.fuentes, residuales: residualesDelReferente, calidad: procedenciaDelReferente.calidad } : null
+        const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoHerramientaSolicitado, documentoTexto, perfil, zonaHoraria, supabaseRAG, userId, { procedencia }), 'generar-archivo')
         const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
         console.log(`[PIPELINE ${ETIQUETA_MODULO[tipoHerramientaSolicitado]}:entrega] OK — formato=${archivo.nombre.split('.').pop()}`)
         return respuestaTexto(`Documento generado correctamente.\n${marcador}`)
@@ -2207,7 +2214,9 @@ ${partes.claves}` : partes.reactivos
             } else {
               const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
               const perfil = perfilConGrupoAcademico(perfilDocente, grupoDelMaterial(referente.texto, sesion?.grupo_activo_datos ?? { grado: null, grupo: null }))
-              archivo = await conReintento(() => ejecutarHerramientaDocumento(formato, referente.texto, perfil, zonaHoraria, supabaseRAG, userId), 'generar-archivo-referente', cancelacion.señal)
+              // Fuentes y avisos canónicos del documento (validarReferente), en su anexo.
+              const procedencia = estado === 'valido' ? { fuentes: procedenciaDelReferente.fuentes, residuales: residualesDelReferente, calidad: procedenciaDelReferente.calidad } : null
+              archivo = await conReintento(() => ejecutarHerramientaDocumento(formato, referente.texto, perfil, zonaHoraria, supabaseRAG, userId, { procedencia }), 'generar-archivo-referente', cancelacion.señal)
             }
             console.log(`[REFERENTE] entrega decidida por Nivel0 · formato=${formato} · referente=${estado} · reutilizado=${Boolean(existente && enlaces)}`)
             const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
@@ -3302,7 +3311,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // Sin límite propio: la generación y la subida no se interrumpen a
           // medias; las acota el límite global de la operación.
           progreso('archivo', null)
-          const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoCaso3, texto, perfil, zonaHoraria, supabaseRAG, userId, opcionesArchivo), 'generar-archivo-combinado', cancelacion.señal)
+          // Fuentes con evidencia y residuales de ESTE turno (los mismos que se guardan con el mensaje).
+          const procedencia = { fuentes: fuentesDelTurno.filter(conEvidencia), residuales: consolidadoDocumento.residuales ?? [] }
+          const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoCaso3, texto, perfil, zonaHoraria, supabaseRAG, userId, { ...opcionesArchivo, procedencia }), 'generar-archivo-combinado', cancelacion.señal)
           const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
           // El CASO 3 nunca manda el contenido redactado como texto plano
           // al chat (el maestro nunca lo ve en prosa) — pero sin él, el

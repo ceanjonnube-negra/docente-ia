@@ -150,7 +150,7 @@ const palabras = (t: string) => t.toLocaleLowerCase('es').split(/\s+/).map((w) =
 
   // 5. Otros documentos: camino anterior intacto (sin pie nuevo).
   const citatorio = Buffer.from(await generarPdfBuffer('CITATORIO\nSe solicita su presencia el día lunes.', { escuela: 'Escuela Primaria Prueba', nombre: 'Docente Prueba' }, 'America/Hermosillo'))
-  verificar(!(await textoPdf(new Uint8Array(citatorio))).join(' ').includes('Página 1 de'), '19 los citatorios y demás documentos conservan su composición anterior')
+  verificar((await textoPdf(new Uint8Array(citatorio))).join(' ').includes('Página 1 de 1'), '19 los citatorios y demás documentos: mismo criterio institucional (pie con «Página X de Y»)')
   const plan = Buffer.from(await generarPdfBuffer(planeacion({ sesiones: 2, largo: 2 }), { escuela: 'Escuela Primaria Prueba', nombre: 'Docente Prueba' }, 'America/Hermosillo'))
   verificar((await textoPdf(new Uint8Array(plan))).join(' ').includes('Página 1 de'), '20 generarPdfBuffer delega las planeaciones en la nueva composición')
 

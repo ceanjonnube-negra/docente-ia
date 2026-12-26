@@ -72,7 +72,8 @@ async function textoZip(buffer: Buffer, partes: RegExp): Promise<string> {
 const textoPptx = (b: Buffer) => textoZip(b, /^ppt\/slides\/slide\d+\.xml$/)
 const textoXlsx = (b: Buffer) => textoZip(b, /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/)
 const sinEspacios = (t: string) => t.replace(/\s+/g, ' ')
-const tieneGrupo = (t: string, grado: string, grupo: string) => new RegExp(`Grado: ${grado} +Grupo: ${grupo}(\\s|$)`).test(sinEspacios(t))
+// Encabezado institucional unificado (lineasDelEncabezado): «Grado: 4°   ·   Grupo: B».
+const tieneGrupo = (t: string, grado: string, grupo: string) => new RegExp(`Grado: ${grado}(?: +| +· +)Grupo: ${grupo}(\\s|$)`).test(sinEspacios(t))
 
 const ALUMNOS_A = [{ alumno_id: 'a1', nombre_completo: 'Ana Grupo A', numero_lista: 1 }]
 const ALUMNOS_B = [{ alumno_id: 'b1', nombre_completo: 'Beto Grupo B', numero_lista: 1 }]
@@ -120,7 +121,7 @@ async function main() {
 
   // 5. Grupo con datos incompletos y documento general sin grupo.
   const pdfIncompleto = await textoPdf(await generarPdfBuffer(PLANEACION, perfilConGrupoAcademico(PERFIL, { grado: '4', grupo: null }), null))
-  verificar(/Grado: 4° +Grupo:(\s|$)/.test(sinEspacios(pdfIncompleto)) && !tieneGrupo(pdfIncompleto, '4°', 'A'), '5a. Grupo sin letra: "Grupo:" vacío, nunca la "A" del perfil')
+  verificar(/Grado: 4°(\s|$)/.test(sinEspacios(pdfIncompleto)) && !/Grupo:/.test(pdfIncompleto) && !tieneGrupo(pdfIncompleto, '4°', 'A'), '5a. Grupo sin letra: sin rótulo «Grupo:» vacío, nunca la "A" del perfil')
   const pdfGeneral = await textoPdf(await generarPdfBuffer('Oficio de prueba\n\nTexto del oficio.', perfilConGrupoAcademico(PERFIL, null), null))
   verificar(tieneGrupo(pdfGeneral, '4°', 'A'), '5b. Documento general sin grupo: encabezado del perfil, igual que antes')
 
@@ -180,7 +181,7 @@ async function main() {
   verificar(r31GradoGrupo.split('\n')[2] === 'Grado y grupo: 5.º B', '8c. Grado y grupo explícitos: «Grado y grupo: 5.º B»')
   for (const [formato, gen, leer] of [['Word', generarWordBuffer, textoWord], ['PDF', generarPdfBuffer, textoPdf]] as const) {
     const t5 = sinEspacios(await leer(await gen(r31Grado, perfilConGrupoAcademico(PERFIL_INST, grupoDelMaterial(r31Grado, A3)), null)))
-    verificar(/Grado: 5° +Grupo:(\s|$)/.test(t5) && !tieneGrupo(t5, '3°', 'A') && t5.includes('Escuela Benito Juárez') && t5.includes('Mtra. Prueba'), `8d. ${formato}: grado explícito 5.º con grupo activo 3.º A → «Grado: 5°», sin grupo inventado; escuela y docente intactos`)
+    verificar(/Grado: 5°(\s|$)/.test(t5) && !/Grupo:/.test(t5) && !tieneGrupo(t5, '3°', 'A') && t5.includes('Escuela Benito Juárez') && t5.includes('Mtra. Prueba'), `8d. ${formato}: grado explícito 5.º con grupo activo 3.º A → «Grado: 5°», sin grupo inventado ni rótulo vacío; escuela y docente intactos`)
     const t5b = sinEspacios(await leer(await gen(r31GradoGrupo, perfilConGrupoAcademico(PERFIL_INST, grupoDelMaterial(r31GradoGrupo, A3)), null)))
     verificar(tieneGrupo(t5b, '5°', 'B') && !tieneGrupo(t5b, '3°', 'A'), `8e. ${formato}: grado y grupo explícitos → «Grado: 5° Grupo: B»`)
   }

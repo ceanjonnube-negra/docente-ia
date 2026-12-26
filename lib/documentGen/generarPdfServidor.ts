@@ -16,13 +16,15 @@
 // de texto con salto de página automático — se lleva la posición Y a
 // mano y se agrega una página nueva cuando el contenido no cabe.
 
-import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib'
+import { PDFDocument, PDFFont, PDFPage, PDFString, StandardFonts, rgb } from 'pdf-lib'
 import { esTituloClaveDocente } from '../verificacion/reactivos'
-import { analizarContenido } from './parseContenido'
+import { analizarContenido, etiquetaDelDocumento, type LineaDocumento } from './parseContenido'
+import { unidadesPorRenglon } from './unidadesDocumento'
+import { NOTA_COINCIDENCIA, ROTULO_AVISOS, ROTULO_FUENTES, TITULO_ANEXO_DOCENTE, conDatoLocalizado, type AnexoDocente } from './anexoDocente'
 import { anchoTextoPdf, dibujarTextoPdf, quitarEmoji, type FuentesTexto } from './textoPdf'
 import { esPlaneacionDidactica } from './maquetaDocumento'
 import { generarPdfPlaneacion } from './pdfPlaneacion'
-import { agregarFirmaAutomatica, prepararEncabezado, quitarDuplicadosInstitucionales } from './encabezadoDocumento'
+import { agregarFirmaAutomatica, lineasDelEncabezado, prepararEncabezado, quitarDuplicadosInstitucionales } from './encabezadoDocumento'
 
 // "EQUIPO 1", "EQUIPO 2"... — nunca se dibuja con caracteres Unicode de
 // caja (━), que las fuentes estándar de pdf-lib no pueden codificar; en
@@ -42,6 +44,10 @@ const COLOR_TITULO = rgb(0.122, 0.161, 0.216) // #1F2937
 const COLOR_TEXTO = rgb(0.216, 0.255, 0.318) // #374151
 const COLOR_TEXTO_SUAVE = rgb(0.42, 0.447, 0.502) // #6B7280
 const COLOR_BORDE = rgb(0.82, 0.835, 0.859) // #D1D5DB
+const COLOR_ACENTO = rgb(0x16 / 255, 0x65 / 255, 0x34 / 255) // acento institucional (estiloDocumento.ts), igual que Word
+const COLOR_ENLACE = rgb(0.114, 0.306, 0.847) // #1D4ED8
+const TAM_COMPACTO = 8
+const ALTO_COMPACTO = 22 // encabezado compacto de las páginas 2 en adelante
 
 type Fuentes = { regular: PDFFont; negrita: PDFFont } & FuentesTexto
 
@@ -66,8 +72,9 @@ function envolverTexto(texto: string, font: PDFFont, fuentes: FuentesTexto, tama
   return lineas
 }
 
+// anexo: fuentes y avisos del material (anexoDocente.ts), al final del documento.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: string | null): Promise<Buffer> {
+export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: string | null, opciones: { anexo?: AnexoDocente | null } = {}): Promise<Buffer> {
   const enc = prepararEncabezado(perfil, zonaHoraria)
   // El encabezado institucional lo agrega el documento: se quitan sus
   // duplicados inequívocos del texto (ver encabezadoDocumento.ts).
@@ -82,13 +89,27 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
     simbolo: await pdfDoc.embedFont(StandardFonts.Symbol),
   }
 
+  const lineasEnc = lineasDelEncabezado(enc)
+  const etiqueta = etiquetaDelDocumento(texto)
   let pagina: PDFPage = pdfDoc.addPage([ANCHO_PAGINA, ALTO_PAGINA])
   let y = ALTO_PAGINA - MARGEN
+  // Tope del contenido de la página actual (bajo su encabezado).
+  let topePagina = y
 
+  // Páginas 2 en adelante: encabezado compacto (escuela · grado y grupo, y la
+  // etiqueta del documento), el mismo criterio que Word y las planeaciones.
   function nuevaPagina() {
     pagina = pdfDoc.addPage([ANCHO_PAGINA, ALTO_PAGINA])
-    y = ALTO_PAGINA - MARGEN
+    y = ALTO_PAGINA - MARGEN + 16
+    const yTexto = y - TAM_COMPACTO
+    if (lineasEnc.compacto) dibujarTextoPdf(pagina, lineasEnc.compacto, { x: MARGEN, y: yTexto, size: TAM_COMPACTO, font: fuentes.regular, color: COLOR_TEXTO_SUAVE, fuentes })
+    dibujarTextoPdf(pagina, etiqueta, { x: ANCHO_PAGINA - MARGEN - anchoTextoPdf(etiqueta, fuentes.regular, fuentes, TAM_COMPACTO), y: yTexto, size: TAM_COMPACTO, font: fuentes.regular, color: COLOR_TEXTO_SUAVE, fuentes })
+    y -= TAM_COMPACTO + 6
+    pagina.drawLine({ start: { x: MARGEN, y }, end: { x: ANCHO_PAGINA - MARGEN, y }, thickness: 0.5, color: COLOR_BORDE })
+    y -= ALTO_COMPACTO - TAM_COMPACTO - 6
+    topePagina = y
   }
+  const altoUtil = () => ALTO_PAGINA - MARGEN + 16 - ALTO_COMPACTO - MARGEN
 
   // Contenido paginado correctamente: antes de dibujar cualquier bloque
   // se comprueba que quepa en lo que resta de la página actual — si no,
@@ -139,23 +160,44 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
   // Encabezado institucional — UNO solo, siempre igual, nunca lo
   // escribe la IA en el cuerpo (ver regla 9 de MODO DOCUMENTO en
   // app/api/chat/route.ts). Cada dato en su propia línea, centrado.
-  dibujarLineaCentrada(enc.escuela, fuentes.negrita, 13, COLOR_TITULO)
-  dibujarLineaCentrada(`Docente: ${enc.docente}`, fuentes.regular, 10, COLOR_TEXTO_SUAVE)
-  dibujarLineaCentrada(`Grado: ${enc.grado}    Grupo: ${enc.grupo}`, fuentes.regular, 10, COLOR_TEXTO_SUAVE)
-  dibujarLineaCentrada(`${enc.lugar ? enc.lugar + '   ·   ' : ''}Fecha: ${enc.fecha}`, fuentes.regular, 10, COLOR_TEXTO_SUAVE)
-  dibujarLineaCentrada(`Ciclo Escolar: ${enc.cicloEscolar}`, fuentes.regular, 10, COLOR_TEXTO_SUAVE)
-  y -= 16
+  // Composición única (lineasDelEncabezado): solo datos reales, agrupados.
+  if (lineasEnc.escuela) dibujarLineaCentrada(lineasEnc.escuela, fuentes.negrita, 13, COLOR_TITULO)
+  for (const l of lineasEnc.datos) dibujarLineaCentrada(l, fuentes.regular, 9.5, COLOR_TEXTO_SUAVE)
+  y -= 4
+  pagina.drawLine({ start: { x: MARGEN, y }, end: { x: ANCHO_PAGINA - MARGEN, y }, thickness: 1, color: COLOR_ACENTO })
+  y -= 18
 
   const lineas = analizarContenido(texto)
   let primerTitulo = true
+  // Unidades estructurales (reactivos y entradas de la clave, ver
+  // unidadesDocumento.ts): si una unidad no cabe en lo que resta de la página
+  // pero sí en una página nueva, empieza en la siguiente; si por sí sola
+  // supera una página, se divide línea a línea como cualquier párrafo.
+  const unidades = unidadesPorRenglon(texto)
+  const unidadDe = (l: LineaDocumento | undefined) => (l?.n === undefined ? null : unidades[l.n] ?? null)
+  const alturaDe = (l: LineaDocumento) => {
+    const c = quitarEmoji(l.texto)
+    if (!c) return 0
+    if (l.tipo === 'bullet') return envolverTexto(c, fuentes.regular, fuentes, 11, ANCHO_CONTENIDO - 14).length * 11 * 1.4
+    if (l.tipo === 'seccion') return envolverTexto(c, fuentes.negrita, fuentes, 13, ANCHO_CONTENIDO).length * 13 * 1.4 + 12
+    return envolverTexto(c, fuentes.regular, fuentes, 11, ANCHO_CONTENIDO).length * 11 * 1.4 + 6
+  }
+  let unidadActual: number | null = null
 
   // Conteo real de integrantes por equipo — nunca reportado por la IA.
   const integrantesPorEquipo: { numero: string; total: number }[] = []
   let equipoActual: { numero: string; total: number } | null = null
 
-  for (const l of lineas) {
+  for (const [k, l] of lineas.entries()) {
     const contenido = quitarEmoji(l.texto)
     if (!contenido) continue
+    const u = unidadDe(l)
+    if (u !== null && u !== unidadActual) {
+      let alto = 0
+      for (let j = k; j < lineas.length && unidadDe(lineas[j]) === u; j++) alto += alturaDe(lineas[j])
+      if (y - alto < MARGEN && alto <= altoUtil() && y < topePagina) nuevaPagina()
+    }
+    unidadActual = u
 
     const matchEquipo = (l.tipo === 'titulo' || l.tipo === 'seccion') ? contenido.match(EQUIPO_REGEX) : null
 
@@ -177,7 +219,7 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
       primerTitulo = false
     } else if (l.tipo === 'seccion') {
       // La clave del docente empieza en una página propia.
-      if (esTituloClaveDocente(l.texto) && y < ALTO_PAGINA - MARGEN) nuevaPagina()
+      if (esTituloClaveDocente(l.texto) && y < topePagina) nuevaPagina()
       y -= 6
       dibujarParrafo(contenido, fuentes.negrita, 13, COLOR_TITULO)
       y -= 6
@@ -186,7 +228,8 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
       dibujarBullet(contenido)
     } else {
       dibujarParrafo(contenido, fuentes.regular, 11, COLOR_TEXTO)
-      y -= 6
+      // Dentro de una unidad (opciones de un reactivo), interlineado compacto.
+      y -= u !== null && unidadDe(lineas[k + 1]) === u ? 1.5 : 6
     }
   }
 
@@ -203,6 +246,57 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
     }
   }
 
+  // Anexo del docente: fuentes (título, edición y ciclo, página con enlace
+  // directo clicable y el reactivo cuyo dato aparece en ella) y avisos.
+  if (opciones.anexo) {
+    const a = opciones.anexo
+    asegurarEspacio(60)
+    y -= 12
+    dibujarParrafo(quitarEmoji(TITULO_ANEXO_DOCENTE), fuentes.negrita, 13, COLOR_TITULO)
+    y -= 4
+    if (a.fuentes.length) {
+      asegurarEspacio(40)
+      dibujarParrafo(ROTULO_FUENTES, fuentes.negrita, 11, COLOR_TITULO)
+      y -= 2
+      for (const f of a.fuentes) {
+        asegurarEspacio(48)
+        y -= 4
+        dibujarParrafo(f.titulo, fuentes.negrita, 10.5, COLOR_TEXTO)
+        if (f.edicion) dibujarParrafo(f.edicion, fuentes.regular, 9, COLOR_TEXTO_SUAVE)
+        for (const e of f.enlaces) dibujarEnlace(e.etiqueta, e.url, e.detalle)
+      }
+      if (conDatoLocalizado(a)) { y -= 4; dibujarParrafo(NOTA_COINCIDENCIA, fuentes.regular, 9, COLOR_TEXTO_SUAVE) }
+    }
+    if (a.avisos.length) {
+      asegurarEspacio(40)
+      y -= 8
+      dibujarParrafo(ROTULO_AVISOS, fuentes.negrita, 11, COLOR_TITULO)
+      y -= 2
+      for (const aviso of a.avisos) { dibujarParrafo(aviso, fuentes.regular, 10, COLOR_TEXTO); y -= 3 }
+    }
+  }
+
+  // Enlace clicable (anotación URI del PDF) seguido de su detalle.
+  function dibujarEnlace(etiquetaEnlace: string, url: string, detalle: string | null) {
+    const tam = 10, interlineado = tam * 1.4
+    asegurarEspacio(interlineado)
+    const ancho = anchoTextoPdf(etiquetaEnlace, fuentes.regular, fuentes, tam)
+    const yBase = y - tam
+    dibujarTextoPdf(pagina, etiquetaEnlace, { x: MARGEN, y: yBase, size: tam, font: fuentes.regular, color: COLOR_ENLACE, fuentes })
+    pagina.drawLine({ start: { x: MARGEN, y: yBase - 1.5 }, end: { x: MARGEN + ancho, y: yBase - 1.5 }, thickness: 0.5, color: COLOR_ENLACE })
+    const anotacion = pdfDoc.context.register(pdfDoc.context.obj({
+      Type: 'Annot', Subtype: 'Link', Rect: [MARGEN, yBase - 3, MARGEN + ancho, yBase + tam], Border: [0, 0, 0],
+      A: { Type: 'Action', S: 'URI', URI: PDFString.of(url) },
+    }))
+    pagina.node.addAnnot(anotacion)
+    if (detalle) {
+      const resto = envolverTexto(`— ${detalle}`, fuentes.regular, fuentes, tam, ANCHO_CONTENIDO - ancho - 4)
+      dibujarTextoPdf(pagina, resto[0], { x: MARGEN + ancho + 4, y: yBase, size: tam, font: fuentes.regular, color: COLOR_TEXTO, fuentes })
+      y -= interlineado
+      if (resto.length > 1) dibujarParrafo(resto.slice(1).join(' '), fuentes.regular, tam, COLOR_TEXTO, MARGEN + ancho + 4, ANCHO_CONTENIDO - ancho - 4)
+    } else y -= interlineado
+  }
+
   // Firma automática solo si el texto no termina ya con una firma propia
   // (ver agregarFirmaAutomatica en encabezadoDocumento.ts).
   if (agregarFirmaAutomatica(texto, enc)) {
@@ -211,6 +305,16 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
     dibujarLineaCentrada(enc.docente, fuentes.negrita, 10, COLOR_TEXTO)
     dibujarLineaCentrada('Docente de grupo', fuentes.regular, 10, COLOR_TEXTO_SUAVE)
   }
+
+  // Pie de todas las páginas: etiqueta del documento y «Página X de Y».
+  const paginas = pdfDoc.getPages()
+  paginas.forEach((pg, i) => {
+    const yPie = MARGEN - 30
+    pg.drawLine({ start: { x: MARGEN, y: yPie + 11 }, end: { x: ANCHO_PAGINA - MARGEN, y: yPie + 11 }, thickness: 0.5, color: COLOR_BORDE })
+    dibujarTextoPdf(pg, etiqueta, { x: MARGEN, y: yPie, size: TAM_COMPACTO, font: fuentes.regular, color: COLOR_TEXTO_SUAVE, fuentes })
+    const numero = `Página ${i + 1} de ${paginas.length}`
+    dibujarTextoPdf(pg, numero, { x: ANCHO_PAGINA - MARGEN - anchoTextoPdf(numero, fuentes.regular, fuentes, TAM_COMPACTO), y: yPie, size: TAM_COMPACTO, font: fuentes.regular, color: COLOR_TEXTO_SUAVE, fuentes })
+  })
 
   const bytes = await pdfDoc.save()
   return Buffer.from(bytes)

@@ -8,7 +8,7 @@
 
 import { AlignmentType, BorderStyle, Document, Footer, Header, LevelFormat, PageNumber, Paragraph, ShadingType, Table, TableCell, TableRow, TabStopType, TextRun, WidthType } from 'docx'
 import { HEX, TIPOGRAFIA } from './estiloDocumento'
-import type { EncabezadoDocumento } from './encabezadoDocumento'
+import { lineasDelEncabezado, type EncabezadoDocumento } from './encabezadoDocumento'
 
 export const FUENTE = 'Arial'
 export const tam = (pt: number) => Math.round(pt * 2) // medios puntos
@@ -30,15 +30,7 @@ export const sinBorde = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }
 
 // Documento con encabezado completo/compacto y pie numerado.
 export function documentoWord(enc: EncabezadoDocumento, opciones: { etiquetaCompacta: string; etiquetaPie: string; cuerpo: (Paragraph | Table)[] }): Document {
-  const escuela = real(enc.escuela, 'Escuela')
-  const docente = real(enc.docente, 'Docente')
-  const grado = real(enc.grado)
-  const grupo = real(enc.grupo)
-  const lineasEscuela = [
-    docente ? `Docente: ${docente}` : '',
-    [grado ? `Grado: ${grado}` : null, grupo ? `Grupo: ${grupo}` : null, real(enc.cicloEscolar) ? `Ciclo escolar: ${enc.cicloEscolar}` : null].filter(Boolean).join('   ·   '),
-    [real(enc.lugar), real(enc.fecha) ? `Fecha: ${enc.fecha}` : null].filter(Boolean).join('   ·   '),
-  ].filter(Boolean)
+  const { escuela, datos: lineasEscuela, compacto: izquierda } = lineasDelEncabezado(enc)
   const encabezadoCompleto = new Header({
     children: [
       ...(escuela ? [new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 0 }, children: [run({ texto: escuela, negrita: true, color: HEX.titulo, tamano: TIPOGRAFIA.escuela })] })] : []),
@@ -50,7 +42,6 @@ export function documentoWord(enc: EncabezadoDocumento, opciones: { etiquetaComp
       })),
     ],
   })
-  const izquierda = [escuela, [grado, grupo].filter(Boolean).join(' ')].filter(Boolean).join('  ·  ')
   const encabezadoCompacto = new Header({
     children: [new Paragraph({
       tabStops: [{ type: TabStopType.RIGHT, position: ANCHO_UTIL }],

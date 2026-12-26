@@ -883,7 +883,7 @@ async function main() {
       const t = (texto ?? '').replace(/\s+/g, ' ')
       const real = texto !== null && t.trim().length > 0
       verificar(real, `AB3a. ${nombre}: el archivo existe y tiene texto real`)
-      verificar(real && /Grado: 4° +Grupo: B(\s|$)/.test(t), `AB3. ${nombre}: "Grado: 4° Grupo: B"`)
+      verificar(real && /Grado: 4°(?: +| +· +)Grupo: B(\s|$)/.test(t), `AB3. ${nombre}: "Grado: 4° · Grupo: B" (encabezado institucional unificado)`)
       verificar(real && !/Grupo: A(\s|$)/.test(t), `AB4. ${nombre}: nunca "Grupo: A" (el del perfil)`)
       verificar(real && t.includes('Escuela Contraste AB'), `AB5. ${nombre}: conserva la escuela del perfil`)
     }

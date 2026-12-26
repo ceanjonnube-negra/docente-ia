@@ -93,7 +93,8 @@ const pies = (d: Docx) => Object.entries(d.archivos).filter(([n]) => /word\/foot
 
   // Otros documentos: generador anterior intacto.
   const cit = await abrir('CITATORIO\nSe solicita su presencia el día lunes.', PERFIL)
-  verificar(!/titlePg/.test(cit.documento) && !pies(cit).length && encabezados(cit).some((x) => textoXml(x).includes('Ciclo Escolar:')), '16 citatorios y demás documentos conservan su Word anterior')
+  // Criterio institucional unificado: los demás documentos usan la misma composición (completo en la primera página, compacto en las demás, pie numerado).
+  verificar(/titlePg/.test(cit.documento) && pies(cit).length >= 1 && pies(cit).every((x) => /PAGE/.test(x)) && encabezados(cit).some((x) => textoXml(x).includes('Ciclo escolar:') && textoXml(x).includes('Docente:')) && encabezados(cit).some((x) => !textoXml(x).includes('Docente:')), '16 citatorios y demás documentos: mismo criterio institucional que la planeación (completo, compacto y pie numerado)')
 
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   process.exit(fallos ? 1 : 0)
