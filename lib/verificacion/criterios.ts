@@ -23,6 +23,12 @@ export const CRITERIOS_CALIDAD: readonly CriterioCalidad[] = [
     texto: 'Exactamente una opción correcta cuando el reactivo pide elegir una; la clave señala esa opción con su letra y su texto exactos. Cada distractor es plausible e inequívocamente incorrecto; ninguno repite la respuesta correcta con una condición añadida ajena al problema («4/8, pero solo si…»).',
   },
   {
+    // Preventivo y de observación (sin defecto residual ni advertencia visible).
+    id: 'opciones_comparables',
+    defectos: [],
+    texto: 'Las respuestas correctas se reparten entre las letras sin un patrón predecible (sin forzar una distribución exacta). Las opciones de un reactivo tienen extensión, estructura y nivel de detalle comparables: la correcta no es la más larga, la única matizada ni la que repite palabras del enunciado.',
+  },
+  {
     id: 'coherencia',
     defectos: ['respuesta_incorrecta', 'respuesta_inconsistente_con_operacion'],
     texto: 'Enunciado, opciones, respuesta y explicación coherentes: la explicación demuestra la respuesta marcada y nunca descarta como incorrecta una opción que también es válida; si al explicar notas que otra opción también lo es, cambia esa opción, no la justificación.',
@@ -41,7 +47,7 @@ export const CRITERIOS_CALIDAD: readonly CriterioCalidad[] = [
     // Contenido de TODO material educativo; su defecto lo señala la revisión conceptual (afirmacion_dudosa).
     id: 'contenido',
     defectos: ['afirmacion_dudosa'],
-    texto: 'Cada afirmación es exacta y usa el término preciso; no confundas conceptos ni acontecimientos relacionados ni atribuyas un hecho a quien no lo hizo; las causas son las correctas y ninguna generalización va más allá de lo que se sabe. Distingue hechos de interpretaciones e hipótesis; presenta lo debatido o lo que cambia con el tiempo con la cautela justa, sin sembrar dudas sobre lo bien establecido. La evidencia del turno respalda datos, no su interpretación. Una simplificación para el grado es válida si no enseña algo falso. Redacción clara y ortografía correcta.',
+    texto: 'Cada afirmación es exacta y usa el término preciso; no confundas conceptos ni acontecimientos relacionados ni atribuyas un hecho a quien no lo hizo; las causas son las correctas y ninguna generalización va más allá de lo que se sabe. Distingue hechos de interpretaciones e hipótesis; presenta lo debatido o lo que cambia con el tiempo con la cautela justa, sin sembrar dudas sobre lo bien establecido. La evidencia del turno respalda datos, no su interpretación. Usa calificadores absolutos (siempre, todos, solo, únicos, nunca) solo cuando sean verdad. Una simplificación para el grado es válida si no enseña algo falso. Cumple las restricciones explícitas del docente: si pide textos o fragmentos originales, no adaptes obras conocidas. Redacción clara y ortografía correcta.',
   },
 ]
 

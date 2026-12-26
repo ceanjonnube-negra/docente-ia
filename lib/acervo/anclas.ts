@@ -103,7 +103,10 @@ export type Procedencia = 'acervo' | 'web_oficial' | 'web_inspeccion'
 export type EvidenciaCitada = { clave: string; fuente: string; procedencia: Procedencia; oracion: string; respaldo: string }
 // Papel estructural del renglón citado (lector canónico de reactivos).
 export type Papel = 'enunciado' | 'correcta' | 'distractor' | 'opcion' | 'clave' | 'explicacion' | 'fuera'
-export type EvidenciaEvaluada = EvidenciaCitada & { valida: boolean; motivo: string | null; ancla: string | null; papel: Papel | null }
+// datos: la cita aceptada contiene un dato verificable (fecha, cifra, nombre con
+// número) que no es del ejercicio y que la fuente contiene en la misma oración:
+// única evidencia que RESPALDA una afirmación concreta (una coincidencia léxica no).
+export type EvidenciaEvaluada = EvidenciaCitada & { valida: boolean; motivo: string | null; ancla: string | null; papel: Papel | null; datos?: boolean }
 
 // Negaciones y preguntas que invierten o niegan lo afirmado: con ellas no hay
 // proposición verificable de forma determinista (se conserva lo conservador).
@@ -139,13 +142,24 @@ export function renglonesEstructurales(texto: string): RenglonEstructural[] {
     if (rx) {
       const op = (rx.apariciones ?? []).find((o) => o.inicio >= r.inicio && o.inicio <= r.fin) ?? [...rx.opciones.values()].map((o, k) => ({ ...o, letra: [...rx.opciones.keys()][k] })).find((o) => o.inicio >= r.inicio && o.inicio <= r.fin)
       const clave = rx.claves.find((c) => c.inicio >= r.inicio && c.inicio <= r.fin)
-      if (r.inicio <= rx.inicio && rx.inicio <= r.fin) { papel = 'enunciado'; proposicion = sinPrefijos(linea) }
+      if (r.inicio <= rx.inicio && rx.inicio <= r.fin) { papel = 'enunciado'; proposicion = sinPrefijos(linea); if (/:\s*$/.test(linea)) { proposicion = null; motivo = 'fragmento' } }
       else if (op) {
         papel = correcta === null ? 'opcion' : op.letra.toLowerCase() === correcta ? 'correcta' : 'distractor'
         proposicion = papel === 'correcta' ? `${enunciado}: ${sinPrefijos(linea)}` : null
         if (papel !== 'correcta') motivo = papel
       } else if (clave) { papel = 'clave'; proposicion = `${enunciado}: ${sinPrefijos(linea)}` }
-      else papel = 'enunciado'
+      else {
+        // Papel según la lectura canónica del reactivo (estructuraDe): parte del
+        // enunciado (contexto, fragmento, pregunta) o explicación; un renglón
+        // vacío toma el papel de su lugar, sin proposición.
+        const parte = rx.partes?.find((p) => r.inicio >= p.inicio && r.inicio <= p.fin)
+        const primeraOpcion = Math.min(...[...rx.opciones.values()].map((o) => o.inicio), rx.fin)
+        papel = parte ? parte.papel : r.inicio < primeraOpcion ? 'enunciado' : 'explicacion'
+        proposicion = linea.trim() ? sinPrefijos(linea) : null
+        // Instrucción («Lee el siguiente fragmento:») o fragmento citado: no es
+        // una afirmación del material (contenido narrativo o hipotético).
+        if (papel === 'enunciado' && (/:\s*$/.test(linea) || /^\s*[«"“'‘]/.test(linea))) { proposicion = null; motivo = 'fragmento' }
+      }
     } else if (z && delReactivo) {
       if (r.inicio <= z.inicio && z.inicio <= r.fin) { papel = 'clave'; proposicion = `${enunciado}: ${sinPrefijos(linea)}` }
       else papel = 'explicacion'
@@ -180,7 +194,17 @@ export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: str
   // La proposición construida solo reemplaza a la respuesta correcta o la clave;
   // en los demás papeles se valida la oración citada misma (nunca el renglón entero).
   const unidad = (x: { e: EvidenciaCitada; r: RenglonEstructural | null }) => (x.r && (x.r.papel === 'correcta' || x.r.papel === 'clave') && x.r.proposicion ? x.r.proposicion : x.e.oracion)
-  const citas: Cita[] = evaluables.map((x) => ({ clave: x.e.clave, oracion: unidad(x) }))
+  // Valores propios del ejercicio: los que operan dentro del mismo reactivo
+  // («$24 ÷ 3 = $8», «40 × 30 ÷ 100 = 12»). Un dato factual (una fecha, una cifra
+  // atribuida a la realidad) no opera y se sigue exigiendo en la fuente.
+  const propiosDe = new Map<number, string[]>()
+  for (const r of renglones) {
+    if (r.reactivo === null) continue
+    const l = textoFinal.slice(r.inicio, r.fin)
+    const operados = [...l.matchAll(/(\d+(?:[.,]\d+)?)\s*%?\s*(?=[+\-−×x*÷/=])|(?<=[+\-−×x*÷/=]\s*\$?\s*)(\d+(?:[.,]\d+)?)/g)].map((m) => m[1] ?? m[2])
+    if (operados.length) propiosDe.set(r.reactivo, [...(propiosDe.get(r.reactivo) ?? []), ...operados])
+  }
+  const citas: Cita[] = evaluables.map((x) => ({ clave: x.e.clave, oracion: unidad(x), ...(x.r?.reactivo != null && propiosDe.has(x.r.reactivo) ? { datosPropios: propiosDe.get(x.r.reactivo) } : {}) }))
   const { validas, descartadas } = validarCitas(citas, [...piezas.values()])
   // Papel sin respaldo posible (distractor, negación…) o polaridad distinta: la clave no se respalda a medias.
   const fallidas = new Set<string>()
@@ -196,7 +220,8 @@ export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: str
     const ancla = valida && r?.huella && conteo.get(r.huella) === 1 ? r.huella : null
     if (ancla) { const l = anclasPorClave.get(e.clave) ?? []; if (!l.includes(ancla)) l.push(ancla); anclasPorClave.set(e.clave, l) }
     const razon = valida ? null : motivo ?? (!r && e.procedencia === 'web_inspeccion' ? 'sin_renglon' : polaridad ? 'polaridad' : descartadas.find((d) => d.clave === e.clave)?.motivo ?? (fallidas.has(e.clave) ? 'clave_con_cita_sin_respaldo' : 'sin_respaldo'))
-    return { ...e, valida, motivo: razon, ancla, papel: r?.papel ?? null }
+    const conDatos = valida && datosVerificables(unidad({ e, r })).some((d) => !(r?.reactivo != null && propiosDe.get(r.reactivo)?.includes(d)))
+    return { ...e, valida, motivo: razon, ancla, papel: r?.papel ?? null, ...(conDatos ? { datos: true } : {}) }
   })
   // Una clave con alguna afirmación sin respaldo no se presenta (sin anclas).
   for (const k of fallidas) anclasPorClave.delete(k)
@@ -204,6 +229,8 @@ export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: str
 }
 
 // Anclas por fuente de las evidencias válidas (una fuente reúne las de todas sus claves).
+// Claves (acervo) o fuentes (web) con respaldo de DATOS demostrado y ancla.
+export const conRespaldoDeDatos = (evaluadas: EvidenciaEvaluada[], por: 'clave' | 'fuente') => new Set(evaluadas.filter((e) => e.valida && e.datos && e.ancla).map((e) => (por === 'clave' ? e.clave : e.fuente)))
 export function anclasPorFuente(evaluadas: EvidenciaEvaluada[], anclasPorClave: Map<string, string[]>): Map<string, string[]> {
   const m = new Map<string, string[]>()
   for (const e of evaluadas) {
@@ -346,7 +373,11 @@ export type ResumenHerencia = { previas: number; conAncla: number; historicas: n
 // Herencia de las fuentes de la versión anterior (fila canónica del referente).
 // historica: la política de siempre para las fuentes SIN anclas (contenido
 // conservado o reordenado); nunca se les inventa una asociación.
-export function heredarFuentes(previas: FuenteConEvidencia[], anterior: string, nuevo: string, plan: PlanCorrespondencia | null, historica: boolean): { heredadas: FuenteConEvidencia[]; resumen: ResumenHerencia } {
+// pertinentes: «identidad@página» de las piezas que la recuperación de ESTE turno
+// volvió a encontrar pertinentes para el contenido (la edición prefiere las
+// fuentes anteriores): una referencia sin anclas (consultada o complementaria)
+// sigue mientras sea pertinente, siempre sin anclas ni respaldo atribuido.
+export function heredarFuentes(previas: FuenteConEvidencia[], anterior: string, nuevo: string, plan: PlanCorrespondencia | null, historica: boolean, pertinentes?: ReadonlySet<string>): { heredadas: FuenteConEvidencia[]; resumen: ResumenHerencia } {
   const resumen: ResumenHerencia = { previas: previas.length, conAncla: 0, historicas: 0, historicasHeredadas: 0, sinAncla: 0, conservadas: 0, retiradas: 0, anclasConservadas: 0, anclasInvalidadas: 0, anclasAmbiguas: 0 }
   const heredadas: FuenteConEvidencia[] = []
   for (const f of previas) {
@@ -356,13 +387,21 @@ export function heredarFuentes(previas: FuenteConEvidencia[], anterior: string, 
       continue
     }
     // Fuente nueva que no pudo recibir un ancla válida: sin derechos de herencia.
-    if (!f.anclas.length) { resumen.sinAncla++; resumen.retiradas++; continue }
+    if (!f.anclas.length) {
+      resumen.sinAncla++
+      if (f.tipo === 'acervo' && pertinentes?.has(`${f.identidad}@${f.pagina ?? ''}`)) { const referencia = { ...f, anclas: [], heredada: true as const }; delete referencia.respaldo; heredadas.push(referencia); resumen.conservadas++ } else resumen.retiradas++
+      continue
+    }
     resumen.conAncla++
     const r = anclasVigentes(f.anclas, anterior, nuevo, plan)
     resumen.anclasConservadas += r.vigentes.length
     resumen.anclasInvalidadas += r.invalidadas
     resumen.anclasAmbiguas += r.ambiguas
-    if (r.vigentes.length) { heredadas.push({ ...f, heredada: true, anclas: r.vigentes }); resumen.conservadas++ }
+    // El respaldo de datos solo se conserva si TODAS sus anclas siguen vigentes (no se
+    // sabe cuál lo demostraba); sin anclas, una fuente pertinente queda como referencia.
+    const { respaldo, ...sinRespaldo } = f
+    if (r.vigentes.length) { heredadas.push({ ...sinRespaldo, ...(respaldo && r.vigentes.length === f.anclas.length ? { respaldo } : {}), heredada: true, anclas: r.vigentes }); resumen.conservadas++ }
+    else if (f.tipo === 'acervo' && pertinentes?.has(`${f.identidad}@${f.pagina ?? ''}`)) { heredadas.push({ ...sinRespaldo, heredada: true, anclas: [] }); resumen.conservadas++ }
     else resumen.retiradas++
   }
   return { heredadas, resumen }
@@ -389,6 +428,7 @@ export function combinarFuentes(primero: FuenteConEvidencia[], despues: FuenteCo
     fusionadas++
     const anclas = unir(igual.anclas, d.anclas)
     if (anclas !== undefined) igual.anclas = anclas
+    if (d.respaldo === 'datos') igual.respaldo = 'datos'
   }
   const heredadas = restantes.filter((f) => f.heredada).map((f, i) => ({ f, i })).sort((a, b) => (b.f.anclas?.length ?? -1) - (a.f.anclas?.length ?? -1) || a.i - b.i).map((x) => x.f)
   const fuentes = [...salida, ...restantes.filter((f) => !f.heredada), ...heredadas].map((f) => {

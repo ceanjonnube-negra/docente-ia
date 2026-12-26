@@ -1377,6 +1377,13 @@ export function lineaEdicion(d: DecisionEdicion): string {
 // razonó 1 600–2 600 tokens en la evaluación real): reservaRazonamiento se
 // descuenta antes de admitir reactivos por el tamaño estimado de su respuesta.
 export const LIMITES_SEMANTICA = { tiempoMs: 20_000, tokensSalida: 8_000, reservaRazonamiento: 4_000, esfuerzo: 'medium' as const, reactivos: 12, zonas: 24, presupuestoUsd: 0.01, evidencia: 1_500 }
+// Rendimiento OBSERVADO de Haiku 5.5 en la revisión (evaluaciones de las fases 2
+// y 2B y Preview del 25-dic, 8 llamadas): ≈ 600 ms fijos + 3.8 ms por token de
+// salida (razonamiento incluido); la entrada pesa poco. Salida probable por
+// reactivo según su complejidad (tokens de sus zonas), no un número fijo de
+// reactivos. Se admite lo que cabe en el 70 % del tiempo, por prioridad: mejor
+// revisar bien lo prioritario que perderlo todo por tiempo agotado.
+export const RENDIMIENTO_REVISION = { fijoMs: 600, msPorTokenSalida: 3.8, msPorTokenEntrada: 0.02, salidaBase: 150, salidaPorTokenZona: 2, margen: 0.7 }
 // Prioridad: defectos comprobados → contradicciones (dependencias de una
 // sustitución) → afirmaciones de riesgo factual o conceptual (precisión) →
 // señales de posible deterioro pedagógico (distractores condicionados).
@@ -1412,6 +1419,10 @@ export type ResultadoRevisionSemantica = {
   estado: 'sin_incidencias' | 'revisada' | 'omitida' | 'error'
   motivoError?: string
   seleccionados: number
+  // Unidades elegibles (incidencias deterministas ∪ selección conceptual, en su alcance)
+  // y tiempo estimado de la llamada admitida.
+  elegibles: number
+  tiempoEstimadoMs: number
   omitidos: { presupuesto: number; alcance: number; limite: number; tiempo: number }
   reactivos: ResultadoRevisionReactivo[]
   // Defectos que la revisión confirmó con justificación y siguen sin resolver.
@@ -1620,13 +1631,14 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
 } = {}): Promise<ResultadoRevisionSemantica> {
   const t0 = Date.now()
   const L = { ...LIMITES_SEMANTICA, ...o.limites }
-  const base: ResultadoRevisionSemantica = { texto, modo: o.modo ?? 'operativo', estado: 'sin_incidencias', seleccionados: 0, omitidos: { presupuesto: 0, alcance: 0, limite: 0, tiempo: 0 }, reactivos: [], residualesSemanticos: [], llamadas: 0, uso: { entrada: 0, salida: 0 }, costoUsd: 0, ms: 0 }
+  const base: ResultadoRevisionSemantica = { texto, modo: o.modo ?? 'operativo', estado: 'sin_incidencias', seleccionados: 0, elegibles: 0, tiempoEstimadoMs: 0, omitidos: { presupuesto: 0, alcance: 0, limite: 0, tiempo: 0 }, reactivos: [], residualesSemanticos: [], llamadas: 0, uso: { entrada: 0, salida: 0 }, costoUsd: 0, ms: 0 }
   const todas = o.seleccion ? conSeleccionConceptual(incidenciasSemanticas(texto, o.reparacion ?? null, { precision: false }), o.seleccion) : incidenciasSemanticas(texto, o.reparacion ?? null, { precision: o.precision })
   const incidencias = o.reactivos ? todas.filter((x) => o.reactivos!.includes(x.numero)) : todas
+  base.elegibles = incidencias.length
   if (!incidencias.length) return { ...base, ms: Date.now() - t0 }
   const omitir = (x: Incidencia, por: keyof ResultadoRevisionSemantica['omitidos'], causa = '') => { base.omitidos[por]++; base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado: 'omitida', detalle: causa ? `${por}:${causa}` : por }) }
   // Planes por reactivo: aspectos de la incidencia ∩ alcance autorizado.
-  type Seleccion = { x: Incidencia; aspectos: Aspecto[]; ids: string[] }
+  type Seleccion = { x: Incidencia; aspectos: Aspecto[]; ids: string[]; caracteres: number }
   const seleccion: Seleccion[] = []
   let zonas = 0
   let salidaEstimada = 0
@@ -1642,7 +1654,7 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     if (salidaEstimada + salidaReactivo > L.tokensSalida - L.reservaRazonamiento) { omitir(x, 'limite', 'salida'); continue }
     salidaEstimada += salidaReactivo
     zonas += d.plan.generar.length
-    seleccion.push({ x, aspectos, ids: d.plan.generar.map((g) => g.unidad) })
+    seleccion.push({ x, aspectos, ids: d.plan.generar.map((g) => g.unidad), caracteres: d.plan.generar.reduce((t, g) => t + g.fin - g.inicio, 0) })
   }
   const describir = (x: Incidencia, r: Reactivo | undefined) => [
     ...x.defectos.map((d) => `- Defecto comprobado: ${nombreDefecto(d)}.${criterioDeDefecto(d) ? ` Criterio: ${criterioDeDefecto(d)!.texto}` : ''}`),
@@ -1671,6 +1683,11 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
   const costoMaximo = (contenido: string) => costoEstimadoUsd(MODELO_REPARACION, { entrada: Math.ceil(((system.length + contenido.length) / 3) * 1.3), salida: L.tokensSalida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) ?? Infinity
   let contenido = solicitud(seleccion)
   while (seleccion.length && costoMaximo(contenido) > L.presupuestoUsd) { const fuera = seleccion.pop()!; omitir(fuera.x, 'presupuesto'); contenido = solicitud(seleccion) }
+  // Tiempo estimado (entrada + salida probable): fuera lo de menor prioridad hasta que quepa.
+  const R = RENDIMIENTO_REVISION
+  const tiempoEstimado = (sel: Seleccion[], c: string) => Math.round(R.fijoMs + Math.ceil(((system.length + c.length) / 3) * 1.3) * R.msPorTokenEntrada + sel.reduce((t, y) => t + R.salidaBase + R.salidaPorTokenZona * Math.ceil(y.caracteres / 3.5), 0) * R.msPorTokenSalida)
+  while (seleccion.length > 1 && tiempoEstimado(seleccion, contenido) > L.tiempoMs * R.margen) { const fuera = seleccion.pop()!; omitir(fuera.x, 'limite', 'tiempo'); contenido = solicitud(seleccion) }
+  base.tiempoEstimadoMs = seleccion.length ? tiempoEstimado(seleccion, contenido) : 0
   base.seleccionados = seleccion.length
   if (!seleccion.length) return { ...base, estado: 'omitida', ms: Date.now() - t0 }
   const r = await llamarModeloReparacion(cliente, { system, contenido, esquema: ESQUEMA_REVISION, esfuerzo: L.esfuerzo, tokensSalida: L.tokensSalida, tiempoMs: L.tiempoMs, senal: o.senal, ...(o.modelo ? { modelo: o.modelo } : {}) })
@@ -1754,14 +1771,26 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
   return { ...base, ...comun, texto: base.modo === 'observacion' ? texto : actual, estado: 'revisada', ms: Date.now() - t0 }
 }
 
+// Estado de la revisión para la transparencia (sin texto): «no_aplica» sin revisión
+// en el turno; «no_realizada» si falló, se agotó el tiempo o se omitió todo;
+// «parcial» si quedaron unidades elegibles sin veredicto válido; «completa» si no.
+// Una revisión parcial o no realizada NUNCA significa que el material tenga errores.
+export function estadoDeRevision(r: ResultadoRevisionSemantica | null | undefined): 'no_aplica' | 'no_realizada' | 'parcial' | 'completa' {
+  if (!r || r.estado === 'sin_incidencias') return 'no_aplica'
+  if (r.estado !== 'revisada') return 'no_realizada'
+  const conVeredicto = r.reactivos.filter((x) => x.resultado !== 'omitida' && !(x.resultado === 'pendiente' && (x.detalle === 'sin_respuesta' || x.detalle === 'respuesta_duplicada'))).length
+  return conVeredicto < r.elegibles ? 'parcial' : 'completa'
+}
+
 // Telemetría sin contenido (misma etiqueta [REPARACION]).
 export function lineaRevisionSemantica(r: ResultadoRevisionSemantica, ruta: string): string {
   const cuenta = (res: ResultadoRevisionReactivo['resultado']) => r.reactivos.filter((x) => x.resultado === res).length
-  const revisadas = r.reactivos.filter((x) => x.resultado !== 'omitida' && !(x.resultado === 'pendiente' && r.estado === 'error')).length
+  // Revisada = recibió un veredicto válido (nunca una unidad sin respuesta, duplicada o perdida por error o tiempo agotado).
+  const revisadas = r.reactivos.filter((x) => x.resultado !== 'omitida' && !(x.resultado === 'pendiente' && (r.estado === 'error' || x.detalle === 'sin_respuesta' || x.detalle === 'respuesta_duplicada'))).length
   const confirmados = r.reactivos.filter((x) => x.confirmadoPorModelo).length
   const deterministas = r.reactivos.filter((x) => x.motivo === 'defecto').length
   const detalle = r.reactivos.map((x) => `r${x.numero}.${x.motivo}.${x.resultado}.${x.detalle}`).join(';') || '-'
-  return `[REPARACION] ruta=${ruta} via=semantica estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} seleccionados=${r.seleccionados} omitidos=presupuesto:${r.omitidos.presupuesto},alcance:${r.omitidos.alcance},limite:${r.omitidos.limite},tiempo:${r.omitidos.tiempo} revisadas=${revisadas} descartadas=${cuenta('descartada')} confirmados=determinista:${deterministas},modelo:${confirmados} completas=${cuenta('completa')} parciales=${cuenta('parcial')} validacion=determinista:${r.reactivos.filter((x) => x.validacion === 'determinista').length},modelo:${r.reactivos.filter((x) => x.validacion === 'modelo').length} rechazadas=${cuenta('rechazada')} pendientes=${cuenta('pendiente')} residuales_semanticos=${r.residualesSemanticos.length} llamadas=${r.llamadas} entrada=${r.uso.entrada} salida=${r.uso.salida} costo_usd=${r.costoUsd === null ? 'desconocido' : r.costoUsd.toFixed(5)} ms=${r.ms} modo=${r.modo} defectos=${r.reactivos.filter((x) => x.motivo === 'defecto' || x.confirmadoPorModelo).length} inciertos=${r.reactivos.filter((x) => x.detalle.startsWith('incierto')).length} detalle=${detalle}`
+  return `[REPARACION] ruta=${ruta} via=semantica estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} seleccionados=${r.seleccionados} omitidos=presupuesto:${r.omitidos.presupuesto},alcance:${r.omitidos.alcance},limite:${r.omitidos.limite},tiempo:${r.omitidos.tiempo} revisadas=${revisadas} descartadas=${cuenta('descartada')} confirmados=determinista:${deterministas},modelo:${confirmados} completas=${cuenta('completa')} parciales=${cuenta('parcial')} validacion=determinista:${r.reactivos.filter((x) => x.validacion === 'determinista').length},modelo:${r.reactivos.filter((x) => x.validacion === 'modelo').length} rechazadas=${cuenta('rechazada')} pendientes=${cuenta('pendiente')} residuales_semanticos=${r.residualesSemanticos.length} llamadas=${r.llamadas} entrada=${r.uso.entrada} salida=${r.uso.salida} costo_usd=${r.costoUsd === null ? 'desconocido' : r.costoUsd.toFixed(5)} ms=${r.ms} elegibles=${r.elegibles} enviadas=${r.seleccionados} no_revisadas=${r.seleccionados - revisadas} cobertura=${r.elegibles ? Math.round((revisadas / r.elegibles) * 100) : 0} timeout=${r.motivoError && /timeout|tiempo/i.test(r.motivoError) ? 1 : 0} t_estimado_ms=${r.tiempoEstimadoMs} modo=${r.modo} defectos=${r.reactivos.filter((x) => x.motivo === 'defecto' || x.confirmadoPorModelo).length} inciertos=${r.reactivos.filter((x) => x.detalle.startsWith('incierto')).length} detalle=${detalle}`
 }
 
 

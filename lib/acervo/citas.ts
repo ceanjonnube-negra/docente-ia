@@ -23,7 +23,9 @@
 import type { FuenteAcervo } from '@/lib/asistente/fuentesConfirmadas'
 import { rotuloEdicion, type PiezaEvidencia } from './evidencia'
 
-export type Cita = { clave: string; oracion: string }
+// datosPropios: valores del propio ejercicio (los de un problema inventado), que
+// ninguna fuente tiene por qué contener: no se exigen en el fragmento.
+export type Cita = { clave: string; oracion: string; datosPropios?: readonly string[] }
 const MARCA = /\s*\[((?:[EC]\d{1,2})(?:\s*[,;]\s*[EC]\d{1,2})*)\]/g
 // Final que podría ser el inicio de una clave (o espacios que la precedan).
 const INICIO_POSIBLE = /(?:\s*\[(?:[EC](?:\d{1,2}(?:\s*[,;]\s*(?:[EC]\d{0,2})?)*)?)?|\s+)$/
@@ -114,7 +116,7 @@ export function validarCitas(citas: Cita[], piezas: PiezaEvidencia[]): { validas
     let ausente: string | undefined
     for (const oracion of c.oracion.split(/(?<=[.!?;…])\s+/)) {
       const propias = [...palabras(oracion)].map(raiz)
-      ausente = datosVerificables(oracion).find((d) => !oracionesFuente.some((o) => o.texto.includes(d) && propias.filter((w) => o.raices.has(w)).length >= Math.min(2, propias.length)))
+      ausente = datosVerificables(oracion).filter((d) => !c.datosPropios?.includes(d)).find((d) => !oracionesFuente.some((o) => o.texto.includes(d) && propias.filter((w) => o.raices.has(w)).length >= Math.min(2, propias.length)))
       if (ausente) break
     }
     if (ausente) { fallidas.add(c.clave); descartadas.push({ clave: c.clave, motivo: `dato sin respaldo en una misma oración del fragmento: ${ausente}` }); continue }
@@ -130,19 +132,23 @@ export function validarCitas(citas: Cita[], piezas: PiezaEvidencia[]): { validas
 
 // anclasPorClave (lib/acervo/anclas.ts): con él, cada fuente lleva las anclas
 // de TODAS sus claves aceptadas (lista vacía si ninguna pudo anclarse).
-export function fuentesDeCitas(validas: Map<string, PiezaEvidencia>, cicloVigente: string, consultadoEn: string, anclasPorClave?: Map<string, string[]>): FuenteAcervo[] {
+export function fuentesDeCitas(validas: Map<string, PiezaEvidencia>, cicloVigente: string, consultadoEn: string, anclasPorClave?: Map<string, string[]>, respaldoDeDatos?: ReadonlySet<string>): FuenteAcervo[] {
   const vistas = new Map<string, FuenteAcervo>()
   for (const { clave, fragmento: f, complementaria } of [...validas.values()].sort((a, b) => a.clave.localeCompare(b.clave))) {
     const k = `${f.identidad}|${f.pagina ?? ''}`
-    const propias = anclasPorClave?.get(clave) ?? []
+    // Una pieza complementaria (otro grado o fase) es referencia, nunca respaldo
+    // específico: se presenta sin anclas (no respalda un renglón ni se hereda).
+    const propias = complementaria ? [] : anclasPorClave?.get(clave) ?? []
     const vista = vistas.get(k)
-    if (vista) { if (vista.anclas) for (const a of propias) if (!vista.anclas.includes(a)) vista.anclas.push(a); continue }
+    const datos = !complementaria && !!respaldoDeDatos?.has(clave) && propias.length > 0
+    if (vista) { if (vista.anclas) for (const a of propias) if (!vista.anclas.includes(a)) vista.anclas.push(a); if (datos) vista.respaldo = 'datos'; continue }
     const institucion = f.institucion.replace(/\s*\(.*\)$/, '')
     vistas.set(k, {
       tipo: 'acervo', identidad: f.identidad, autoridad: f.autoridad, titulo: `${f.titulo} — ${institucion}`.slice(0, 400), url: f.url,
-      pagina: f.pagina, ciclo: f.ciclo, edicionAnterior: !!f.ciclo && f.ciclo < cicloVigente, nota: [f.pagina ? `p. ${f.pagina}` : '', rotuloEdicion(f.ciclo, cicloVigente), complementaria ? 'referencia complementaria de otro grado' : ''].filter(Boolean).join(' · ') || null,
+      pagina: f.pagina, ciclo: f.ciclo, edicionAnterior: !!f.ciclo && f.ciclo < cicloVigente, nota: [f.pagina ? `p. ${f.pagina}` : '', rotuloEdicion(f.ciclo, cicloVigente), complementaria ? 'referencia complementaria de otro grado (no respalda afirmaciones concretas)' : ''].filter(Boolean).join(' · ') || null,
       consultadoEn,
       ...(anclasPorClave ? { anclas: [...propias] } : {}),
+      ...(datos ? { respaldo: 'datos' as const } : {}),
     })
   }
   return [...vistas.values()].slice(0, 6)

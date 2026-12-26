@@ -23,7 +23,7 @@ import { fechaISOHoy, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeSer
 import { esVerificacionCalendarioConImagen } from '@/lib/calendario/analisisCalendario'
 import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esConfirmacionDePlaneacionGuardada, esVersionGuardadaMostrada } from '@/lib/planeacion/extraerBorrador'
-import { extraerDerivadoDe, extraerFuentesConfirmadas, extraerResiduales, extraerVersionDe, type MarcaTurno } from './textoFinalChat'
+import { extraerDerivadoDe, extraerFuentesConfirmadas, extraerCalidad, extraerResiduales, extraerVersionDe, type MarcaTurno } from './textoFinalChat'
 import { consultaPlaneacionEnServidor } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import {
   esTarjetaAcademica,
@@ -913,6 +913,7 @@ class AsistenteServiceImpl {
   // (migración 20261226000000); en una base sin ella viajan en el
   // [[RESIDUALES]] de texto_crudo y se agregan igual que las fuentes.
   private residualesRecuperados = new Map<string, { conversacion: string; residuales: NonNullable<MensajeConversacion['residuales']> }>()
+  private calidadRecuperada = new Map<string, { conversacion: string; calidad: NonNullable<MensajeConversacion['calidad']> }>()
   // Una sola sincronización a la vez por conversación (la apertura y el
   // envío comparten la misma) y la hora de la última exitosa: un fallo
   // nunca cuenta como actualizada.
@@ -1042,6 +1043,11 @@ class AsistenteServiceImpl {
       if (conversacion !== id || !this.mensajes.some((m) => m.id === idMensaje)) continue
       this.mensajes = this.mensajes.map((m) => (m.id === idMensaje && !m.residuales?.length ? { ...m, residuales } : m))
       this.residualesRecuperados.delete(idMensaje)
+    }
+    for (const [idMensaje, { conversacion, calidad }] of this.calidadRecuperada) {
+      if (conversacion !== id || !this.mensajes.some((m) => m.id === idMensaje)) continue
+      this.mensajes = this.mensajes.map((m) => (m.id === idMensaje && !m.calidad ? { ...m, calidad } : m))
+      this.calidadRecuperada.delete(idMensaje)
     }
     const documentoNuevo = documentoTrasIncorporar(combinados, nuevos, this.documentoActivo)
     if (documentoNuevo?.noRecuperado) {
@@ -2188,6 +2194,11 @@ class AsistenteServiceImpl {
         if (evento.residuales?.length && this.turnoAbierto) {
           const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
           if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], residuales: evento.residuales }, ...this.mensajes.slice(i + 1)]
+        }
+        // Estado de calidad de la entrega según el servidor (metadata, nunca visible en el texto).
+        if (evento.calidad && this.turnoAbierto) {
+          const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
+          if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], calidad: evento.calidad }, ...this.mensajes.slice(i + 1)]
         }
         // Presentaciones del MPI (ya validadas por el motor): datos del mensaje,
         // igual que su procedencia.
@@ -3916,6 +3927,8 @@ class AsistenteServiceImpl {
       if (fuentes?.length && idLocal) this.fuentesRecuperadas.set(idLocal, { conversacion: r.conversacion, fuentes })
       const residuales = extraerResiduales(turno.texto_crudo ?? '').residuales
       if (residuales?.length && idLocal) this.residualesRecuperados.set(idLocal, { conversacion: r.conversacion, residuales })
+      const calidad = extraerCalidad(turno.texto_crudo ?? '').calidad
+      if (calidad && idLocal) this.calidadRecuperada.set(idLocal, { conversacion: r.conversacion, calidad })
       await this.traerMensajeCanonico(r.conversacion, turno.mensaje_asistente_id)
     } else {
       const respuesta = this.mensajes.find((m) => m.rol === 'asistente' && m.turnoServidor?.estado === 'pendiente' && m.turnoServidor.requestId === requestId)

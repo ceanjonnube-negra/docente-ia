@@ -25,6 +25,7 @@ import { enviarFormularioPost, modosRecuperacion, obtenerTextoAcademico, recuper
 import { AsistenteService, ELIMINAR_CONVERSACION_DISPONIBLE, TEXTO_REINTENTO_TURNO } from '@/lib/asistente/AsistenteService'
 import { esAvisoTecnicoDeArchivo, esDocumentoFormal } from '@/lib/asistente/documentos'
 import { advertenciaDeResiduales } from '@/lib/verificacion/advertencia'
+import { avisosDeCalidad } from '@/lib/verificacion/avisosCalidad'
 import { copiarAlPortapapeles, copiarTextoDiferido, textoParaCopiar } from '@/lib/asistente/copiarRespuesta'
 import { analizarContenido, etiquetaDeVistaPrevia } from '@/lib/documentGen/parseContenido'
 import { formatearFecha, obtenerFechaHora, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
@@ -1193,6 +1194,9 @@ export default function AsistentePanel() {
                     const advertencia = advertenciaDeResiduales(m.residuales)
                     return advertencia ? <p role="note" className="w-full px-1 text-xs text-amber-700">⚠️ {advertencia}</p> : null
                   })()}
+                  {/* Estado de la entrega según el servidor (m.calidad): no es un
+                      defecto del material; aviso discreto, mismo lugar. */}
+                  {!esUltimoGenerando && avisosDeCalidad(m.calidad).map((aviso) => <p key={aviso} role="note" className="w-full px-1 text-xs text-gray-500">ℹ️ {aviso}</p>)}
                   {/* Un mensaje puede traer archivo (ej. el respaldo del
                       calendario, ver confirmarAccionCalendario) SIN ser un
                       documento formal con título — esDoc solo cubre el

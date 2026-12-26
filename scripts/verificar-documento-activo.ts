@@ -1416,11 +1416,12 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       const E7 = lin('7. ¿Cómo se llaman los tratados'), X7 = lin("Iturbide e Juan O'Donojú se reunieron en Córdoba")
       const E7n = "7. ¿Cómo se llaman los tratados que firmaron Agustín de Iturbide y Juan O'Donojú en 1821?"
       const X7n = "Iturbide y Juan O'Donojú firmaron en Córdoba, Veracruz, los tratados que ratificaron el Plan de Iguala; el reconocimiento oficial de España llegó hasta 1836."
-      const generar = async (ruta: typeof revisionRuta) => {
-        llamadasRevision = []; revisionRuta = ruta
-        canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves', 'factual'], riesgo: 'alto' } })]; generado = IND
-        const r = await enviar('Elabora un examen de Historia para cuarto grado sobre la consumación de la Independencia, con clave de respuestas', { historial: [] })
-        return { m: mensajeDeRespuesta(r.texto)?.texto ?? '', reg: [...registro], prompt: llamadasRevision[0] ?? '', llamadas: llamadasRevision.length }
+      const generar = async (ruta: typeof revisionRuta, o: { mensaje?: string; nivel0?: Record<string, unknown> } = {}) => {
+        llamadasRevision = []; revisionRuta = ruta; llamadas = []
+        canonico = ''; nivel0 = [clasif({ intencion_principal: 'conversacion_general', perfil_contenido: { tipos: ['evaluacion_con_claves', 'factual'], riesgo: 'alto' }, ...(o.nivel0 ?? {}) })]; generado = IND
+        const r = await enviar(o.mensaje ?? 'Elabora un examen de Historia para cuarto grado sobre la consumación de la Independencia, con clave de respuestas', { historial: [] })
+        const mr = mensajeDeRespuesta(r.texto)
+        return { m: mr?.texto ?? '', calidad: mr?.calidad ?? null, crudo: r.texto, reg: [...registro], prompt: llamadasRevision[0] ?? '', llamadas: llamadasRevision.length, generacion: llamadas.filter((c) => c.stream) }
       }
       const base = await generar(() => ({ reactivos: [] }))
       const coherente = await generar((zonas) => ({ reactivos: [{ numero: 7, veredicto: 'corregir', dimension: 'factual', motivo: 'premisa_incorrecta', problema: 'España no reconoció la independencia en Córdoba', resolucion: 'completa', impacto: 'aprendizaje', zonas: [{ id: 'R7', contenido: zonas.R7.replace(E7, E7n) }, { id: 'R7.clave', contenido: zonas['R7.clave'].replace(X7, X7n) }] }] }))
@@ -1448,6 +1449,29 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       const { instruccionesRevisionSemantica } = await import('../lib/chat/edicionParcial')
       verificar(!/acatempan|c[oó]rdoba|iturbide|evapora|liofiliz|sublima|estaciones del a[nñ]o/i.test(instruccionesRevisionSemantica()) && /siembres dudas sobre hechos bien establecidos/.test(instruccionesRevisionSemantica()),
         '17bi. Fase 2B: el criterio de certeza es general (ninguna regla de los casos de evaluación en las instrucciones) y prohíbe sembrar dudas sobre hechos bien establecidos')
+      // Transparencia y contrato de calidad (estado de la entrega, nunca un defecto).
+      {
+        const marcas = (r: { reg: string[] }) => r.reg.filter((l) => l.startsWith('[CALIDAD_ENTREGA]'))
+        // Revisión necesaria que falla (error de la API simulada): «no realizada», sin residual ni cambios.
+        const caida = await generar(null)
+        verificar(caida.llamadas === 1 && caida.m === base.m && JSON.stringify(caida.calidad) === '{"revision":"no_realizada"}' && caida.crudo.includes('[[CALIDAD:') && !resid(caida.crudo).length && marcas(caida).some((l) => l.includes('revision=no_realizada')),
+          '17bj. Revisión conceptual necesaria que no pudo completarse (falla de la API): la entrega lleva el estado «revisión no realizada» (marcador y metadata del mensaje), sin residuales ni cambios en el material; una sola llamada')
+        verificar(base.calidad === null && incierto.calidad === null && !marcas(base).length && !base.crudo.includes('[[CALIDAD:'),
+          '17bk. Revisión normal (selección proporcional por riesgo y admisión por tiempo) o con incertidumbre genérica: ningún aviso de calidad')
+        // Fuentes pedidas expresamente sin respaldo: se dice, sin inventar referencias.
+        const pide = 'Elabora un examen de Historia para cuarto grado sobre la consumación de la Independencia, con clave de respuestas. Utiliza fuentes oficiales verificadas.'
+        const sinFuentes = await generar(() => ({ reactivos: [] }), { mensaje: pide })
+        verificar(JSON.stringify(sinFuentes.calidad) === '{"fuentes":"sin_respaldo"}' && !sinFuentes.crudo.includes('[[FUENTES_CONFIRMADAS:') && sinFuentes.m === base.m,
+          '17bl. El docente pidió fuentes oficiales y no hay ninguna que respalde el contenido: estado «sin respaldo» (aviso breve), ninguna fuente inventada y el material intacto')
+        // Política única: solicitudes equivalentes con distinta marca de Nivel0 → mismo camino.
+        const conMarca = await generar(() => ({ reactivos: [] }), { mensaje: pide, nivel0: { requiere_consulta_oficial: true } })
+        const sinMarca = await generar(() => ({ reactivos: [] }), { mensaje: pide, nivel0: { requiere_consulta_oficial: false } })
+        const pol = (r: { reg: string[] }) => r.reg.filter((l) => l.startsWith('[FUENTES_POLITICA]')).map((l) => l.replace(/ nivel0=\S+/, ''))
+        const web = (r: { generacion: unknown[] }) => r.generacion.some((c) => JSON.stringify(c).includes('web_search'))
+        verificar(pol(conMarca).length >= 1 && JSON.stringify(pol(conMarca)) === JSON.stringify(pol(sinMarca)) && web(conMarca) === web(sinMarca) && !conMarca.reg.some((l) => l.startsWith('[CONSULTA_OFICIAL] activada'))
+            && conMarca.generacion.length === 1 && sinMarca.generacion.length === 1 && conMarca.llamadas <= 1,
+          '17bm. Política única de recuperación: dos solicitudes equivalentes de material con fuentes oficiales siguen el mismo camino aunque Nivel0 las marque distinto (sin consulta oficial disparada solo por la marca); ninguna llamada adicional de IA')
+      }
       revisionRuta = null
     }
     // Dictado literal en una ampliación: el reactivo dictado no se modifica; su defecto comprobado queda como aviso.

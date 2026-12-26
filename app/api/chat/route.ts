@@ -17,7 +17,7 @@ import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
 import { cantidadConfirmada, confirmacionFinalOperacion, tipoDelDocumento } from '@/lib/asistente/confirmacionOperacion'
 import { detectarConsultaCanonica } from '@/lib/chat/consultaCanonica'
 import { cancelarCambioPerfil, confirmarCambioPerfil, leerPropuestaPerfil, pideCambiarGrupoActivo, proponerCambioPerfil, respondeALaPropuesta, respuestaAPropuesta, TEXTO_PERFIL_CANCELADO, TEXTO_PERFIL_ERROR, TEXTO_PERFIL_SIN_CONVERSACION, TEXTO_PROPUESTA_NO_VIGENTE, TEXTO_PROPUESTA_VENCIDA, textoLimitacionGrupoActivo, textoPerfilActualizado, textoPropuestaPerfil } from '@/lib/chat/perfilDocenteChat'
-import { diferirFuentesAlTurno, diferirResidualesAlTurno, diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
+import { diferirCalidadAlTurno, diferirFuentesAlTurno, diferirResidualesAlTurno, diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { FiltroMarcadorPresentacion, neutralizarMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
 import { textoObservacionVoz } from '@/lib/asistente/aceptacionVoz'
 import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presentacion/emision'
@@ -26,12 +26,12 @@ import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
 import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, generaContenidoEducativo, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, type Cita } from '@/lib/acervo/citas'
-import { anclasPorFuente, combinarFuentes, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, resumenDeEvidencias, type BloqueCitado, type EvidenciaCitada } from '@/lib/acervo/anclas'
+import { anclasPorFuente, combinarFuentes, conRespaldoDeDatos, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, resumenDeEvidencias, type BloqueCitado, type EvidenciaCitada } from '@/lib/acervo/anclas'
 import { lineaSeleccionConceptual, seleccionConceptual } from '@/lib/verificacion/seleccionConceptual'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
-import { lecturaPuntaje, modeloDePuntaje, reactivosDe, seccionDePuntaje, senalesSemanticas, solicitudDePuntaje, zonasDeReactivos } from '@/lib/verificacion/reactivos'
+import { lecturaPuntaje, modeloDePuntaje, patronesDeOpciones, reactivosDe, seccionDePuntaje, senalesSemanticas, solicitudDePuntaje, zonasDeReactivos } from '@/lib/verificacion/reactivos'
 import { conTituloDeMaterial, encabezadoDeMaterial } from '@/lib/asistente/encabezadoMaterial'
 import { aplicarParches as aplicarParchesTexto, huellaDe, validarParches as validarParchesTexto } from '@/lib/chat/parches'
 import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial, corregirPuntaje, lineaCorreccion } from '@/lib/verificacion/correccion'
@@ -66,12 +66,13 @@ import { CONTRATO_FUNDAMENTACION, diagnosticoNormativoActivo, FiltroNormativo, f
 import { cargarPerfilEntrega, prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
 import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeReferente, evidenciaLocalSuficiente, faseDelGrupo, refiereFuenteAnterior, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, recuperarEvidencia, resolverMenciones, soloPideEnlace, textoEnlaceOficial, type DocumentoReferencia } from '@/lib/vigilancia/referencias/consulta'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
-import { marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
+import { marcadorCalidad, marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
+import { lineaPoliticaFuentes, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
 import { archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
-import { ensamblarEdicion, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
+import { ensamblarEdicion, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
@@ -1163,6 +1164,26 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Acervo educativo (F2): evidencia del turno y presentación de sus fuentes
   // citadas (solo las que pasan las comprobaciones deterministas).
   let evidenciaAcervo: EvidenciaAcervo | null = null
+  // Revisión conceptual necesaria que no pudo completarse en este turno (tiempo
+  // agotado, error u otra interrupción): estado de calidad, nunca un defecto.
+  let revisionNoRealizadaDelTurno = false
+  // Estado de calidad de la entrega (lib/verificacion/avisosCalidad.ts): marcador
+  // del stream y, en un turno duradero, la misma información diferida para que
+  // completar_turno_chat la guarde con el mensaje. Fuentes «sin_respaldo» solo si
+  // el docente pidió fuentes oficiales y ninguna quedó asociada al contenido
+  // (con anclas); una referencia consultada o complementaria no es respaldo.
+  const marcarCalidadDelTurno = (fuentes: FuenteConfirmada[]): string => {
+    // Respaldo: un dato concreto demostrado (no una coincidencia léxica) o una
+    // referencia normativa u oficial canónica; si solo hay referencias de consulta,
+    // se dice así (sin inventar fuentes).
+    const respaldada = fuentes.some((f) => (f.tipo === 'acervo' || f.tipo === 'oficial_externa') ? f.respaldo === 'datos' && (f.anclas?.length ?? 0) > 0 : f.tipo === 'normativa' || f.tipo === 'referencia_oficial')
+    const referencias = fuentes.some((f) => f.tipo === 'acervo' || f.tipo === 'oficial_externa')
+    const calidad = { ...(revisionNoRealizadaDelTurno ? { revision: 'no_realizada' as const } : {}), ...(solicitaFuentesOficiales(String(mensaje ?? '')) && !respaldada ? { fuentes: referencias ? 'solo_referencias' as const : 'sin_respaldo' as const } : {}) }
+    if (!calidad.revision && !calidad.fuentes) return ''
+    console.log(`[CALIDAD_ENTREGA] revision=${calidad.revision ?? '-'} fuentes=${calidad.fuentes ?? '-'}`)
+    diferirCalidadAlTurno(calidad)
+    return marcadorCalidad(calidad)
+  }
   // Tamaño de la evidencia agregada al contexto (telemetría de la generación).
   let caracteresEvidencia = 0
   // Generación educativa elegible (por lo que el turno GENERA, no por una
@@ -1204,9 +1225,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     const { evaluadas, anclasPorClave: anclas } = evaluarEvidencias(evidenciasDelAcervo(citas), textoFinal)
     const validas = new Map([...new Set(evaluadas.filter((e) => e.valida).map((e) => e.clave))].map((k) => [k, piezas.get(k)!]))
     const descartadas = [...new Map(evaluadas.filter((e) => !e.valida).map((e) => [e.clave, e.motivo ?? 'sin_respaldo'])).entries()].map(([clave, motivo]) => ({ clave, motivo }))
-    const fuentes = fuentesDeCitas(validas, evidenciaAcervo.cicloVigente, new Date().toISOString(), anclas)
+    const fuentes = fuentesDeCitas(validas, evidenciaAcervo.cicloVigente, new Date().toISOString(), anclas, conRespaldoDeDatos(evaluadas, 'clave'))
     const c = incorporarEvidencia(fuentes, evidenciaDelTurno())
-    console.log(`[ACERVO] citas=${citas.length} claves_validas=${[...validas.keys()].join(',') || '-'} fuentes=${fuentes.length} descartadas=${descartadas.map((d) => `${d.clave}:${d.motivo}`).join(' | ') || '-'} anclas=${fuentes.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${fuentes.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''} ${resumenDeEvidencias(evaluadas)}`)
+    // Transparencia (registro): el docente pidió fuentes oficiales y cuántas quedaron como respaldo con anclas.
+    const pidioFuentes = /\bfuentes?\s+(?:oficial|verificad|confiable|de la sep)/i.test(String(mensaje ?? ''))
+    console.log(`[ACERVO] citas=${citas.length} claves_validas=${[...validas.keys()].join(',') || '-'} fuentes=${fuentes.length} descartadas=${descartadas.map((d) => `${d.clave}:${d.motivo}`).join(' | ') || '-'} anclas=${fuentes.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${fuentes.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''} ${resumenDeEvidencias(evaluadas)} fuentes_solicitadas=${pidioFuentes ? 'si' : 'no'} respaldo_anclado=${fuentes.filter((f) => f.anclas?.length).length} referencias=${fuentes.filter((f) => !f.anclas?.length).length}`)
     return new Set(validas.keys())
   }
   // Citas web (web_search_result_location): el bloque de la respuesta que cada
@@ -1224,7 +1247,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     const paginas = [...urls].filter((url) => !!inspecciones.get(url)?.legible)
     const { evaluadas, anclasPorClave } = evaluarEvidencias(evidenciasWebDelTurno(urls, textoFinal), textoFinal)
     const porFuente = anclasPorFuente(evaluadas, anclasPorClave)
-    const externas = fuentesDelTurno.filter((f): f is FuenteOficialExterna => f.tipo === 'oficial_externa' && !f.heredada).map((f) => ({ ...f, anclas: porFuente.get(f.url) ?? [] }))
+    const conDatos = conRespaldoDeDatos(evaluadas, 'fuente')
+    const externas = fuentesDelTurno.filter((f): f is FuenteOficialExterna => f.tipo === 'oficial_externa' && !f.heredada).map((f) => ({ ...f, anclas: porFuente.get(f.url) ?? [], ...(conDatos.has(f.url) && (porFuente.get(f.url) ?? []).length ? { respaldo: 'datos' as const } : {}) }))
     const c = incorporarEvidencia(externas, evidenciaDelTurno().filter((f) => !(f.tipo === 'oficial_externa' && !f.heredada)))
     console.log(`[FUENTES_EXTERNAS] evidencias=${evaluadas.length} validas=${evaluadas.filter((e) => e.valida).length} anclas=${externas.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${externas.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''} paginas=${paginas.length} ${resumenDeEvidencias(evaluadas)}`)
   }
@@ -1367,12 +1391,13 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         // La prosa no se corrige en el flujo operativo (solo reactivos).
         let evaluadasRevision: ReturnType<typeof evaluarEvidencias>['evaluadas'] = []
         try { evaluadasRevision = evaluarEvidencias([...evidenciasDelAcervo(o.citas ?? []), ...evidenciasWebDelTurno(new Set(resultadosOficiales.keys()), actual)], actual).evaluadas } catch { /* sin evidencia evaluada: la selección sigue */ }
-        const seleccionTurno = seleccionConceptual(actual, { perfil: perfilContenidoDelTurno, evaluadas: evaluadasRevision, piezas: evidenciaAcervo?.piezas })
+        const seleccionTurno = seleccionConceptual(actual, { perfil: perfilContenidoDelTurno, evaluadas: evaluadasRevision, piezas: evidenciaAcervo?.piezas, soloReactivos: true })
         console.log(lineaSeleccionConceptual(seleccionTurno, ruta))
         const seleccion = { ...seleccionTurno, seleccionadas: seleccionTurno.seleccionadas.filter((u) => u.reactivo !== null) }
         // Explicaciones generadas para otro enunciado (contenido del docente insertado): dependencias para la revisión.
         const reparacionRevision = incompatibles.length ? { reactivos: [...(resultadoReparacion?.reactivos ?? []), ...incompatibles.map((numero) => ({ numero, resultado: 'aplicada' as const, motivo: 'contenido_docente', semantica: 'pendiente' as const }))] } : resultadoReparacion
         revision = await revisionSemanticaLocalizada(medirCliente(client, telemetriaUso, 'herramienta'), actual, { reparacion: reparacionRevision, destino: contextoEducativoDelTurno, permitidos, seleccion, peticion: String(mensaje ?? ''), senal: cancelacion.señal })
+        if (revision.estado === 'error' && revision.elegibles > 0) revisionNoRealizadaDelTurno = true
         if (revision.estado !== 'sin_incidencias') console.log(lineaRevisionSemantica(revision, ruta))
         actual = revision.texto
         // Las dependencias revisadas (corregidas o descartadas) dejan de estar pendientes.
@@ -1433,7 +1458,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         const propuestas = (revision?.reactivos ?? []).filter((x) => x.confirmadoPorModelo && (x.resultado === 'completa' || x.resultado === 'parcial' || x.resultado === 'rechazada')).length
         const presentes = revision ? aceptadas.filter((n) => zonaFinal(revision!.texto, n) === zonaFinal(actual, n)).length : 0
         const revisionTxt = revision && revision.estado !== 'sin_incidencias' ? ` revision=seleccionados:${revision.seleccionados},descartadas:${rv('descartada')},confirmados_modelo:${revision.reactivos.filter((x) => x.confirmadoPorModelo).length},completas:${rv('completa')},parciales:${rv('parcial')},rechazadas:${rv('rechazada')},pendientes:${rv('pendiente')},omitidas:${rv('omitida')},propuestas:${propuestas},aceptadas:${aceptadas.length},presentes:${presentes}` : ''
-        console.log(`[CALIDAD] ruta=${ruta} criterios=${HUELLA_CRITERIOS} reactivos=${reactivos} comprobados=${conteoPorCriterio(generacion)} reparados=${reparados} pendientes=reparacion:${semanticaPendiente},senales:${senales} residuales=${conteoPorCriterio(entrega)} defectos=${generacion.length}->${entrega.length}${aplicacion ? ` docente=sustituidos:${aplicacion.sustituidos.length},aplicados:${aplicacion.aplicados.length},sin_aplicar:${aplicacion.sinAplicar}` : ''}${revisionTxt}${dictados.length ? ` dictados_literales=${dictados.length}` : ''} semantica=${revision?.estado === 'revisada' ? 'revisada' : 'no_verificada'}`)
+        console.log(`[CALIDAD] ruta=${ruta} criterios=${HUELLA_CRITERIOS} reactivos=${reactivos} comprobados=${conteoPorCriterio(generacion)} reparados=${reparados} pendientes=reparacion:${semanticaPendiente},senales:${senales} residuales=${conteoPorCriterio(entrega)} defectos=${generacion.length}->${entrega.length}${aplicacion ? ` docente=sustituidos:${aplicacion.sustituidos.length},aplicados:${aplicacion.aplicados.length},sin_aplicar:${aplicacion.sinAplicar}` : ''}${revisionTxt}${dictados.length ? ` dictados_literales=${dictados.length}` : ''} semantica=${revision?.estado === 'revisada' ? 'revisada' : 'no_verificada'} revision_estado=${estadoDeRevision(revision)}${(() => { const p = patronesDeOpciones(actual); return p.total ? ` opciones=claves:${Object.entries(p.claves).sort().map(([l, n]) => `${l}${n}`).join('')},racha:${p.racha},mas_larga:${p.correctaMasLarga}/${p.total}` : '' })()}`)
       }
     } catch { /* solo registro */ }
     // Cambios por renglón (también si una reparación quitó renglones), para
@@ -1696,7 +1721,8 @@ ${partes.claves}` : partes.reactivos
       if (soloHistoricas && !historica) { console.log(plan ? `[FUENTES] ruta=${ruta} herencia=no motivo=contenido_modificado` : `[FUENTES] ruta=${ruta} herencia=no motivo=contenido_no_conservado`); return }
       if ((await estadoReferentePromise) !== 'valido') { console.log(`[FUENTES] ruta=${ruta} herencia=no motivo=referente_no_valido`); return }
       const nuevas = evidenciaDelTurno().length
-      const { heredadas, resumen: r } = heredarFuentes(fuentesDelReferente, anterior, nuevo, plan, historica)
+      const pertinentes = new Set((evidenciaAcervo?.piezas ?? []).map((p) => `${p.fragmento.identidad}@${p.fragmento.pagina ?? ''}`))
+      const { heredadas, resumen: r } = heredarFuentes(fuentesDelReferente, anterior, nuevo, plan, historica, pertinentes)
       const c = incorporarEvidencia(evidenciaDelTurno(), heredadas)
       const agregadas = c.fuentes.filter((f) => f.heredada).length
       if (soloHistoricas) console.log(`[FUENTES] ruta=${ruta} herencia=si heredadas=${agregadas} nuevas=${nuevas}`)
@@ -1803,6 +1829,8 @@ ${partes.claves}` : partes.reactivos
   // scope (antes del try) para que parametrosClaude, más abajo, pueda
   // leerlo sin importar qué pasó dentro del bloque del clasificador.
   let requiereConsultaOficial = false
+  // Generación de material educativo en este turno (política de fuentes).
+  let materialDelTurnoFuentes = false
   // Documentos oficiales de referencia (lib/vigilancia/referencias): turno
   // conversacional que puede citarlos (no un documento generado) y el
   // catálogo cargado para resolver sus menciones al terminar.
@@ -2191,6 +2219,17 @@ ${partes.claves}` : partes.reactivos
         if (duracion && (duracion.unidad === 'sesiones' || duracion.unidad === 'clases') && duracion.duracionDias === clasificacion.duracion_dias_planeacion) unidadDuracionDelTurno = duracion.unidad
       }
       requiereConsultaOficial = clasificacion.requiere_consulta_oficial === true
+      // Política única de recuperación (lib/acervo/politicaFuentes.ts), fase de
+      // intención: en una generación de material educativo la marca de Nivel0 por
+      // sí sola no decide (solicitudes equivalentes, mismo camino); la suficiencia
+      // del acervo se resuelve después de recuperarlo.
+      materialDelTurnoFuentes = clasificacion.intencion_principal === 'conversacion_general' && (tipoMaterialExplicito(String(mensaje ?? '')) !== null || (clasificacion.perfil_contenido?.tipos ?? []).includes('evaluacion_con_claves'))
+      {
+        const entrada = { material: materialDelTurnoFuentes, explicita: !materialDelTurnoFuentes && solicitaFuentesOficiales(String(mensaje ?? '')), vigencia: requiereVigencia(String(mensaje ?? '')), normativa: clasificacion.consulta_normativa === true, nivel0: requiereConsultaOficial, acervo: 'no_consultado' as const }
+        const p = politicaDeRecuperacion(entrada)
+        requiereConsultaOficial = p.externa
+        console.log(lineaPoliticaFuentes(p, entrada, 'intencion'))
+      }
       if (requiereConsultaOficial) {
         console.log(`[CONSULTA_OFICIAL] activada — intencion=${clasificacion.intencion_principal}`)
       }
@@ -2475,6 +2514,15 @@ ${partes.claves}` : partes.reactivos
           } catch (e) {
             evidenciaAcervo = null
             console.error('[ACERVO] sin evidencia (falla de recuperación):', (e as Error).message)
+          }
+          // Política única, fase de evidencia: el acervo primero; la consulta
+          // externa solo si el docente la pidió y el acervo no cubre el contenido,
+          // o si se requieren datos actuales.
+          if (materialDelTurnoFuentes && clasificacion.consulta_normativa !== true) {
+            const entrada = { material: true, explicita: solicitaFuentesOficiales(String(mensaje ?? '')), vigencia: requiereVigencia(String(mensaje ?? '')), normativa: false, nivel0: clasificacion.requiere_consulta_oficial === true, acervo: suficienciaDelAcervo(evidenciaAcervo) }
+            const p = politicaDeRecuperacion(entrada)
+            requiereConsultaOficial = p.externa
+            console.log(lineaPoliticaFuentes(p, entrada, 'acervo'))
           }
         }
       }
@@ -3266,9 +3314,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           }
           if (edicionDelReferente && resultadoEdicion === 'version') {
             vincularResultado({ versionDe: edicionDelReferente })
-            return `${confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}`
+            return `${confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}${marcarCalidadDelTurno(fuentesDelTurno.filter(conEvidencia))}`
           }
-          return `${confirmacionFinalOperacion({ resultado: 'nuevo', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}`
+          return `${confirmacionFinalOperacion({ resultado: 'nuevo', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}${marcarCalidadDelTurno(fuentesDelTurno.filter(conEvidencia))}`
         }
         console.log(`[PIPELINE ${etiquetaCaso3}:contenido] Claude no produjo un documento formal — se entrega como respuesta normal`)
         // Claude no produjo un documento formal (era más bien una consulta
@@ -3294,7 +3342,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // Anclas sobre el texto DEFINITIVO que se entrega y se guarda.
         anclarFuentesWeb(respuesta)
         console.log(`[PIPELINE ${etiquetaCaso3}:contenido] respuesta conversacional con ${fuentesDelTurno.length} fuente(s) verificada(s)`)
-        return `${respuesta}${fuentesDelTurno.length ? marcarFuentesDelTurno(fuentesDelTurno) : ''}`
+        return `${respuesta}${fuentesDelTurno.length ? marcarFuentesDelTurno(fuentesDelTurno) : ''}${marcarCalidadDelTurno(fuentesDelTurno)}`
       } catch (err) {
         if (esCancelacionChat(err)) throw err
         if (err instanceof HerramientaNoDisponibleError) {
@@ -3900,6 +3948,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         observarPrecision(textoEntregado, citasDefinitivas(filtroCitas?.citas ?? []), filtroCitas ? presentarCitasAcervo(citasDefinitivas(filtroCitas.citas), textoEntregado) : new Set(), 'chat', edicionDelReferente && referente ? referente.texto : null)
         }
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcarFuentesDelTurno(fuentesDelTurno)))
+        if (!edicionDescartada) { const marcaCalidad = marcarCalidadDelTurno(fuentesDelTurno); if (marcaCalidad) controller.enqueue(encoder.encode(marcaCalidad)) }
         if (presentacionDelTurno && userId) {
           const marca = await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [presentacionDelTurno], fuentesDelTurno)
           if (marca) controller.enqueue(encoder.encode(marca))

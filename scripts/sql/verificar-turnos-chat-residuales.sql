@@ -125,6 +125,51 @@ insert into resultados (nombre, ok) values ('5b. 20261228: la lista sigue cerrad
   and not has_function_privilege('authenticated', 'public.completar_turno_chat(uuid,uuid,text,text,boolean,jsonb,jsonb)', 'execute'));
 reset role;
 
+-- 20261229000000: estado de calidad de la entrega (no es un defecto).
+insert into public.mensajes_chat (id, conversacion_id, docente_id, rol, texto) values (:'CA' || ':m5', :'CA', :'A', 'usuario', 'Examen con fuentes oficiales');
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false) \gset
+select public.adquirir_turno_chat('req-r-0005', :'CA', :'CA' || ':m5', repeat('5', 64), 1::smallint, null, 210) as r5 \gset
+select :'r5'::jsonb->>'ejecucion_id' as e5, :'r5'::jsonb->'turno'->>'id' as t5 \gset
+insert into resultados (nombre, ok) values ('6a. 20261229: el docente NO puede completar un turno con calidad (solo service_role)',
+  public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t5', :'e5', 'crudo', 'Texto', '{"calidad":{"revision":"no_realizada"}}')) <> 'ok');
+reset role;
+set role service_role;
+insert into resultados (nombre, ok) values ('6b. 20261229: calidad fuera de la lista cerrada (valor inventado, clave extra, vacía, no objeto, número, texto largo): contenido_invalido y el turno sigue intacto (atómico)',
+  public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t5', :'e5', 'crudo', 'Texto', '{"calidad":{"revision":"parcial"}}')) like '%contenido_invalido%'
+  and public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t5', :'e5', 'crudo', 'Texto', '{"calidad":{"fuentes":"verificadas"}}')) like '%contenido_invalido%'
+  and public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t5', :'e5', 'crudo', 'Texto', '{"calidad":{"revision":"no_realizada","cobertura":0.4}}')) like '%contenido_invalido%'
+  and public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t5', :'e5', 'crudo', 'Texto', '{"calidad":{}}')) like '%contenido_invalido%'
+  and public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t5', :'e5', 'crudo', 'Texto', '{"calidad":["no_realizada"]}')) like '%contenido_invalido%'
+  and public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t5', :'e5', 'crudo', 'Texto', '{"calidad":{"revision":1}}')) like '%contenido_invalido%'
+  and public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t5', :'e5', 'crudo', 'Texto', jsonb_build_object('calidad', jsonb_build_object('revision', repeat('x', 300))))) like '%contenido_invalido%'
+  and (select estado from public.turnos_chat where id = :'t5') = 'generating' and not exists (select 1 from public.mensajes_chat where id = :'CA' || ':turno-' || :'t5'));
+select public.completar_turno_chat(:'t5', :'e5', 'crudo', 'Examen…', true, null, jsonb_build_object('fuentesConfirmadas', jsonb_build_array(:'FUENTE'::jsonb), 'residuales', '[{"reactivo":3,"defecto":"afirmacion_dudosa"}]'::jsonb, 'calidad', '{"revision":"no_realizada","fuentes":"solo_referencias"}'::jsonb)) as c5 \gset
+insert into resultados (nombre, ok) values ('6c. 20261229: calidad válida JUNTO con fuentes y residuales, en la MISMA inserción del mensaje y con sus metadatos de turno',
+  (:'c5'::jsonb->>'resultado') = 'completado'
+  and (select contenido->'calidad' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t5') = '{"revision":"no_realizada","fuentes":"solo_referencias"}'::jsonb
+  and (select contenido->'residuales'->0->>'defecto' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t5') = 'afirmacion_dudosa'
+  and (select contenido->'fuentesConfirmadas'->0->>'tipo' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t5') = 'acervo'
+  and (select contenido->>'turnoId' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t5') = :'t5');
+insert into resultados (nombre, ok) values ('6d. 20261229: cada valor por separado es válido; los mensajes anteriores no cambian; permisos intactos',
+  public.calidad_entrega_valida('{"revision":"no_realizada"}') and public.calidad_entrega_valida('{"fuentes":"sin_respaldo"}') and public.calidad_entrega_valida('{"fuentes":"solo_referencias"}')
+  and not ((select contenido from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1') ? 'calidad')
+  and (select jsonb_array_length(contenido->'residuales') from public.mensajes_chat where id = :'CA' || ':turno-' || :'t1') = 3
+  and not has_function_privilege('anon', 'public.calidad_entrega_valida(jsonb)', 'execute')
+  and has_function_privilege('service_role', 'public.completar_turno_chat(uuid,uuid,text,text,boolean,jsonb,jsonb)', 'execute')
+  and not has_function_privilege('authenticated', 'public.completar_turno_chat(uuid,uuid,text,text,boolean,jsonb,jsonb)', 'execute'));
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false) \gset
+insert into resultados (nombre, ok) values ('6e. 20261229: RLS: el docente lee la calidad de su mensaje (recarga)',
+  (select contenido->'calidad'->>'revision' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t5') = 'no_realizada');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'B', false) \gset
+insert into resultados (nombre, ok) values ('6f. 20261229: RLS: otro docente no ve el mensaje ni su calidad',
+  not exists (select 1 from public.mensajes_chat where id = :'CA' || ':turno-' || :'t5'));
+reset role;
+
 \echo == Resultados
 select n, case when ok then '✓' else '✗' end as r, nombre from public.resultados order by n;
 select count(*) filter (where not ok) as fallidas from public.resultados \gset

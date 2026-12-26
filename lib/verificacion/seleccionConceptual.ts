@@ -90,19 +90,37 @@ function extractoPertinente(respaldo: string, unidad: Set<string>, maximo: numbe
 }
 
 // Estado de una evidencia evaluada respecto de la afirmación de su renglón.
-function estadoDe(e: EvidenciaEvaluada, extracto: { texto: string; comunes: number }): EstadoEvidencia {
+// Ausencia de respaldo, evidencia insuficiente y contradicción son distintas:
+// una cita rechazada (dato que el fragmento no contiene, oración sin relación)
+// NO contradice nada; solo una polaridad opuesta sobre una AFIRMACIÓN del
+// material (con proposición: no una pregunta, una instrucción ni un fragmento
+// citado) que comparte contenido con la fuente es una posible contradicción.
+// Un dato propio del ejercicio (aparece en su enunciado u opciones: valores de un
+// problema inventado) no es una cifra atribuida a la realidad: no se contradice.
+const NUMERO = /\d+(?:[.,]\d+)?/g
+function estadoDe(e: EvidenciaEvaluada, extracto: { texto: string; comunes: number }, afirmativa: boolean, propios: string): EstadoEvidencia {
   const afirmacion = raices(e.oracion)
   if (e.valida) {
     // Sobreinterpretación: la afirmación dice bastante más de lo que su respaldo contiene.
     const fuera = [...afirmacion].filter((r) => !raices(extracto.texto).has(r)).length
-    return afirmacion.size >= 6 && fuera / afirmacion.size >= 0.5 ? 'posible_contradiccion' : 'respaldo_comprobado'
+    return afirmacion.size >= 6 && fuera / afirmacion.size >= 0.5 ? 'evidencia_insuficiente' : 'respaldo_comprobado'
   }
   const motivo = e.motivo ?? ''
-  if ((/^dato sin respaldo|polaridad/.test(motivo)) && extracto.comunes >= 2) return 'posible_contradiccion'
+  if (!afirmativa || extracto.comunes < 3) return 'evidencia_insuficiente'
+  // Polaridad opuesta: contradicción solo si la oración pertinente de la fuente
+  // trata lo MISMO (comparte la mayor parte del contenido de la afirmación); una
+  // negación que el fragmento no menciona no lo contradice.
+  if (/polaridad/.test(motivo)) return extracto.comunes >= 4 && extracto.comunes / Math.max(afirmacion.size, 1) >= 0.6 ? 'posible_contradiccion' : 'evidencia_insuficiente'
+  // Dato sin respaldo: contradicción solo si la MISMA oración de la fuente da otro
+  // dato del mismo tipo (1850 frente a 1950); si solo le falta, es insuficiencia.
+  const dato = motivo.match(/^dato sin respaldo[^:]*:\s*(.+)$/)?.[1]?.trim()
+  if (dato && !propios.includes(dato) && /\d/.test(dato) && (extracto.texto.match(NUMERO) ?? []).some((n) => n !== dato && n.length === (dato.match(NUMERO)?.[0] ?? '').length)) return 'posible_contradiccion'
   return 'evidencia_insuficiente'
 }
 
-export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido | null; evaluadas?: EvidenciaEvaluada[]; piezas?: PiezaEvidencia[]; presupuestoTokens?: number } = {}): SeleccionConceptual {
+// soloReactivos: la prosa no es elegible (ni consume presupuesto) cuando el
+// consumidor solo revisa reactivos (modos operativo y observación).
+export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido | null; evaluadas?: EvidenciaEvaluada[]; piezas?: PiezaEvidencia[]; presupuestoTokens?: number; soloReactivos?: boolean } = {}): SeleccionConceptual {
   const renglones = renglonesEstructurales(texto)
   const lineas = texto.split('\n')
   const perfil = o.perfil ?? null
@@ -158,10 +176,14 @@ export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido
     if (metadatos) { prioridad -= 0.5; razones.push('metadatos') }
     if (!metadatos && perfil?.riesgo === 'alto') { prioridad += 2; razones.push('riesgo_alto') } else if (!metadatos && perfil?.riesgo === 'medio') { prioridad += 1; razones.push('riesgo_medio') }
     // Premisa del enunciado: afirma algo dentro de la pregunta.
-    const enunciado = rs.find((x) => x.r.papel === 'enunciado')
-    // También una afirmación completa antes de la pregunta en el mismo renglón («Afirmación. ¿Pregunta?»).
-    const previa = enunciado?.linea.split('¿')[0].replace(/^\s*\d+[.)]\s*/, '') ?? ''
-    if (enunciado && (PREMISA.test(enunciado.linea) || !/[¿?]/.test(enunciado.linea) || (/[.:;]\s*$/.test(previa) && palabras(previa).size >= 4)) && palabras(enunciado.linea).size >= 5) { prioridad += 2; razones.push('premisa') }
+    // Premisa del enunciado: afirma algo dentro de la pregunta, en cualquiera de sus
+    // renglones propios (no en un fragmento citado ni en una instrucción).
+    const enunciados = rs.filter((x) => x.r.papel === 'enunciado' && x.r.motivo !== 'fragmento' && x.linea.trim())
+    const conPremisa = (l: string) => {
+      const previa = l.split('¿')[0].replace(/^\s*\d+[.)]\s*/, '')
+      return palabras(l).size >= 5 && (PREMISA.test(l) || !/[¿?]/.test(l) || (/[.:;]\s*$/.test(previa) && palabras(previa).size >= 4))
+    }
+    if (enunciados.some((x) => conPremisa(x.linea))) { prioridad += 2; razones.push('premisa') }
     if (rs.some((x) => (x.r.papel === 'correcta' || x.r.papel === 'clave') && x.r.proposicion)) { prioridad += 1; razones.push('respuesta') }
     const explicacion = rs.filter((x) => x.r.papel === 'explicacion' || x.r.papel === 'fuera').map((x) => x.linea).join(' ')
     if (explicacion) { prioridad += 1 + Math.min(1, palabras(explicacion).size / 25); razones.push(g.reactivo === null ? 'prosa' : 'explicacion') }
@@ -186,7 +208,12 @@ export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido
       const extracto = extractoPertinente(e.respaldo, raices(e.oracion), PRESUPUESTO_SELECCION.extracto)
       // Un distractor que coincide con la fuente puede ser otra respuesta correcta (calidad didáctica).
       if (papel === 'distractor' || papel === 'opcion') { if (extracto.comunes >= 3) { prioridad += 2; razones.push('distractor_con_evidencia'); ids.push(enPool(e.procedencia, e.fuente, extracto.texto, 'posible_contradiccion')); estados.push('posible_contradiccion') } continue }
-      const estado = estadoDe(e, extracto)
+      // Afirmación del material: con proposición y, en el enunciado, solo su parte
+      // declarativa (una pregunta no afirma; su premisa previa sí).
+      const linea = rs[idx].linea
+      const afirmativa = rs[idx].r.proposicion !== null && (papel !== 'enunciado' || !/[¿?]/.test(linea) || palabras(linea.split('¿')[0].replace(/^\s*\d+[.)]\s*/, '')).size >= 4)
+      const propios = rs.filter((x) => ['enunciado', 'distractor', 'correcta', 'opcion'].includes(x.r.papel)).map((x) => x.linea).join(' ')
+      const estado = estadoDe(e, extracto, afirmativa, propios)
       estados.push(estado)
       ids.push(enPool(e.procedencia, e.fuente, extracto.texto, estado))
     }
@@ -216,22 +243,26 @@ export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido
   }
 
   const riesgo = perfil?.riesgo ?? 'sinPerfil'
-  const total = unidades.reduce((t, u) => t + u.tokens, 0)
+  const elegibles = o.soloReactivos ? unidades.filter((u) => u.reactivo !== null) : unidades
+  const total = elegibles.reduce((t, u) => t + u.tokens, 0)
   // Solo un perfil con contenido factual, conceptual o científico abre la revisión de
   // unidades no críticas: «evaluacion_con_claves» u «operaciones_verificables» son
   // estructura que ya cubren los mecanismos deterministas (no se delegan a la IA).
   const contenidoConceptual = tipos.has('factual') || tipos.has('conceptual') || tipos.has('tecnico_cientifico')
   const presupuesto = o.presupuestoTokens ?? (contenidoConceptual ? Math.min(PRESUPUESTO_SELECCION.tope[riesgo], Math.max(Math.ceil(total * PRESUPUESTO_SELECCION.fraccion[riesgo]), Math.min(total, PRESUPUESTO_SELECCION.piso[riesgo]))) : 0)
-  // Presupuesto: críticas primero (hasta el techo), después por prioridad mientras quepan;
-  // la evidencia compartida se cuenta una sola vez.
-  const orden = [...unidades].sort((a, b) => Number(b.critica) - Number(a.critica) || b.prioridad - a.prioridad || a.inicio - b.inicio)
+  // Presupuesto: críticas primero, por prioridad (un defecto determinista o una
+  // contradicción que invalida la pregunta o la respuesta va antes), con un
+  // techo GLOBAL que también las incluye; después el resto mientras quepa. La
+  // evidencia compartida se cuenta una sola vez.
+  const limiteCriticas = Math.min(PRESUPUESTO_SELECCION.tope[riesgo], Math.max(presupuesto * PRESUPUESTO_SELECCION.techoCriticas, PRESUPUESTO_SELECCION.tope.bajo))
+  const orden = [...elegibles].sort((a, b) => Number(b.critica) - Number(a.critica) || b.prioridad - a.prioridad || a.inicio - b.inicio)
   const contadas = new Set<string>()
   const costo = (u: UnidadConceptual) => u.tokens + u.evidencias.filter((id) => !contadas.has(id)).reduce((t, id) => t + tokensDe(pool.find((x) => x.id === id)!.extracto), 0)
   const seleccionadas: UnidadConceptual[] = []
   let usados = 0
   for (const u of orden) {
     const c = costo(u)
-    const limite = u.critica ? Math.max(presupuesto * PRESUPUESTO_SELECCION.techoCriticas, PRESUPUESTO_SELECCION.tope[riesgo]) : presupuesto
+    const limite = u.critica ? limiteCriticas : presupuesto
     if (usados + c > limite) continue
     seleccionadas.push(u)
     usados += c

@@ -90,7 +90,7 @@ export async function observarVerificacion(cliente: Cliente, _sb: SupabaseClient
     const revisado = (n: number) => revisiones.has(huellaRevision(s.texto, n, s.contexto))
     const alcance = alcanceDeRevision(s.anterior, s.texto, revisado)
     if (alcance.modo === 'sin_cambios') return `[VERIFICACION] ruta=${s.ruta} modo=observacion omitido=sin_cambios reactivos=${total} llamadas=0${perfilOmision}${fin}`
-    const sel = seleccionConceptual(s.texto, { perfil: s.perfil ?? null, evaluadas: s.evaluadas ?? [], piezas: s.evidencia?.piezas })
+    const sel = seleccionConceptual(s.texto, { perfil: s.perfil ?? null, evaluadas: s.evaluadas ?? [], piezas: s.evidencia?.piezas, soloReactivos: true })
     const numeros = alcance.modo === 'incremental' ? alcance.reactivos : null
     // Igual que el modo operativo: solo reactivos (la prosa no tiene corrección por zonas).
     const seleccion = { ...sel, seleccionadas: sel.seleccionadas.filter((u) => u.reactivo !== null && (!numeros || numeros.includes(u.reactivo))) }

@@ -450,8 +450,8 @@ const fa = (pagina: number, ciclo = '2023-2024', identidad = 'edu:sep:nuestros-s
 const fuentesA1 = [fa(138), fa(136), { ...fa(148, '2025-2026', 'edu:sep:nuestros-saberes-6'), titulo: 'Nuestros saberes 6° — SEP', url: 'https://conocetuslibros.sep.gob.mx/ns6.pdf#page=148' }, { tipo: 'oficial_externa' as const, titulo: 'SEP', url: 'https://www.gob.mx/sep', consultadoEn: '2026-12-21T12:00:00.000Z' }]
 const filas = filasDeEnlaces(fuentesConEnlace(fuentesA1))
 const g1 = filas[0]
-verificar(filas.length === 3 && g1.tipo === 'grupo' && g1.enlaces.map((e) => e.etiqueta).join() === 'p. 136,p. 138' && g1.nota === 'edición del ciclo 2023-2024 (anterior al ciclo vigente 2026-2027)' && filas[2].tipo === 'enlace',
-  '11a. A1: fuentes agrupadas por documento y edición (un título, un enlace por página en orden); las demás fuentes, un enlace cada una')
+verificar(filas.length === 3 && g1.tipo === 'grupo' && g1.enlaces.map((e) => e.etiqueta).join() === 'p. 136,p. 138' && g1.nota === 'edición del ciclo 2023-2024 (anterior al ciclo vigente 2026-2027) · referencia consultada' && filas[2].tipo === 'enlace',
+  '11a. A1: fuentes agrupadas por documento y edición (un título, un enlace por página en orden), con la clase de la fuente en su nota; las demás fuentes, un enlace cada una')
 const html = renderToStaticMarkup(createElement(FuentesVerificadas, { fuentes: fuentesA1 }))
 verificar((html.match(/Nuestros saberes 5° — SEP<\/span>/g) ?? []).length === 1 && html.includes('href="https://conocetuslibros.sep.gob.mx/ns5.pdf#page=136"') && html.includes('href="https://conocetuslibros.sep.gob.mx/ns5.pdf#page=138"') && /text-blue-600/.test(html) && (html.match(/anterior al ciclo vigente/g) ?? []).length === 2,
   '11b. A1: el título y la edición aparecen una vez por documento; enlaces azules por página, sin URLs nuevas')
@@ -525,6 +525,73 @@ const fuenteDescarga = readFileSync('lib/vigilancia/descargaSegura.ts', 'utf8')
 const tlsSep = await error(() => descargarSeguro('https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/YQGBsyYbcl-FA_N2_G2_Nuestros_Saberes.pdf', { hosts: new Set(['conocetuslibros.sep.gob.mx']), tiposPermitidos: /pdf/, maxBytes: 5e6, tiempoMs: 60000 }))
 verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejectUnauthorized|checkServerIdentity|NODE_TLS_REJECT/.test(fuenteDescarga),
   `9c. TLS real: certificado vencido y autofirmado rechazados; la SEP (cadena completada) aceptada; nunca se desactiva la verificación ni la del nombre del servidor (${tlsReal.join(', ')} | sep=${tlsSep})`)
+
+// 10. Política única de fuentes, clases de fuente y transparencia de la entrega
+{
+  const pol = await import('../lib/acervo/politicaFuentes')
+  const { claseDeFuente } = await import('../lib/asistente/fuentesConfirmadas')
+  const { conRespaldoDeDatos } = await import('../lib/acervo/anclas')
+  const { leerCalidad, avisosDeCalidad } = await import('../lib/verificacion/avisosCalidad')
+  const { advertenciaDeResiduales } = await import('../lib/verificacion/advertencia')
+  const { marcadorCalidad, mensajeDeRespuesta } = await import('../lib/asistente/textoFinalChat')
+  const dec = (o: Partial<Parameters<typeof pol.politicaDeRecuperacion>[0]>) => pol.politicaDeRecuperacion({ material: true, explicita: false, vigencia: false, normativa: false, nivel0: false, acervo: 'suficiente', ...o })
+  verificar(pol.solicitaFuentesOficiales('Utiliza fuentes oficiales verificadas') && pol.solicitaFuentesOficiales('con referencias oficiales de la SEP') && !pol.solicitaFuentesOficiales('Usa estas fuentes que te comparto') && !pol.solicitaFuentesOficiales('Explica las fuentes de energía')
+      && pol.requiereVigencia('con datos actuales del INEGI') && !pol.requiereVigencia('según el programa vigente'),
+    '10a. Intención explícita determinista: pedir fuentes oficiales o verificadas sí; la palabra «fuentes» sola no; la vigencia solo con datos actuales o recientes (no «programa vigente»)')
+  verificar(!dec({ explicita: true }).externa && dec({ explicita: true, acervo: 'insuficiente' }).externa && dec({ vigencia: true }).externa && !dec({ nivel0: true }).externa && dec({ material: false, nivel0: true }).externa
+      && dec({ normativa: true, nivel0: true }).motivo === 'normativa' && !dec({}).externa && JSON.stringify(dec({ explicita: true, nivel0: true })) === JSON.stringify(dec({ explicita: true, nivel0: false })),
+    '10b. Política: el acervo suficiente atiende primero; la consulta externa entra si el acervo no cubre lo pedido o se requieren datos actuales; en un material la marca de Nivel0 no cambia la decisión; una consulta no educativa conserva su intención; la normativa, su camino')
+  const pieza = (o: { factual?: boolean; complementaria?: boolean }) => ({ clave: 'E1', extracto: '', complementaria: o.complementaria, fragmento: { autoridad: o.factual === false ? 'curricular' : 'factual' } })
+  verificar(pol.suficienciaDelAcervo({ piezas: [pieza({})] } as never) === 'suficiente' && pol.suficienciaDelAcervo({ piezas: [pieza({ complementaria: true }), pieza({ factual: false })] } as never) === 'insuficiente' && pol.suficienciaDelAcervo(null) === 'insuficiente',
+    '10c. Suficiencia: una pieza factual del grado; las complementarias de otro grado o las referencias curriculares solas no cubren el contenido')
+  const frag = { identidad: 'edu:sep:nuestros-saberes-5', titulo: 'Nuestros saberes 5', institucion: 'SEP', url: 'https://conocetuslibros.sep.gob.mx/x.pdf', pagina: 12, ciclo: '2026-2027', autoridad: 'factual', encabezado: '', texto: '' }
+  const validas = (complementaria: boolean, autoridad = 'factual') => new Map([['E1', { clave: 'E1', extracto: '', complementaria, fragmento: { ...frag, autoridad } }]]) as never
+  const anclas = new Map([['E1', ['1:abc']]])
+  const [conDatos] = fuentesDeCitas(validas(false), '2026-2027', '2026-12-25T10:00:00.000Z', anclas, new Set(['E1']))
+  const [lexica] = fuentesDeCitas(validas(false), '2026-2027', 'hoy', anclas)
+  const [complementaria] = fuentesDeCitas(validas(true), '2026-2027', 'hoy', anclas, new Set(['E1']))
+  const [curricular] = fuentesDeCitas(validas(false, 'curricular'), '2026-2027', 'hoy', new Map())
+  verificar(conDatos.respaldo === 'datos' && claseDeFuente(conDatos) === 'respalda datos del material' && !lexica.respaldo && claseDeFuente(lexica) === 'referencia consultada'
+      && JSON.stringify(complementaria.anclas) === '[]' && !complementaria.respaldo && claseDeFuente(curricular) === 'referencia curricular'
+      && leerFuenteConfirmada(JSON.parse(JSON.stringify(conDatos)))?.tipo === 'acervo' && (leerFuenteConfirmada(JSON.parse(JSON.stringify(conDatos))) as { respaldo?: string }).respaldo === 'datos',
+    '10d. Clases de fuente: respalda datos solo con un dato demostrado y anclado; una coincidencia léxica es referencia consultada; la complementaria de otro grado nunca recibe anclas ni respaldo; programas y planes son referencia curricular; el respaldo se conserva al leer la fuente guardada')
+  const notas = fuentesConEnlace([lexica, complementaria]).map((e) => e.grupo?.nota ?? '')
+  verificar(notas[0].includes('referencia consultada') && !notas.some((n) => /verificad|respalda datos/.test(n)) && fuentesConEnlace([conDatos])[0].grupo?.nota?.includes('respalda datos del material') === true && fuentesConEnlace([conDatos])[0].url === frag.url,
+    '10e. La lista de fuentes muestra la clase de cada una con su enlace oficial clicable; ninguna coincidencia léxica se presenta como verificación')
+  // Respaldo de datos demostrado frente a coincidencia léxica (mismo verificador).
+  const MAT = '✏️ REACTIVOS\n\n1. ¿En qué año inició la Revolución Mexicana?\na) 1810\nb) 1910\nc) 1917\nRespuesta: b\nExplicación: La Revolución Mexicana inició en 1910 con el llamado de Madero a levantarse en armas.'
+  const lineaE = MAT.split('\n').find((l) => l.startsWith('Explicación:'))!
+  const ev = (respaldo: string) => evaluarEvidencias([{ clave: 'E1', fuente: 'x@1', procedencia: 'acervo', oracion: lineaE, respaldo }], MAT).evaluadas
+  const conDato = ev('La Revolución Mexicana inició en 1910, cuando Madero llamó a levantarse en armas.')
+  const MAT2 = '✏️ REACTIVOS\n\n1. ¿Qué buscaban los campesinos durante la Revolución Mexicana?\na) Tierras\nb) Fábricas\nRespuesta: a\nExplicación: Los campesinos buscaban recuperar las tierras de sus pueblos durante la Revolución Mexicana.'
+  const lineaL = MAT2.split('\n').find((l) => l.startsWith('Explicación:'))!
+  const sinDato = evaluarEvidencias([{ clave: 'E1', fuente: 'x@1', procedencia: 'acervo', oracion: lineaL, respaldo: 'Durante la Revolución Mexicana los campesinos de muchos pueblos reclamaron sus tierras.' }], MAT2).evaluadas
+  verificar(conDato[0]?.valida && conDato[0].datos === true && conRespaldoDeDatos(conDato, 'clave').has('E1') && sinDato[0]?.valida && !sinDato[0].datos && !conRespaldoDeDatos(sinDato, 'clave').size,
+    '10f. Evidencia que respalda una afirmación concreta: solo una cita aceptada cuyo dato aparece en la misma oración de la fuente; la coincidencia de vocabulario, aunque válida, no')
+  // Ediciones: la referencia pertinente se conserva sin respaldo; la que ya no lo es, se retira.
+  const anterior = MAT, nuevo = MAT.replace('1. ¿En qué año', '1. ¿En qué año exactamente')
+  const ref = { ...complementaria }
+  const pert = heredarFuentes([ref as never], anterior, nuevo, null, false, new Set([`${frag.identidad}@${frag.pagina}`]))
+  const noPert = heredarFuentes([ref as never], anterior, nuevo, null, false, new Set())
+  const perdida = heredarFuentes([{ ...conDatos, anclas: ['1:no-existe'] } as never], anterior, nuevo, null, false, new Set([`${frag.identidad}@${frag.pagina}`]))
+  verificar(pert.heredadas.length === 1 && JSON.stringify(pert.heredadas[0].anclas) === '[]' && !(pert.heredadas[0] as { respaldo?: string }).respaldo && !noPert.heredadas.length
+      && perdida.heredadas.length === 1 && JSON.stringify(perdida.heredadas[0].anclas) === '[]' && !(perdida.heredadas[0] as { respaldo?: string }).respaldo,
+    '10g. Edición: una referencia (complementaria o consultada) sigue mientras la recuperación del turno la vuelva a encontrar pertinente, sin anclas ni respaldo atribuido; sin pertinencia se retira; un respaldo cuyas anclas no sobreviven nunca se conserva')
+  // Transparencia: estado de la entrega distinto de los defectos.
+  verificar(leerCalidad({ revision: 'no_realizada' })?.revision === 'no_realizada' && leerCalidad({ revision: 'parcial' }) === null && leerCalidad({ revision: 'no_realizada', cobertura: 50 }) === null && leerCalidad({}) === null
+      && avisosDeCalidad({ revision: 'no_realizada' })[0].includes('no significa que tenga errores') && !avisosDeCalidad({ revision: 'no_realizada', fuentes: 'solo_referencias' }).some((t) => /\d|%|timeout|revisadas/i.test(t)),
+    '10h. Estado de calidad cerrado (revisión no realizada; fuentes sin respaldo o solo de consulta): sin porcentajes, contadores ni términos técnicos; la revisión no realizada nunca se presenta como error')
+  const conMarca = mensajeDeRespuesta(`📝 EXAMEN\n\n1. ¿Cuánto es 1 + 1?\na) 2\nb) 3${marcadorCalidad({ fuentes: 'sin_respaldo' })}`)
+  verificar(conMarca?.calidad?.fuentes === 'sin_respaldo' && !conMarca.texto.includes('CALIDAD') && /\.\.\.\(f\.contenido \?\? \{\}\)/.test(readFileSync('lib/asistente/persistencia.ts', 'utf8')) && /calidadRecuperada/.test(readFileSync('lib/asistente/AsistenteService.ts', 'utf8')),
+    '10i. Recuperación: el estado viaja en el marcador del turno (texto crudo) y en mensajes_chat.contenido.calidad; al recargar, la fila completa vuelve al mensaje y un turno duradero recuperado lo conserva')
+  const soloDuda = advertenciaDeResiduales([{ reactivo: 5, defecto: 'afirmacion_dudosa' }])!
+  const mixta = advertenciaDeResiduales([{ reactivo: 5, defecto: 'afirmacion_dudosa' }, { reactivo: 2, defecto: 'opciones_equivalentes' }])!
+  verificar(!soloDuda.includes('Revisa antes de usar') && soloDuda.includes('Conviene verificar una afirmación del reactivo 5') && mixta.startsWith('Revisa antes de usar: el reactivo 2 tiene opciones con el mismo valor') && mixta.includes('Conviene verificar una afirmación del reactivo 5'),
+    '10j. Incertidumbre relevante separada de los defectos confirmados: «Conviene verificar…» nunca bajo «Revisa antes de usar»')
+  const panel = readFileSync('components/Asistente/AsistentePanel.tsx', 'utf8')
+  verificar(/avisosDeCalidad\(m\.calidad\)/.test(panel) && /advertenciaDeResiduales\(m\.residuales\)/.test(panel),
+    '10k. El aviso de calidad se presenta en el mismo lugar que la advertencia existente (sin paneles, botones ni flujos nuevos)')
+}
 
 console.log('')
 if (fallos) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }

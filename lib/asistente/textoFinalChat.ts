@@ -10,6 +10,7 @@
 
 import { extraerMarcadorRecuperado } from './documentos'
 import { leerFuentesConfirmadas, type FuenteConfirmada } from './fuentesConfirmadas'
+import { leerCalidad, type CalidadEntrega } from '../verificacion/avisosCalidad'
 import { INICIOS_MARCADOR_OPERACION, leerProgresoOperacion, sinProgresoParcial } from './progresoOperacion'
 import type { ArchivoGeneradoInfo } from './tipos'
 import { LIMITES_PRESENTACION, type Presentacion } from '../presentacion/contrato'
@@ -36,7 +37,7 @@ export function extraerTextoFinal(respuesta: string): { texto: string; textoFina
 // (completos o a medias) ni un inicio de marcador cortado al final del
 // fragmento ("[[TEXTO_FI", "[[TUR"), que nunca debe verse ni un instante.
 // Los marcadores de progreso de una operación (progresoOperacion.ts) tampoco.
-const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[RESIDUALES:', '[[PRESENTACION:', '[[VERSION_DE:', '[[DERIVADO_DE:', ...INICIOS_MARCADOR_OPERACION]
+const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[RESIDUALES:', '[[CALIDAD:', '[[PRESENTACION:', '[[VERSION_DE:', '[[DERIVADO_DE:', ...INICIOS_MARCADOR_OPERACION]
 export function sinTextoFinalParcial(texto: string): string {
   const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_PRESENTACION, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '')
   for (let n = Math.min(Math.max(...INICIOS_MARCADOR.map((m) => m.length)) - 1, sinMarcador.length); n > 0; n--) {
@@ -138,7 +139,7 @@ export function archivoSinTokenVistaPrevia(archivo: ArchivoGeneradoInfo): Archiv
 // sus tarjetas de archivo/contenido, sin tokens de vista previa. null si
 // quedan marcadores que dependen del estado del cliente (navegación,
 // propuesta de lista, perfil, proceso): esos mensajes los guarda el cliente.
-export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string; versionDe?: string; derivadoDe?: string; presentaciones?: Presentacion[]; residuales?: Residual[] }
+export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string; versionDe?: string; derivadoDe?: string; presentaciones?: Presentacion[]; calidad?: CalidadEntrega; residuales?: Residual[] }
 export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
   // Progreso de la operación: nunca es parte del mensaje; una operación
   // fallida no tiene mensaje.
@@ -146,7 +147,8 @@ export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
   if (progreso.error !== null) return null
   // Presentaciones (MPI): se quitan SIEMPRE del texto, válidas o no, antes de
   // buscar marcadores restantes; una inválida nunca deja al mensaje sin texto.
-  const { texto: sinResiduales, residuales } = extraerResiduales(progreso.texto)
+  const { texto: sinCalidad, calidad } = extraerCalidad(progreso.texto)
+  const { texto: sinResiduales, residuales } = extraerResiduales(sinCalidad)
   const { texto: sinFuentes, fuentesConfirmadas } = extraerFuentesConfirmadas(sinResiduales)
   const { texto: sinPresentaciones, presentaciones } = extraerPresentaciones(sinFuentes, fuentesConfirmadas ?? [])
   const { texto: sinDerivado, derivadoDe } = extraerDerivadoDe(sinPresentaciones)
@@ -165,6 +167,7 @@ export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
     ...(derivadoDe ? { derivadoDe } : {}),
     ...(presentaciones ? { presentaciones } : {}),
     ...(residuales ? { residuales } : {}),
+    ...(calidad ? { calidad } : {}),
   }
 }
 
@@ -203,6 +206,23 @@ export function extraerFuentesConfirmadas(respuesta: string): { texto: string; f
 // objetivos que el material definitivo conserva. El servidor los envía al
 // cierre con [[RESIDUALES:base64(json)]]; el cliente los quita del texto y
 // los guarda como metadata del mensaje. Nunca se ven ni se copian.
+// Estado de calidad de la entrega (lib/verificacion/avisosCalidad.ts): no es un
+// defecto ni un residual. Mismo cierre que los residuales: el cliente lo quita
+// del texto y lo conserva como metadata del mensaje; el servidor lo guarda.
+export const PATRON_CALIDAD = /\n*\[\[CALIDAD:([^\]]*)(\]\])?/
+export function marcadorCalidad(calidad: CalidadEntrega | null): string {
+  const c = leerCalidad(calidad)
+  return c ? `\n\n[[CALIDAD:${base64Utf8(JSON.stringify(c))}]]` : ''
+}
+export function extraerCalidad(respuesta: string): { texto: string; calidad?: CalidadEntrega } {
+  const match = respuesta.match(PATRON_CALIDAD)
+  if (!match) return { texto: respuesta }
+  const texto = respuesta.replace(PATRON_CALIDAD, '')
+  try {
+    const calidad = leerCalidad(JSON.parse(decodificarBase64Utf8(match[1])))
+    return calidad ? { texto, calidad } : { texto }
+  } catch { return { texto } }
+}
 export const PATRON_RESIDUALES = /\n*\[\[RESIDUALES:([^\]]*)(\]\])?/
 export function marcadorResiduales(residuales: Residual[]): string {
   return residuales.length ? `\n\n[[RESIDUALES:${base64Utf8(JSON.stringify(residuales))}]]` : ''

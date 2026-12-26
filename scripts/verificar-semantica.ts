@@ -6,6 +6,7 @@
 // 22-dic-2026), sin red ni costo:
 //   npx tsx scripts/verificar-semantica.ts
 
+import { APIConnectionTimeoutError } from '@anthropic-ai/sdk'
 import { readFileSync, readdirSync } from 'node:fs'
 import { INSTRUCCION_PRECISION_EDUCATIVA } from '../lib/acervo/evidencia'
 import { senalesDeRevision } from '../lib/acervo/riesgo'
@@ -224,6 +225,90 @@ type Llamada = { params: { model: string; max_tokens: number; system: string; ou
     const dis = seleccionConceptual(MAT, { perfil: P, evaluadas: [{ ...ev(false, 'distractor', 'La infiltración del agua de lluvia en el suelo alimenta los mantos acuíferos del cielo.')[0], oracion: 'c) Infiltración', papel: 'distractor' as const }] })
     verificar(u(dis).razones.includes('distractor_con_evidencia') === false && u(dis).estadoEvidencia === 'sin_evidencia',
       '9c. Un distractor sin coincidencia sustancial con la fuente no se trata como evidencia (no se atribuye respaldo a distractores)')
+  }
+
+  // 10. Fuente estructural canónica y fortalecimiento del motor (materiales reales del 25-dic y sintéticos)
+  {
+    const { estructuraDe, patronesDeOpciones, residualesDeTexto } = { ...(await import('../lib/verificacion/reactivos')), residualesDeTexto: residualesDe }
+    const { renglonesEstructurales, evaluarEvidencias } = await import('../lib/acervo/anclas')
+    const { fuentesDeCitas } = await import('../lib/acervo/citas')
+    const { seleccionConceptual: sel } = await import('../lib/verificacion/seleccionConceptual')
+    const { revisionSemanticaLocalizada, lineaRevisionSemantica, estadoDeRevision } = await import('../lib/chat/edicionParcial')
+    const { CRITERIOS_CALIDAD, BLOQUE_CALIDAD_VERIFICABLE } = await import('../lib/verificacion/criterios')
+    const E = (n: string) => readFileSync(`scripts/fixtures/estructura/${n}.txt`, 'utf8')
+    const T1 = E('r28-t1-ciencias-fotosintesis-5'), T2 = E('r28-t2-matematicas-proporcionalidad-6'), T3 = E('r28-t3-lenguajes-narrativos-4'), T4 = E('r28-t4-historia-revolucion-5')
+    const papeles = (t: string) => renglonesEstructurales(t).filter((r) => t.slice(r.inicio, r.fin).trim())
+    // Completo: enunciado, 4 opciones, clave con letra existente y explicación (en línea o en la sección de claves).
+    const completo = (t: string, n: number) => { const rs = estructuraDe(t).reactivos; const ex = renglonesEstructurales(t).filter((x) => x.papel === 'explicacion' && t.slice(x.inicio, x.fin).trim()); return rs.length === n && rs.every((r) => r.opciones.size === 4 && r.claves.some((c) => c.letra && r.opciones.has(c.letra)) && ex.some((x) => x.reactivo === r.numero)) }
+    const lineasDe = (t: string, papel: string) => papeles(t).filter((r) => r.papel === papel).map((r) => t.slice(r.inicio, r.fin))
+    verificar(completo(T1, 10) && lineasDe(T1, 'explicacion').length === 10 && lineasDe(T1, 'explicacion').every((l) => l.startsWith('Explicación:')) && !lineasDe(T1, 'enunciado').some((l) => l.startsWith('Explicación:')),
+      '10a. T1 (Ciencias): los 10 reactivos completos (enunciado, 4 opciones, clave y explicación); las explicaciones en línea son «explicacion», nunca enunciado')
+    const fragmentos3 = papeles(T3).filter((r) => r.papel === 'enunciado' && r.motivo === 'fragmento')
+    verificar(completo(T3, 10) && fragmentos3.length >= 15 && papeles(T3).filter((r) => r.papel === 'enunciado' && /:\s*$/.test(T3.slice(r.inicio, r.fin))).every((r) => r.proposicion === null) && fragmentos3.every((r) => r.proposicion === null) && lineasDe(T3, 'enunciado').filter((l) => /^¿/.test(l)).length === 10 && !papeles(T3).some((r) => r.papel === 'fuera' && estructuraDe(T3).reactivos.some((x) => r.inicio >= x.inicio && r.inicio < x.fin)),
+      '10b. T3 (Lenguajes): los 10 reactivos con fragmento, pregunta separada por líneas en blanco, opciones, clave de una sola letra y explicación; los fragmentos e instrucciones no son afirmaciones del material')
+    const s4 = sel(T4, { perfil: { tipos: ['evaluacion_con_claves', 'factual', 'conceptual'], riesgo: 'alto' } as never, evaluadas: [], soloReactivos: true })
+    verificar(completo(T4, 10) && s4.seleccionadas.length > 0 && s4.seleccionadas.every((u) => u.reactivo !== null && u.tokens > 40) && s4.unidades.filter((u) => u.reactivo !== null).length === 10,
+      '10c. T4 (Historia): los 10 reactivos completos; la selección solo toma reactivos completos y la prosa no consume su presupuesto')
+    verificar(!residualesDeTexto(T2).some((r) => r.reactivo === 9) && !auditarReactivos(T2).problemas.some((p) => p.numero === 9) && completo(T2, 12),
+      '10d. T2 (Matemáticas): desaparece el falso positivo de R9 «(descuento ÷ precio original) × 100 = (90 ÷ 600) × 100 = 15 %»; los 12 reactivos completos')
+    // Sintéticos independientes: formatos equivalentes y casos ambiguos.
+    const multilinea = '✏️ REACTIVOS\n\n1. Observa la tabla:\n\n| Kilos | Precio |\n| 2 | 30 |\n| 4 | 60 |\n\n¿Cuánto cuestan 6 kilos?\n\na) 80\nb) 90\nc) 100\nd) 120\n\n2. ¿Qué describe mejor un ecosistema?\na) Un lugar donde viven\n   seres vivos que se relacionan entre sí y con su entorno\nb) Un grupo de animales\nc) Un tipo de clima\nd) Una montaña\n\n🔑 CLAVE\n\n1. b\nPorque 6 kilos cuestan 15 por kilo × 6 = 90.\n2. a'
+    const m = estructuraDe(multilinea).reactivos
+    verificar(m.length === 2 && m[0].opciones.size === 4 && m[0].enunciado.includes('¿Cuánto cuestan 6 kilos?') && m[0].enunciado.includes('| 2 | 30 |') && m[0].claves.some((c) => c.letra === 'b')
+        && m[1].opciones.get('a')!.texto.includes('se relacionan entre sí') && multilinea.slice(m[1].opciones.get('a')!.inicio, m[1].opciones.get('a')!.fin).endsWith('con su entorno') && m[1].claves.some((c) => c.letra === 'a'),
+      '10e. Sintéticos: tabla y pregunta en párrafos separados dentro del enunciado, opción de varias líneas (con su posición exacta), claves agrupadas de una sola letra')
+    const ambiguo = '✏️ REACTIVOS\n\n1. Explica con tus palabras qué es la fotosíntesis.\n\nEsta actividad se califica con la rúbrica de la página siguiente y se entrega el viernes.\n\n2. ¿Cuál es la capital de Nayarit?\na) Tepic\nb) Guadalajara\nc) Colima\nRespuesta: a\nExplicación: Tepic es la capital del estado.\n\nRecuerda revisar tu ortografía antes de entregar.'
+    const g = estructuraDe(ambiguo).reactivos
+    verificar(g.length === 2 && !g[0].enunciado.includes('rúbrica') && g[0].fin < ambiguo.indexOf('Esta actividad') && g[1].claves.some((c) => c.letra === 'a') && (g[1].partes ?? []).some((p) => p.papel === 'explicacion') && g[1].fin < ambiguo.indexOf('Recuerda revisar'),
+      '10f. Casos ambiguos: una pregunta abierta no absorbe la prosa que la sigue (no llegan opciones antes del siguiente reactivo) ni la explicación absorbe una indicación final separada')
+    // Conservación: la lectura no altera el texto ni las posiciones.
+    const zonasOk = [T1, T2, T3, T4].every((t) => zonasDeReactivos(t).every((z) => z.inicio >= 0 && z.fin <= t.length && z.inicio < z.fin) && estructuraDe(t).reactivos.every((r) => [...r.opciones.values()].every((o) => t.slice(o.inicio, o.fin).includes(o.texto.split(' ')[0]))))
+    verificar(zonasOk, '10g. Posiciones exactas: zonas dentro del texto y cada opción ubicada en su renglón real (la lectura no altera el contenido)')
+    // Igualdades: completas o no comprobables.
+    const ig1 = igualdadesDe('Porcentaje = (90 ÷ 600) × 100 = 15'), ig2 = igualdadesDe('Total = 3 × 4 = 13'), ig3 = igualdadesDe('(precio ÷ 2) × 100 = 50 × 100 = 5000 %')
+    verificar(ig1.verificadas === 1 && !ig1.incorrectas.length && ig2.incorrectas.length === 1 && !ig3.incorrectas.length && ig3.noComprobables >= 1,
+      '10h. Igualdades: con un rótulo verbal se comprueba la cadena numérica completa (correcta o incorrecta); una cadena truncada por una expresión no interpretada es «no comprobable», nunca incorrecta')
+    // Evidencia: ausencia ≠ contradicción; datos del ejercicio; complementaria sin anclas.
+    const MAT = '✏️ REACTIVOS\n\n1. ¿Qué proceso ocurre cuando el vapor de agua se enfría en las nubes?\na) Evaporación\nb) Condensación\nc) Fusión\nRespuesta: b\nExplicación: Cuando el vapor de agua se enfría en las nubes se condensa en gotas y no regresa al suelo sin lluvia.'
+    const linea = MAT.split('\n').find((l) => l.startsWith('Explicación:'))!
+    const ev = (motivo: string, respaldo: string) => [{ clave: 'E1', fuente: 'x@1', procedencia: 'acervo' as const, oracion: linea, respaldo, valida: false, motivo, ancla: null, papel: 'explicacion' as const }]
+    const u1 = (x: ReturnType<typeof sel>) => x.unidades.find((y) => y.reactivo === 1)!
+    const P = { tipos: ['conceptual'], riesgo: 'alto' } as never
+    const sinDato = sel(MAT, { perfil: P, evaluadas: ev('dato sin respaldo en una misma oración del fragmento: 1950', 'Los libros del ciclo escolar explican el ciclo del agua para todos los grados.') as never })
+    const negacionDebil = sel(MAT, { perfil: P, evaluadas: ev('polaridad', 'El agua cambia de estado con la temperatura en muchos lugares del planeta y del país.') as never })
+    verificar(u1(sinDato).estadoEvidencia === 'evidencia_insuficiente' && !u1(sinDato).critica && u1(negacionDebil).estadoEvidencia === 'evidencia_insuficiente' && !u1(negacionDebil).critica,
+      '10i. Una cita rechazada no es contradicción: dato ausente del fragmento o negación que la fuente no trata → evidencia insuficiente, no crítica')
+    const MAT2 = '✏️ REACTIVOS\n\n1. Si 3 cuadernos cuestan $24, ¿cuánto cuestan 7 cuadernos?\na) $48\nb) $56\nc) $63\nRespuesta: b\nExplicación: El precio unitario es $24 ÷ 3 = $8; entonces 7 × $8 = $56, porque la relación entre cantidad y precio es proporcional.'
+    const l2 = MAT2.split('\n').find((l) => l.startsWith('Explicación:'))!
+    const ev2 = evaluarEvidencias([{ clave: 'E1', fuente: 'x@1', procedencia: 'acervo', oracion: l2, respaldo: 'Cuando dos cantidades son proporcionales, la relación entre cantidad y precio se conserva: si una aumenta, la otra aumenta en la misma razón y el precio unitario no cambia.' }], MAT2).evaluadas
+    verificar(ev2.length === 1 && !/dato sin respaldo/.test(ev2[0].motivo ?? ''),
+      '10j. Los valores de un problema inventado (operan dentro del reactivo) no se exigen en la fuente: su fundamento curricular puede respaldarse')
+    const pieza = (complementaria: boolean) => new Map([['E1', { clave: 'E1', extracto: '', complementaria, fragmento: { identidad: 'edu:sep:x', titulo: 'Libro', institucion: 'SEP', url: 'https://conocetuslibros.sep.gob.mx/x.pdf', pagina: 5, ciclo: '2026-2027', autoridad: 'factual', encabezado: '', texto: '' } }]]) as never
+    const anclas = new Map([['E1', ['1:abc']]])
+    const [comp] = fuentesDeCitas(pieza(true), '2026-2027', 'hoy', anclas), [prop] = fuentesDeCitas(pieza(false), '2026-2027', 'hoy', anclas)
+    verificar(JSON.stringify(comp.anclas) === '[]' && /no respalda afirmaciones concretas/.test(comp.nota ?? '') && JSON.stringify(prop.anclas) === '["1:abc"]',
+      '10k. Una fuente complementaria de otro grado se presenta como referencia, sin anclas (nunca respaldo específico ni herencia); la del grado conserva su respaldo')
+    // Admisión realista y cobertura (una sola llamada, sin reintentos).
+    const s1 = sel(T1, { perfil: { tipos: ['evaluacion_con_claves', 'tecnico_cientifico', 'conceptual'], riesgo: 'alto' } as never, evaluadas: [], soloReactivos: true })
+    const responde = (omitir: number | null) => { const llamadas: number[][] = []; const cliente = { messages: { create: async (p: { messages: { content: string }[] }) => { const ns = [...p.messages[0].content.matchAll(/### Reactivo (\d+)\n/g)].map((x) => Number(x[1])); llamadas.push(ns); return { content: [{ type: 'text', text: JSON.stringify({ reactivos: ns.filter((n) => n !== omitir).map((numero) => ({ numero, veredicto: 'legitimo', dimension: 'conceptual', motivo: 'sin_defecto', problema: '', resolucion: 'no_aplica', impacto: 'ninguno', zonas: [] })) }) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } } } } } as never; return { cliente, llamadas } }
+    const todo = { ...s1, seleccionadas: s1.unidades.filter((u) => u.reactivo !== null) }
+    const a = responde(null)
+    const ra = await revisionSemanticaLocalizada(a.cliente, T1, { seleccion: todo })
+    const b = responde(s1.seleccionadas[0].reactivo)
+    const rb = await revisionSemanticaLocalizada(b.cliente, T1, { seleccion: s1 })
+    const tiempo = { messages: { create: async () => { throw new APIConnectionTimeoutError() } } } as never
+    const rc = await revisionSemanticaLocalizada(tiempo, T1, { seleccion: s1 })
+    const la = lineaRevisionSemantica(ra, 'chat'), lb = lineaRevisionSemantica(rb, 'chat'), lc = lineaRevisionSemantica(rc, 'chat')
+    verificar(a.llamadas.length === 1 && a.llamadas[0].length < 10 && ra.tiempoEstimadoMs <= 14_000 && ra.omitidos.limite > 0 && /elegibles=10 enviadas=\d+ no_revisadas=0/.test(la) && estadoDeRevision(ra) === 'parcial'
+        && b.llamadas.length === 1 && /no_revisadas=1/.test(lb) && estadoDeRevision(rb) === 'parcial' && !/cobertura=100/.test(lb)
+        && /timeout=1/.test(lc) && /revisadas=0/.test(lc) && estadoDeRevision(rc) === 'no_realizada',
+      '10l. Admisión por tiempo estimado (tokens, complejidad y rendimiento observado): los 10 reactivos de T1 no se envían juntos; una sola llamada; una unidad sin veredicto nunca cuenta como revisada (cobertura parcial); tiempo agotado → revisión no realizada, nada revisado')
+    // Calidad pedagógica preventiva (observación, sin advertencias).
+    const comparables = CRITERIOS_CALIDAD.find((c) => c.id === 'opciones_comparables')
+    const p4 = patronesDeOpciones(T4)
+    verificar(!!comparables && !comparables.defectos.length && BLOQUE_CALIDAD_VERIFICABLE.includes(comparables.texto) && /sin forzar una distribución exacta/.test(comparables.texto) && /calificadores absolutos/.test(BLOQUE_CALIDAD_VERIFICABLE) && /fragmentos originales, no adaptes obras conocidas/.test(BLOQUE_CALIDAD_VERIFICABLE)
+        && p4.total === 10 && p4.correctaMasLarga >= 7 && !residualesDeTexto(T4).length,
+      '10m. Criterios preventivos en el catálogo único (reparto de claves sin distribución rígida, opciones comparables, calificadores, originalidad); la pista de la opción más larga se mide (T4: correcta más larga en la mayoría) sin advertencia ni residual')
   }
 
   console.info('')

@@ -42,6 +42,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { marcadorTurno as marca, mensajeDeRespuesta, textoVisibleDeRespuesta, type MarcaTurno } from '../asistente/textoFinalChat'
 import { leerFuentesConfirmadas } from '../asistente/fuentesConfirmadas'
 import { leerResiduales } from '../verificacion/advertencia'
+import { leerCalidad } from '../verificacion/avisosCalidad'
 import { presentacionesActivas } from '../presentacion/contrato'
 import { ejecutarEnTurno, type ContextoTurno } from './contextoTurno'
 
@@ -293,7 +294,10 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     // Residuales del material definitivo (calculados por la ruta tras todas las
     // reparaciones; nunca del cliente ni del texto): con el mensaje.
     const residuales = mensaje ? leerResiduales(contexto.residuales ?? []) : []
-    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}) } : null
+    // Estado de calidad de la entrega (no un defecto: revisión no realizada,
+    // fuentes solicitadas sin respaldo), calculado por la ruta: con el mensaje.
+    const calidad = mensaje ? leerCalidad(contexto.calidad ?? null) : null
+    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length || calidad ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}), ...(calidad ? { calidad } : {}) } : null
     // Un borrador de ajuste sin mensaje no se podría aprobar: no es un resultado utilizable.
     if (protocolo === 1 && contexto.ajuste && visible === null) {
       await fallar('error_persistencia', crudo, 'borrador de ajuste sin texto final')
@@ -310,6 +314,16 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     })
     let enviado = contenido
     let r = await completarCon(enviado)
+    // Una base sin la migración del estado de calidad (20261229000000, pendiente)
+    // rechaza la clave: el mensaje se guarda sin ella (atómico) y el cliente la
+    // conserva del marcador del turno.
+    if (r.error && calidad && enviado) {
+      console.warn(`[TURNO] calidad rechazada al guardar (${r.error.message}); se guarda el mensaje sin ella`)
+      const sinCalidad: Record<string, unknown> = { ...enviado }
+      delete sinCalidad.calidad
+      enviado = Object.keys(sinCalidad).length ? sinCalidad as typeof contenido : null
+      r = await completarCon(enviado)
+    }
     // Una base sin la migración de residuales (20261226000000) rechaza la
     // clave: el mensaje se guarda sin ellos (atómico: el intento rechazado no
     // dejó nada) y el cliente los conserva del marcador como metadata.

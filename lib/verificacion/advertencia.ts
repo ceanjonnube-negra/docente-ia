@@ -92,6 +92,14 @@ export function advertenciaDeResiduales(residuales: readonly Residual[] | null |
     const d = DEL_REACTIVO[r.defecto]
     if (d) porReactivo.set(r.reactivo, [...new Set([...(porReactivo.get(r.reactivo) ?? []), d])])
   }
-  const partes = [...[...porReactivo].sort(([a], [b]) => a - b).map(([n, ds]) => `el reactivo ${n} ${ds.join(' y ')}`), ...material]
-  return partes.length ? `Revisa antes de usar: ${partes.join('; ')}. Puedes pedirme que lo corrija.` : null
+  // Una afirmación que conviene verificar es una INCERTIDUMBRE relevante, no un
+  // defecto confirmado: va aparte, sin «Revisa antes de usar».
+  const DUDOSA_R = DEL_REACTIVO.afirmacion_dudosa!, DUDOSA_M = DEL_MATERIAL.afirmacion_dudosa!
+  const dudosas = [...porReactivo].filter(([, ds]) => ds.includes(DUDOSA_R)).map(([n]) => n).sort((a, b) => a - b)
+  const defectos = [...porReactivo].map(([n, ds]) => [n, ds.filter((d) => d !== DUDOSA_R)] as const).filter(([, ds]) => ds.length).sort(([a], [b]) => a - b)
+  const partes = [...defectos.map(([n, ds]) => `el reactivo ${n} ${ds.join(' y ')}`), ...material.filter((d) => d !== DUDOSA_M)]
+  const duda = dudosas.length ? `Conviene verificar ${dudosas.length === 1 ? `una afirmación del reactivo ${dudosas[0]}` : `afirmaciones de los reactivos ${dudosas.slice(0, -1).join(', ')} y ${dudosas[dudosas.length - 1]}`}: no pude confirmar su exactitud.`
+    : material.includes(DUDOSA_M) ? 'Conviene verificar una afirmación del material: no pude confirmar su exactitud.' : ''
+  const defecto = partes.length ? `Revisa antes de usar: ${partes.join('; ')}. Puedes pedirme que lo corrija.` : ''
+  return [defecto, duda].filter(Boolean).join(' ') || null
 }

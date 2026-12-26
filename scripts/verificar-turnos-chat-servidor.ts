@@ -11,8 +11,8 @@ import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { conTurnoDuradero, huellaSolicitud, MENSAJE_CONVERSACION_OCUPADA, PLAZO_TURNO_SEGUNDOS, textoVisibleDeRespuesta, type DependenciasTurno } from '../lib/chat/turnosChat'
 import { registrarAjuste } from '../lib/planeacion/modificarPlaneacion'
-import { diferirFuentesAlTurno, diferirResidualesAlTurno } from '../lib/chat/contextoTurno'
-import { extraerMarcadorTurno, marcadorFuentesConfirmadas, marcadorResiduales } from '../lib/asistente/textoFinalChat'
+import { diferirCalidadAlTurno, diferirFuentesAlTurno, diferirResidualesAlTurno } from '../lib/chat/contextoTurno'
+import { extraerMarcadorTurno, marcadorCalidad, marcadorFuentesConfirmadas, marcadorResiduales, mensajeDeRespuesta } from '../lib/asistente/textoFinalChat'
 
 let fallos = 0
 function verificar(condicion: boolean, nombre: string) {
@@ -336,6 +336,38 @@ async function main() {
     const ultimo = sinMigracion.servidor.filter((x) => x.nombre === 'completar_turno_chat').pop()?.args.p_contenido as Record<string, unknown> | null
     verificar(intentos === 2 && extraerMarcadorTurno(t3).turno?.estado === 'completado' && !ultimo?.residuales && (ultimo?.fuentesConfirmadas as unknown[])?.length === 1,
       '8c. Base sin la migración de residuales: un reintento atómico sin ellos que CONSERVA las fuentes; el mensaje se guarda')
+    // Estado de calidad de la entrega (no un defecto): mismo contrato que los residuales.
+    const CAL = { revision: 'no_realizada' as const, fuentes: 'solo_referencias' as const }
+    const conCalidad = (diferir: boolean) => ({ procesar: async () => new Response(new ReadableStream({
+      async start(c) {
+        await espera(5)
+        c.enqueue(new TextEncoder().encode('📝 EXAMEN\n\n1. ¿Cuánto es 1 + 1?\na) 2\nb) 3'))
+        if (diferir) { diferirResidualesAlTurno(RES); diferirCalidadAlTurno(CAL) }
+        c.enqueue(new TextEncoder().encode(marcadorResiduales(RES)))
+        c.enqueue(new TextEncoder().encode(marcadorCalidad(CAL)))
+        c.close()
+      },
+    }), { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }) })
+    const pedirC = (n: number) => peticion({ requestId: `req-calidad-${n}`, mensajeUsuarioId: `${CONV}:msg-c${n}`, protocoloTurno: 1 })
+    const ec = entorno()
+    const tc = await leerTodo(await conTurnoDuradero(pedirC(1), conCalidad(true).procesar, ec.deps))
+    await ec.terminar()
+    const argsC = ec.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args
+    const cont = argsC?.p_contenido as Record<string, unknown> | null
+    const recuperado = mensajeDeRespuesta(String(argsC?.p_texto_crudo ?? ''))
+    verificar(JSON.stringify(cont?.calidad) === JSON.stringify(CAL) && (cont?.residuales as unknown[])?.length === 2 && !String(argsC?.p_texto_final).includes('CALIDAD') && JSON.stringify(recuperado?.calidad) === JSON.stringify(CAL) && extraerMarcadorTurno(tc).turno?.estado === 'completado',
+      '8d. Estado de calidad que difirió la ruta: en la MISMA llamada atómica que los residuales (sin escritor paralelo), fuera del texto guardado y recuperable del texto crudo del turno duradero')
+    const falsoC = entorno()
+    await leerTodo(await conTurnoDuradero(pedirC(2), conCalidad(false).procesar, falsoC.deps))
+    await falsoC.terminar()
+    verificar(falsoC.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args.p_contenido === null, '8e. Un marcador de calidad solo en el texto no se guarda (la fuente de verdad es la ruta)')
+    let intentosC = 0
+    const sinMigracionC = entorno({ completar: async (args) => { intentosC++; return (args.p_contenido as Record<string, unknown> | null)?.calidad ? { data: null, error: { message: 'contenido_invalido' } } : { data: { resultado: 'completado', turno: { id: TURNO, mensaje_asistente_id: `${CONV}:turno-${TURNO}` } }, error: null } } })
+    const t4 = await leerTodo(await conTurnoDuradero(pedirC(3), conCalidad(true).procesar, sinMigracionC.deps))
+    await sinMigracionC.terminar()
+    const ultimoC = sinMigracionC.servidor.filter((x) => x.nombre === 'completar_turno_chat').pop()?.args.p_contenido as Record<string, unknown> | null
+    verificar(intentosC === 2 && extraerMarcadorTurno(t4).turno?.estado === 'completado' && !ultimoC?.calidad && (ultimoC?.residuales as unknown[])?.length === 2,
+      '8f. Base sin la migración del estado de calidad: reintento atómico sin él que CONSERVA los residuales; el mensaje se guarda (el estado sigue en el texto crudo del turno)')
   }
 
   console.log(fallos === 0 ? '\nTodas las pruebas pasaron.' : `\n${fallos} prueba(s) fallaron.`)

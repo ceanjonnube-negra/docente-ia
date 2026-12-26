@@ -1,0 +1,131 @@
+📝 EXAMEN
+Fase: Fase 5
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Proporcionalidad directa, porcentajes y descuentos
+Fecha: _______________
+
+🎯 PROPÓSITO
+Que el alumno identifique relaciones de proporcionalidad directa, calcule porcentajes y descuentos en situaciones de la vida cotidiana, y distinga cuándo dos cantidades son o no directamente proporcionales.
+
+📋 INSTRUCCIONES
+Lee cada pregunta con atención. Elige la opción que consideres correcta y márcala con una X. Solo hay una respuesta correcta por pregunta. Cada reactivo vale 2 puntos.
+
+✏️ REACTIVOS
+
+1. En una papelería, 3 cuadernos cuestan $24. ¿Cuánto costarán 7 cuadernos al mismo precio?
+a) $48
+b) $56
+c) $63
+d) $72
+
+2. Una bicicleta cuesta $1 200. La tienda ofrece un descuento del 25%. ¿Cuánto se ahorra el comprador?
+a) $240
+b) $280
+c) $300
+d) $360
+
+3. En una receta, por cada 2 tazas de harina se necesitan 3 tazas de leche. Si se usan 8 tazas de harina, ¿cuántas tazas de leche se necesitan?
+a) 9
+b) 10
+c) 12
+d) 16
+
+4. ¿Cuál de las siguientes situaciones representa una relación de proporcionalidad directa?
+a) La velocidad de un carro y el tiempo que tarda en llegar a un lugar fijo.
+b) El número de trabajadores y el tiempo que tardan en terminar una obra.
+c) El número de metros de tela comprada y el precio total pagado.
+d) La edad de una persona y el precio del boleto de autobús.
+
+5. En un grupo de 40 alumnos, el 30% participó en el concurso de matemáticas. ¿Cuántos alumnos participaron?
+a) 10
+b) 12
+c) 15
+d) 13
+
+6. Una playera cuesta $350. Si tiene un descuento del 20%, ¿cuál es el precio final que se paga?
+a) $270
+b) $280
+c) $290
+d) $300
+
+7. Alejandro recorre 5 km en 20 minutos caminando a paso constante. ¿Cuántos kilómetros recorrerá en 60 minutos al mismo paso?
+a) 10 km
+b) 12 km
+c) 15 km
+d) 18 km
+
+8. En una tabla de valores se tienen los pares: (2, 6), (4, 12), (6, 18), (8, 24). ¿Qué propiedad confirma que estas cantidades son directamente proporcionales?
+a) La diferencia entre cada par de valores es siempre la misma.
+b) La suma de cada par de valores es constante.
+c) El cociente entre el segundo valor y el primero es siempre igual.
+d) El producto de cada par de valores es siempre igual.
+
+9. Un artículo cuesta $600 y tiene un descuento de $90. ¿Qué porcentaje de descuento se aplicó?
+a) 10%
+b) 12%
+c) 15%
+d) 20%
+
+10. ¿Cuál de estas situaciones NO representa una proporcionalidad directa?
+a) Los litros de gasolina comprados y el dinero pagado.
+b) El número de horas trabajadas y el salario ganado por hora fija.
+c) El número de personas en una fiesta y la cantidad de pizza que le toca a cada una.
+d) El número de cajas y el total de lápices si cada caja trae la misma cantidad.
+
+11. En una tienda, el precio original de unos tenis es $980. Se aplica primero un descuento del 10% y luego otro descuento del 10% sobre el precio ya rebajado. ¿Cuál es el precio final?
+a) $784.80
+b) $793.80
+c) $800.00
+d) $882.00
+
+12. Un mapa tiene una escala de 1 cm = 5 km. Si la distancia entre dos ciudades en el mapa mide 8 cm, ¿cuál es la distancia real entre ellas?
+a) 13 km
+b) 35 km
+c) 40 km
+d) 45 km
+
+📊 PUNTAJE
+
+Cada reactivo correcto vale 2 puntos.
+Puntaje bruto máximo: 24 puntos.
+Calificación sobre 10: puntos obtenidos × 10 ÷ 24.
+
+Ejemplo: si obtienes 18 puntos → 18 × 10 ÷ 24 = 7.5
+
+CLAVE DE RESPUESTAS Y EXPLICACIONES
+
+Reactivo 1 — Respuesta correcta: b) $56
+Si 3 cuadernos cuestan $24, el precio unitario es $24 ÷ 3 = $8. Entonces 7 cuadernos cuestan 7 × $8 = $56. La relación entre cantidad y precio es directamente proporcional.
+
+Reactivo 2 — Respuesta correcta: c) $300
+El 25% de $1 200 es $1 200 × 25 ÷ 100 = $300. Ese es el ahorro del comprador.
+
+Reactivo 3 — Respuesta correcta: c) 12
+La razón es 3 tazas de leche por cada 2 de harina, es decir, el factor es 3/2. Para 8 tazas de harina: 8 × (3/2) = 12 tazas de leche.
+
+Reactivo 4 — Respuesta correcta: c) El número de metros de tela comprada y el precio total pagado.
+Al comprar más metros al mismo precio por metro, el costo total aumenta en la misma proporción: es proporcionalidad directa. Las opciones a) y b) describen proporcionalidad inversa; la d) no implica ninguna relación proporcional.
+
+Reactivo 5 — Respuesta correcta: b) 12
+El 30% de 40 es 40 × 30 ÷ 100 = 12 alumnos.
+
+Reactivo 6 — Respuesta correcta: b) $280
+El descuento es el 20% de $350: $350 × 20 ÷ 100 = $70. El precio final es $350 − $70 = $280.
+
+Reactivo 7 — Respuesta correcta: c) 15 km
+Si en 20 minutos recorre 5 km, en 60 minutos (que es el triple) recorrerá 3 × 5 = 15 km. La relación entre tiempo y distancia a paso constante es directamente proporcional.
+
+Reactivo 8 — Respuesta correcta: c) El cociente entre el segundo valor y el primero es siempre igual.
+En proporcionalidad directa, y ÷ x = k (constante de proporcionalidad). Aquí: 6/2 = 12/4 = 18/6 = 24/8 = 3. Esa constante confirma la proporcionalidad directa.
+
+Reactivo 9 — Respuesta correcta: c) 15%
+Porcentaje de descuento = (descuento ÷ precio original) × 100 = (90 ÷ 600) × 100 = 15%.
+
+Reactivo 10 — Respuesta correcta: c) El número de personas en una fiesta y la cantidad de pizza que le toca a cada una.
+Si hay más personas y la pizza es la misma, a cada una le toca menos: esto es proporcionalidad inversa, no directa. Las demás opciones sí describen relaciones directamente proporcionales.
+
+Reactivo 11 — Respuesta correcta: b) $793.80
+Primer descuento: $980 × 10% = $98; precio intermedio: $980 − $98 = $882. Segundo descuento: $882 × 10% = $88.20; precio final: $882 − $88.20 = $793.80. Los dos descuentos sucesivos del 10% no equivalen a un descuento único del 20%.
+
+Reactivo 12 — Respuesta correcta: c) 40 km
+Si 1 cm representa 5 km, entonces 8 cm representan 8 × 5 = 40 km. La relación entre la medida en el mapa y la distancia real es directamente proporcional.

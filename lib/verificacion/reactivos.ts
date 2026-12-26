@@ -238,6 +238,10 @@ export type Reactivo = {
   claves: Clave[]
   // Operaciones explícitas de su solución o explicación (texto).
   operaciones: string[]
+  // Renglones del bloque que no son opción ni clave, por su función: el
+  // enunciado completo (contexto, fragmento de lectura, tabla y pregunta, con
+  // sus párrafos) y la explicación escrita junto al reactivo.
+  partes?: { papel: 'enunciado' | 'explicacion'; inicio: number; fin: number }[]
 }
 export type Seccion = 'encabezado' | 'enunciado' | 'opcion' | 'respuesta' | 'clave' | 'texto'
 
@@ -252,6 +256,8 @@ const RESPUESTA = /^\s*(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)
 // «Procedimiento: …» o un renglón entre paréntesis tras la respuesta.
 const OPERACION_ESCRITA = /^\s*(?:(?:operaci[oó]n|procedimiento|c[aá]lculo|desarrollo)\s*:\s*(.+?)|\((.+)\))\s*$/i
 const VACIO = /^[\s_.\-–—]*$/
+// Explicación rotulada junto al reactivo («Explicación: …», «Justificación: …»).
+const EXPLICACION = /^\s*(?:explicaci[oó]n|justificaci[oó]n|retroalimentaci[oó]n|argumentaci[oó]n|por\s+qu[eé]|raz[oó]n)\s*:/i
 const RENGLON_CLAVE = new RegExp(String.raw`^\s*${PREFIJO}(\d{1,2})\s*(?:[—–\-.):]\s*|\s+)(.+?)\s*$`, 'i')
 const esTitulo = (l: string) => /^\s*(?:#{1,6}\s|[\p{Extended_Pictographic}])/u.test(l) || (/[A-ZÁÉÍÓÚÑ]{4}/.test(l) && l.trim() === l.trim().toUpperCase() && !/[?¿]/.test(l) && l.trim().length < 70)
 export const esTituloDeClaves = (l: string) => esTitulo(l) && /respuestas?|claves?|soluci[oó]n|solucionario/i.test(l)
@@ -302,13 +308,25 @@ export function estructuraDe(texto: string): Estructura {
   // ¿Las claves de la sección llevan rótulo («Pregunta 1 —»)? null hasta la primera.
   let rotuloDeClaves: boolean | null = null
   let clavesHuerfanas = 0
-  // Tras un renglón vacío, el reactivo sigue solo si continúa con una opción
-  // o su respuesta (p. ej. «1. 3/4 − 1/8 = ___» ⏎ ⏎ «Respuesta: …»); otro
-  // texto ya no le pertenece.
+  // Tras un renglón vacío, el reactivo sigue si continúa con una opción, su
+  // respuesta o su explicación rotulada (p. ej. «1. 3/4 − 1/8 = ___» ⏎ ⏎
+  // «Respuesta: …»), o si aún no tiene opciones y sus opciones llegan antes
+  // del siguiente reactivo o título (enunciado de varios párrafos: fragmento
+  // de lectura, tabla o contexto y, después, la pregunta). Otro texto ya no
+  // le pertenece.
   let trasVacio = false
   const lineas = texto.split('\n')
   const inicios: number[] = []
   { let p = 0; for (const l of lineas) { inicios.push(p); p += l.length + 1 } }
+  // ¿Hay opciones o respuesta antes del siguiente reactivo o título?
+  const opcionesMasAdelante = (i: number) => {
+    for (let j = i; j < lineas.length; j++) {
+      const l = lineas[j]
+      if (j > i && (NUMERADO.test(l) || (esTitulo(l) && !NUMERADO.test(l)))) return false
+      if (OPCION.test(l) || RESPUESTA.test(l)) return true
+    }
+    return false
+  }
   const abrir = (tipo: TipoSeccion, titulo: string, inicio: number) => {
     const ultima = secciones[secciones.length - 1]
     ultima.fin = inicio
@@ -352,7 +370,7 @@ export function estructuraDe(texto: string): Estructura {
     if (n) {
       trasVacio = false
       if (actual) actual.fin = inicio
-      actual = { numero: Number(n[1]), inicio, fin, enunciado: n[2].trim(), opciones: new Map(), apariciones: [], claves: [], operaciones: [] }
+      actual = { numero: Number(n[1]), inicio, fin, enunciado: n[2].trim(), opciones: new Map(), apariciones: [], claves: [], operaciones: [], partes: [{ papel: 'enunciado', inicio, fin }] }
       reactivos.push(actual)
       const s = secciones[secciones.length - 1]
       if (s.tipo === 'otra' || s.tipo === 'encabezado') s.tipo = 'reactivos'
@@ -360,7 +378,9 @@ export function estructuraDe(texto: string): Estructura {
     }
     if (!actual) continue
     if (!linea.trim()) { trasVacio = true; continue }
-    if (trasVacio && !RESPUESTA.test(linea) && !OPCION.test(linea) && !OPERACION_ESCRITA.test(linea) && !/^\s*_{3,}/.test(linea)) { actual = null; trasVacio = false; continue }
+    const fase = actual.claves.some((c) => c.seccion === 'respuesta') ? 'respuesta' : actual.apariciones!.length ? 'opciones' : 'enunciado'
+    if (trasVacio && !RESPUESTA.test(linea) && !OPCION.test(linea) && !OPERACION_ESCRITA.test(linea) && !/^\s*_{3,}/.test(linea)
+      && !(fase !== 'enunciado' && EXPLICACION.test(linea)) && !(fase === 'enunciado' && opcionesMasAdelante(i))) { actual = null; trasVacio = false; continue }
     trasVacio = false
     actual.fin = fin
     const r = linea.match(RESPUESTA)
@@ -369,6 +389,15 @@ export function estructuraDe(texto: string): Estructura {
     if (w) { const v = w[1] ?? w[2]; if (!VACIO.test(v)) actual.operaciones.push(v); continue }
     const o = linea.match(OPCION)
     if (o) { const letra = (o[1] ?? o[2] ?? o[3]).toLowerCase(); actual.apariciones!.push({ letra, texto: o[4], inicio, fin }); actual.opciones.set(letra, { texto: o[4], inicio, fin }); continue }
+    // Renglón sin marca, por su lugar en el reactivo: explicación (rotulada o
+    // tras la respuesta), parte del enunciado (antes de las opciones) o
+    // continuación de la opción anterior (opción de varias líneas).
+    if (EXPLICACION.test(linea) || fase === 'respuesta') { actual.partes!.push({ papel: 'explicacion', inicio, fin }); continue }
+    if (fase === 'enunciado') { actual.enunciado = `${actual.enunciado}\n${linea.trim()}`; actual.partes!.push({ papel: 'enunciado', inicio, fin }); continue }
+    const ultima = actual.apariciones![actual.apariciones!.length - 1]
+    ultima.texto = `${ultima.texto} ${linea.trim()}`; ultima.fin = fin
+    const vigente = actual.opciones.get(ultima.letra)
+    if (vigente && vigente.inicio === ultima.inicio) { vigente.texto = ultima.texto; vigente.fin = fin }
   }
   // El encabezado termina donde empieza el primer reactivo (si está en él).
   const numeros = reactivos.map((r) => r.numero)
@@ -456,6 +485,24 @@ export function zonasDeReactivos(texto: string): { numero: number; inicio: numbe
   claves.forEach((c, i) => zonas.push({ numero: c.numero, inicio: c.inicio, fin: Math.min(claves[i + 1]?.inicio ?? texto.length, finDeSeccion(c.inicio)) }))
   return zonas
 }
+// Patrones de las opciones (observación, nunca defecto ni advertencia): reparto
+// de las claves por letra, racha más larga de la misma letra y reactivos cuya
+// correcta es claramente la opción más larga (pista involuntaria).
+export function patronesDeOpciones(texto: string): { claves: Record<string, number>; racha: number; correctaMasLarga: number; total: number } {
+  const claves: Record<string, number> = {}
+  let racha = 0, actual = 0, previa: string | null = null, correctaMasLarga = 0, total = 0
+  for (const r of reactivosDe(texto)) {
+    const letra = r.claves.find((c) => c.letra)?.letra
+    if (!letra || r.opciones.size < 3 || !r.opciones.has(letra)) continue
+    total++
+    claves[letra] = (claves[letra] ?? 0) + 1
+    actual = letra === previa ? actual + 1 : 1; previa = letra; racha = Math.max(racha, actual)
+    const largo = r.opciones.get(letra)!.texto.trim().length
+    const otras = [...r.opciones].filter(([l]) => l !== letra).map(([, o]) => o.texto.trim().length)
+    if (otras.length && largo > Math.max(...otras) * 1.2) correctaMasLarga++
+  }
+  return { claves, racha, correctaMasLarga, total }
+}
 export const reactivoEnPosicion = (zonas: ReturnType<typeof zonasDeReactivos>, pos: number) => zonas.find((z) => pos >= z.inicio && pos < z.fin)?.numero ?? null
 
 // Palabras con letras latinas mezcladas con letras de otro alfabeto
@@ -481,11 +528,21 @@ const NUM_IG = String.raw`\d+(?:\s*\/\s*\d+)?`
 const TERM_IG = String.raw`(?:\(\s*)*-?\s*${NUM_IG}(?:\s*\))*`
 const EXPR_IG = String.raw`${TERM_IG}(?:\s*[-+*÷]\s*${TERM_IG})*`
 const CADENA_IG = new RegExp(String.raw`(?<![\p{L}\d.,/%°)])(?<!\b(?:de|del|por|entre|veces|aprox(?:imadamente)?)\s+)(${EXPR_IG})((?:\s*=\s*${EXPR_IG})+)(?![\p{L}\d%°(/]|\s*\/|[.,]\d)`, 'giu')
-export function igualdadesDe(texto: string): { verificadas: number; incorrectas: string[] } {
+// Una cadena se juzga solo COMPLETA: si lo que la rodea continúa la expresión
+// (un operador o un paréntesis abierto antes, un operador, «=» o un paréntesis
+// cerrado después) es el fragmento de una expresión que no se interpretó entera
+// («(descuento ÷ precio) × 100 = (90 ÷ 600) × 100 = 15 %»): no comprobable,
+// nunca incorrecta. Antes de un «=» solo se admite un rótulo sin operaciones ni
+// números («Porcentaje = (90 ÷ 600) × 100 = 15»).
+export function igualdadesDe(texto: string): { verificadas: number; incorrectas: string[]; noComprobables: number } {
   let verificadas = 0
+  let noComprobables = 0
   const incorrectas: string[] = []
   const t = plano(texto).replace(/([\d)])\s+x\s+([\d(])/gi, '$1 * $2')
   for (const m of t.matchAll(CADENA_IG)) {
+    const antes = t.slice(0, m.index), despues = t.slice(m.index! + m[0].length)
+    const rotulo = /=\s*$/.test(antes) ? antes.replace(/=\s*$/, '').split(/[=.;:\n]/).pop() ?? '' : null
+    if (/[-+*÷×(]\s*$/.test(antes) || (rotulo !== null && /[\d+*÷×/()-]/.test(rotulo)) || /^\s*(?:[-+*÷×=)]|\/)/.test(despues)) { noComprobables++; continue }
     const partes = m[0].split('=').map((x) => x.trim())
     if (!partes.some((x) => /\d\s*[-+*÷]\s*[\d(-]|\)\s*[-+*÷]/.test(x))) continue
     const valores = partes.map((x) => evaluar(x) ?? racional(x.replace(/[()\s]/g, '')))
@@ -493,7 +550,7 @@ export function igualdadesDe(texto: string): { verificadas: number; incorrectas:
     verificadas++
     if (valores.some((v, i) => i > 0 && !iguales(v, valores[i - 1]))) incorrectas.push(m[0].trim())
   }
-  return { verificadas, incorrectas }
+  return { verificadas, incorrectas, noComprobables }
 }
 
 // Distractores condicionados: una opción que NO es la clave formada por un

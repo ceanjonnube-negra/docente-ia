@@ -8,6 +8,7 @@
 // se puede aprobar. Fuera de un turno (imágenes, archivos, voz, o sin la
 // infraestructura de turnos) todo se escribe como siempre.
 
+import type { CalidadEntrega } from '@/lib/verificacion/avisosCalidad'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
 import type { Presentacion } from '@/lib/presentacion/contrato'
@@ -28,7 +29,7 @@ export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: 
 // que aparezca escrita en el texto generado).
 // residuales: defectos objetivos del material DEFINITIVO (después de todas las
 // reparaciones), calculados por la ruta; se guardan con el mensaje.
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; identidad?: IdentidadTurno }
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; identidad?: IdentidadTurno }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -79,6 +80,15 @@ export function diferirResidualesAlTurno(residuales: Residual[]): boolean {
   const contexto = almacen.getStore()
   if (!contexto) return false
   contexto.residuales = residuales
+  return true
+}
+
+// true: el estado de calidad de la entrega (no un defecto) queda para
+// completar_turno_chat (el último cálculo gana); false: no hay turno.
+export function diferirCalidadAlTurno(calidad: CalidadEntrega | null): boolean {
+  const contexto = almacen.getStore()
+  if (!contexto) return false
+  contexto.calidad = calidad
   return true
 }
 

@@ -46,7 +46,7 @@ export type FuenteConfirmada =
 // las calcula el servidor; el cliente las conserva tal cual. Sin el campo: una
 // fuente histórica (política de herencia de siempre); vacío: una fuente nueva
 // sin ancla válida (no se hereda).
-export type FuenteAcervo = { tipo: 'acervo'; identidad: string; autoridad: 'curricular' | 'factual'; titulo: string; url: string; pagina: number | null; ciclo: string | null; edicionAnterior: boolean; nota: string | null; consultadoEn: string; heredada?: true; anclas?: string[] }
+export type FuenteAcervo = { tipo: 'acervo'; identidad: string; autoridad: 'curricular' | 'factual'; titulo: string; url: string; pagina: number | null; ciclo: string | null; edicionAnterior: boolean; nota: string | null; consultadoEn: string; heredada?: true; anclas?: string[]; respaldo?: 'datos' }
 
 // Consulta normativa fundamentada (3B-3b): referencia a la evidencia usada
 // de la memoria normativa central. No depende de un grupo: la versión
@@ -59,7 +59,9 @@ export type FuenteNormativa = { tipo: 'normativa'; novedadId: string | null; doc
 // Fuente oficial externa confirmada por la búsqueda oficial del turno
 // (resultado real de la herramienta, dominio oficial), nunca escrita por el modelo.
 // heredada / anclas: mismo contrato de evidencia que FuenteAcervo (lib/acervo/anclas.ts).
-export type FuenteOficialExterna = { tipo: 'oficial_externa'; titulo: string; url: string; consultadoEn: string; heredada?: true; anclas?: string[] }
+// respaldo «datos»: alguna afirmación concreta del contenido quedó respaldada por
+// un dato que la fuente contiene (no solo por coincidencia de vocabulario).
+export type FuenteOficialExterna = { tipo: 'oficial_externa'; titulo: string; url: string; consultadoEn: string; heredada?: true; anclas?: string[]; respaldo?: 'datos' }
 // Documento oficial de REFERENCIA (catálogo verificado, lib/vigilancia/
 // referencias). consultada=true: sus fragmentos (unidades) se recuperaron
 // antes de generar y respaldan la respuesta; false: solo se identificó por su
@@ -87,7 +89,7 @@ export function leerFuenteOficialExterna(v: unknown): FuenteOficialExterna | nul
   if (!v || typeof v !== 'object') return null
   const f = v as Record<string, unknown>
   if (f.tipo !== 'oficial_externa' || !tituloSeguro(f.titulo) || !enlaceSeguro(f.url) || !esDominioOficial(f.url) || typeof f.consultadoEn !== 'string' || Number.isNaN(Date.parse(f.consultadoEn))) return null
-  return { tipo: 'oficial_externa', titulo: f.titulo.trim(), url: f.url, consultadoEn: f.consultadoEn, ...(f.heredada === true ? { heredada: true as const } : {}), ...(f.anclas !== undefined ? { anclas: anclasLeidas(f.anclas) } : {}) }
+  return { tipo: 'oficial_externa', titulo: f.titulo.trim(), url: f.url, consultadoEn: f.consultadoEn, ...(f.heredada === true ? { heredada: true as const } : {}), ...(f.anclas !== undefined ? { anclas: anclasLeidas(f.anclas) } : {}), ...(f.respaldo === 'datos' ? { respaldo: 'datos' as const } : {}) }
 }
 export function leerFuenteOpciones(v: unknown): FuenteOpcionesNormativas | null {
   if (!v || typeof v !== 'object') return null
@@ -221,14 +223,22 @@ export function quitarBloqueFuentes(texto: string): string {
 // solo título y un enlace por página (etiqueta).
 export type EnlaceFuente = { titulo: string; url: string; clase: 'consultada' | 'mencionada'; nota?: string; sucesor?: { titulo: string; url: string }; grupo?: { clave: string; nota?: string }; etiqueta?: string }
 const NOTA_VIGENCIA: Partial<Record<FuenteReferenciaOficial['vigencia'], string>> = { en_uso: 'reconocido oficialmente; vigencia integral no confirmada', derogada: 'derogado', modificada: 'con modificaciones', desconocida: 'vigencia no confirmada', por_entrar_en_vigor: 'por entrar en vigor' }
+// Clase de una fuente con evidencia: respalda datos concretos del material
+// (respaldo demostrado y anclado), referencia curricular (programas, planes) o
+// referencia consultada. La complementaria de otro grado ya lo dice su nota.
+export function claseDeFuente(f: FuenteAcervo | FuenteOficialExterna): string {
+  if (f.respaldo === 'datos' && (f.anclas?.length ?? 0) > 0) return 'respalda datos del material'
+  return f.tipo === 'acervo' && f.autoridad === 'curricular' ? 'referencia curricular' : 'referencia consultada'
+}
 export function fuentesConEnlace(fuentes: FuenteConfirmada[] | undefined): EnlaceFuente[] {
   const vistos = new Set<string>()
   const enlaces = (fuentes ?? []).flatMap((f): EnlaceFuente[] => {
-    if ((f.tipo === 'normativa' && f.url && f.titulo) || f.tipo === 'oficial_externa') return [{ titulo: f.titulo!, url: f.url!, clase: 'consultada' }]
+    if (f.tipo === 'normativa' && f.url && f.titulo) return [{ titulo: f.titulo, url: f.url, clase: 'consultada' }]
+    if (f.tipo === 'oficial_externa') return [{ titulo: f.titulo, url: f.url, clase: 'consultada', nota: claseDeFuente(f) }]
     if (f.tipo === 'referencia_oficial') return [{ titulo: f.titulo, url: f.url, clase: f.consultada ? 'consultada' : 'mencionada', ...(NOTA_VIGENCIA[f.vigencia] ? { nota: NOTA_VIGENCIA[f.vigencia] } : {}), ...(f.sucesor ? { sucesor: f.sucesor } : {}) }]
     if (f.tipo === 'acervo') {
       // La edición es del documento (va en el grupo); la página, del enlace.
-      const edicion = (f.nota ?? '').split(' · ').filter((x) => !/^p\. \d+$/.test(x)).join(' · ')
+      const edicion = [...(f.nota ?? '').split(' · ').filter((x) => x && !/^p\. \d+$/.test(x)), ...(/referencia complementaria/.test(f.nota ?? '') ? [] : [claseDeFuente(f)])].join(' · ')
       return [{ titulo: f.titulo, url: f.url, clase: 'consultada', ...(f.nota ? { nota: f.nota } : {}), grupo: { clave: `${f.identidad}|${f.ciclo ?? ''}`, ...(edicion ? { nota: edicion } : {}) }, etiqueta: f.pagina ? `p. ${f.pagina}` : 'documento' }]
     }
     return []
@@ -311,7 +321,7 @@ export function leerFuenteConfirmada(valor: unknown): FuenteConfirmada | null {
     if (typeof f.identidad !== 'string' || !/^(edu|ref):[a-z0-9:._-]{3,120}$/.test(f.identidad) || !['curricular', 'factual'].includes(f.autoridad as string) || !tituloSeguro(f.titulo) || !enlaceSeguro(f.url)
       || !(f.pagina === null || (Number.isInteger(f.pagina) && (f.pagina as number) > 0)) || !(f.ciclo === null || (typeof f.ciclo === 'string' && /^20\d{2}-20\d{2}$/.test(f.ciclo)))
       || typeof f.edicionAnterior !== 'boolean' || !(f.nota === null || (typeof f.nota === 'string' && f.nota.length <= 160)) || !esFecha(f.consultadoEn)) return null
-    return { tipo: 'acervo', identidad: f.identidad, autoridad: f.autoridad as FuenteAcervo['autoridad'], titulo: f.titulo, url: f.url, pagina: f.pagina as number | null, ciclo: f.ciclo as string | null, edicionAnterior: f.edicionAnterior, nota: f.nota as string | null, consultadoEn: f.consultadoEn, ...(f.heredada === true ? { heredada: true as const } : {}), ...(f.anclas !== undefined ? { anclas: anclasLeidas(f.anclas) } : {}) }
+    return { tipo: 'acervo', identidad: f.identidad, autoridad: f.autoridad as FuenteAcervo['autoridad'], titulo: f.titulo, url: f.url, pagina: f.pagina as number | null, ciclo: f.ciclo as string | null, edicionAnterior: f.edicionAnterior, nota: f.nota as string | null, consultadoEn: f.consultadoEn, ...(f.heredada === true ? { heredada: true as const } : {}), ...(f.anclas !== undefined ? { anclas: anclasLeidas(f.anclas) } : {}), ...(f.respaldo === 'datos' ? { respaldo: 'datos' as const } : {}) }
   }
   if (!esId(f.grupoId) || !esFecha(f.consultadoEn)) return null
   const base = { grupoId: f.grupoId, consultadoEn: f.consultadoEn }
