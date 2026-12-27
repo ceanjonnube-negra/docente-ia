@@ -17,7 +17,8 @@
 export type Fuente = 'regular' | 'negrita' | 'cursiva'
 export type Medidor = (texto: string, fuente: Fuente, tamano: number) => number
 // tono: clave de color que interpreta el renderizador (p. ej. 'acento').
-export type Token = { texto: string; fuente: Fuente; tono?: string }
+// url: enlace clicable del token (anexo de fuentes).
+export type Token = { texto: string; fuente: Fuente; tono?: string; url?: string }
 
 export type Caja<M = unknown> = {
   lineas: Token[][]
@@ -47,7 +48,7 @@ export type Fragmento<M = unknown> = { caja: Caja<M>; indice: number; desde: num
 // Envuelve tokens (palabras con su fuente) en líneas de ancho máximo.
 export function envolver(tokens: Token[], anchoMax: number, medir: Medidor, tamano: number): Token[][] {
   const palabras: Token[] = []
-  for (const t of tokens) for (const p of t.texto.split(/\s+/).filter(Boolean)) palabras.push({ texto: p, fuente: t.fuente, ...(t.tono ? { tono: t.tono } : {}) })
+  for (const t of tokens) for (const p of t.texto.split(/\s+/).filter(Boolean)) palabras.push({ texto: p, fuente: t.fuente, ...(t.tono ? { tono: t.tono } : {}), ...(t.url ? { url: t.url } : {}) })
   const lineas: Token[][] = []
   let actual: Token[] = []
   let ancho = 0

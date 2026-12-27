@@ -11,6 +11,7 @@ import { envolver, paginarCompacto, type Caja, type Fragmento, type Token } from
 import { COLORES, ESPACIOS, NIVELES_COMPACTACION, TIPOGRAFIA, type NivelCompactacion } from './estiloDocumento'
 import { ALTO, ANCHO, ANCHO_UTIL, MARGEN_X, color, crearLienzoPdf, type Panel } from './pdfBase'
 import type { EncabezadoDocumento } from './encabezadoDocumento'
+import { bloquesDeAnexo, type AnexoDocente } from './anexoDocente'
 
 const SANGRIA_SESION = 14
 
@@ -30,10 +31,12 @@ type Meta = {
 
 export type ResultadoPdfPlaneacion = { bytes: Uint8Array; paginas: Fragmento<Meta>[][]; nivel: NivelCompactacion }
 
-export async function generarPdfPlaneacion(texto: string, enc: EncabezadoDocumento, conFirma: boolean): Promise<ResultadoPdfPlaneacion> {
+// anexo: fuentes y avisos del documento (anexoDocente.ts), al final.
+export async function generarPdfPlaneacion(texto: string, enc: EncabezadoDocumento, conFirma: boolean, anexo: AnexoDocente | null = null): Promise<ResultadoPdfPlaneacion> {
   const { pdf, medir, componerPanel, altoUtil, dibujarTokens, anchoTokens, dibujarEncabezado, dibujarPanel, dibujarPie, docente } = await crearLienzoPdf(enc)
-  const bloques = construirMaqueta(texto)
-  const version = versionDeMaqueta(bloques)
+  const contenido = construirMaqueta(texto)
+  const version = versionDeMaqueta(contenido)
+  const bloques = [...contenido, ...bloquesDeAnexo(anexo)]
 
   // --- Cajas (para un nivel de compactación) -------------------------
   const construirCajas = (nivel: NivelCompactacion): Caja<Meta>[] => {
@@ -101,6 +104,9 @@ export async function generarPdfPlaneacion(texto: string, enc: EncabezadoDocumen
         break
       case 'nota':
         agregar([{ texto: b.texto, fuente: 'cursiva', tono: 'suave' }], { tipo: 'nota', tamano: TIPOGRAFIA.nota, sangria: 0 }, e(ESPACIOS.nota))
+        break
+      case 'enlace':
+        agregar([{ texto: b.etiqueta, fuente: 'regular', url: b.url }, ...(b.detalle ? [{ texto: `— ${b.detalle}`, fuente: 'regular' as const }] : [])], { tipo: 'enlace', tamano: TIPOGRAFIA.cuerpo, sangria: 0 }, { ...e(ESPACIOS.item), indivisible: true })
         break
     }
   }

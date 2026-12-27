@@ -99,6 +99,8 @@ export type BloqueMaqueta =
   | { tipo: 'numerado'; numero: string; texto: string }
   | { tipo: 'evaluacion'; texto: string; original: string }
   | { tipo: 'nota'; texto: string }
+  // Solo del anexo de fuentes (anexoDocente.ts): página con enlace y su detalle.
+  | { tipo: 'enlace'; etiqueta: string; url: string; detalle: string | null }
 
 const NUMERADO = /^(\d{1,2})[.)]\s+(.+)$/
 

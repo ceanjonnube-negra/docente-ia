@@ -296,6 +296,58 @@ async function main() {
       '22i. Sin procedencia canónica no se inventa ningún anexo; el texto del material no cambia')
   }
 
+  // ============================================================
+  // 23. Refinamiento editorial general (sin reglas por examen): distribución
+  //     vertical, datos del alumno, anexo en planeaciones, versión editorial y
+  //     criterio estático de contenido.
+  // ============================================================
+  {
+    const R32 = readFileSync(join(RAIZ, 'scripts/fixtures/estructura/r32-t1-examen-fotosintesis-5-clave.txt'), 'utf8')
+    const PROC = JSON.parse(readFileSync(join(RAIZ, 'scripts/fixtures/estructura/r32-t1-procedencia.json'), 'utf8'))
+    const anexo = anexoDocente({ fuentes: PROC.fuentesConfirmadas, residuales: PROC.residuales, calidad: { revision: 'no_realizada' } })
+    const PERFIL_5 = { nombre: 'Docente de prueba', escuela: 'Escuela de prueba', grado: '5°', grupo: '' }
+    const PERFIL_5B = { ...PERFIL_5, grupo: 'B' }
+    const textos = async (buffer: Buffer) => {
+      const doc = await getDocument({ data: new Uint8Array(buffer), useSystemFonts: false, verbosity: 0 }).promise
+      const r: { texto: string; enlaces: string[] }[] = []
+      for (let i = 1; i <= doc.numPages; i++) { const pg = await doc.getPage(i); r.push({ texto: (await pg.getTextContent()).items.map((it) => ('str' in it ? it.str : '')).join(''), enlaces: (await pg.getAnnotations()).map((x: { url?: string }) => x.url ?? '').filter(Boolean) }) }
+      return r
+    }
+    const pdf = await textos(await generarPdfBuffer(R32, PERFIL_5, null, { anexo }))
+    verificar(pdf[0].texto.includes('3. ¿Cuál de los siguientes es un producto') && pdf[0].texto.includes('d) Glucosa') && pdf.length === 3, '23a. Distribución vertical: con interlineado tipográfico en las unidades y datos compactos, el reactivo 3 completo cabe en la primera página (sin reducir la letra ni agregar páginas)')
+    const titulos = ['PROPÓSITO', 'INSTRUCCIONES', 'REACTIVOS', 'PUNTAJE', 'CLAVE DE RESPUESTAS']
+    verificar(titulos.every((t) => { const p = pdf.find((x) => x.texto.includes(t)); return !!p && !p.texto.trimEnd().replace(/(Examen)?Página \d+ de \d+$/, '').trimEnd().endsWith(t) }), '23b. Ningún título de sección queda solo al pie de una página')
+    const unaVez = (t: string, f: string) => t.split(f).length === 2
+    const todo = pdf.map((p) => p.texto).join('')
+    verificar(unaVez(todo, 'Nombre del alumno:') && unaVez(todo, 'Grupo: ____') && unaVez(todo, 'Fecha: _') && pdf[0].texto.indexOf('Nombre del alumno:') < pdf[0].texto.indexOf('Fase: Fase 5'), '23c. PDF: espacio para el nombre del alumno bajo el título; «Grupo» en blanco porque el grado canónico (5.º) no trae grupo; la «Fecha» del material no se duplica')
+    const conGrupo = (await textos(await generarPdfBuffer(R32, PERFIL_5B, null))).map((p) => p.texto).join('')
+    const sinFecha = (await textos(await generarPdfBuffer(R32.replace(/^Fecha:.*\n/m, ''), PERFIL_5B, null))).map((p) => p.texto).join('')
+    const citatorio = (await textos(await generarPdfBuffer('CITATORIO\nSe solicita su presencia el lunes.', PERFIL_5, null))).map((p) => p.texto).join('')
+    verificar(unaVez(conGrupo, 'Nombre del alumno:') && !conGrupo.includes('Grupo: ____') && conGrupo.includes('Grupo: B') && sinFecha.includes('Fecha: ____') && !citatorio.includes('Nombre del alumno'), '23d. Con grupo conocido no se pide (ya está en el encabezado); sin «Fecha» en el material se agrega; un documento que no responde el alumno no lleva estos campos')
+    const docx = await (await JSZip.loadAsync(await generarWordBuffer(R32, PERFIL_5, null, { anexo }))).file('word/document.xml')!.async('string')
+    const tw = docx.replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '')
+    verificar(unaVez(tw, 'Nombre del alumno:') && unaVez(tw, 'Fecha: _') && tw.indexOf('Nombre del alumno:') < tw.indexOf('Fase: Fase 5') && /<w:keepNext\/>[^]*?REACTIVOS/.test(docx.slice(docx.indexOf('REACTIVOS') - 400, docx.indexOf('REACTIVOS') + 20)), '23e. Word: los mismos campos del alumno y títulos de sección unidos a lo que les sigue (keepNext)')
+    verificar(todo.includes('No pude completar la revisión conceptual automática') && tw.includes('No pude completar la revisión conceptual automática'), '23f. Avisos de calidad en el anexo de Word y PDF (misma lectura que el Chat)')
+    const PLAN = TEXTO_PLANEACION
+    const planPdf = await textos(await generarPdfBuffer(PLAN, PERFIL_FALSO, null, { anexo }))
+    const planDoc = await JSZip.loadAsync(await generarWordBuffer(PLAN, PERFIL_FALSO, null, { anexo }))
+    const planXml = await planDoc.file('word/document.xml')!.async('string')
+    const planRels = await planDoc.file('word/_rels/document.xml.rels')!.async('string')
+    const URL_P = PROC.fuentesConfirmadas[0].url as string
+    verificar(planPdf.map((p) => p.texto).join('').includes('el dato del reactivo 4 aparece en esta fuente') && planPdf.flatMap((p) => p.enlaces).includes(URL_P) && planRels.includes(URL_P) && planXml.includes('FUENTES Y AVISOS') && !planPdf.map((p) => p.texto).join('').includes('Nombre del alumno'), '23g. Planeación con procedencia canónica: el mismo anexo de fuentes y avisos, con enlace clicable, en su motor editorial (Word y PDF)')
+    const ve = await import('../lib/documentGen/versionEditorial')
+    const ruta = `doc/${1798316927326}-${ve.nombreConVersionEditorial('EXAMEN.pdf')}`
+    const herr = readFileSync(join(RAIZ, 'lib/documentGen/herramientas.ts'), 'utf8')
+    const ruta2 = readFileSync(join(RAIZ, 'app/api/chat/route.ts'), 'utf8')
+    verificar(ve.formatoEditorialVigente(ruta) && !ve.formatoEditorialVigente('doc/1798316927326-EXAMEN.pdf') && ve.versionEditorialDeRuta('doc/1-e2-EXAMEN.pdf') === 2 && !ve.formatoEditorialVigente('doc/1-e2-EXAMEN.pdf')
+        && /rutaArchivo\(userId, nombreConVersionEditorial\(nombre\)\)/.test(herr) && /formatoEditorialVigente\(enlacesPrevios\.ruta\)/.test(ruta2),
+      '23h. Versión editorial: un archivo con formato anterior (o sin versión) no se reutiliza y se regenera del mismo contenido, sin IA; los anteriores se conservan')
+    verificar(/procedencia = \{ fuentes: fuentesDelTurno\.filter\(conEvidencia\), residuales: consolidadoDocumento\.residuales \?\? \[\], calidad: calidadDelTurno\(/.test(ruta2), '23i. Documento pedido directamente como archivo: fuentes, residuales y calidad del turno en su anexo')
+    const { CRITERIOS_CALIDAD } = await import('../lib/verificacion/criterios')
+    const contenido = CRITERIOS_CALIDAD.find((c) => c.id === 'contenido')!.texto
+    verificar(/respalda su origen, no su exactitud científica/.test(contenido) && /evita cifras, porcentajes o fechas discutibles/.test(contenido) && !/fotos[ií]ntesis|ox[ií]geno|alga/i.test(contenido), '23j. Criterio estático de contenido: precisión y relevancia, sin cifras discutibles innecesarias; respaldo textual ≠ exactitud científica; sin reglas por tema')
+  }
+
   console.log('')
   if (fallos > 0) {
     console.error(`${fallos} prueba(s) fallaron.`)

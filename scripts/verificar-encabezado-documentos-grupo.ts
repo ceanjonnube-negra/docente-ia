@@ -181,7 +181,7 @@ async function main() {
   verificar(r31GradoGrupo.split('\n')[2] === 'Grado y grupo: 5.º B', '8c. Grado y grupo explícitos: «Grado y grupo: 5.º B»')
   for (const [formato, gen, leer] of [['Word', generarWordBuffer, textoWord], ['PDF', generarPdfBuffer, textoPdf]] as const) {
     const t5 = sinEspacios(await leer(await gen(r31Grado, perfilConGrupoAcademico(PERFIL_INST, grupoDelMaterial(r31Grado, A3)), null)))
-    verificar(/Grado: 5°(\s|$)/.test(t5) && !/Grupo:/.test(t5) && !tieneGrupo(t5, '3°', 'A') && t5.includes('Escuela Benito Juárez') && t5.includes('Mtra. Prueba'), `8d. ${formato}: grado explícito 5.º con grupo activo 3.º A → «Grado: 5°», sin grupo inventado ni rótulo vacío; escuela y docente intactos`)
+    verificar(/Grado: 5°(\s|$)/.test(t5) && !/Grupo: *[A-Z]/.test(t5) && !tieneGrupo(t5, '5°', 'A') && !tieneGrupo(t5, '3°', 'A') && t5.includes('Escuela Benito Juárez') && t5.includes('Mtra. Prueba'), `8d. ${formato}: grado explícito 5.º con grupo activo 3.º A → «Grado: 5°», sin grupo inventado (solo el espacio en blanco para el alumno); escuela y docente intactos`)
     const t5b = sinEspacios(await leer(await gen(r31GradoGrupo, perfilConGrupoAcademico(PERFIL_INST, grupoDelMaterial(r31GradoGrupo, A3)), null)))
     verificar(tieneGrupo(t5b, '5°', 'B') && !tieneGrupo(t5b, '3°', 'A'), `8e. ${formato}: grado y grupo explícitos → «Grado: 5° Grupo: B»`)
   }

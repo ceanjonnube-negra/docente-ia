@@ -20,6 +20,7 @@ import { PDFDocument, PDFFont, PDFPage, PDFString, StandardFonts, rgb } from 'pd
 import { esTituloClaveDocente } from '../verificacion/reactivos'
 import { analizarContenido, etiquetaDelDocumento, type LineaDocumento } from './parseContenido'
 import { unidadesPorRenglon } from './unidadesDocumento'
+import { camposDelAlumno } from './datosAlumno'
 import { NOTA_COINCIDENCIA, ROTULO_AVISOS, ROTULO_FUENTES, TITULO_ANEXO_DOCENTE, conDatoLocalizado, type AnexoDocente } from './anexoDocente'
 import { anchoTextoPdf, dibujarTextoPdf, quitarEmoji, type FuentesTexto } from './textoPdf'
 import { esPlaneacionDidactica } from './maquetaDocumento'
@@ -47,6 +48,9 @@ const COLOR_BORDE = rgb(0.82, 0.835, 0.859) // #D1D5DB
 const COLOR_ACENTO = rgb(0x16 / 255, 0x65 / 255, 0x34 / 255) // acento institucional (estiloDocumento.ts), igual que Word
 const COLOR_ENLACE = rgb(0.114, 0.306, 0.847) // #1D4ED8
 const TAM_COMPACTO = 8
+// Interlineado de los renglones de una unidad (enunciado y opciones de un
+// reactivo): tipográfico (1.3), sin reducir la letra.
+const INTERLINEADO_UNIDAD = 1.3
 const ALTO_COMPACTO = 22 // encabezado compacto de las páginas 2 en adelante
 
 type Fuentes = { regular: PDFFont; negrita: PDFFont } & FuentesTexto
@@ -81,7 +85,7 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
   texto = quitarDuplicadosInstitucionales(texto, enc)
   // Planeación didáctica: composición editorial compartida (maqueta y
   // paginación por bloques). Los demás documentos siguen igual que siempre.
-  if (esPlaneacionDidactica(texto)) return Buffer.from((await generarPdfPlaneacion(texto, enc, agregarFirmaAutomatica(texto, enc))).bytes)
+  if (esPlaneacionDidactica(texto)) return Buffer.from((await generarPdfPlaneacion(texto, enc, agregarFirmaAutomatica(texto, enc), opciones.anexo ?? null)).bytes)
   const pdfDoc = await PDFDocument.create()
   const fuentes: Fuentes = {
     regular: await pdfDoc.embedFont(StandardFonts.Helvetica),
@@ -125,8 +129,8 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
     y -= tamano * 1.4
   }
 
-  function dibujarParrafo(texto: string, font: PDFFont, tamano: number, color: ReturnType<typeof rgb>, x = MARGEN, anchoMax = ANCHO_CONTENIDO) {
-    const interlineado = tamano * 1.4
+  function dibujarParrafo(texto: string, font: PDFFont, tamano: number, color: ReturnType<typeof rgb>, x = MARGEN, anchoMax = ANCHO_CONTENIDO, factor = 1.4) {
+    const interlineado = tamano * factor
     for (const linea of envolverTexto(texto, font, fuentes, tamano, anchoMax)) {
       asegurarEspacio(interlineado)
       dibujarTextoPdf(pagina, linea, { x, y: y - tamano, size: tamano, font, color, fuentes })
@@ -179,10 +183,23 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
     const c = quitarEmoji(l.texto)
     if (!c) return 0
     if (l.tipo === 'bullet') return envolverTexto(c, fuentes.regular, fuentes, 11, ANCHO_CONTENIDO - 14).length * 11 * 1.4
-    if (l.tipo === 'seccion') return envolverTexto(c, fuentes.negrita, fuentes, 13, ANCHO_CONTENIDO).length * 13 * 1.4 + 12
-    return envolverTexto(c, fuentes.regular, fuentes, 11, ANCHO_CONTENIDO).length * 11 * 1.4 + 6
+    if (l.tipo === 'seccion') return envolverTexto(c, fuentes.negrita, fuentes, 13, ANCHO_CONTENIDO).length * 13 * 1.4 + 10
+    return envolverTexto(c, fuentes.regular, fuentes, 11, ANCHO_CONTENIDO).length * 11 * (unidadDe(l) === null ? 1.4 : INTERLINEADO_UNIDAD) + 6
+  }
+  // Altura de la unidad que empieza en la línea k, con el interlineado
+  // compacto que se usa al dibujarla.
+  const altoUnidad = (k: number) => {
+    const u = unidadDe(lineas[k])
+    let alto = 0
+    for (let j = k; j < lineas.length && unidadDe(lineas[j]) === u; j++) alto += alturaDe(lineas[j]) - (lineas[j].tipo === 'parrafo' && unidadDe(lineas[j + 1]) === u ? 4.5 : 0)
+    return alto
   }
   let unidadActual: number | null = null
+  // Datos del encabezado del material: renglones «Clave: valor» antes de su
+  // primera sección.
+  const primeraSeccion = lineas.findIndex((x) => x.tipo === 'seccion')
+  const esMetadato = (x: LineaDocumento) => x.tipo === 'parrafo' && unidadDe(x) === null && (primeraSeccion < 0 || lineas.indexOf(x) < primeraSeccion) && /^[^:]{2,40}:\s*\S/.test(x.texto)
+  const camposAlumno = camposDelAlumno(texto, enc)
 
   // Conteo real de integrantes por equipo — nunca reportado por la IA.
   const integrantesPorEquipo: { numero: string; total: number }[] = []
@@ -193,8 +210,7 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
     if (!contenido) continue
     const u = unidadDe(l)
     if (u !== null && u !== unidadActual) {
-      let alto = 0
-      for (let j = k; j < lineas.length && unidadDe(lineas[j]) === u; j++) alto += alturaDe(lineas[j])
+      const alto = altoUnidad(k)
       if (y - alto < MARGEN && alto <= altoUtil() && y < topePagina) nuevaPagina()
     }
     unidadActual = u
@@ -209,6 +225,7 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
       y -= 6
     } else if (l.tipo === 'titulo') {
       const tamano = primerTitulo ? 18 : 14
+      const esPrincipal = primerTitulo
       if (primerTitulo) {
         dibujarLineaCentrada(contenido, fuentes.negrita, tamano, COLOR_TITULO)
       } else {
@@ -217,19 +234,33 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
       }
       y -= 8
       primerTitulo = false
+      // Material que responde el alumno: espacio para sus datos (datosAlumno.ts).
+      if (esPrincipal && camposAlumno.length) {
+        for (const c of camposAlumno) { dibujarParrafo(c, fuentes.regular, 11, COLOR_TEXTO); y -= 3 }
+        y -= 6
+      }
     } else if (l.tipo === 'seccion') {
       // La clave del docente empieza en una página propia.
       if (esTituloClaveDocente(l.texto) && y < topePagina) nuevaPagina()
+      // El título nunca queda solo al pie: va con su primera unidad (si cabe
+      // en una página) o con su primer renglón.
+      const siguiente = lineas[k + 1]
+      const uSig = unidadDe(siguiente)
+      let conSiguiente = siguiente ? alturaDe(siguiente) : 0
+      if (uSig !== null && altoUnidad(k + 1) <= altoUtil() - 40) conSiguiente = altoUnidad(k + 1)
+      if (y < topePagina && y - (alturaDe(l) + conSiguiente) < MARGEN) nuevaPagina()
       y -= 6
       dibujarParrafo(contenido, fuentes.negrita, 13, COLOR_TITULO)
-      y -= 6
+      y -= 4
     } else if (l.tipo === 'bullet') {
       if (equipoActual) equipoActual.total += 1
       dibujarBullet(contenido)
     } else {
-      dibujarParrafo(contenido, fuentes.regular, 11, COLOR_TEXTO)
-      // Dentro de una unidad (opciones de un reactivo), interlineado compacto.
-      y -= u !== null && unidadDe(lineas[k + 1]) === u ? 1.5 : 6
+      dibujarParrafo(contenido, fuentes.regular, 11, COLOR_TEXTO, MARGEN, ANCHO_CONTENIDO, u === null ? 1.4 : INTERLINEADO_UNIDAD)
+      // Interlineado compacto dentro de una unidad (opciones de un reactivo) y
+      // en los datos del encabezado del material («Fase:», «Tema:»…).
+      const metadatoSiguiente = esMetadato(l) && !!lineas[k + 1] && esMetadato(lineas[k + 1])
+      y -= (u !== null && unidadDe(lineas[k + 1]) === u) || metadatoSiguiente ? 1.5 : 6
     }
   }
 

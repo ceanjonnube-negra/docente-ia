@@ -13,6 +13,7 @@
 import { fuentesConEnlace, type FuenteConfirmada } from '../asistente/fuentesConfirmadas'
 import { advertenciaDeResiduales, type Residual } from '../verificacion/advertencia'
 import { avisosDeCalidad, type CalidadEntrega } from '../verificacion/avisosCalidad'
+import type { BloqueMaqueta } from './maquetaDocumento'
 
 export type EnlaceAnexo = { etiqueta: string; url: string; detalle: string | null }
 export type FuenteAnexo = { titulo: string; edicion: string | null; enlaces: EnlaceAnexo[] }
@@ -50,3 +51,23 @@ export function anexoDocente(p: ProcedenciaDocumento | null | undefined): AnexoD
 
 // Hay un dato localizado en alguna fuente: el anexo aclara su alcance.
 export const conDatoLocalizado = (a: AnexoDocente) => a.fuentes.some((f) => f.enlaces.some((e) => /aparecen? en esta fuente/.test(e.detalle ?? '')))
+
+// El anexo como bloques del motor editorial de las planeaciones (misma
+// información y orden que en los demás documentos).
+export function bloquesDeAnexo(a: AnexoDocente | null): BloqueMaqueta[] {
+  if (!a) return []
+  const b: BloqueMaqueta[] = [{ tipo: 'seccion', texto: TITULO_ANEXO_DOCENTE.replace(/^\p{Extended_Pictographic}️?\s*/u, '') }]
+  if (a.fuentes.length) {
+    b.push({ tipo: 'parrafo', texto: ROTULO_FUENTES, etiqueta: null, valor: null, enSesion: false })
+    for (const f of a.fuentes) {
+      b.push(f.edicion ? { tipo: 'parrafo', texto: `${f.titulo}: ${f.edicion}`, etiqueta: f.titulo, valor: f.edicion, enSesion: false } : { tipo: 'parrafo', texto: f.titulo, etiqueta: null, valor: null, enSesion: false })
+      for (const e of f.enlaces) b.push({ tipo: 'enlace', etiqueta: e.etiqueta, url: e.url, detalle: e.detalle })
+    }
+    if (conDatoLocalizado(a)) b.push({ tipo: 'nota', texto: NOTA_COINCIDENCIA })
+  }
+  if (a.avisos.length) {
+    b.push({ tipo: 'parrafo', texto: ROTULO_AVISOS, etiqueta: null, valor: null, enSesion: false })
+    for (const aviso of a.avisos) b.push({ tipo: 'item', texto: aviso, enSesion: false })
+  }
+  return b
+}

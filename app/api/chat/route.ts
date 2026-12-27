@@ -91,6 +91,7 @@ import { construirHerramientaRegistroEscolar } from '@/lib/registroEscolarTool'
 import { archivoSinSesion, construirPromptAnexo, construirPromptEdicion, construirPromptParcial, contenidoParaArchivo, esDocumentoFormal, esDocumentoNuevoConFormatoExplicito, esDocumentoNuevoEntregable, esEdicionConFormato, finalizarArchivoExcedeLimite, instruccionDeEdicion, LIMITE_CARACTERES_DOCUMENTO, MENSAJE_ARCHIVO_SIN_SESION, MENSAJE_DOCUMENTO_DEMASIADO_LARGO, pideProducirDocumento, tipoArchivoSolicitado } from '@/lib/asistente/documentos'
 import type { AccionNavegacion } from '@/lib/asistente/tipos'
 import { ejecutarHerramientaDocumento, ErrorHerramientaDocumento, HerramientaNoDisponibleError, ETIQUETA_MODULO } from '@/lib/documentGen/herramientas'
+import { formatoEditorialVigente, versionEditorialDeRuta } from '@/lib/documentGen/versionEditorial'
 import { perfilConGrupoAcademico } from '@/lib/documentGen/encabezadoDocumento'
 import { enlacesArchivoPropio } from '@/lib/documentGen/registroArchivos'
 import { clasificarTipoDocumento, extraerTextoDocumento } from '@/lib/documentGen/extraerTextoDocumento'
@@ -1180,14 +1181,20 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // completar_turno_chat la guarde con el mensaje. Fuentes «sin_respaldo» solo si
   // el docente pidió fuentes oficiales y ninguna quedó asociada al contenido
   // (con anclas); una referencia consultada o complementaria no es respaldo.
-  const marcarCalidadDelTurno = (fuentes: FuenteConfirmada[]): string => {
+  // Estado de calidad del turno (null si no hay nada que avisar): el mismo
+  // para el marcador del Chat y para el anexo de un archivo del turno.
+  const calidadDelTurno = (fuentes: FuenteConfirmada[]): CalidadEntrega | null => {
     // Respaldo: un dato concreto demostrado (no una coincidencia léxica) o una
     // referencia normativa u oficial canónica; si solo hay referencias de consulta,
     // se dice así (sin inventar fuentes).
     const respaldada = fuentes.some((f) => (f.tipo === 'acervo' || f.tipo === 'oficial_externa') ? f.respaldo === 'datos' && (f.anclas?.length ?? 0) > 0 : f.tipo === 'normativa' || f.tipo === 'referencia_oficial')
     const referencias = fuentes.some((f) => f.tipo === 'acervo' || f.tipo === 'oficial_externa')
     const calidad = { ...(revisionNoRealizadaDelTurno ? { revision: 'no_realizada' as const } : {}), ...(solicitaFuentesOficiales(String(mensaje ?? '')) && !respaldada ? { fuentes: referencias ? 'solo_referencias' as const : 'sin_respaldo' as const } : {}) }
-    if (!calidad.revision && !calidad.fuentes) return ''
+    return calidad.revision || calidad.fuentes ? calidad : null
+  }
+  const marcarCalidadDelTurno = (fuentes: FuenteConfirmada[]): string => {
+    const calidad = calidadDelTurno(fuentes)
+    if (!calidad) return ''
     console.log(`[CALIDAD_ENTREGA] revision=${calidad.revision ?? '-'} fuentes=${calidad.fuentes ?? '-'}`)
     diferirCalidadAlTurno(calidad)
     return marcadorCalidad(calidad)
@@ -2206,8 +2213,13 @@ ${partes.claves}` : partes.reactivos
           try {
             // Mismo documento, misma versión y mismo formato (evidencia canónica)
             // y archivo propio, activo y firmable (enlacesArchivoPropio).
+            // Solo se reutiliza con la versión editorial vigente; un archivo con
+            // formato anterior se regenera desde el mismo contenido (sin IA) y el
+            // anterior se conserva tal cual (versionEditorial.ts).
             const existente = derivados.find((d) => d.tipo === formato)?.archivoId
-            const enlaces = existente ? await enlacesArchivoPropio(userId, existente) : null
+            const enlacesPrevios = existente ? await enlacesArchivoPropio(userId, existente) : null
+            const enlaces = enlacesPrevios && formatoEditorialVigente(enlacesPrevios.ruta) ? enlacesPrevios : null
+            if (enlacesPrevios && !enlaces) console.log(`[REFERENTE] archivo ${formato} con formato editorial anterior (v${versionEditorialDeRuta(enlacesPrevios.ruta) ?? '-'}) — se regenera`)
             let archivo: { tipo: string; nombre: string; url: string; urlVer?: string; archivoId?: string }
             if (existente && enlaces) {
               archivo = { tipo: formato, nombre: enlaces.nombre, url: enlaces.url, urlVer: enlaces.urlVer, archivoId: existente }
@@ -3311,8 +3323,8 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // Sin límite propio: la generación y la subida no se interrumpen a
           // medias; las acota el límite global de la operación.
           progreso('archivo', null)
-          // Fuentes con evidencia y residuales de ESTE turno (los mismos que se guardan con el mensaje).
-          const procedencia = { fuentes: fuentesDelTurno.filter(conEvidencia), residuales: consolidadoDocumento.residuales ?? [] }
+          // Fuentes con evidencia, residuales y calidad de ESTE turno (los mismos que se guardan con el mensaje).
+          const procedencia = { fuentes: fuentesDelTurno.filter(conEvidencia), residuales: consolidadoDocumento.residuales ?? [], calidad: calidadDelTurno(fuentesDelTurno.filter(conEvidencia)) }
           const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoCaso3, texto, perfil, zonaHoraria, supabaseRAG, userId, { ...opcionesArchivo, procedencia }), 'generar-archivo-combinado', cancelacion.señal)
           const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
           // El CASO 3 nunca manda el contenido redactado como texto plano

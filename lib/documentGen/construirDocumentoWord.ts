@@ -13,6 +13,7 @@ import { agregarFirmaAutomatica, prepararEncabezado } from './encabezadoDocument
 import { FUENTE, documentoWord } from './wordBase'
 import { quitarEmoji } from './textoPdf'
 import { unidadesPorRenglon } from './unidadesDocumento'
+import { camposDelAlumno } from './datosAlumno'
 import { NOTA_COINCIDENCIA, ROTULO_AVISOS, ROTULO_FUENTES, TITULO_ANEXO_DOCENTE, conDatoLocalizado, type AnexoDocente } from './anexoDocente'
 import { etiquetaDelDocumento } from './parseContenido'
 import { esPlaneacionDidactica } from './maquetaDocumento'
@@ -112,7 +113,7 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
   const enc = prepararEncabezado(perfil, zonaHoraria)
   // Planeación didáctica: misma maqueta e identidad visual que el PDF.
   // Los demás documentos siguen exactamente igual.
-  if (esPlaneacionDidactica(texto)) return construirWordPlaneacion(texto, enc, agregarFirmaAutomatica(texto, enc))
+  if (esPlaneacionDidactica(texto)) return construirWordPlaneacion(texto, enc, agregarFirmaAutomatica(texto, enc), opciones.anexo ?? null)
 
   const renglones = preprocesarTexto(texto)
   const lineas = renglones.map(({ l }) => l)
@@ -121,6 +122,10 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
   // que una página la divide Word donde haga falta.
   const unidades = unidadesPorRenglon(texto)
   const unidadDe = (k: number) => (renglones[k] ? unidades[renglones[k].n] ?? null : null)
+  // Datos del encabezado del material: renglones «Clave: valor» antes de su primera sección.
+  const primeraSeccion = renglones.findIndex(({ l }, k) => k > 0 && esTitulo(l))
+  const esMetadato = (k: number) => !!renglones[k] && k > 0 && (primeraSeccion < 0 || k < primeraSeccion) && unidadDe(k) === null && /^[^:]{2,40}:\s*\S/.test(renglones[k].l)
+  const camposAlumno = camposDelAlumno(texto, enc)
   const juntas = (k: number) => {
     const u = unidadDe(k)
     return u === null ? {} : { keepLines: true, ...(unidadDe(k + 1) === u ? { keepNext: true } : {}) }
@@ -154,15 +159,22 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
           elementos.push(new Paragraph({
             alignment: AlignmentType.CENTER,
             children: [new TextRun({ font: FUENTE, text: quitarEmoji(linea) || linea, bold: true, size: 32, color: COLOR_TITULO })],
-            spacing: { before: 120, after: 280 },
+            spacing: { before: 120, after: 200 },
             border: { bottom: { color: COLOR_BORDE, space: 6, style: BorderStyle.SINGLE, size: 8 } }
           }))
           tituloPrincipalUsado = true
+          // Material que responde el alumno: espacio para sus datos (datosAlumno.ts).
+          camposAlumno.forEach((c, i) => elementos.push(new Paragraph({
+            children: [new TextRun({ font: FUENTE, text: c, size: 22, color: COLOR_TEXTO })],
+            spacing: { after: i === camposAlumno.length - 1 ? 200 : 80 },
+          })))
         } else {
           // La clave del docente empieza en una página propia (el examen del alumno se imprime sin ella).
           elementos.push(new Paragraph({
             children: [new TextRun({ font: FUENTE, text: quitarEmoji(linea) || linea, bold: true, size: 24, color: COLOR_TITULO })],
-            spacing: { before: 320, after: 160 },
+            spacing: { before: 240, after: 100 },
+            // El título nunca queda solo al pie: va con lo que le sigue.
+            keepNext: true,
             ...(esTituloClaveDocente(linea) ? { pageBreakBefore: true } : {})
           }))
         }
@@ -178,7 +190,8 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
         elementos.push(new Paragraph({
           alignment: AlignmentType.JUSTIFIED,
           children: [new TextRun({ font: FUENTE, text: linea, size: 22, color: COLOR_TEXTO })],
-          spacing: { after: unidadDe(k) !== null && unidadDe(k + 1) === unidadDe(k) ? 40 : 120 },
+          // Interlineado compacto dentro de una unidad y en los datos del encabezado del material.
+          spacing: { after: (unidadDe(k) !== null && unidadDe(k + 1) === unidadDe(k)) || (esMetadato(k) && esMetadato(k + 1)) ? 40 : 120 },
           ...juntas(k)
         }))
       }

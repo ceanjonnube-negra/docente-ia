@@ -27,6 +27,7 @@
 // correctos) antes de gastar una subida con algo corrupto.
 
 import { anexoDocente, type ProcedenciaDocumento } from './anexoDocente'
+import { nombreConVersionEditorial } from './versionEditorial'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { TipoHerramienta } from '../asistente/documentos'
 import { generarWordBuffer, nombreArchivoWordServidor } from './generarWordServidor'
@@ -186,7 +187,8 @@ export async function ejecutarHerramientaDocumento(
 
   // ETAPA 5.5: registro previo (archivos_generados, 'subiendo'). Si no se
   // puede registrar, no se sube nada: nunca hay archivos sin registro.
-  const ruta = rutaArchivo(userId, nombre)
+  // La ruta lleva la versión editorial (versionEditorial.ts); el nombre de descarga no cambia.
+  const ruta = rutaArchivo(userId, nombreConVersionEditorial(nombre))
   let archivoId: string
   try {
     ;({ id: archivoId } = await medirEtapa(`${etiqueta}:registro`, () => registrarArchivo({

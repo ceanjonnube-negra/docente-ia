@@ -7,7 +7,7 @@
 // Extraída sin cambios de pdfPlaneacion.ts (Hito 4b) para que todos los
 // documentos compartan exactamente la misma identidad visual.
 
-import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib'
+import { PDFDocument, PDFFont, PDFPage, PDFString, StandardFonts, rgb } from 'pdf-lib'
 import { envolver, type Fuente, type Medidor, type Token } from './paginacion'
 import { COLORES, TIPOGRAFIA, type ColorRGB } from './estiloDocumento'
 import { anchoTextoPdf, dibujarTextoPdf, type FuentesTexto } from './textoPdf'
@@ -30,7 +30,7 @@ export type Panel = { filas: { etiqueta: string; valor: Token[][]; ancho: number
 // dibujarTextoPdf con fidelidad (ver textoPdf.ts).
 export const paraPdf = (t: string) => t.replace(/[→⇒]/g, '->').replace(/[←⇐]/g, '<-').replace(/[↔⇔]/g, '<->')
 export const color = (c: ColorRGB) => rgb(c[0], c[1], c[2])
-export const TONOS: Record<string, ColorRGB> = { acento: COLORES.acento, suave: COLORES.suave, tenue: COLORES.tenue, titulo: COLORES.titulo }
+export const TONOS: Record<string, ColorRGB> = { acento: COLORES.acento, suave: COLORES.suave, tenue: COLORES.tenue, titulo: COLORES.titulo, enlace: [0.114, 0.306, 0.847] }
 
 // Datos del encabezado que existen de verdad (prepararEncabezado usa
 // "Escuela" y "Docente" cuando el perfil no los tiene: aquí se omiten).
@@ -95,8 +95,15 @@ export async function crearLienzoPdf(enc: EncabezadoDocumento, opciones: { sinKe
     let cx = x
     tokens.forEach((t, i) => {
       if (i > 0) cx += medir(' ', t.fuente, tam)
-      dibujarTexto(pg, t.texto, { x: cx, y: yBase, size: tam, fuente: t.fuente, color: color(t.tono ? TONOS[t.tono] ?? COLORES.texto : COLORES.texto) })
-      cx += medir(t.texto, t.fuente, tam)
+      const tono = t.url ? 'enlace' : t.tono
+      dibujarTexto(pg, t.texto, { x: cx, y: yBase, size: tam, fuente: t.fuente, color: color(tono ? TONOS[tono] ?? COLORES.texto : COLORES.texto) })
+      const w = medir(t.texto, t.fuente, tam)
+      // Enlace clicable: subrayado y anotación URI sobre el token.
+      if (t.url) {
+        pg.drawLine({ start: { x: cx, y: yBase - 1.5 }, end: { x: cx + w, y: yBase - 1.5 }, thickness: 0.5, color: color(TONOS.enlace) })
+        pg.node.addAnnot(pdf.context.register(pdf.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [cx, yBase - 3, cx + w, yBase + tam], Border: [0, 0, 0], A: { Type: 'Action', S: 'URI', URI: PDFString.of(t.url) } })))
+      }
+      cx += w
     })
   }
   const anchoTokens = (tokens: Token[], tam: number) => tokens.reduce((w, t, i) => w + (i ? medir(' ', t.fuente, tam) : 0) + medir(t.texto, t.fuente, tam), 0)

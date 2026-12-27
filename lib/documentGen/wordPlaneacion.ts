@@ -7,11 +7,12 @@
 // documento sigue siendo completamente editable. Contenido canónico
 // íntegro; datos institucionales, versión y firma solo si existen.
 
-import { AlignmentType, BorderStyle, Document, Paragraph, ShadingType, Table, TabStopType, TextRun } from 'docx'
+import { AlignmentType, BorderStyle, Document, ExternalHyperlink, Paragraph, ShadingType, Table, TabStopType, TextRun } from 'docx'
 import { construirMaqueta, versionDeMaqueta, type BloqueMaqueta } from './maquetaDocumento'
 import { ESPACIOS, HEX, NIVELES_COMPACTACION, TIPOGRAFIA } from './estiloDocumento'
-import { FUENTE, VINETAS, bordeAcento, documentoWord, panelWord, real, run, tw, type Run } from './wordBase'
+import { FUENTE, VINETAS, bordeAcento, documentoWord, panelWord, real, run, tam, tw, type Run } from './wordBase'
 import type { EncabezadoDocumento } from './encabezadoDocumento'
+import { bloquesDeAnexo, type AnexoDocente } from './anexoDocente'
 
 // Word pagina por sí mismo (no puede elegir nivel como el PDF): usa el
 // nivel compacto intermedio del estilo compartido. El interlineado se
@@ -21,9 +22,11 @@ const INTERLINEADO = Math.round((NIVEL.interlineado / 1.15) * 240)
 const esc = (e: { antes: number; despues: number }) => ({ antes: e.antes * NIVEL.espacios, despues: e.despues * NIVEL.espacios })
 const SANGRIA_SESION = tw(12)
 
-export function construirWordPlaneacion(texto: string, enc: EncabezadoDocumento, conFirma: boolean): Document {
-  const bloques = construirMaqueta(texto)
-  const version = versionDeMaqueta(bloques)
+// anexo: fuentes y avisos del documento (anexoDocente.ts), al final.
+export function construirWordPlaneacion(texto: string, enc: EncabezadoDocumento, conFirma: boolean, anexo: AnexoDocente | null = null): Document {
+  const contenido = construirMaqueta(texto)
+  const version = versionDeMaqueta(contenido)
+  const bloques = [...contenido, ...bloquesDeAnexo(anexo)]
   const docente = real(enc.docente, 'Docente')
 
   const cuerpo: (Paragraph | Table)[] = []
@@ -130,6 +133,16 @@ export function construirWordPlaneacion(texto: string, enc: EncabezadoDocumento,
         break
       case 'nota':
         cuerpo.push(parrafo([{ texto: b.texto, cursiva: true, color: HEX.suave, tamano: TIPOGRAFIA.nota }], { espacio: ESPACIOS.nota }))
+        break
+      case 'enlace':
+        cuerpo.push(new Paragraph({
+          spacing: espacio(ESPACIOS.item),
+          keepLines: true,
+          children: [
+            new ExternalHyperlink({ link: b.url, children: [new TextRun({ text: b.etiqueta, font: FUENTE, size: tam(TIPOGRAFIA.cuerpo), color: '1D4ED8', underline: {} })] }),
+            ...(b.detalle ? [run({ texto: ` — ${b.detalle}`, tamano: TIPOGRAFIA.cuerpo })] : []),
+          ],
+        }))
         break
     }
   }

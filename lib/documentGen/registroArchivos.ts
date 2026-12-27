@@ -265,7 +265,7 @@ export async function recuperarArchivoPropio(docenteId: string, referencia: Refe
 //   (el archivo realmente ya no está; nunca se sustituye en silencio);
 // - 'error': falla pasajera al consultar o firmar (se puede reintentar).
 export type EnlacesArchivo =
-  | { estado: 'ok'; nombre: string; url: string; urlVer: string }
+  | { estado: 'ok'; nombre: string; url: string; urlVer: string; ruta?: string }
   | { estado: 'inexistente' }
   | { estado: 'error' }
 export async function estadoEnlacesArchivo(docenteId: string, archivoId: string): Promise<EnlacesArchivo> {
@@ -288,7 +288,7 @@ export async function estadoEnlacesArchivo(docenteId: string, archivoId: string)
   try {
     const url = await crearUrlFirmada(cliente(), fila.ruta, fila.nombre, fila.bucket)
     const urlVer = await crearUrlFirmada(cliente(), fila.ruta, undefined, fila.bucket)
-    return { estado: 'ok', nombre: fila.nombre, url, urlVer }
+    return { estado: 'ok', nombre: fila.nombre, url, urlVer, ruta: fila.ruta }
   } catch (e) {
     // Storage responde "not found" cuando el objeto ya no existe.
     if (/not[ _]?found|does not exist|no existe/i.test(mensajeDe(e))) return { estado: 'inexistente' }
@@ -297,7 +297,8 @@ export async function estadoEnlacesArchivo(docenteId: string, archivoId: string)
   }
 }
 
-export async function enlacesArchivoPropio(docenteId: string, archivoId: string): Promise<{ nombre: string; url: string; urlVer: string } | null> {
+// ruta: para comprobar la versión editorial del archivo (versionEditorial.ts).
+export async function enlacesArchivoPropio(docenteId: string, archivoId: string): Promise<{ nombre: string; url: string; urlVer: string; ruta: string } | null> {
   const r = await estadoEnlacesArchivo(docenteId, archivoId)
-  return r.estado === 'ok' ? { nombre: r.nombre, url: r.url, urlVer: r.urlVer } : null
+  return r.estado === 'ok' ? { nombre: r.nombre, url: r.url, urlVer: r.urlVer, ruta: r.ruta ?? '' } : null
 }
