@@ -194,16 +194,42 @@ msg-1794873450793-1-1i63636t asistente 1794873450793`.split('\n').map((l) => { c
   const interno = chat as unknown as Record<string, unknown>
   let respuesta: { texto: string } | null = null
   const llamadas: unknown[] = []
+  // Servidor con el contrato de PRODUCCIÓN para un turno duradero (igual que en
+  // verificar-documento-nombrado.ts): mensaje canónico «conv:turno-<id>» con el
+  // vínculo documental validado con el referente ([[VERSION_DE]]) e identidad confirmada.
+  let turnosDelServidor = 0
+  const confirmacionDelServidor = async (local: string | null, turno: { requestId: string } | undefined, texto: string, tarjetas: Record<string, unknown> = {}) => {
+    if (!turno || !local) return {}
+    const remoto = await p.idRemotoDe(DOCENTE_A, local)
+    const turnoId = `sim-${++turnosDelServidor}`
+    tablas.mensajes_chat.push(p.mensajeAFilaRemota(remoto, DOCENTE_A, { id: `turno-${turnoId}`, rol: 'asistente', texto, creadoEn: Date.now(), ...tarjetas } as never) as unknown as Fila)
+    return { turno: { estado: 'completado' as const, requestId: turno.requestId, turnoId, mensajeAsistenteId: `${remoto}:turno-${turnoId}` }, ...(typeof tarjetas.versionDe === 'string' ? { versionDe: tarjetas.versionDe } : {}) }
+  }
+  const { detectarHerramientaDocumento } = await import('../lib/asistente/documentos')
   const motor = {
     establecerHistorial: () => {},
     establecerFuentesReferidas: () => {},
     establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
-    enviarTexto: async (texto: string, _a: unknown, finalizar?: unknown) => {
+    // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
+    enviarTexto: async (texto: string, _a: unknown, finalizar?: unknown, _ed?: boolean, ...resto: unknown[]) => {
       llamadas.push(texto)
+      const referente = resto[6] as { id: string } | undefined
+      // Entrega del documento referente: la decide el servidor, que reutiliza el
+      // archivo ya generado de esa versión ([[DERIVADO_DE]]).
+      const formato = !finalizar && !respuesta && referente ? detectarHerramientaDocumento(texto) : null
+      if (formato) {
+        const a = { tipo: formato, nombre: `CITATORIO.${formato}`, url: `https://ficticio.invalid/a.${formato}` }
+        const confirmacion = await confirmacionDelServidor(chat.conversacionActivaId, resto[5] as { requestId: string } | undefined, 'Ya tienes tu citatorio.', { archivo: a, archivos: [a], documentoOrigenId: referente!.id })
+        chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: 'Ya tienes tu citatorio.' })
+        chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: 'Ya tienes tu citatorio.', archivo: a, archivos: [a], derivadoDe: referente!.id, ...confirmacion })
+        return
+      }
       if (finalizar || !respuesta) return
-      chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: respuesta.texto })
-      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: respuesta.texto })
+      const r = respuesta
+      const confirmacion = await confirmacionDelServidor(chat.conversacionActivaId, resto[5] as { requestId: string } | undefined, r.texto, referente ? { versionDe: referente.id } : {})
+      chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: r.texto })
+      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: r.texto, ...confirmacion })
     },
   }
   interno.motorTexto = motor

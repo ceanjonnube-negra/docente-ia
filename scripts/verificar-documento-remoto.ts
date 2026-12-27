@@ -154,7 +154,7 @@ async function main() {
   }
   const interno = chat as unknown as Record<string, unknown>
   let respuesta: { texto: string } | null = null
-  const llamadas: { texto: string; finalizar?: { tipo: string; documentoTexto: string }; edicion?: boolean }[] = []
+  const llamadas: { texto: string; finalizar?: { tipo: string; documentoTexto: string }; edicion?: boolean; referente?: { id: string; texto: string } }[] = []
   // Servidor con el contrato de PRODUCCIÓN para un turno duradero (completar_turno_chat):
   // guarda el mensaje canónico «conv:turno-<id>» (texto, tarjetas y el vínculo
   // documental que validó con el referente, en la MISMA inserción) y confirma su
@@ -174,7 +174,7 @@ async function main() {
     establecerConversacion: () => {},
     // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
     enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string; documentoTexto: string }, edicion?: boolean, ...resto: unknown[]) => {
-      llamadas.push({ texto, finalizar, edicion })
+      llamadas.push({ texto, finalizar, edicion, ...(resto[6] ? { referente: resto[6] as { id: string; texto: string } } : {}) })
       if (finalizar || !respuesta) return
       const r = respuesta
       // Edición del referente: el servidor la vincula como versión ([[VERSION_DE]]).
@@ -206,7 +206,10 @@ async function main() {
     interno.documentoFinalizandoId = null
     return { resultado, m: ultimo() }
   }
-  const editoCon = (texto: string) => llamadas.length === 1 && llamadas[0].edicion === true && llamadas[0].texto.includes(texto)
+  // Edición del documento correcto, por cualquiera de los dos caminos del contrato:
+  // la decide el cliente (documento nombrado: edición con su texto en el mensaje) o
+  // viaja como referente y la decide el servidor (documento activo implícito).
+  const editoCon = (texto: string) => llamadas.length === 1 && (llamadas[0].edicion === true ? llamadas[0].texto.includes(texto) : !!llamadas[0].referente?.texto.includes(texto))
 
   // Conversación larga: los documentos antiguos solo están en Supabase; en
   // el dispositivo, 80 mensajes de charla y el examen activo al final.

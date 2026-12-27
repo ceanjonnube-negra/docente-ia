@@ -15,6 +15,13 @@
 import { readFileSync } from 'node:fs'
 export {}
 
+const PATRON_DOCUMENTO = /^\s*(📋|📊|📝|📨|📄|📖)\s*[A-ZÀ-Ý]/
+function esEventoDocumental(f: Record<string, unknown>): boolean {
+  const k = (f.contenido ?? {}) as Record<string, unknown>
+  if (f.rol === 'usuario') return k.documentoDestinoId != null
+  return PATRON_DOCUMENTO.test(String(f.texto)) || (k.contenidoDocumento != null && (k.archivo != null || k.archivos != null)) || k.restauraVersion != null
+}
+
 let fallos = 0
 function verificar(condicion: boolean, mensaje: string) {
   console.log(`${condicion ? '✓' : '✗'} ${mensaje}`)
@@ -49,6 +56,8 @@ async function main() {
   const escrituras: { tabla: string; op: string; ids?: string[] }[] = []
   const lecturas: { tabla: string; columnas: string; ids?: string[] }[] = []
   let fallarPorId = false
+  // Índice documental no disponible (P3b falla → P3a), igual que en verificar-documento-remoto.ts.
+  let fallarIndice = false
   const alLeer: ((tabla: string, columnas: string) => void) | null = null
   const retrasoLecturas = 0
   const fallarLecturas = false
@@ -73,6 +82,9 @@ async function main() {
     gt(c: string, v: string) { this.filtros.push((f) => String(f[c]) > v); return this }
     is(c: string, v: null) { this.filtros.push((f) => f[c] === v || f[c] === undefined); return this }
     not(c: string) { this.filtros.push((f) => f[c] != null); return this }
+    // Índice documental (P3b): misma semántica que el filtro de PostgREST (igual
+    // que en verificar-documento-remoto.ts, verificada contra Supabase E2E).
+    or(expr: string) { if (!expr.includes('texto.match')) throw new Error('filtro desconocido'); this.filtros.push(esEventoDocumental); return this }
     lt(c: string, v: string) { this.filtros.push((f) => Date.parse(String(f[c])) < Date.parse(v)); return this }
     update(c: Fila) { this.op = 'update'; this.datos = c; return this }
     insert(d: Fila) { this.op = 'insert'; this.datos = d; return this }
@@ -87,6 +99,7 @@ async function main() {
       if (this.op === 'select') {
         lecturas.push({ tabla: this.tabla, columnas: this.columnas, ids: this.idsPedidos })
         if (fallarPorId && this.porId && this.tabla === 'mensajes_chat') return { data: null, error: { message: 'fallo simulado de red' } }
+        if (fallarIndice && this.columnas.includes('raiz:')) return { data: null, error: { message: 'fallo simulado del índice' } }
         if (fallarLecturas) return { data: null, error: { message: 'fallo simulado de red' } }
         let datos = coinciden().map((f) => JSON.parse(JSON.stringify(f))) as Fila[]
         if (this.orden) { const { c, asc } = this.orden; datos.sort((a, b) => (String(a[c]) < String(b[c]) ? -1 : 1) * (asc ? 1 : -1)) }
@@ -160,7 +173,7 @@ async function main() {
   }
   const interno = chat as unknown as Record<string, unknown>
   let respuesta: { texto: string } | null = null
-  const llamadas: { texto: string; finalizar?: { tipo: string; documentoTexto: string }; edicion?: boolean }[] = []
+  const llamadas: { texto: string; finalizar?: { tipo: string; documentoTexto: string }; edicion?: boolean; referente?: { id: string; texto: string } }[] = []
   // Servidor con el contrato de PRODUCCIÓN para un turno duradero (completar_turno_chat):
   // guarda el mensaje canónico «conv:turno-<id>» (texto, tarjetas y el vínculo
   // documental que validó con el referente, en la MISMA inserción) y confirma su
@@ -180,7 +193,7 @@ async function main() {
     establecerConversacion: () => {},
     // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
     enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string; documentoTexto: string }, edicion?: boolean, ...resto: unknown[]) => {
-      llamadas.push({ texto, finalizar, edicion })
+      llamadas.push({ texto, finalizar, edicion, ...(resto[6] ? { referente: resto[6] as { id: string; texto: string } } : {}) })
       if (finalizar || !respuesta) return
       const r = respuesta
       // Edición del referente: el servidor la vincula como versión ([[VERSION_DE]]).
@@ -210,7 +223,10 @@ async function main() {
     interno.documentoFinalizandoId = null
     return { resultado, m: ultimo() }
   }
-  const editoCon = (texto: string) => llamadas.length === 1 && llamadas[0].edicion === true && llamadas[0].texto.includes(texto)
+  // Edición del documento correcto, por cualquiera de los dos caminos del contrato:
+  // la decide el cliente (documento nombrado: edición con su texto en el mensaje) o
+  // viaja como referente y la decide el servidor (documento activo implícito).
+  const editoCon = (texto: string) => llamadas.length === 1 && (llamadas[0].edicion === true ? llamadas[0].texto.includes(texto) : !!llamadas[0].referente?.texto.includes(texto))
 
   // ---- 2. Citatorio + examen ----
   chat.nuevaConversacion()
@@ -308,8 +324,11 @@ async function main() {
   await pedir('Cambia la fecha del oficio')
   verificar(llamadas.length === 0 && /No encuentro un oficio/.test(ultimo().texto), '7g. Tipo sin ningún documento: aviso, sin editar el activo')
 
-  // ---- 8. Historial posiblemente incompleto (P3a: confirmar, sin ordinales) ----
+  // ---- 8. Historial posiblemente incompleto e índice documental no disponible
+  // (P3a: confirmar, sin ordinales). Con el índice disponible resuelve P3b
+  // (verificar-documento-remoto.ts). ----
   chat.nuevaConversacion()
+  fallarIndice = true
   const cit = (await pedir('Haz un citatorio para padres', { texto: CITATORIO(20) })).m
   const relleno: Mensaje[] = Array.from({ length: 80 }, (_, i) => ({ id: `msg-relleno-${i}`, rol: i % 2 ? 'asistente' as const : 'usuario' as const, texto: `Charla ${i}`, creadoEn: cit.creadoEn + 1 + i }))
   chat.mensajes = [...chat.mensajes, ...relleno]
@@ -322,6 +341,8 @@ async function main() {
   verificar(llamadas.length === 0 && JSON.stringify(candidatosDe(ultimo())) === JSON.stringify([exa.id]), '8c. Volver al examen también se confirma (el historial puede estar incompleto)')
   await pedir('Corrige el primer citatorio')
   verificar(llamadas.length === 0 && /no puedo saber cuál es por su orden/.test(ultimo().texto) && chat.documentoActivo?.id !== exa.id, '8d. Una solicitud nueva con ordinal no se toma como respuesta a la aclaración pendiente; con historial incompleto el ordinal no se resuelve')
+
+  fallarIndice = false
 
   // ---- 9. Fallo de recuperación ----
   chat.nuevaConversacion()

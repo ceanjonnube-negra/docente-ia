@@ -124,7 +124,6 @@ async function main() {
   // Aislamiento por docente: la sesión simulada abre la puerta de las copias locales.
   p.establecerPropietarioLocal(sesion)
 
-  const LISTO = 'Ya puedes abrirlo, compartirlo o descargarlo.'
   const AVISO = '📨 AVISO DE EXCURSIÓN ESCOLAR\n\nTexto ficticio sin datos de alumnos.'
   const EXAMEN = '📝 EXAMEN DE FRACCIONES\n\nPregunta 1. Texto ficticio.'
   const archivo = (tipo: string) => ({ tipo, nombre: `AVISO.${tipo}`, url: `https://proyecto.supabase.co/storage/v1/object/sign/documentos-generados-ia/d/AVISO.${tipo}?token=firma` })
@@ -171,14 +170,22 @@ async function main() {
   }
   const interno = chat as unknown as Record<string, unknown>
   let pendiente: (() => void) | null = null
+  const { detectarHerramientaDocumento } = await import('../lib/asistente/documentos')
   const motorB = {
     establecerHistorial: () => {},
     establecerFuentesReferidas: () => {},
     establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
-    enviarTexto: async (_texto: string, _adj: unknown, fin?: { tipo: string }) => {
+    // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
+    enviarTexto: async (_texto: string, _adj: unknown, fin?: { tipo: string }, _ed?: boolean, ...resto: unknown[]) => {
       // Respuesta del "servidor" retenida hasta que la prueba la suelte.
-      pendiente = fin
+      // Entrega del documento referente decidida por el servidor
+      // (entregar_documento_activo): archivo derivado, en el mensaje del turno.
+      const referente = resto[6] as { id: string } | undefined
+      const formato = !fin && referente ? detectarHerramientaDocumento(_texto) : null
+      pendiente = formato
+        ? () => { const a = archivo(formato); chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: 'Ya tienes tu aviso en PDF.' }); chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: 'Ya tienes tu aviso en PDF.', archivo: a, archivos: [a], derivadoDe: referente!.id }) }
+        : fin
         ? () => { const a = archivo(fin.tipo); chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: 'Documento generado correctamente.' }); chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: 'Documento generado correctamente.', archivo: a, archivos: [a] }) }
         : () => { const a = archivo('word'); chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: 'Documento generado correctamente.' }); chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: 'Documento generado correctamente.', archivo: a, archivos: [a], contenidoOriginal: AVISO }) }
     },
@@ -267,7 +274,8 @@ async function main() {
   await chat.enviarMensaje('Conviértelo a PDF')
   soltar()
   const ultimo = chat.mensajes[chat.mensajes.length - 1]
-  verificar(ultimo.texto === LISTO && (ultimo.archivo as { tipo?: string } | undefined)?.tipo === 'pdf' && chat.mensajes.find((x) => x.id === docX.id)?.texto === AVISO && chat.documentoActivo?.id === docX.id && !chat.generando, '5a. Conversión normal: la entrega llega en su mensaje nuevo y el documento activo no cambia')
+  // Contrato del servidor: la entrega llega en el mensaje de su turno, derivada del documento activo.
+  verificar(ultimo.rol === 'asistente' && ultimo.documentoOrigenId === docX.id && (ultimo.archivo as { tipo?: string } | undefined)?.tipo === 'pdf' && chat.mensajes.find((x) => x.id === docX.id)?.texto === AVISO && chat.documentoActivo?.id === docX.id && !chat.generando, '5a. Conversión normal: la entrega llega en su mensaje nuevo y el documento activo no cambia')
 
   // 6. [[TEXTO_FINAL]] (normalización curricular): respuesta transmitida en
   //    fragmentos que cortan el marcador, motor real y servicio real.

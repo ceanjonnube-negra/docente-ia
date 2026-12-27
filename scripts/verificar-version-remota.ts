@@ -163,15 +163,38 @@ async function main() {
     sincronizadaEn: Map<string, number>; abrirConversacion(id: string): void; nuevaConversacion(): void; enviarMensaje(texto: string): Promise<string>; manejarEventoMotor(e: unknown): void; guardarInmediatamente(): void; notificar(): void
   }
   const interno = chat as unknown as Record<string, unknown>
-  const llamadas: { texto: string; finalizar?: { tipo: string; documentoTexto: string } }[] = []
+  const llamadas: { texto: string; finalizar?: { tipo: string; documentoTexto: string }; referente?: { id: string; texto: string } }[] = []
   let generados = 0
+  // Servidor con el contrato de PRODUCCIÓN para un turno duradero (igual que en
+  // verificar-documento-nombrado.ts): mensaje canónico «conv:turno-<id>» con su
+  // vínculo documental ([[VERSION_DE]] / [[DERIVADO_DE]]) e identidad confirmada.
+  let turnosDelServidor = 0
+  const confirmacionDelServidor = async (local: string | null, turno: { requestId: string } | undefined, texto: string, tarjetas: Record<string, unknown> = {}) => {
+    if (!turno || !local) return {}
+    const remoto = await p.idRemotoDe(DOCENTE_A, local)
+    const turnoId = `sim-${++turnosDelServidor}`
+    tablas.mensajes_chat.push(p.mensajeAFilaRemota(remoto, DOCENTE_A, { id: `turno-${turnoId}`, rol: 'asistente', texto, creadoEn: Date.now(), ...tarjetas } as never) as unknown as Fila)
+    return { turno: { estado: 'completado' as const, requestId: turno.requestId, turnoId, mensajeAsistenteId: `${remoto}:turno-${turnoId}` }, ...(typeof tarjetas.versionDe === 'string' ? { versionDe: tarjetas.versionDe } : {}) }
+  }
+  const { detectarHerramientaDocumento } = await import('../lib/asistente/documentos')
   const motor = {
     establecerHistorial: () => {},
     establecerFuentesReferidas: () => {},
     establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
-    enviarTexto: async (texto: string, _adj: unknown, fin?: { tipo: string; documentoTexto: string }) => {
-      llamadas.push({ texto, finalizar: fin })
+    // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
+    enviarTexto: async (texto: string, _adj: unknown, fin?: { tipo: string; documentoTexto: string }, _ed?: boolean, ...resto: unknown[]) => {
+      const referente = resto[6] as { id: string; texto: string } | undefined
+      llamadas.push({ texto, finalizar: fin, ...(referente ? { referente } : {}) })
+      // Entrega del documento referente decidida por el servidor: archivo derivado de esa versión.
+      const formato = !fin && referente ? detectarHerramientaDocumento(texto) : null
+      if (formato) {
+        const a = { tipo: formato, nombre: `AVISO.${formato}`, url: URL(`AVISO-${++generados}.${formato}`) }
+        const confirmacion = await confirmacionDelServidor(chat.conversacionActivaId, resto[5] as { requestId: string } | undefined, 'Ya tienes tu aviso.', { archivo: a, archivos: [a], documentoOrigenId: referente!.id })
+        chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: 'Ya tienes tu aviso.' })
+        chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: 'Ya tienes tu aviso.', archivo: a, archivos: [a], derivadoDe: referente!.id, ...confirmacion })
+        return
+      }
       if (!fin) return
       const a = { tipo: fin.tipo, nombre: `AVISO.${fin.tipo}`, url: URL(`AVISO-${++generados}.${fin.tipo}`) }
       chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: 'Documento generado correctamente.' })
@@ -236,10 +259,12 @@ async function main() {
   verificar(chat.documentoActivo?.id === v1.id && chat.documentoActivo?.texto === AVISO(1) && !chat.documentoActivo?.noRecuperado, '3d. Al terminar la respuesta, el documento activo pasa a V1 resuelta')
   llamadas.length = 0
   await chat.enviarMensaje('Pásalo a PDF')
-  verificar(llamadas.length === 1 && llamadas[0].finalizar?.documentoTexto === AVISO(1), '3e. La conversión usa exactamente V1')
+  // Contrato del servidor: la conversión viaja con el documento referente (no se finaliza en el cliente).
+  verificar(llamadas.length === 1 && !llamadas[0].finalizar && llamadas[0].referente?.id === v1.id && llamadas[0].referente?.texto === AVISO(1), '3e. La conversión usa exactamente V1')
   llamadas.length = 0
   await chat.enviarMensaje('Agrégale una conclusión')
-  verificar(llamadas.length === 1 && !llamadas[0].finalizar && llamadas[0].texto.includes(AVISO(1)) && !llamadas[0].texto.includes(AVISO(3)), '3f. La edición parte del texto de V1')
+  // Contrato del servidor: la edición viaja con V1 como referente (su texto exacto), no incrustada en el mensaje.
+  verificar(llamadas.length === 1 && !llamadas[0].finalizar && llamadas[0].referente?.texto === AVISO(1) && !llamadas[0].referente?.texto.includes(AVISO(3)), '3f. La edición parte del texto de V1')
 
   // ---- 4. Lecturas simultáneas del mismo id ----
   lecturas.length = 0

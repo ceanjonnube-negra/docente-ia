@@ -144,12 +144,32 @@ async function main() {
   const interno = chat as unknown as Record<string, unknown>
   // Respuesta del "servidor" a la siguiente solicitud.
   let respuesta: { texto: string; archivo?: { tipo: string; nombre: string; url: string }; contenidoOriginal?: string; versionDe?: string; derivadoDe?: string } | null = null
+  // Servidor con el contrato de PRODUCCIÓN para un turno duradero (igual que en
+  // verificar-documento-nombrado.ts): guarda el mensaje canónico «conv:turno-<id>»
+  // con sus tarjetas y el vínculo documental validado (versionDe /
+  // documentoOrigenId) en la misma inserción y confirma su identidad en el
+  // final; el cliente adopta ese id y nunca escribe otra copia. En una edición,
+  // completar_turno_chat calcula documentoRaizId (nunca lo recibe): la raíz
+  // persistida del referente o, si no la tiene, el propio referente
+  // (migraciones 20261211000000 … 20261229000000).
+  let turnosDelServidor = 0
+  const confirmacionDelServidor = async (local: string | null, turno: { requestId: string } | undefined, texto: string, tarjetas: Record<string, unknown> = {}) => {
+    if (!turno || !local) return {}
+    const remoto = await p.idRemotoDe(DOCENTE_A, local)
+    const turnoId = `sim-${++turnosDelServidor}`
+    const versionDe = typeof tarjetas.versionDe === 'string' ? tarjetas.versionDe : null
+    const referente = versionDe ? tablas.mensajes_chat.find((f) => f.id === `${remoto}:${versionDe}`) : undefined
+    const raiz = versionDe ? ((referente?.contenido as Record<string, unknown> | undefined)?.documentoRaizId as string | undefined) || versionDe : null
+    tablas.mensajes_chat.push(p.mensajeAFilaRemota(remoto, DOCENTE_A, { id: `turno-${turnoId}`, rol: 'asistente', texto, creadoEn: Date.now(), ...tarjetas, ...(raiz ? { documentoRaizId: raiz } : {}) } as never) as unknown as Fila)
+    return { turno: { estado: 'completado' as const, requestId: turno.requestId, turnoId, mensajeAsistenteId: `${remoto}:turno-${turnoId}` } }
+  }
   const motor = {
     establecerHistorial: () => {},
     establecerFuentesReferidas: () => {},
     establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
-    enviarTexto: async (_texto: string, _adj: unknown, fin?: { tipo: string }) => {
+    // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
+    enviarTexto: async (_texto: string, _adj: unknown, fin?: { tipo: string }, _ed?: boolean, ...resto: unknown[]) => {
       if (fin) {
         const a = { tipo: fin.tipo, nombre: `AVISO.${fin.tipo}`, url: URL(`AVISO.${fin.tipo}`) }
         chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: 'Documento generado correctamente.' })
@@ -158,8 +178,10 @@ async function main() {
       }
       if (!respuesta) return // (voz: la respuesta llega después por eventos)
       const r = respuesta
+      const archivo = r.archivo ? { archivo: r.archivo, archivos: [r.archivo] } : {}
+      const confirmacion = await confirmacionDelServidor(chat.conversacionActivaId, resto[5] as { requestId: string } | undefined, r.texto, { ...archivo, ...(r.contenidoOriginal ? { contenidoDocumento: r.contenidoOriginal } : {}), ...(r.versionDe ? { versionDe: r.versionDe } : {}), ...(r.derivadoDe ? { documentoOrigenId: r.derivadoDe } : {}) })
       chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: r.texto })
-      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: r.texto, ...(r.archivo ? { archivo: r.archivo, archivos: [r.archivo] } : {}), ...(r.contenidoOriginal ? { contenidoOriginal: r.contenidoOriginal } : {}), ...(r.versionDe ? { versionDe: r.versionDe } : {}), ...(r.derivadoDe ? { derivadoDe: r.derivadoDe } : {}) })
+      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: r.texto, ...archivo, ...(r.contenidoOriginal ? { contenidoOriginal: r.contenidoOriginal } : {}), ...(r.versionDe ? { versionDe: r.versionDe } : {}), ...(r.derivadoDe ? { derivadoDe: r.derivadoDe } : {}), ...confirmacion })
     },
   }
   interno.motorTexto = motor

@@ -149,6 +149,18 @@ async function main() {
   const interno = chat as unknown as Record<string, unknown>
   let respuesta: { texto: string } | null = null
   const llamadas: { texto: string; finalizar?: { tipo: string; documentoTexto: string }; edicion?: boolean; referente?: { id: string; texto: string } }[] = []
+  // Servidor con el contrato de PRODUCCIÓN para un turno duradero (igual que en
+  // verificar-documento-nombrado.ts): guarda el mensaje canónico «conv:turno-<id>»
+  // con el vínculo documental validado con el referente ([[VERSION_DE]]) y
+  // confirma su identidad en el final; el cliente adopta ese id.
+  let turnosDelServidor = 0
+  const confirmacionDelServidor = async (local: string | null, turno: { requestId: string } | undefined, texto: string, tarjetas: Record<string, unknown> = {}) => {
+    if (!turno || !local) return {}
+    const remoto = await p.idRemotoDe(DOCENTE_A, local)
+    const turnoId = `sim-${++turnosDelServidor}`
+    tablas.mensajes_chat.push(p.mensajeAFilaRemota(remoto, DOCENTE_A, { id: `turno-${turnoId}`, rol: 'asistente', texto, creadoEn: Date.now(), ...tarjetas } as never) as unknown as Fila)
+    return { turno: { estado: 'completado' as const, requestId: turno.requestId, turnoId, mensajeAsistenteId: `${remoto}:turno-${turnoId}` } }
+  }
   const motor = {
     establecerHistorial: () => {},
     establecerFuentesReferidas: () => {},
@@ -160,8 +172,10 @@ async function main() {
     enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string; documentoTexto: string }, edicion?: boolean, _a?: unknown, _c?: unknown, _t?: unknown, _v?: unknown, _f?: unknown, _turno?: unknown, referente?: { id: string; texto: string }) => {
       llamadas.push({ texto, finalizar, edicion, referente })
       if (finalizar || !respuesta) return
-      chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: respuesta.texto })
-      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: respuesta.texto, ...(referente ? { versionDe: referente.id } : {}) })
+      const r = respuesta
+      const confirmacion = await confirmacionDelServidor(chat.conversacionActivaId, _turno as { requestId: string } | undefined, r.texto, referente ? { versionDe: referente.id } : {})
+      chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: r.texto })
+      chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: r.texto, ...(referente ? { versionDe: referente.id } : {}), ...confirmacion })
     },
   }
   interno.motorTexto = motor
