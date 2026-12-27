@@ -20,7 +20,7 @@ import { PDFDocument, PDFFont, PDFPage, PDFString, StandardFonts, rgb } from 'pd
 import { esTituloClaveDocente } from '../verificacion/reactivos'
 import { analizarContenido, etiquetaDelDocumento, type LineaDocumento } from './parseContenido'
 import { unidadesPorRenglon } from './unidadesDocumento'
-import { camposDelAlumno } from './datosAlumno'
+import { camposDelAlumno, esMaterialDelAlumno } from './datosAlumno'
 import { NOTA_COINCIDENCIA, ROTULO_AVISOS, ROTULO_FUENTES, TITULO_ANEXO_DOCENTE, conDatoLocalizado, type AnexoDocente } from './anexoDocente'
 import { anchoTextoPdf, dibujarTextoPdf, quitarEmoji, type FuentesTexto } from './textoPdf'
 import { esPlaneacionDidactica } from './maquetaDocumento'
@@ -93,7 +93,9 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
     simbolo: await pdfDoc.embedFont(StandardFonts.Symbol),
   }
 
-  const lineasEnc = lineasDelEncabezado(enc)
+  // Material que responde el alumno: su fecha es la que él completa; la de
+  // generación queda como metadato del archivo (no se imprime).
+  const lineasEnc = lineasDelEncabezado(esMaterialDelAlumno(texto) ? { ...enc, fecha: '' } : enc)
   const etiqueta = etiquetaDelDocumento(texto)
   let pagina: PDFPage = pdfDoc.addPage([ANCHO_PAGINA, ALTO_PAGINA])
   let y = ALTO_PAGINA - MARGEN
@@ -154,6 +156,47 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
 
   // Línea divisoria real (nunca caracteres Unicode) — separa cada
   // "EQUIPO N" del anterior con aire visible arriba y abajo.
+  // --- Tablas reales (tablasDelTexto) ---
+  // Columnas proporcionales a su contenido (con un mínimo para escribir),
+  // bordes discretos, encabezado sombreado y renglones de datos con altura
+  // suficiente para responder; si no cabe, sigue en la página siguiente con
+  // su encabezado repetido (nunca parte un renglón).
+  const TAM_TABLA = 10, RELLENO = 5, ALTO_RESPUESTA = 26
+  const BORDE_TABLA = rgb(0.6, 0.62, 0.65)
+  function medirTabla(filas: string[][]) {
+    const columnas = filas[0].length
+    const natural = Array.from({ length: columnas }, (_, c) => Math.max(...filas.map((f, i) => anchoTextoPdf(f[c] ?? '', i === 0 ? fuentes.negrita : fuentes.regular, fuentes, TAM_TABLA))) + RELLENO * 2)
+    const base = natural.map((w) => Math.min(Math.max(w, 80), ANCHO_CONTENIDO * 0.6))
+    const total = base.reduce((a, b) => a + b, 0)
+    const anchos = base.map((w) => (w * ANCHO_CONTENIDO) / total)
+    const altos = filas.map((f, i) => {
+      const lineasMax = Math.max(1, ...f.map((celda, c) => (celda ? envolverTexto(celda, i === 0 ? fuentes.negrita : fuentes.regular, fuentes, TAM_TABLA, anchos[c] - RELLENO * 2).length : 1)))
+      const alto = lineasMax * TAM_TABLA * 1.3 + RELLENO * 2
+      return i > 0 && f.some((celda) => !celda) ? Math.max(alto, ALTO_RESPUESTA) : alto
+    })
+    return { anchos, altos, alto: altos.reduce((a, b) => a + b, 0) }
+  }
+  function dibujarTabla(filas: string[][]) {
+    const { anchos, altos } = medirTabla(filas)
+    const dibujarFila = (f: string[], i: number) => {
+      const alto = altos[i]
+      if (i === 0) pagina.drawRectangle({ x: MARGEN, y: y - alto, width: ANCHO_CONTENIDO, height: alto, color: rgb(0.95, 0.955, 0.96) })
+      let x = MARGEN
+      f.forEach((celda, c) => {
+        pagina.drawRectangle({ x, y: y - alto, width: anchos[c], height: alto, borderColor: BORDE_TABLA, borderWidth: 0.6 })
+        envolverTexto(celda, i === 0 ? fuentes.negrita : fuentes.regular, fuentes, TAM_TABLA, anchos[c] - RELLENO * 2).forEach((linea, j) => {
+          if (celda) dibujarTextoPdf(pagina, linea, { x: x + RELLENO, y: y - RELLENO - TAM_TABLA - j * TAM_TABLA * 1.3, size: TAM_TABLA, font: i === 0 ? fuentes.negrita : fuentes.regular, color: i === 0 ? COLOR_TITULO : COLOR_TEXTO, fuentes })
+        })
+        x += anchos[c]
+      })
+      y -= alto
+    }
+    filas.forEach((f, i) => {
+      if (y - altos[i] < MARGEN) { nuevaPagina(); if (i > 0) dibujarFila(filas[0], 0) }
+      dibujarFila(f, i)
+    })
+  }
+
   function dibujarDivisoria() {
     asegurarEspacio(20)
     y -= 10
@@ -171,7 +214,7 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
   pagina.drawLine({ start: { x: MARGEN, y }, end: { x: ANCHO_PAGINA - MARGEN, y }, thickness: 1, color: COLOR_ACENTO })
   y -= 18
 
-  const lineas = analizarContenido(texto)
+  const lineas = analizarContenido(texto, { tablas: true })
   let primerTitulo = true
   // Unidades estructurales (reactivos y entradas de la clave, ver
   // unidadesDocumento.ts): si una unidad no cabe en lo que resta de la página
@@ -182,6 +225,7 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
   const alturaDe = (l: LineaDocumento) => {
     const c = quitarEmoji(l.texto)
     if (!c) return 0
+    if (l.tipo === 'tabla') return medirTabla(l.filas).alto + 8
     if (l.tipo === 'bullet') return envolverTexto(c, fuentes.regular, fuentes, 11, ANCHO_CONTENIDO - 14).length * 11 * 1.4
     if (l.tipo === 'seccion') return envolverTexto(c, fuentes.negrita, fuentes, 13, ANCHO_CONTENIDO).length * 13 * 1.4 + 10
     return envolverTexto(c, fuentes.regular, fuentes, 11, ANCHO_CONTENIDO).length * 11 * (unidadDe(l) === null ? 1.4 : INTERLINEADO_UNIDAD) + 6
@@ -252,6 +296,9 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
       y -= 6
       dibujarParrafo(contenido, fuentes.negrita, 13, COLOR_TITULO)
       y -= 4
+    } else if (l.tipo === 'tabla') {
+      dibujarTabla(l.filas)
+      y -= unidadDe(lineas[k + 1]) === u && u !== null ? 4 : 8
     } else if (l.tipo === 'bullet') {
       if (equipoActual) equipoActual.total += 1
       dibujarBullet(contenido)
@@ -330,7 +377,9 @@ export async function generarPdfBuffer(texto: string, perfil: any, zonaHoraria: 
 
   // Firma automática solo si el texto no termina ya con una firma propia
   // (ver agregarFirmaAutomatica en encabezadoDocumento.ts).
+  // La firma es una unidad indivisible: línea, nombre y cargo en la misma página.
   if (agregarFirmaAutomatica(texto, enc)) {
+    asegurarEspacio(24 + 3 * 10 * 1.4)
     y -= 24
     dibujarLineaCentrada('______________________________', fuentes.regular, 10, COLOR_TEXTO_SUAVE)
     dibujarLineaCentrada(enc.docente, fuentes.negrita, 10, COLOR_TEXTO)

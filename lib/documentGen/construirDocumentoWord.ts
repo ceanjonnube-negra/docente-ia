@@ -8,24 +8,29 @@
 // en ambos lados — la única diferencia es cómo se empaqueta y entrega el
 // resultado, que SÍ es específico de cada entorno (navegador vs Node).
 
-import { Document, Paragraph, TextRun, AlignmentType, ShadingType, BorderStyle, Table, TableRow, TableCell, WidthType, ExternalHyperlink } from 'docx'
+import { Document, Paragraph, TextRun, AlignmentType, ShadingType, BorderStyle, Table, TableRow, TableCell, WidthType, ExternalHyperlink, HeightRule, TableLayoutType } from 'docx'
 import { agregarFirmaAutomatica, prepararEncabezado } from './encabezadoDocumento'
-import { FUENTE, documentoWord } from './wordBase'
+import { ANCHO_UTIL, FUENTE, documentoWord } from './wordBase'
 import { quitarEmoji } from './textoPdf'
 import { unidadesPorRenglon } from './unidadesDocumento'
-import { camposDelAlumno } from './datosAlumno'
+import { camposDelAlumno, esMaterialDelAlumno } from './datosAlumno'
 import { NOTA_COINCIDENCIA, ROTULO_AVISOS, ROTULO_FUENTES, TITULO_ANEXO_DOCENTE, conDatoLocalizado, type AnexoDocente } from './anexoDocente'
-import { etiquetaDelDocumento } from './parseContenido'
+import { etiquetaDelDocumento, tablasDelTexto, type TablaDocumento } from './parseContenido'
 import { esPlaneacionDidactica } from './maquetaDocumento'
 import { construirWordPlaneacion } from './wordPlaneacion'
 import { esTituloClaveDocente } from '../verificacion/reactivos'
 
 // n: renglón del texto original, para ubicar la línea en su unidad estructural.
-const preprocesarTexto = (texto: string): { l: string; n: number }[] => {
+// tabla: tabla real que empieza en ese renglón (tablasDelTexto); sus demás
+// renglones no se repiten como párrafos.
+const preprocesarTexto = (texto: string): { l: string; n: number; tabla?: TablaDocumento }[] => {
+  const tablas = tablasDelTexto(texto)
+  const tablaEn = (n: number) => tablas.find((t) => t.desde <= n && n <= t.hasta)
   return texto
     .split('\n')
-    .map((linea, n) => ({ linea, n }))
-    .filter(({ linea }) => {
+    .map((linea, n) => ({ linea, n, tabla: tablaEn(n) }))
+    .filter(({ linea, n, tabla }) => {
+      if (tabla) return tabla.desde === n
       const l = linea.trim()
       if (!l) return false
       if (l.startsWith('|')) return false
@@ -34,7 +39,8 @@ const preprocesarTexto = (texto: string): { l: string; n: number }[] => {
       if (/^-{2,}$/.test(l)) return false
       return true
     })
-    .map(({ linea, n }) => ({
+    .map(({ linea, n, tabla }) => ({
+      ...(tabla ? { tabla } : {}),
       l: linea
         .replace(/\*\*(.*?)\*\*/g, '$1')
         .replace(/\*(.*?)\*/g, '$1')
@@ -144,6 +150,12 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
     elementos.push(generarTablaAlumnos(lineas))
   } else {
     for (const [k, linea] of lineas.entries()) {
+      const tabla = renglones[k].tabla
+      if (tabla) {
+        const conSiguiente = unidadDe(k) !== null && unidadDe(k + 1) === unidadDe(k)
+        elementos.push(tablaWord(tabla, conSiguiente), new Paragraph({ spacing: { after: 0, line: 160 }, keepNext: conSiguiente, children: [] }))
+        continue
+      }
       const matchEquipo = esEquipo(linea)
       if (matchEquipo) {
         equipoActual = { numero: matchEquipo[1], total: 0 }
@@ -235,7 +247,40 @@ export function construirDocumentoWord(texto: string, perfil?: any, zonaHoraria?
   // criterio que el PDF y las planeaciones (wordBase.ts), completo en la
   // primera página, compacto en las demás, con pie numerado.
   const etiqueta = etiquetaDelDocumento(texto)
-  return documentoWord(enc, { etiquetaCompacta: etiqueta, etiquetaPie: etiqueta, cuerpo: [...elementos, ...piePagina] })
+  // Material que responde el alumno: su fecha es la que él completa; la de
+  // generación queda en los metadatos del archivo (no se imprime).
+  return documentoWord(esMaterialDelAlumno(texto) ? { ...enc, fecha: '' } : enc, { etiquetaCompacta: etiqueta, etiquetaPie: etiqueta, cuerpo: [...elementos, ...piePagina] })
+}
+
+// Tabla nativa editable: columnas proporcionales a su contenido (con un
+// mínimo para escribir), bordes discretos, encabezado sombreado que se repite
+// en cada página, renglones que no se parten y altura suficiente para
+// responder en los renglones con celdas vacías. conSiguiente: la tabla va con
+// lo que le sigue en su unidad (keepNext también en su último renglón).
+function tablaWord(t: TablaDocumento, conSiguiente: boolean): Table {
+  const columnas = t.filas[0].length
+  const natural = Array.from({ length: columnas }, (_, c) => Math.min(Math.max(...t.filas.map((f) => (f[c] ?? '').length), 12), 60))
+  const total = natural.reduce((a, b) => a + b, 0)
+  const anchos = natural.map((w) => Math.round((w * ANCHO_UTIL) / total))
+  const borde = { style: BorderStyle.SINGLE, size: 4, color: '9CA3AF' }
+  return new Table({
+    width: { size: ANCHO_UTIL, type: WidthType.DXA },
+    // Anchos fijos (Word, Pages y Google Docs respetan las proporciones).
+    layout: TableLayoutType.FIXED,
+    columnWidths: anchos,
+    rows: t.filas.map((f, i) => new TableRow({
+      tableHeader: i === 0,
+      cantSplit: true,
+      ...(i > 0 && f.some((c) => !c) ? { height: { value: 520, rule: HeightRule.ATLEAST } } : {}),
+      children: f.map((c, ci) => new TableCell({
+        width: { size: anchos[ci], type: WidthType.DXA },
+        margins: { top: 60, bottom: 60, left: 100, right: 100 },
+        borders: { top: borde, bottom: borde, left: borde, right: borde },
+        ...(i === 0 ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F3F4F6' } } : {}),
+        children: [new Paragraph({ keepNext: i < t.filas.length - 1 || conSiguiente, keepLines: true, spacing: { after: 0 }, children: [new TextRun({ font: FUENTE, text: c, bold: i === 0, size: 20, color: i === 0 ? COLOR_TITULO : COLOR_TEXTO })] })],
+      })),
+    })),
+  })
 }
 
 // Anexo del docente: fuentes (título, edición y ciclo, página con enlace

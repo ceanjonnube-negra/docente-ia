@@ -13,6 +13,7 @@
 // ahora se lo prohíbe explícitamente).
 
 import { obtenerFechaHora } from '../tiempo/TimeService'
+import { tipoMaterialDelTexto } from '../asistente/documentos'
 
 export type EncabezadoDocumento = {
   escuela: string
@@ -223,7 +224,11 @@ export function tieneFirmaPropia(texto: string, enc: EncabezadoDocumento): boole
   return docente !== null && finales.slice(-3).some((l) => normalizarDato(l).replace(TRATAMIENTO, '') === docente)
 }
 
+// Material que responde el alumno (examen, cuestionario, actividad): sin
+// firma automática del docente, que no tiene ahí utilidad pedagógica ni
+// administrativa (una firma escrita en el texto se conserva como contenido).
 export function agregarFirmaAutomatica(texto: string, enc: EncabezadoDocumento): boolean {
+  if (tipoMaterialDelTexto(texto)) return false
   const titulo = texto.split('\n').map((l) => l.trim()).find((l) => l && !esEncabezadoDuplicado(l, enc))
   if (titulo && esDocumentoPedagogico(titulo)) return true
   return !tieneFirmaPropia(texto, enc)

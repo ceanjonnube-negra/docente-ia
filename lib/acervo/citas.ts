@@ -95,6 +95,15 @@ export function datosVerificables(oracion: string): string[] {
   const cifras = (sinFechas.match(/\b\d+(?:[.,]\d+)?\b/g) ?? []).filter((c) => !/^[0-9]$/.test(c))
   return [...new Set([...fechas, ...cifras])]
 }
+// Citas textuales de una oración: lo que va entre comillas («…», "…", “…”)
+// con seis palabras o más (una cita oficial: un PDA, un artículo…).
+export function citasTextuales(oracion: string): string[] {
+  return [...oracion.matchAll(/[«"“]([^«»"“”]{12,}?)[»"”]/g)].map((m) => m[1].trim()).filter((c) => (c.match(/\p{L}+/gu) ?? []).length >= 6)
+}
+// ¿La cita aparece literalmente en el texto de la fuente? (misma
+// normalización: sin acentos, mayúsculas ni puntuación).
+const literal = (t: string) => normal(t).replace(/[^a-z0-9ñ]+/g, ' ').trim()
+export const citaEnFuente = (cita: string, fuente: string) => literal(fuente).includes(literal(cita))
 const VACIAS = new Set('el la los las un una unos unas de del al y o u e a en con por para que se su sus es son fue fueron como mas pero sin sobre entre este esta estos estas ese esa eso lo le les ya muy tambien cuando donde porque hay ser estar tiene tienen'.split(' '))
 // Palabras de contenido y su raíz (5 letras): reutilizadas por el verificador.
 export const palabras = (t: string) => new Set(normal(t).match(/[a-zñ]{4,}/g)?.filter((w) => !VACIAS.has(w)) ?? [])

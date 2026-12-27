@@ -15,6 +15,7 @@
 import { extraerPaginas, htmlATexto } from '../vigilancia/textoOficial'
 import { sinAcentos } from '../vigilancia/prefiltro'
 import { FUENTES_OFICIALES } from '../vigilancia/fuentes'
+import { tituloCanonicoDeUrl } from '../vigilancia/referencias/catalogo'
 import { esDominioOficial, type FuenteOficialExterna } from './fuentesConfirmadas'
 
 export type Formato = 'pdf' | 'html' | 'doc' | 'otro'
@@ -128,8 +129,12 @@ function institucionDe(url: string): string {
   const h = new URL(url).hostname.toLowerCase()
   return INSTITUCIONES.find(([r]) => r.test(h))?.[1] ?? FUENTES_OFICIALES.find((f) => f.host === h)?.nombre.split(' — ')[0] ?? h.replace(/^www\./, '')
 }
-// Título de búsqueda descriptivo: palabras, no una fecha u hora.
-const descriptivo = (t: string | undefined) => !!t && (t.match(/\p{L}{3,}/gu) ?? []).length >= 2 && !/^\s*\d{1,2}\/\d{1,2}\/\d{2,4}|\b[ap]\.\s?m\./i.test(t)
+// Título de búsqueda descriptivo: palabras, no una fecha u hora, y completo
+// (no termina en preposición, artículo o conjunción: «Programa de»).
+const descriptivo = (t: string | undefined) => !!t && (t.match(/\p{L}{3,}/gu) ?? []).length >= 2 && !/^\s*\d{1,2}\/\d{1,2}\/\d{2,4}|\b[ap]\.\s?m\./i.test(t) && !/\b(?:de|del|la|las|el|los|y|e|o|para|en|a|al|con|por|sobre)\s*[:,—–-]?\s*$/i.test(t.trim())
+// Título oficial del catálogo canónico de referencias (mismo URL): prevalece
+// sobre los metadatos del archivo o el título del buscador.
+const tituloCanonico = tituloCanonicoDeUrl
 const fechaVisible = (f: string) => f.split('-').reverse().join('-')
 const claveOrdenamiento = (t: string) => sinAcentos(t).replace(/\b(texto vigente|pdf|doc|descargar|version|vigente|ultima reforma.*)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').slice(0, 7).join(' ')
 
@@ -140,7 +145,7 @@ export function seleccionarFuentesExternas(p: { resultados: Map<string, string>;
   const candidatas = [...p.resultados.keys()].filter(esDominioOficial).map((url) => {
     const i = p.inspecciones.get(url) ?? null
     const soporte = i && i.texto.trim() ? coincidencias(p.respuesta, i.texto) : null
-    return { url, i, soporte, citada: p.citadas.has(url), rango: rangoDeFuente(url), titulo: i?.titulo ?? (descriptivo(p.resultados.get(url)) ? legible(p.resultados.get(url)!) : null) }
+    return { url, i, soporte, citada: p.citadas.has(url), rango: rangoDeFuente(url), titulo: tituloCanonico(url) ?? (descriptivo(i?.titulo ?? undefined) ? i!.titulo : null) ?? (descriptivo(p.resultados.get(url)) ? legible(p.resultados.get(url)!) : null) }
   })
   const usadas = candidatas.filter((c) => {
     if (c.soporte !== null && c.soporte < UMBRAL_SOPORTE) { if (c.citada) descartadas.push({ host: host(c.url), motivo: 'sin_pasajes_de_la_respuesta' }); return false }

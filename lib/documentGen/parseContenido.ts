@@ -15,12 +15,16 @@ export type LineaDocumento =
   | { tipo: 'seccion'; texto: string; n?: number }
   | { tipo: 'bullet'; texto: string; n?: number }
   | { tipo: 'parrafo'; texto: string; n?: number }
+  // Solo con opciones.tablas (Word y PDF): tabla real (tablasDelTexto).
+  | { tipo: 'tabla'; texto: string; n?: number; filas: string[][] }
 
-export function analizarContenido(texto: string): LineaDocumento[] {
+export function analizarContenido(texto: string, opciones: { tablas?: boolean } = {}): LineaDocumento[] {
+  const tablas = opciones.tablas ? tablasDelTexto(texto) : []
+  const tablaEn = (n: number) => tablas.find((t) => t.desde <= n && n <= t.hasta)
   const conIndice = texto
     .split('\n')
     .map((l, n) => ({ l: l.trim(), n }))
-    .filter(({ l }) => l.length > 0 && !l.startsWith('|') && !/^[-|:\s]+$/.test(l) && l !== '---' && !/^-{2,}$/.test(l))
+    .filter(({ l, n }) => (tablaEn(n) ? tablaEn(n)!.desde === n : l.length > 0 && !l.startsWith('|') && !/^[-|:\s]+$/.test(l) && l !== '---' && !/^-{2,}$/.test(l)))
     .map(({ l, n }) => ({
       l: l
         .replace(/\*\*(.*?)\*\*/g, '$1')
@@ -46,6 +50,8 @@ export function analizarContenido(texto: string): LineaDocumento[] {
   let esPrimeraLinea = true
   for (const [k, linea] of lineas.entries()) {
     const n = conIndice[k].n
+    const tabla = tablaEn(n)
+    if (tabla) { resultado.push({ tipo: 'tabla', texto: tabla.filas.map((f) => f.join(' | ')).join('\n'), n, filas: tabla.filas }); esPrimeraLinea = false; continue }
     // La primera línea del documento siempre es su encabezado principal
     // (📋/📊/📝/📨/📄/📖 + título) aunque el título en sí —como el de un
     // cuento o fábula generado por el modelo— no venga en mayúsculas.
@@ -123,4 +129,36 @@ export function etiquetaDelDocumento(texto: string): string {
   const t = extraerTitulo(texto).replace(/\p{Extended_Pictographic}️?/gu, '').replace(/\s+/g, ' ').trim() || 'Documento'
   const e = t === t.toUpperCase() ? t.charAt(0) + t.slice(1).toLocaleLowerCase('es') : t
   return e.length > 60 ? `${e.slice(0, 57).trimEnd()}…` : e
+}
+
+// --- Tablas ---
+// Tabla válida: dos o más renglones CONSECUTIVOS separados por «|», con el
+// mismo número de columnas (dos o más), con o sin separador Markdown
+// («|---|---|») y con celdas vacías permitidas (espacio para responder). Un
+// renglón aislado con barras no es tabla. Con bordes Markdown («| a | b |»)
+// las barras extremas son el borde; sin ellos, una barra final deja una
+// celda vacía («Sólido | | » = 3 celdas). El primer renglón es el encabezado.
+export type TablaDocumento = { desde: number; hasta: number; filas: string[][] }
+const SEPARADOR_TABLA = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$/
+export function tablasDelTexto(texto: string): TablaDocumento[] {
+  const renglones = texto.split('\n')
+  const tablas: TablaDocumento[] = []
+  let i = 0
+  while (i < renglones.length) {
+    if (!renglones[i].includes('|') || SEPARADOR_TABLA.test(renglones[i])) { i++; continue }
+    let j = i
+    while (j < renglones.length && renglones[j].includes('|') && renglones[j].trim()) j++
+    const bloque = renglones.slice(i, j)
+    const datos = bloque.filter((l) => !SEPARADOR_TABLA.test(l))
+    const conBorde = datos.every((l) => l.trim().startsWith('|'))
+    const filas = datos.map((l) => {
+      let t = l.trim().replace(/\*\*(.*?)\*\*/g, '$1')
+      if (conBorde) t = t.replace(/^\|/, '').replace(/\|$/, '')
+      return t.split('|').map((c) => c.trim())
+    })
+    const columnas = filas[0]?.length ?? 0
+    if (filas.length >= 2 && columnas >= 2 && filas.every((f) => f.length === columnas) && filas[0].some(Boolean)) tablas.push({ desde: i, hasta: j - 1, filas })
+    i = Math.max(j, i + 1)
+  }
+  return tablas
 }

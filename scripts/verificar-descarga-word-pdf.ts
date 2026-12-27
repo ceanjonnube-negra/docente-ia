@@ -21,7 +21,7 @@ import { generarPdfBuffer } from '../lib/documentGen/generarPdfServidor'
 import JSZip from 'jszip'
 import { anexoDocente } from '../lib/documentGen/anexoDocente'
 import { reactivosDe } from '../lib/verificacion/reactivos'
-import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
+import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs'
 
 let fallos = 0
 function verificar(condicion: boolean, mensaje: string) {
@@ -346,6 +346,73 @@ async function main() {
     const { CRITERIOS_CALIDAD } = await import('../lib/verificacion/criterios')
     const contenido = CRITERIOS_CALIDAD.find((c) => c.id === 'contenido')!.texto
     verificar(/respalda su origen, no su exactitud científica/.test(contenido) && /evita cifras, porcentajes o fechas discutibles/.test(contenido) && !/fotos[ií]ntesis|ox[ií]geno|alga/i.test(contenido), '23j. Criterio estático de contenido: precisión y relevancia, sin cifras discutibles innecesarias; respaldo textual ≠ exactitud científica; sin reglas por tema')
+  }
+
+  // ============================================================
+  // 24. Actividad real de las 14:27 (R35, sin generación nueva): tablas reales,
+  //     unidades pedagógicas completas, firma, fechas y títulos de fuentes.
+  // ============================================================
+  {
+    const R35 = readFileSync(join(RAIZ, 'scripts/fixtures/estructura/r35-t1-actividad-estados-agua-4.txt'), 'utf8')
+    const PROC = JSON.parse(readFileSync(join(RAIZ, 'scripts/fixtures/estructura/r35-t1-procedencia.json'), 'utf8'))
+    const anexo = anexoDocente({ fuentes: PROC.fuentesConfirmadas, calidad: PROC.calidad })
+    const PERFIL_4 = { nombre: 'Docente de prueba', escuela: 'Escuela de prueba', grado: '4°', grupo: '', municipio: 'Hermosillo', estado: 'Sonora' }
+    const { tablasDelTexto } = await import('../lib/documentGen/parseContenido')
+    const t1 = tablasDelTexto(R35)
+    const md = tablasDelTexto('Texto\n| Concepto | Ejemplo |\n|---|---|\n| Sólido | |\n| Líquido | agua |\nFin')
+    const aisladas = tablasDelTexto('Elige: sólido | líquido | gaseoso\n\nOtra línea | con barra\n\na) uno | b) dos')
+    verificar(t1.length === 1 && t1[0].filas.length === 4 && t1[0].filas.every((f) => f.length === 3) && t1[0].filas[1].join('|') === 'Sólido||' && md.length === 1 && md[0].filas.length === 3 && md[0].filas[1].join('|') === 'Sólido|' && aisladas.length === 0,
+      '24a. Lector de tablas compartido: con o sin separador Markdown, con o sin bordes y con celdas vacías; un renglón aislado con barras no es tabla')
+    const doc = await getDocument({ data: new Uint8Array(await generarPdfBuffer(R35, PERFIL_4, null, { anexo })), useSystemFonts: false, verbosity: 0 }).promise
+    const paginas: { items: { str: string; x: number; y: number }[]; texto: string; rect: number }[] = []
+    for (let i = 1; i <= doc.numPages; i++) {
+      const pg = await doc.getPage(i)
+      const items = (await pg.getTextContent()).items.filter((it) => 'str' in it && it.str).map((it) => ({ str: (it as { str: string }).str, x: (it as { transform: number[] }).transform[4], y: (it as { transform: number[] }).transform[5] }))
+      const ops = await pg.getOperatorList()
+      paginas.push({ items, texto: items.map((x) => x.str).join(''), rect: ops.fnArray.filter((f: number) => f === OPS.constructPath).length })
+    }
+    const fila = (t: string) => paginas[0].items.find((x) => x.str === t)
+    const enc = ['Estado del agua', 'Característica principal', 'Ejemplo en la naturaleza'].map(fila)
+    verificar(enc.every(Boolean) && new Set(enc.map((x) => Math.round(x!.y))).size === 1 && enc[0]!.x < enc[1]!.x && enc[1]!.x < enc[2]!.x && fila('Sólido')!.y < enc[0]!.y && !paginas.map((p) => p.texto).join('').includes('|') && paginas[0].rect >= 12,
+      '24b. PDF: tabla real (encabezado en una fila con columnas proporcionadas, celdas dibujadas, sin barras de texto)')
+    const ejercicios = [/^1\. Completa/, /^2\. Observa/, /^3\. Los estados/, /^4\. El agua fluye/, /^5\. Relaciona/]
+    const ultimos = ['Gaseoso', 'c) El vapor de agua', 'Estado gaseoso:', 'Si sube mucho:', '( ) El vapor de agua']
+    const pag = (f: (t: string) => boolean) => paginas.findIndex((p) => p.items.some((x) => f(x.str)))
+    verificar(ejercicios.every((e, k) => pag((t) => e.test(t)) === pag((t) => t.startsWith(ultimos[k]))) && paginas.length === 2,
+      '24c. PDF: cada ejercicio (tabla, incisos, renglones de respuesta y relación de columnas) completo en una página; sin página residual')
+    const todo = paginas.map((p) => p.texto).join('')
+    verificar(!todo.includes('Docente de grupo') && !todo.includes('Fecha: 27 de') && !/Fecha: \d/.test(todo) && todo.split('Fecha: _').length === 2 && todo.includes('Hermosillo, Sonora'),
+      '24d. Material del alumno: sin firma automática del docente y sin la fecha de generación impresa (solo la fecha que completa el alumno); el lugar se conserva')
+    const oficio = await getDocument({ data: new Uint8Array(await generarPdfBuffer(`📢 AVISO\n\n${'Texto del aviso para las familias del grupo. '.repeat(118)}\n\nGracias.`, PERFIL_4, null)), useSystemFonts: false, verbosity: 0 }).promise
+    const textosOficio: string[] = []
+    for (let i = 1; i <= oficio.numPages; i++) textosOficio.push((await (await oficio.getPage(i)).getTextContent()).items.map((it) => ('str' in it ? it.str : '')).join(''))
+    const conFirma = textosOficio.findIndex((t) => t.includes('Docente de grupo'))
+    verificar(conFirma >= 0 && textosOficio[conFirma].includes('______________________________') && textosOficio[conFirma].includes('Docente de prueba') && textosOficio.some((t) => /Fecha: \d/.test(t)),
+      '24e. Documento administrativo: conserva firma (línea, nombre y cargo en la misma página) y su fecha de generación')
+    const zip = await JSZip.loadAsync(await generarWordBuffer(R35, PERFIL_4, null, { anexo }))
+    const xml = await zip.file('word/document.xml')!.async('string')
+    const tabla = xml.slice(xml.indexOf('<w:tbl>'), xml.indexOf('</w:tbl>'))
+    const encabezados = (await Promise.all(Object.keys(zip.files).filter((n) => /^word\/header\d*\.xml$/.test(n)).map((n) => zip.file(n)!.async('string')))).join(' ')
+    verificar((tabla.match(/<w:tr>/g) ?? []).length === 4 && (tabla.match(/<w:gridCol /g) ?? []).length === 3 && /<w:tblHeader\/>/.test(tabla) && /<w:cantSplit\/>/.test(tabla) && /w:hRule="atLeast"/.test(tabla) && tabla.includes('Característica principal') && !xml.replace(/<[^>]+>/g, '').includes('Estado del agua | '),
+      '24f. Word: tabla nativa editable (4 renglones × 3 columnas, encabezado repetible, renglones que no se parten, altura para responder)')
+    const parr = xml.split('</w:p>')
+    const junto = (f: string) => /<w:keepNext\/>/.test(parr.find((x) => x.replace(/<[^>]+>/g, '').includes(f)) ?? '')
+    verificar(['4. El agua fluye', '¿Qué crees que pasaría', '3. Los estados del agua', 'Estado sólido:', 'Procesos:', 'Descripciones:'].every(junto) && !/Fecha: \d/.test(encabezados.replace(/<[^>]+>/g, '')) && !xml.includes('Docente de grupo'),
+      '24g. Word: ejercicios abiertos completos (keepNext hasta su último renglón), sin fecha de generación ni firma automática en el material del alumno')
+    const { fuentesConEnlace } = await import('../lib/asistente/fuentesConfirmadas')
+    const titulos = fuentesConEnlace(PROC.fuentesConfirmadas).map((e) => e.titulo)
+    verificar(titulos.some((t) => t.startsWith('Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 4 — ')) && !titulos.some((t) => /^Programa de —/.test(t)) && PROC.fuentesConfirmadas[1].titulo.startsWith('Programa de —'),
+      '24h. Título incompleto guardado («Programa de»): se presenta con el título oficial del catálogo canónico (mismo URL), sin reescribir el dato')
+    const { citasTextuales, citaEnFuente } = await import('../lib/acervo/citas')
+    const PDA = 'Describe y representa los cambios físicos del ciclo del agua: evaporación, condensación, solidificación, y su relación con la variación de la temperatura.'
+    const proposito = R35.split('\n').find((l) => l.includes('PDA del Programa'))!
+    const fragmento = `utilizan en su comunidad para medir la masa y la longitud. ${PDA} Indaga y describe los cambios de estado físico`
+    verificar(citasTextuales(proposito).length === 1 && citaEnFuente(citasTextuales(proposito)[0], fragmento) && !citaEnFuente(citasTextuales(proposito)[0], 'Describe los cambios del agua y su temperatura.') && citasTextuales('Se dice "hola" aquí.').length === 0,
+      '24i. Cita textual oficial: cuenta como dato localizado solo si aparece literalmente en el texto de la fuente (el PDA citado sí está en el Programa Sintético de la Fase 4)')
+    const { CRITERIOS_CALIDAD } = await import('../lib/verificacion/criterios')
+    const ve = await import('../lib/documentGen/versionEditorial')
+    verificar(/No cites textualmente \(entre comillas\) un PDA/.test(CRITERIOS_CALIDAD.find((c) => c.id === 'contenido')!.texto) && ve.VERSION_EDITORIAL === 4 && !ve.formatoEditorialVigente('d/1798406906496-e3-ACTIVIDAD.docx'),
+      '24j. Criterio estático contra citas oficiales sin evidencia; versión editorial 4: los archivos e3 de las 14:22–14:29 se regenerarán bajo demanda')
   }
 
   console.log('')

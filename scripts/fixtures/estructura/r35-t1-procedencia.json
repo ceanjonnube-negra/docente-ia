@@ -1,0 +1,37 @@
+{
+  "fuentesConfirmadas": [
+    {
+      "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2022/12/Avance-Programa-Sintetico-Fase-4.pdf",
+      "tipo": "oficial_externa",
+      "anclas": [
+        "1:13265990b726722a0ad45baeb0616edcc362e43cebd1cf52133ed30448e8b8bf",
+        "1:162daf0336a8e4a53812c9f115c907b74429dd96c7b25a0b67f837b1e20045ec"
+      ],
+      "titulo": "Avance del contenido del Programa sintético de la Fase 4 Ciclo Escolar — Secretaría de Educación Pública (PDF)",
+      "consultadoEn": "2026-12-27T21:27:35.130Z"
+    },
+    {
+      "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_4.pdf",
+      "tipo": "oficial_externa",
+      "anclas": [
+        "1:162daf0336a8e4a53812c9f115c907b74429dd96c7b25a0b67f837b1e20045ec",
+        "1:13265990b726722a0ad45baeb0616edcc362e43cebd1cf52133ed30448e8b8bf"
+      ],
+      "titulo": "Programa de — Secretaría de Educación Pública (PDF)",
+      "consultadoEn": "2026-12-27T21:27:35.130Z"
+    },
+    {
+      "url": "https://nuevaescuelamexicana.sep.gob.mx/contenido/coleccion/ciclo-del-agua/",
+      "tipo": "oficial_externa",
+      "anclas": [
+        "1:162daf0336a8e4a53812c9f115c907b74429dd96c7b25a0b67f837b1e20045ec",
+        "1:aa6f61198133d5d66e90053bf6e1dc1bb141633d453e3114b88acfa160e3f59d"
+      ],
+      "titulo": "Ciclo del agua - Nueva Escuela Mexicana Digital — Secretaría de Educación Pública",
+      "consultadoEn": "2026-12-27T21:27:35.130Z"
+    }
+  ],
+  "calidad": {
+    "fuentes": "solo_referencias"
+  }
+}

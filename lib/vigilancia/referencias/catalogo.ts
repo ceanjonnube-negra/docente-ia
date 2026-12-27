@@ -209,3 +209,10 @@ export const CATALOGO_REFERENCIAS: EntradaCatalogo[] = [
     vigencia: { tipo: 'edicion_oficial', descripcion: 'Edición SEP 2024 (ISBN electrónico) del Plan de Estudio establecido por el Acuerdo número 14/08/22, cuyo anexo oficial se publicó en el DOF (https://dof.gob.mx/2022/SEP/ANEXO_DEL_ACUERDO_14_08_22.pdf); correspondencia textual medida ≈81 % con ese anexo (diferencias de formato y de extracción del PDF del DOF)' },
   },
 ]
+
+// Título oficial de una referencia del catálogo por su URL exacto (null si no
+// está catalogada): prevalece sobre metadatos de archivo o títulos de buscador.
+export function tituloCanonicoDeUrl(url: string): string | null {
+  const e = CATALOGO_REFERENCIAS.find((x) => x.url === url)
+  return e ? (e.titulo.tipo === 'fijo' ? e.titulo.valor : e.nombres[0] ?? null) : null
+}

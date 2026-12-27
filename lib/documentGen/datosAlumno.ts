@@ -18,9 +18,12 @@ const campo = (texto: string, patron: RegExp) => texto.split('\n').slice(0, ENCA
 export const ESPACIO_NOMBRE = '_'.repeat(44)
 export const ESPACIO_CORTO = '_'.repeat(14)
 
+// Material que responde el alumno (examen, cuestionario, actividad).
+export const esMaterialDelAlumno = (texto: string) => !!tipoMaterialDelTexto(texto)
+
 // Renglones para completar a mano (vacío si el documento no es para el alumno).
 export function camposDelAlumno(texto: string, enc: Pick<EncabezadoDocumento, 'grado' | 'grupo'>): string[] {
-  if (!tipoMaterialDelTexto(texto)) return []
+  if (!esMaterialDelAlumno(texto)) return []
   const nombre = campo(texto, /^\s*nombre(?:\s+(?:completo|del\s+alumno|de\s+la\s+alumna|del\s+estudiante))?\s*:/i) ? null : `Nombre del alumno: ${ESPACIO_NOMBRE}`
   const otros = [
     (enc.grado ?? '').trim() && !(enc.grupo ?? '').trim() && !campo(texto, /^\s*(?:grado\s+y\s+)?grupo\s*:/i) ? `Grupo: ${ESPACIO_CORTO}` : null,

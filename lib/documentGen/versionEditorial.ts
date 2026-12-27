@@ -9,7 +9,7 @@
 // archivos anteriores se conservan como estaban (historial intacto).
 // Súbela cuando un cambio del motor documental deba alcanzar a los archivos
 // ya entregados.
-export const VERSION_EDITORIAL = 3
+export const VERSION_EDITORIAL = 4
 
 export const nombreConVersionEditorial = (nombre: string) => `e${VERSION_EDITORIAL}-${nombre}`
 

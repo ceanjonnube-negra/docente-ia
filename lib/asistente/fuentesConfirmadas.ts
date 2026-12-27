@@ -18,6 +18,8 @@
 // (upsert por inscripción y fecha, sin versión), así que no hay forma de
 // reconstruir lo que se mostró antes sin guardar un snapshot.
 
+import { tituloCanonicoDeUrl } from '../vigilancia/referencias/catalogo'
+
 export type RefProyecto = { id: string; confirmadoEn: string }
 export type FiltroReferido = { periodoId?: string; campoFormativo?: string; proyectoId?: string }
 
@@ -246,7 +248,8 @@ export function fuentesConEnlace(fuentes: FuenteConfirmada[] | undefined): Enlac
   const vistos = new Set<string>()
   const enlaces = (fuentes ?? []).flatMap((f): EnlaceFuente[] => {
     if (f.tipo === 'normativa' && f.url && f.titulo) return [{ titulo: f.titulo, url: f.url, clase: 'consultada' }]
-    if (f.tipo === 'oficial_externa') return [{ titulo: f.titulo, url: f.url, clase: 'consultada', nota: claseDeFuente(f) }]
+    // Referencia catalogada: su título oficial (corrige títulos guardados incompletos, sin reescribir el dato).
+    if (f.tipo === 'oficial_externa') { const canon = tituloCanonicoDeUrl(f.url); return [{ titulo: canon ? f.titulo.replace(/^.*?(?= — |$)/, canon) : f.titulo, url: f.url, clase: 'consultada', nota: claseDeFuente(f) }] }
     if (f.tipo === 'referencia_oficial') return [{ titulo: f.titulo, url: f.url, clase: f.consultada ? 'consultada' : 'mencionada', ...(NOTA_VIGENCIA[f.vigencia] ? { nota: NOTA_VIGENCIA[f.vigencia] } : {}), ...(f.sucesor ? { sucesor: f.sucesor } : {}) }]
     if (f.tipo === 'acervo') {
       // La edición es del documento (va en el grupo); la página, del enlace.

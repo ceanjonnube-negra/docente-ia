@@ -42,7 +42,18 @@ export function unidadesPorRenglon(texto: string): (number | null)[] {
       unidades[i] = id
     }
   }
-  for (const r of estructura.reactivos) marcar(renglonDe(r.inicio), renglonDe(Math.max(r.inicio, r.fin - 1)))
+  // Un reactivo abarca hasta el siguiente reactivo o el fin de su sección: su
+  // tramo leído (r.fin) termina en la primera línea en blanco cuando lo que
+  // sigue no son opciones, pero tablas, renglones de respuesta, incisos y
+  // columnas para relacionar también son parte del ejercicio.
+  const ordenados = [...estructura.reactivos].sort((a, b) => a.inicio - b.inicio)
+  ordenados.forEach((r, k) => {
+    const seccion = estructura.secciones.find((x) => x.inicio <= r.inicio && r.inicio < x.fin)
+    const fin = Math.min(ordenados[k + 1]?.inicio ?? texto.length, seccion?.fin ?? texto.length)
+    let hasta = renglonDe(Math.max(r.inicio, Math.max(r.fin, fin) - 1))
+    while (hasta > renglonDe(r.inicio) && !renglones[hasta].trim()) hasta--
+    marcar(renglonDe(r.inicio), hasta)
+  })
   // Entradas de la clave del docente: del número de la entrada a la siguiente.
   for (const s of estructura.secciones.filter((x) => x.tipo === 'claves')) {
     const desde = renglonDe(s.inicio), hasta = renglonDe(Math.max(s.inicio, s.fin - 1))

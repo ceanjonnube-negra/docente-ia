@@ -29,7 +29,7 @@ import { conEvidencia, MAXIMO_ANCLAS_POR_FUENTE, type FuenteConEvidencia, type F
 import { cabezaDe, type PlanEdicion } from '../chat/edicionParcial'
 import { huellaDe, type Rango } from '../chat/parches'
 import { estructuraDe, zonasDeReactivos } from '../verificacion/reactivos'
-import { datosVerificables, palabras, respaldoDeDatos, validarCitas, type Cita, type DatosLocalizados } from './citas'
+import { citaEnFuente, citasTextuales, datosVerificables, palabras, respaldoDeDatos, validarCitas, type Cita, type DatosLocalizados } from './citas'
 import { normalizarParaPasajes, pasajesComunes } from '../asistente/fuentesExternas'
 import type { PiezaEvidencia } from './evidencia'
 
@@ -220,7 +220,10 @@ export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: str
     const ancla = valida && r?.huella && conteo.get(r.huella) === 1 ? r.huella : null
     if (ancla) { const l = anclasPorClave.get(e.clave) ?? []; if (!l.includes(ancla)) l.push(ancla); anclasPorClave.set(e.clave, l) }
     const razon = valida ? null : motivo ?? (!r && e.procedencia === 'web_inspeccion' ? 'sin_renglon' : polaridad ? 'polaridad' : descartadas.find((d) => d.clave === e.clave)?.motivo ?? (fallidas.has(e.clave) ? 'clave_con_cita_sin_respaldo' : 'sin_respaldo'))
-    const conDatos = valida && datosVerificables(unidad({ e, r })).some((d) => !(r?.reactivo != null && propiosDe.get(r.reactivo)?.includes(d)))
+    // Dato concreto: una cifra o fecha factual, o una cita textual que aparece
+    // literalmente en el texto de la fuente (p. ej. un PDA citado entre comillas).
+    const textoFuente = piezas.get(e.clave)?.fragmento.texto ?? e.respaldo ?? ''
+    const conDatos = valida && (datosVerificables(unidad({ e, r })).some((d) => !(r?.reactivo != null && propiosDe.get(r.reactivo)?.includes(d))) || citasTextuales(unidad({ e, r })).some((c) => citaEnFuente(c, textoFuente)))
     return { ...e, valida, motivo: razon, ancla, papel: r?.papel ?? null, reactivo: r?.reactivo ?? null, ...(conDatos ? { datos: true } : {}) }
   })
   // Una clave con alguna afirmación sin respaldo no se presenta (sin anclas).
