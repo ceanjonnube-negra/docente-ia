@@ -17,8 +17,8 @@
 import { calcularPorcentajeAsistencia } from '@/lib/motorContexto'
 import { ETIQUETA_NIVEL_CANONICO, ORDEN_NIVELES_CANONICOS, type NivelTextoCanonico } from '@/lib/seguimiento/conversionCalificacion'
 import { alumnosDelConcentrado, cumpleFiltro, textoAlumnosDelConcentrado, type ConcentradoGrupo, type FiltroHistorial, type InscripcionEnHistorialAlumno } from '@/lib/seguimiento/historialGrupo'
-import type { AsistenciaPeriodo } from '@/lib/asistencia/asistenciaPeriodo'
-import { cuando, notaCobertura, type ConsultaAsistenciaGrupo } from '@/lib/asistencia/textoAsistencia'
+import { nombreConVigencia, vigenciaRegistrada, type AsistenciaPeriodo } from '@/lib/asistencia/asistenciaPeriodo'
+import { cuando, notaCobertura, notaHistorica, type ConsultaAsistenciaGrupo } from '@/lib/asistencia/textoAsistencia'
 import { LIMITES_PRESENTACION as L, type CategoriaBarras, type ConteoNiveles, type FilaDistribucion, type Indicador, type SerieBarras } from './contrato'
 import type { NuevaPresentacion } from './emision'
 
@@ -107,7 +107,12 @@ export function presentacionAsistenciaPeriodo(d: AsistenciaPeriodo, c: ConsultaA
     etiqueta: corto(a.nombre),
     // Sin ningún día registrado: sin registro, nunca cero faltas.
     valores: a.dias === 0 ? series.map(() => null) : [a.faltas, a.retardos, ...(conJustificadas ? [a.justificadas] : [])],
-    ...(a.dias === 0 ? { nota: 'Sin registros en el periodo' } : a.dias < dias ? { nota: `Registro en ${a.dias} de ${dias} días` } : {}),
+    // Cobertura según SU pertenencia al grupo (días en que se esperaba su
+    // registro) y, si ya no está en la lista actual, su vigencia registrada.
+    ...((): { nota?: string } => {
+      const partes = [vigenciaRegistrada(a), a.dias === 0 ? 'Sin registros en el periodo' : a.esperados !== null && a.dias < a.esperados ? `Registro en ${a.dias} de ${a.esperados} días` : null].filter((x): x is string => !!x)
+      return partes.length ? { nota: corto(partes.join(' · '), L.nota) } : {}
+    })(),
   }))
   const total = (k: 'faltas' | 'retardos') => d.alumnos.reduce((s, a) => s + a[k], 0)
   const indicadores: Indicador[] = [
@@ -120,13 +125,14 @@ export function presentacionAsistenciaPeriodo(d: AsistenciaPeriodo, c: ConsultaA
   const notas = [
     'Cada barra cuenta solo los días con registro de ese alumno; «Sin registro» no equivale a cero faltas.',
     ...(notaCobertura(d).trim() ? [corto(notaCobertura(d).trim(), L.nota)] : []),
+    ...(notaHistorica(d).trim() ? [corto(notaHistorica(d).trim(), L.nota)] : []),
     ...(nota ? [nota] : []),
   ].slice(0, L.notas)
   return {
     tipo: 'barras',
     contenido: {
       titulo: corto(`${principal === 'faltas' ? 'Faltas' : 'Retardos'} por alumno · ${d.periodo.etiqueta}`, L.titulo),
-      descripcion: corto(`${mayuscula(cuando(d.periodo))}, ${plural(dias, 'día con registro', 'días con registro')} del grupo. ${conCampo.length ? `Más ${principal}: ${conCampo.map((a) => `${a.nombre} (${a[principal]})`).join(', ')}.` : `No hay ${principal} registrad${principal === 'faltas' ? 'as' : 'os'}.`}`, L.descripcion),
+      descripcion: corto(`${mayuscula(cuando(d.periodo))}, ${plural(dias, 'día con registro', 'días con registro')} del grupo. ${conCampo.length ? `Más ${principal}: ${conCampo.map((a) => `${nombreConVigencia(a)} (${a[principal]})`).join(', ')}.` : `No hay ${principal} registrad${principal === 'faltas' ? 'as' : 'os'}.`}`, L.descripcion),
     },
     datos: { unidad: principal, series, categorias, indicadores, notas },
     vista: { apiladas: true, visibles: Math.min(10, categorias.length) },

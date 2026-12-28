@@ -60,7 +60,9 @@ function periodoDe(tipo: TipoPeriodoAsistencia, desde: string | null, hasta: str
 
 type Candidato = { frase: string; resolver: () => ResolucionPeriodo | PeriodoAsistencia }
 
-export function periodoAsistenciaEnTexto(texto: string, hoy: string, periodos: PeriodoEvaluacionCiclo[] = []): ResolucionPeriodo {
+// ciclo: nombre del ciclo escolar de la sesión («2026-2027»), para nombrarlo
+// en las aclaraciones; los periodos son siempre los de ESE ciclo.
+export function periodoAsistenciaEnTexto(texto: string, hoy: string, periodos: PeriodoEvaluacionCiclo[] = [], ciclo: string | null = null): ResolucionPeriodo {
   const t = normalizarPeriodo(texto)
   const [aHoy, mHoy] = hoy.split('-').map(Number)
   const candidatos: Candidato[] = []
@@ -129,10 +131,11 @@ export function periodoAsistenciaEnTexto(texto: string, hoy: string, periodos: P
   if (/\b(trimestre|periodo|bimestre)\b/.test(t)) {
     const p = periodoEnTexto(t, periodos, hoy)
     const frase = (t.match(/\b(?:\S+ )?(?:trimestre|periodo|bimestre)(?: \S+)?/) ?? [''])[0]
-    if (p.tipo === 'no_existe') return { tipo: 'aclaracion', mensaje: periodos.length ? `No encontré «${p.texto}» entre los periodos de evaluación del ciclo (${periodos.map((x) => x.nombre).join(', ')}).` : 'Todavía no hay periodos de evaluación registrados en este ciclo, así que no puedo calcular un trimestre. Dime las fechas (por ejemplo, «del 1 de septiembre al 30 de noviembre»).' }
+    const delCiclo = ciclo ? `del ciclo escolar ${ciclo}` : 'del ciclo'
+    if (p.tipo === 'no_existe') return { tipo: 'aclaracion', mensaje: periodos.length ? `No encontré «${p.texto}» entre los periodos de evaluación ${delCiclo} (${periodos.map((x) => x.nombre).join(', ')}).` : `${ciclo ? `El ciclo escolar ${ciclo} todavía no tiene` : 'Todavía no hay'} periodos de evaluación registrados${ciclo ? '' : ' en este ciclo'}, así que no puedo calcular un trimestre. Dime las fechas (por ejemplo, «del 1 de septiembre al 30 de noviembre»).` }
     if (p.tipo === 'encontrado') {
       const pe = periodos.find((x) => x.id === p.periodo.id)
-      if (!pe?.fecha_inicio || !pe.fecha_fin) return { tipo: 'aclaracion', mensaje: `El periodo «${p.periodo.nombre}» no tiene fechas registradas; dime las fechas que quieres consultar.` }
+      if (!pe?.fecha_inicio || !pe.fecha_fin) return { tipo: 'aclaracion', mensaje: `El periodo «${p.periodo.nombre}» ${delCiclo} está registrado, pero no tiene fechas; dime las fechas que quieres consultar.` }
       const r = periodoDe('trimestre', pe.fecha_inicio, pe.fecha_fin, `${pe.nombre} (${rangoLegible(pe.fecha_inicio, pe.fecha_fin)})`, hoy)
       candidatos.push({ frase, resolver: () => r })
     }

@@ -4,7 +4,7 @@
 // periodo consultado y distinguen sin registros, registros parciales y cero
 // faltas registradas; nunca afirman nada de días u alumnos sin registro.
 
-import type { AlumnoPeriodo, AsistenciaPeriodo } from './asistenciaPeriodo'
+import { nombreConVigencia, vigenciaRegistrada, type AlumnoPeriodo, type AsistenciaPeriodo } from './asistenciaPeriodo'
 import { fechaLegible, type PeriodoAsistencia } from './periodoAsistencia'
 
 export type ConsultaAsistenciaGrupo = { categoria: 'faltas' | 'retardos' | 'presentes' | 'total' | null; nivel: 'cantidad' | 'nombres' | 'resumen' | 'completo' | null; ranking: boolean }
@@ -31,14 +31,24 @@ export function notaCobertura(d: AsistenciaPeriodo): string {
   return ` Los registros de ese periodo están incompletos (${partes.join(' y ')}): las cifras solo cubren lo registrado.`
 }
 
+// Alumnos que ya no están en la lista actual pero pertenecían al grupo en el
+// periodo: sus registros reales cuentan; se dice, sin reincorporarlos.
+export function notaHistorica(d: AsistenciaPeriodo): string {
+  const fuera = d.alumnos.filter((a) => a.vigencia !== 'activo')
+  if (!fuera.length) return ''
+  const sinFecha = fuera.filter((a) => a.esperados === null).length
+  return ` Incluye ${plural(fuera.length, 'alumno que ya no está', 'alumnos que ya no están')} en la lista actual (${fuera.map((a) => `${a.nombre}: ${vigenciaRegistrada(a)!.toLowerCase()}`).join('; ')}), con sus registros de esas fechas.${sinFecha ? ` Sin fecha de baja no se calcula si ${sinFecha === 1 ? 'su registro está completo' : 'sus registros están completos'}.` : ''}`
+}
+
 const lista = (nombres: string[]) => nombres.join(', ')
+const n = nombreConVigencia
 const conConteo = (as: AlumnoPeriodo[], campo: 'faltas' | 'retardos') => as.filter((a) => a[campo] > 0).sort((a, b) => b[campo] - a[campo] || a.nombre.localeCompare(b.nombre))
 
 export function textoAsistenciaGrupo(d: AsistenciaPeriodo, c: ConsultaAsistenciaGrupo, totalAlumnos: number): string {
   if (c.categoria === 'total' && !c.ranking) return `El grupo tiene ${plural(totalAlumnos, 'alumno', 'alumnos')} en total.`
   if (d.cobertura === 'sin_registros') return textoSinRegistros(d)
   const C = mayuscula(cuando(d.periodo))
-  const nota = notaCobertura(d)
+  const nota = notaCobertura(d) + notaHistorica(d)
   if (d.porDia && !c.ranking) {
     const pd = d.porDia
     const sinRegistro = pd.sinRegistro.length ? ` ${plural(pd.sinRegistro.length, 'alumno no tiene', 'alumnos no tienen')} registro ese día.` : ''
@@ -58,10 +68,10 @@ export function textoAsistenciaGrupo(d: AsistenciaPeriodo, c: ConsultaAsistencia
     const [primero, ...resto] = conCampo
     const empatados = conCampo.filter((a) => a[campo] === primero[campo])
     const cabeza = empatados.length > 1
-      ? `con más ${palabra[1]} están ${lista(empatados.map((a) => a.nombre))} (${plural(primero[campo], palabra[0], palabra[1])} cada uno)`
-      : `${campo === 'faltas' ? 'quien más faltó' : 'quien más retardos tiene'} es ${primero.nombre} (${plural(primero[campo], palabra[0], palabra[1])})`
+      ? `con más ${palabra[1]} están ${lista(empatados.map(n))} (${plural(primero[campo], palabra[0], palabra[1])} cada uno)`
+      : `${campo === 'faltas' ? 'quien más faltó' : 'quien más retardos tiene'} es ${n(primero)} (${plural(primero[campo], palabra[0], palabra[1])})`
     const siguen = resto.filter((a) => a[campo] < primero[campo]).slice(0, 9)
-    return `${encabezado}: ${cabeza}.${siguen.length ? ` Le siguen: ${siguen.map((a) => `${a.nombre} (${a[campo]})`).join(', ')}.` : ''}${nota}`
+    return `${encabezado}: ${cabeza}.${siguen.length ? ` Le siguen: ${siguen.map((a) => `${n(a)} (${a[campo]})`).join(', ')}.` : ''}${nota}`
   }
   const total = (k: 'faltas' | 'retardos' | 'presentes' | 'justificadas') => d.alumnos.reduce((n, a) => n + a[k], 0)
   if (c.nivel === 'cantidad' && (c.categoria === 'faltas' || c.categoria === 'retardos')) {
@@ -70,15 +80,17 @@ export function textoAsistenciaGrupo(d: AsistenciaPeriodo, c: ConsultaAsistencia
   }
   const top = conConteo(d.alumnos, 'faltas').slice(0, 3)
   const j = total('justificadas')
-  return `${encabezado}: ${total('presentes')} asistencias, ${total('faltas')} faltas, ${total('retardos')} retardos${j ? ` y ${j} justificadas` : ''}.${top.length ? ` Más faltas: ${top.map((a) => `${a.nombre} (${a.faltas})`).join(', ')}.` : ''}${nota}`
+  return `${encabezado}: ${total('presentes')} asistencias, ${total('faltas')} faltas, ${total('retardos')} retardos${j ? ` y ${j} justificadas` : ''}.${top.length ? ` Más faltas: ${top.map((a) => `${n(a)} (${a.faltas})`).join(', ')}.` : ''}${nota}`
 }
 
 export function textoAsistenciaAlumno(d: AsistenciaPeriodo, alumnoId: string, nombreDetectado: string | null): string {
   const a = d.alumnos.find((x) => x.alumnoId === alumnoId)
   if (!a) return `${nombreDetectado ?? 'Ese alumno'} no está inscrito en el grupo activo, así que no consulté su asistencia.`
   if (d.cobertura === 'sin_registros') return textoSinRegistros(d)
-  if (!a.dias) return `${a.nombre} no tiene registros de asistencia ${cuando(d.periodo)}, aunque el grupo tiene ${dias(d.fechasConRegistro.length)}.`
-  const faltantes = d.fechasConRegistro.length - a.dias
+  const vigencia = vigenciaRegistrada(a) ? ` ${a.nombre} ya no está en la lista actual (${vigenciaRegistrada(a)!.toLowerCase()}).` : ''
+  if (!a.dias) return `${a.nombre} no tiene registros de asistencia ${cuando(d.periodo)}, aunque el grupo tiene ${dias(d.fechasConRegistro.length)}.${vigencia}`
+  // Solo los días registrados en que pertenecía al grupo (sin fecha de baja, no se afirma).
+  const faltantes = a.esperados === null ? 0 : a.esperados - a.dias
   const habiles = d.diasHabiles !== null && d.fechasConRegistro.length < d.diasHabiles ? ` Solo ${d.fechasConRegistro.length} de ${d.diasHabiles} días hábiles tienen registro en el grupo.` : ''
-  return `${mayuscula(cuando(d.periodo))}, ${a.nombre} tiene ${plural(a.faltas, 'falta', 'faltas')}, ${plural(a.retardos, 'retardo', 'retardos')}${a.justificadas ? ` y ${plural(a.justificadas, 'justificada', 'justificadas')}` : ''} en ${dias(a.dias)}.${faltantes > 0 ? ` No tiene registro en ${faltantes} de los ${d.fechasConRegistro.length} días registrados del grupo.` : ''}${habiles}`
+  return `${mayuscula(cuando(d.periodo))}, ${a.nombre} tiene ${plural(a.faltas, 'falta', 'faltas')}, ${plural(a.retardos, 'retardo', 'retardos')}${a.justificadas ? ` y ${plural(a.justificadas, 'justificada', 'justificadas')}` : ''} en ${dias(a.dias)}.${faltantes > 0 ? ` No tiene registro en ${faltantes} de los ${a.esperados} días registrados del grupo en que pertenecía a él.` : ''}${habiles}${vigencia}`
 }

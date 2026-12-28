@@ -486,7 +486,8 @@ export function organizarHistorialAlumno(
 // «Sin registro» solo para inscripciones ACTIVAS sin resultados en un
 // proyecto; una baja aparece únicamente si tiene resultados.
 // ------------------------------------------------------------------
-export type InscripcionDelGrupo = { inscripcionId: string; alumnoId: string; nombre: string; estatus: string | null; fechaInscripcion?: string | null; fechaBaja?: string | null }
+// sinAlumno: inscripción sin alumno existente (huérfana); su nombre es el de respaldo.
+export type InscripcionDelGrupo = { inscripcionId: string; alumnoId: string; nombre: string; estatus: string | null; fechaInscripcion?: string | null; fechaBaja?: string | null; sinAlumno?: true }
 
 export type ProyectoEnConcentrado = {
   proyecto: ProyectoHistorialGrupo

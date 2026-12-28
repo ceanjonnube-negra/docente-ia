@@ -290,7 +290,7 @@ async function main() {
     n ? crearPresentacionDeDatosInternos(herramienta, n, FUENTE_ASISTENCIA, 0) : null
   {
     const periodo = { tipo: 'mes' as const, desde: '2026-11-01', hasta: '2026-11-30', etiqueta: 'noviembre' }
-    const alumno = (nombre: string, faltas: number, retardos: number, dias: number) => ({ alumnoId: nombre, inscripcionId: nombre, nombre, presentes: dias - faltas - retardos, faltas, retardos, justificadas: 0, dias })
+    const alumno = (nombre: string, faltas: number, retardos: number, dias: number) => ({ alumnoId: nombre, inscripcionId: nombre, nombre, presentes: dias - faltas - retardos, faltas, retardos, justificadas: 0, dias, vigencia: 'activo' as const, bajaRegistrada: null, esperados: 10 })
     const d: AsistenciaPeriodo = { periodo: periodo as AsistenciaPeriodo['periodo'], alumnos: [alumno('Luis', 0, 1, 10), alumno('Ana', 3, 0, 10), alumno('Sofía', 0, 0, 0), alumno('Beto', 1, 0, 8)], fechasConRegistro: Array.from({ length: 10 }, (_, i) => `2026-11-${String(i + 2).padStart(2, '0')}`), cobertura: 'parcial', alumnosIncompletos: 2, diasHabiles: 19, ultimoRegistro: '2026-11-13', porDia: null }
     const consulta = { categoria: null, nivel: 'completo' as const, ranking: false }
     const n = presentacionAsistenciaPeriodo(d, consulta)
@@ -365,7 +365,7 @@ async function main() {
     }
 
     // Render: barras y distribución
-    const barras = valida(presentacionAsistenciaPeriodo({ periodo: { tipo: 'mes', desde: '2026-11-01', hasta: '2026-11-30', etiqueta: 'noviembre' } as AsistenciaPeriodo['periodo'], alumnos: Array.from({ length: 14 }, (_, i) => ({ alumnoId: `x${i}`, inscripcionId: `x${i}`, nombre: `Alumno ${i + 1}`, presentes: 5, faltas: i % 4, retardos: 0, justificadas: 0, dias: i === 13 ? 0 : 6 })), fechasConRegistro: ['2026-11-03'], cobertura: 'completa', alumnosIncompletos: 0, diasHabiles: null, ultimoRegistro: null, porDia: null }, { categoria: null, nivel: null, ranking: true }))
+    const barras = valida(presentacionAsistenciaPeriodo({ periodo: { tipo: 'mes', desde: '2026-11-01', hasta: '2026-11-30', etiqueta: 'noviembre' } as AsistenciaPeriodo['periodo'], alumnos: Array.from({ length: 14 }, (_, i) => ({ alumnoId: `x${i}`, inscripcionId: `x${i}`, nombre: `Alumno ${i + 1}`, presentes: 5, faltas: i % 4, retardos: 0, justificadas: 0, dias: i === 13 ? 0 : 6, vigencia: 'activo' as const, bajaRegistrada: null, esperados: 1 })), fechasConRegistro: ['2026-11-03'], cobertura: 'completa', alumnosIncompletos: 0, diasHabiles: null, ultimoRegistro: null, porDia: null }, { categoria: null, nivel: null, ranking: true }))
     if (!barras?.ok || barras.valor.tipo !== 'barras' || !g?.ok || g.valor.tipo !== 'distribucion') throw new Error('fixture render')
     const hb = renderToStaticMarkup(createElement(BarrasPresentacion, { presentacion: barras.valor }))
     verificar(hb.includes('Ver todos (14)') && (hb.match(/aria-expanded="false"/g) ?? []).length >= 10 && hb.includes('Días con registro') && hb.includes('aria-pressed="true"') && (hb.match(/min-h-11/g) ?? []).length >= 12,

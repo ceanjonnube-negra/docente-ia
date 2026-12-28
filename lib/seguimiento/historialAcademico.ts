@@ -92,7 +92,7 @@ export async function inscripcionesDelGrupo(sb: SupabaseClient, grupoId: string,
     .eq('ciclo_escolar_id', cicloEscolarId)
   if (error) throw error
   return ((data ?? []) as unknown as { id: string; alumno_id: string; estatus: string | null; fecha_inscripcion: string | null; fecha_baja: string | null; alumnos: { nombre: string | null } | null }[])
-    .map((i) => ({ inscripcionId: i.id, alumnoId: i.alumno_id, nombre: i.alumnos?.nombre ?? 'Alumno sin nombre registrado', estatus: i.estatus, fechaInscripcion: i.fecha_inscripcion, fechaBaja: i.fecha_baja }))
+    .map((i) => ({ inscripcionId: i.id, alumnoId: i.alumno_id, nombre: i.alumnos?.nombre ?? 'Alumno sin nombre registrado', estatus: i.estatus, fechaInscripcion: i.fecha_inscripcion, fechaBaja: i.fecha_baja, ...(i.alumnos?.nombre ? {} : { sinAlumno: true as const }) }))
 }
 
 // Datos del concentrado para el Chat IA (Hito 3d): resultados, periodos

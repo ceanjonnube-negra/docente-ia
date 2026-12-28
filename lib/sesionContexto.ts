@@ -31,6 +31,9 @@ export type SesionContexto = {
   ciclo_escolar_id: string | null;
   grupo_activo_id: string | null;
   fecha_actual: string;
+  // Zona horaria del dispositivo del docente (la misma de fecha_actual), para
+  // llevar a su fecha local los instantes guardados (inscripción, baja).
+  zona_horaria?: string | null;
   alumnos_del_grupo_activo: AlumnoLigero[];
   grupo_no_disponible?: MotivoGrupoNoDisponible;
   // Rótulo del grupo efectivo de la sesión (rotuloGrupo: "4°" y "B", o
@@ -88,6 +91,7 @@ export async function obtenerSesionContexto(
     // servidor (Vercel corre en UTC, que puede ya ser "mañana" respecto
     // al día real del docente en cualquier zona de México).
     fecha_actual: fechaISOHoy(zonaHoraria),
+    zona_horaria: zonaHoraria ?? null,
     alumnos_del_grupo_activo: [],
   };
 

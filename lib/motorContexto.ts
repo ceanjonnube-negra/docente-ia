@@ -302,6 +302,14 @@ export async function periodosEvaluacionDelCiclo(sb: SupabaseClient, cicloEscola
   return (data || []) as PeriodoEvaluacion[];
 }
 
+// Nombre del ciclo escolar («2026-2027») para los mensajes que lo nombran;
+// null si no se puede leer (el mensaje se da sin el nombre, nunca otro).
+export async function nombreDelCiclo(sb: SupabaseClient, cicloEscolarId: string): Promise<string | null> {
+  const { data, error } = await sb.from('ciclos_escolares').select('nombre').eq('id', cicloEscolarId).maybeSingle();
+  if (error) return null;
+  return (data as { nombre?: string | null } | null)?.nombre ?? null;
+}
+
 // Una fila = un indicador específico ya confirmado de un proyecto de
 // Seguimiento (fuente canónica: seguimiento_resultados, ver
 // lib/seguimiento/confirmarResultadosHoja.ts — FilaResultadoConfirmado

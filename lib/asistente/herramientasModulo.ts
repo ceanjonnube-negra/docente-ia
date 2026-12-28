@@ -42,13 +42,14 @@ import {
   incidenciasAlumno,
   necesidadesApoyoGrupo,
   periodosEvaluacionDelCiclo,
+  nombreDelCiclo,
   periodosEvaluacionDeCiclos,
   type ConteoAsistencia,
   type PeriodoEvaluacion,
 } from '../motorContexto'
 import { formatearFecha } from '../tiempo/TimeService'
 import { normalizarPeriodo, periodoAsistenciaEnTexto, type PeriodoAsistencia, type ResolucionPeriodo } from '../asistencia/periodoAsistencia'
-import { asistenciaDelPeriodo, type AsistenciaPeriodo } from '../asistencia/asistenciaPeriodo'
+import { alumnosActuales, asistenciaDelPeriodo, type AsistenciaPeriodo } from '../asistencia/asistenciaPeriodo'
 import { textoAsistenciaAlumno, textoAsistenciaGrupo, type ConsultaAsistenciaGrupo } from '../asistencia/textoAsistencia'
 import { datosConcentradoGrupo, historialAlumnoCompleto } from '../seguimiento/historialAcademico'
 import { construirConcentradoGrupo, cumpleFiltro, type ConcentradoGrupo, type FiltroHistorial, type InscripcionEnHistorialAlumno } from '../seguimiento/historialGrupo'
@@ -138,8 +139,11 @@ function definir<T>(def: DefinicionHerramientaModulo<T>): DefinicionHerramientaM
 const RANKING_ASISTENCIA = /\b(?:mas|mayor numero de) (?:faltas|retardos|inasistencias)\b|\b(?:falto|faltado|faltaron) mas\b|\bquien(?:es)? (?:tiene|tienen|lleva|llevan) mas\b/
 async function periodoDeConsultaAsistencia(ctx: ContextoEjecucionHerramienta): Promise<ResolucionPeriodo> {
   const texto = ctx.mensaje ?? ''
-  const periodos = /\b(trimestre|periodo|bimestre)\b/.test(normalizarPeriodo(texto)) && ctx.sesion.ciclo_escolar_id ? await periodosEvaluacionDelCiclo(ctx.sb, ctx.sesion.ciclo_escolar_id) : []
-  const r = periodoAsistenciaEnTexto(texto, ctx.sesion.fecha_actual, periodos)
+  // Periodos (y el nombre del ciclo para nombrarlo en la aclaración) solo si
+  // el docente menciona un trimestre o periodo: siempre los del ciclo de la sesión.
+  const cicloId = /\b(trimestre|periodo|bimestre)\b/.test(normalizarPeriodo(texto)) ? ctx.sesion.ciclo_escolar_id : null
+  const [periodos, ciclo] = cicloId ? await Promise.all([periodosEvaluacionDelCiclo(ctx.sb, cicloId), nombreDelCiclo(ctx.sb, cicloId)]) : [[], null]
+  const r = periodoAsistenciaEnTexto(texto, ctx.sesion.fecha_actual, periodos, ciclo)
   if (r.tipo === 'ninguno' && ctx.periodoReferido) return { tipo: 'periodo', periodo: ctx.periodoReferido, frase: '' }
   return r
 }
@@ -159,7 +163,7 @@ const herramientaConsultarAsistencia = definir({
       const r = await periodoDeConsultaAsistencia(ctx)
       if (r.tipo === 'aclaracion') return { exito: true, datos: { aclaracion: r.mensaje } as DatosAsistenciaAlumno }
       if (r.tipo === 'periodo' && ctx.sesion.grupo_activo_id) {
-        const periodo = await asistenciaDelPeriodo(ctx.sb, { grupoId: ctx.sesion.grupo_activo_id, cicloEscolarId: ctx.sesion.ciclo_escolar_id, periodo: r.periodo })
+        const periodo = await asistenciaDelPeriodo(ctx.sb, { grupoId: ctx.sesion.grupo_activo_id, cicloEscolarId: ctx.sesion.ciclo_escolar_id, periodo: r.periodo, zonaHoraria: ctx.sesion.zona_horaria })
         return { exito: true, datos: { periodo } as DatosAsistenciaAlumno }
       }
       const datos = await consultarAsistenciaAlumno(ctx.sb, clasificacion.entidades_resueltas.alumno_id!, ctx.sesion.ciclo_escolar_id!)
@@ -210,7 +214,7 @@ const herramientaConsultarAsistenciaGrupo = definir({
         return { exito: true, datos: { hoy: resumen } as DatosAsistenciaGrupo }
       }
       const periodo = r.tipo === 'periodo' ? r.periodo : (periodoAsistenciaEnTexto('en lo que va del ciclo', hoy) as { periodo: PeriodoAsistencia }).periodo
-      const d = await asistenciaDelPeriodo(ctx.sb, { grupoId: ctx.sesion.grupo_activo_id!, cicloEscolarId: ctx.sesion.ciclo_escolar_id, periodo })
+      const d = await asistenciaDelPeriodo(ctx.sb, { grupoId: ctx.sesion.grupo_activo_id!, cicloEscolarId: ctx.sesion.ciclo_escolar_id, periodo, zonaHoraria: ctx.sesion.zona_horaria })
       return { exito: true, datos: { periodo: d, consulta } as DatosAsistenciaGrupo }
     } catch (e) {
       console.error('[HERRAMIENTA] consultar_asistencia_grupo — fallo consultando:', e)
@@ -219,7 +223,7 @@ const herramientaConsultarAsistenciaGrupo = definir({
   },
   formatearRespuesta: (datosConsulta: DatosAsistenciaGrupo, clasificacion, ctx) => {
     if ('aclaracion' in datosConsulta) return datosConsulta.aclaracion
-    if ('periodo' in datosConsulta) return textoAsistenciaGrupo(datosConsulta.periodo, datosConsulta.consulta, datosConsulta.periodo.alumnos.length)
+    if ('periodo' in datosConsulta) return textoAsistenciaGrupo(datosConsulta.periodo, datosConsulta.consulta, alumnosActuales(datosConsulta.periodo))
     const datos = datosConsulta.hoy
     // Total = los 4 estados oficiales (ver clasificarEstadoAsistencia
     // en lib/motorContexto.ts) — "sin registrar" cuenta para el total
@@ -902,9 +906,9 @@ export async function reconstruirFuenteConfirmada(fuente: FuenteDeModulo, ctx: C
     }
     if (fuente.tipo === 'asistencia') {
       if (fuente.alumnoId && !alumnoDelGrupo(fuente.alumnoId)) return { ok: false, motivo: 'otro_alumno' }
-      const d = await asistenciaDelPeriodo(ctx.sb, { grupoId, cicloEscolarId: ctx.sesion.ciclo_escolar_id, periodo: fuente.periodo })
+      const d = await asistenciaDelPeriodo(ctx.sb, { grupoId, cicloEscolarId: ctx.sesion.ciclo_escolar_id, periodo: fuente.periodo, zonaHoraria: ctx.sesion.zona_horaria })
       const presentacion = fuente.alumnoId ? undefined : visualDeEvidencia('consultar_asistencia_grupo', presentacionAsistenciaPeriodo(d, fuente.consulta), fuente)
-      return { ok: true, texto: fuente.alumnoId ? textoAsistenciaAlumno(d, fuente.alumnoId, fuente.nombre) : textoAsistenciaGrupo(d, fuente.consulta, d.alumnos.length), fuente, ...(presentacion ? { presentacion } : {}) }
+      return { ok: true, texto: fuente.alumnoId ? textoAsistenciaAlumno(d, fuente.alumnoId, fuente.nombre) : textoAsistenciaGrupo(d, fuente.consulta, alumnosActuales(d)), fuente, ...(presentacion ? { presentacion } : {}) }
     }
     const alumno = alumnoDelGrupo(fuente.alumnoId)
     if (!alumno) return { ok: false, motivo: 'otro_alumno' }
