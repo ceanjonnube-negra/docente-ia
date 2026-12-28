@@ -20,7 +20,7 @@
 // edición completa); dependencia no comprobable → documento vigente intacto.
 
 import { aplicarParches, conservaFuera, huellaDe, validarParches, type Parche, type Rango } from './parches'
-import { type ResolucionPuntaje, racionalDeLectura, cocienteRacional as cocienteRacionalExacto, type SolicitudPuntaje, lineaPuntajeCanonico, modeloDePuntaje, resolverSolicitudPuntaje, valorDeRacional, cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, renglonesDeSolucion, sonIncisosAbiertos, type Reactivo } from '../verificacion/reactivos'
+import { type ResolucionPuntaje, racionalDeLectura, cocienteRacional as cocienteRacionalExacto, type SolicitudPuntaje, lineaPuntajeCanonico, modeloDePuntaje, resolverSolicitudPuntaje, valorDeRacional, cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, renglonesDeSolucion, sonIncisosAbiertos, tramosDeReactivos, finEditable, type Reactivo } from '../verificacion/reactivos'
 import { corregirClave, reescribirClave } from '../verificacion/correccion'
 import { criterioDeDefecto, JERARQUIA_INSTRUCCIONES } from '../verificacion/criterios'
 import { aceptarReparacion, dependenciaDeSustitucion, llamarModeloReparacion, MODELO_REPARACION, opcionesSolicitadas, repararReactivoProgramatico, residualesDe, type DefectoReparable, type ResultadoReparacion } from '../verificacion/reparacion'
@@ -45,7 +45,12 @@ export type Unidad = Rango & {
   rol?: RolSeccion
   numero?: number
   // Zonas del reactivo (en modo agrupado: el reactivo y su clave al final).
+  // La primera es su tramo COMPLETO editable (tramosDeReactivos: tablas,
+  // renglones de respuesta, incisos y recuadros incluidos).
   zonas?: Rango[]
+  // Tramo leído del reactivo (enunciado, opciones y respuesta en línea): la
+  // zona de una edición limitada a aspectos; lo demás del tramo se conserva.
+  nucleo?: Rango
 }
 export type MapaDocumento = {
   huella: string
@@ -102,9 +107,13 @@ export function mapaDelDocumento(texto: string): MapaDocumento {
   })
   const seccionDe = (pos: number) => [...unidades].reverse().find((u) => u.tipo === 'seccion' && pos >= u.inicio && pos <= u.fin)?.id ?? null
   const zonas = zonasDeReactivos(texto)
+  const tramos = tramosDeReactivos(texto, e)
   for (const r of e.reactivos) {
     const zs = zonas.filter((z) => z.numero === r.numero).map((z) => ({ inicio: z.inicio, fin: finDeContenido(texto, z) }))
-    unidades.push({ id: `R${r.numero}`, tipo: 'reactivo', inicio: zs[0].inicio, fin: zs[0].fin, padre: seccionDe(r.inicio), rotulo: rotuloDe(r.enunciado), numero: r.numero, zonas: zs })
+    const nucleo = zs[0]
+    const tramo = tramos.find((t) => t.numero === r.numero && t.inicio === r.inicio)
+    if (tramo) zs[0] = { inicio: tramo.inicio, fin: Math.max(nucleo.fin, finEditable(texto, tramo)) }
+    unidades.push({ id: `R${r.numero}`, tipo: 'reactivo', inicio: zs[0].inicio, fin: zs[0].fin, padre: seccionDe(r.inicio), rotulo: rotuloDe(r.enunciado), numero: r.numero, zonas: zs, nucleo })
     const claves = r.claves.map((c) => ({ inicio: c.inicio, fin: c.fin }))
     if (claves.length) unidades.push({ id: `R${r.numero}.clave`, tipo: 'clave', inicio: claves[0].inicio, fin: claves[0].fin, padre: `R${r.numero}`, rotulo: rotuloDe(texto.slice(claves[0].inicio, claves[0].fin)), numero: r.numero, zonas: claves })
   }
@@ -565,13 +574,17 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   // Zonas por generar de una unidad (rangos exactos del snapshot). null si
   // la unidad no admite una generación parcial segura.
   const porGenerar = (u: Unidad, c: CambioSolicitado, forzados: Aspecto[] | null = null): string | null => {
-    // Conjunto de aspectos autorizados (null = la unidad completa).
-    const conjunto: Aspecto[] | null = forzados ?? (c.aspectos?.length ? c.aspectos : c.aspecto ? [c.aspecto] : null)
+    // Conjunto de aspectos autorizados (null = la unidad completa). Transformar
+    // el formato del ejercicio abarca la unidad completa, aunque el alcance
+    // nombre un solo aspecto (convertirlo en tabla reemplaza también sus renglones).
+    const conjunto: Aspecto[] | null = u.tipo === 'reactivo' && u.numero === transformado ? null : forzados ?? (c.aspectos?.length ? c.aspectos : c.aspecto ? [c.aspecto] : null)
     const aspecto: Aspecto | null = conjunto ? (conjunto.every((x) => x === 'clave' || x === 'explicacion') ? (conjunto.includes('clave') ? 'clave' : 'explicacion') : conjunto.length === 1 ? conjunto[0] : null) : null
     const zona = (r: Rango, unidad: string, extra: Partial<ZonaPorGenerar> = {}) => generar.push({ inicio: r.inicio, fin: r.fin, unidad, operacion: c.operacion, aspecto, ...(conjunto ? { aspectos: conjunto } : {}), motivo: 'solicitada', ...extra })
     if (u.tipo === 'clave') return porGenerar(porId.get(`R${u.numero}`)!, c, conjunto ?? ['clave', 'explicacion'])
     if (u.tipo === 'reactivo') {
       const zs = u.zonas!
+      // Edición limitada a aspectos: su tramo leído; la unidad completa: su tramo completo.
+      const base = conjunto ? u.nucleo ?? zs[0] : zs[0]
       const r = e.reactivos.find((x) => x.numero === u.numero)!
       permitidos.set(u.numero!, conjunto)
       if (c.opciones_protegidas?.length) protegidas.set(u.numero!, c.opciones_protegidas)
@@ -582,10 +595,10 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
         const clave = r.claves.find((x) => x.seccion === 'respuesta')
         if (!clave || zs.length !== 1) return 'sin_clave'
         const inicio = texto.lastIndexOf('\n', clave.inicio - 1) + 1
-        zona({ inicio, fin: zs[0].fin }, `R${u.numero}.clave`, { numero: u.numero, contexto: { inicio: zs[0].inicio, fin: finDeContenido(texto, { inicio: zs[0].inicio, fin: inicio }) } })
+        zona({ inicio, fin: base.fin }, `R${u.numero}.clave`, { numero: u.numero, contexto: { inicio: base.inicio, fin: finDeContenido(texto, { inicio: base.inicio, fin: inicio }) } })
         return null
       }
-      zona(zs[0], `R${u.numero}`, { numero: u.numero })
+      zona(base, `R${u.numero}`, { numero: u.numero })
       if (zs.length === 2) zona(zs[1], `R${u.numero}.clave`, { numero: u.numero })
       return null
     }
@@ -607,6 +620,13 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
     return null
   }
 
+  // Formato pedido de forma explícita para la sustitución o transformación de
+  // UN solo reactivo («cambia el ejercicio 2 por uno de completar una tabla»,
+  // «convierte el ejercicio 2 en una tabla»): la autorización queda limitada a
+  // ese reactivo y a ese formato, y abarca su unidad completa.
+  const pedido = opciones.mensaje ? formatoSolicitado(opciones.mensaje) : null
+  const sustituidos = [...new Set(cambios.filter((c) => c.operacion === 'sustituir' || c.operacion === 'reformular').flatMap((c) => c.objetivo).filter((o) => /^R\d+$/.test(o)).map((o) => Number(o.slice(1))))]
+  const transformado = pedido && sustituidos.length === 1 && !(opciones.modificaciones ?? []).some((x) => x.unidad === `R${sustituidos[0]}`) ? sustituidos[0] : null
   const delDocente: number[] = []
   for (const c of cambios) {
     for (const id of c.objetivo) {
@@ -840,11 +860,6 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   for (const [k, a] of permitidos) permitidosFinales[final(k)] = a
   const protegidasFinales: Record<number, string[]> = {}
   for (const [k, l] of protegidas) protegidasFinales[final(k)] = l
-  // Formato pedido de forma explícita para la sustitución de UN solo reactivo
-  // («cambia el ejercicio 2 por uno de completar una tabla»): la autorización
-  // queda limitada a ese reactivo y a ese formato.
-  const pedido = opciones.mensaje ? formatoSolicitado(opciones.mensaje) : null
-  const sustituidos = [...new Set(cambios.filter((c) => c.operacion === 'sustituir' || c.operacion === 'reformular').flatMap((c) => c.objetivo).filter((o) => /^R\d+$/.test(o)).map((o) => Number(o.slice(1))))]
   const formatos = pedido && sustituidos.length === 1 && !cambios.some((c) => c.objetivo.includes('documento')) ? { [final(sustituidos[0])]: pedido } : null
   const conRespuestas = !!opciones.mensaje && respuestasSolicitadas(opciones.mensaje)
   return { via: 'parches', plan: { ...(opciones.porZonas && mapa.motivo === 'numeracion' ? { numeracionLibre: true } : {}), huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, valorQ, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales, ...(delDocente.length ? { delDocente: delDocente.map(final) } : {}), ...(formatos ? { formatos } : {}), ...(conRespuestas ? { respuestasSolicitadas: true as const } : {}) } }
@@ -1044,7 +1059,14 @@ export function ensamblarEdicion(texto: string, plan: PlanEdicion, fragmentos: R
   if (motivo) return { motivo: `parches_${motivo}` }
   const final = aplicarParches(texto, parches)
   if (!conservaFuera(texto, final, parches)) return { motivo: 'conservacion' }
-  const v = validarEdicion(texto, final, plan, fragmentos)
+  // Rango FINAL de cada zona generada (desplazamiento de los parches previos).
+  const ordenados = [...parches].sort((a, b) => a.inicio - b.inicio)
+  const rangos: Record<string, Rango> = {}
+  for (const g of plan.generar) {
+    const desplazamiento = ordenados.filter((p) => p.fin <= g.inicio && !(p.inicio === g.inicio && p.fin === g.fin)).reduce((d, p) => d + p.texto.length - (p.fin - p.inicio), 0)
+    rangos[g.unidad] = { inicio: g.inicio + desplazamiento, fin: g.inicio + desplazamiento + fragmentos[g.unidad].trim().length }
+  }
+  const v = validarEdicion(texto, final, plan, fragmentos, rangos)
   // «motivo:detalle» → detalle estructural para la telemetría (sin contenido).
   if (v) { const i = v.indexOf(':'); return i < 0 ? { motivo: v } : { motivo: v.slice(0, i), detalle: v.slice(i + 1) } }
   let residuales: Residual[] = []
@@ -1124,8 +1146,9 @@ export function formatoSolicitado(mensaje: string): FormatoSolicitado | null {
   // Un formato de destino: «por uno/una de…», «en/a (formato de)…», «conviértelo en…».
   if (!/\b(?:por|en|a|como)\s+(?:un|una|uno|formato)\b|\bconvi[e]rte|\btransforma|\bformato\b/.test(n)) return null
   let hallados = PATRONES_FORMATO.filter(([, p]) => p.test(n)).map(([f]) => f)
-  // «completar una tabla» es una tabla; «opción múltiple con cuatro opciones», un solo formato.
-  if (hallados.includes('tabla')) hallados = hallados.filter((f) => f !== 'completar')
+  // «completar una tabla» y «una tabla con dos columnas» son una tabla (las
+  // columnas describen la tabla); «opción múltiple con cuatro opciones», un solo formato.
+  if (hallados.includes('tabla')) hallados = hallados.filter((f) => f !== 'completar' && !(f === 'relacion' && !/\brelacion(?:ar)?\b|\brelaciona|\brelacione|une con lineas/.test(n)))
   if (hallados.length !== 1) return null
   const cantidad = opcionesSolicitadas(mensaje)
   return { formato: hallados[0], ...(hallados[0] === 'opcion_multiple' && cantidad ? { opciones: cantidad } : {}) }
@@ -1142,11 +1165,29 @@ function cumpleFormato(f: FormatoSolicitado, r: Reactivo, generado: string): boo
   }
 }
 
-function validarEdicion(original: string, final: string, plan: PlanEdicion, fragmentos: Record<string, string>): string | null {
+// Duplicación estructural: pares de elementos (renglones o celdas de tabla con
+// al menos 4 palabras) iguales o contenidos uno en otro dentro del tramo de un
+// reactivo. Una repetición que ya tenía el original no cuenta; solo la que
+// introduce la edición (lo que quedó del ejercicio anterior junto al nuevo).
+const elementoNormal = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+export function paresRepetidos(tramo: string): number {
+  const elementos = tramo.split('\n').flatMap((l) => l.split('|')).map(elementoNormal).filter((x) => x.split(' ').length >= 4)
+  let pares = 0
+  for (let i = 0; i < elementos.length; i++) for (let j = i + 1; j < elementos.length; j++) {
+    const a = ` ${elementos[i]} `, b = ` ${elementos[j]} `
+    if (a.includes(b) || b.includes(a)) pares++
+  }
+  return pares
+}
+
+function validarEdicion(original: string, final: string, plan: PlanEdicion, fragmentos: Record<string, string>, rangos: Record<string, Rango> = {}): string | null {
   // Texto generado para la zona del reactivo (incluye tablas y renglones que el lector no asigna al reactivo).
   const generadoDe = (num: number) => plan.generar.filter((g) => g.numero === num).map((g) => fragmentos[g.unidad] ?? '').join('\n')
   // Texto original de las zonas del reactivo (número ORIGINAL), para compararlo con lo generado.
-  const originalDe = (num: number) => { const zs = zonasDeReactivos(original).filter((z) => z.numero === num); return zs.length ? zs.map((z) => original.slice(z.inicio, z.fin)).join('\n') : plan.generar.filter((g) => g.numero !== undefined && mapaNumero(g.numero) === num).map((g) => original.slice(g.inicio, g.fin)).join('\n') }
+  // (el tramo completo del reactivo, no solo su tramo leído)
+  const tramosOriginal = tramosDeReactivos(original)
+  const tramoOriginal = (num: number) => { const t = tramosOriginal.find((x) => x.numero === num); return t ? original.slice(t.inicio, t.fin) : '' }
+  const originalDe = (num: number) => { const zs = zonasDeReactivos(original).filter((z) => z.numero === num); return zs.length ? [tramoOriginal(num), ...zs.slice(1).map((z) => original.slice(z.inicio, z.fin))].join('\n') : plan.generar.filter((g) => g.numero !== undefined && mapaNumero(g.numero) === num).map((g) => original.slice(g.inicio, g.fin)).join('\n') }
   const mapaNumero = (final: number) => plan.reactivos?.mapeo.find(([, y]) => y === final)?.[0] ?? final
   const ea = estructuraDe(original)
   const ef = estructuraDe(final)
@@ -1168,11 +1209,22 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
     const sinNumero = (t: string, zs: typeof za, k: number) => zs.filter((z) => z.numero === k).map((z) => { const c = cabezaDe(t, z, k); return c ? t.slice(z.inicio, c.inicio) + '#' + t.slice(c.fin, z.fin).trimEnd() : '!' }).join('\n')
     if (mapeo.some(([a, b]) => !objetivo.has(b) && sinNumero(original, za, a) !== sinNumero(final, zf, b))) return 'conservacion_reactivos'
     // Reactivos generados: estructura equivalente a la anterior.
+    const tramosFinal = tramosDeReactivos(final, ef)
     for (const b of objetivo) {
       const a = mapeo.find(([, y]) => y === b)?.[0] ?? b
       const ro = ea.reactivos.find((r) => r.numero === a)!
       const rn = ef.reactivos.find((r) => r.numero === b)
       if (!rn) return 'estructura'
+      // Alcance de la unidad completa: la zona generada reemplaza todo su tramo
+      // editable; nada del ejercicio anterior queda debajo del nuevo.
+      const tf = tramosFinal.find((t) => t.numero === b)
+      // (la zona del reactivo conserva su identificador original; su número es el FINAL)
+      const zonaDelReactivo = plan.generar.find((g) => g.numero === b && /^R\d+$/.test(g.unidad))
+      const zonaFinal = zonaDelReactivo ? rangos[zonaDelReactivo.unidad] : undefined
+      const completa = !(b in plan.permitidos) || plan.permitidos[b] === null
+      if (tf && zonaFinal && completa && finEditable(final, tf) > zonaFinal.fin) return `residuo_de_unidad:reactivo=${b}`
+      // Duplicación estructural introducida por la edición (no la que ya tenía el original).
+      if (tf && zonaFinal && paresRepetidos(final.slice(tf.inicio, tf.fin)) >= paresRepetidos(tramoOriginal(a)) + 2) return `duplicacion_estructural:reactivo=${b}`
       // Restricciones del CONJUNTO de aspectos autorizados: lo no incluido se
       // conserva (null = reactivo completo, sin restricciones de contenido).
       const permitido = b in plan.permitidos ? plan.permitidos[b] : plan.corregidos.includes(b) ? ['clave'] as Aspecto[] : null

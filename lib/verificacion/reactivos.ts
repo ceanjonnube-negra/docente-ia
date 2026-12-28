@@ -512,6 +512,52 @@ export function zonasDeReactivos(texto: string): { numero: number; inicio: numbe
   claves.forEach((c, i) => zonas.push({ numero: c.numero, inicio: c.inicio, fin: Math.min(claves[i + 1]?.inicio ?? texto.length, finDeSeccion(c.inicio)) }))
   return zonas
 }
+// Tramo COMPLETO de cada reactivo (fuente común de paginación y edición): el
+// tramo leído (r.fin) termina en la primera línea en blanco cuando lo que
+// sigue no son opciones, pero tablas, renglones de respuesta, incisos,
+// recuadros y columnas para relacionar también son parte del ejercicio. Un
+// reactivo abarca hasta el siguiente reactivo o el fin de su sección; un
+// título visible posterior a su tramo leído (la sección que sigue) lo cierra.
+//   - fin: fin del contenido del tramo (sin renglones vacíos finales).
+//   - cierre: en el ÚLTIMO reactivo de su sección, inicio de los bloques de
+//     prosa finales posteriores a su tramo leído (un cierre o una indicación
+//     general sin título); null si no hay. La edición no los toma como parte
+//     del reactivo (se conservan); la paginación los mantiene juntos.
+export type TramoReactivo = { numero: number; inicio: number; fin: number; cierre: number | null }
+const TITULO_VISIBLE = /^\s*(?:#{1,6}\s|[\p{Extended_Pictographic}])/u
+export const esTituloVisible = (l: string) => TITULO_VISIBLE.test(l) || (/[A-ZÁÉÍÓÚÑ]{4}/.test(l) && l.trim() === l.trim().toUpperCase() && !/[?¿]/.test(l) && l.trim().length < 70)
+// Bloque con espacio o material del ejercicio (no prosa de cierre): renglones
+// para responder, tablas, recuadros, casillas, incisos, viñetas, rótulos que
+// terminan en dos puntos o un renglón de respuesta.
+const MATERIAL_DE_EJERCICIO = /_{3,}|\.{4,}|\||\[[^\]]*\]|\(\s*\)|^\s*(?:[a-zA-Z]|\d{1,2})\s*[).]\s|^\s*[-•*]\s|:\s*$|^\s*(?:respuesta|r)\s*:/im
+export function tramosDeReactivos(texto: string, estructura: Pick<ReturnType<typeof estructuraDe>, 'reactivos' | 'secciones'> = estructuraDe(texto)): TramoReactivo[] {
+  const ordenados = [...estructura.reactivos].sort((a, b) => a.inicio - b.inicio)
+  return ordenados.map((r, k) => {
+    const seccion = estructura.secciones.find((x) => x.inicio <= r.inicio && r.inicio < x.fin)
+    const limite = Math.max(r.fin, Math.min(ordenados[k + 1]?.inicio ?? texto.length, seccion?.fin ?? texto.length))
+    const leido = r.inicio + texto.slice(r.inicio, r.fin).trimEnd().length
+    // Renglones posteriores al tramo leído, en bloques separados por renglones vacíos.
+    const bloques: { inicio: number; fin: number }[] = []
+    let pos = r.fin, abierto: { inicio: number; fin: number } | null = null
+    for (const l of texto.slice(r.fin, limite).split('\n')) {
+      const ini = pos
+      pos += l.length + 1
+      if (!l.trim()) { abierto = null; continue }
+      if (esTituloVisible(l)) break
+      if (abierto) abierto.fin = ini + l.length
+      else { abierto = { inicio: ini, fin: ini + l.length }; bloques.push(abierto) }
+    }
+    const fin = Math.max(leido, bloques.at(-1)?.fin ?? leido)
+    // Cierre: solo en el último reactivo de su sección (antes del siguiente
+    // reactivo, todo lo intermedio es del ejercicio anterior).
+    let cierre: number | null = null
+    const ultimo = !ordenados[k + 1] || (!!seccion && ordenados[k + 1].inicio >= seccion.fin)
+    if (ultimo) for (let i = bloques.length - 1; i >= 0 && !MATERIAL_DE_EJERCICIO.test(texto.slice(bloques[i].inicio, bloques[i].fin)); i--) cierre = bloques[i].inicio
+    return { numero: r.numero, inicio: r.inicio, fin, cierre }
+  })
+}
+// Fin EDITABLE del reactivo: su tramo completo sin el cierre final.
+export const finEditable = (texto: string, t: TramoReactivo) => t.cierre === null ? t.fin : t.inicio + texto.slice(t.inicio, t.cierre).trimEnd().length
 // Patrones de las opciones (observación, nunca defecto ni advertencia): reparto
 // de las claves por letra, racha más larga de la misma letra y reactivos cuya
 // correcta es claramente la opción más larga (pista involuntaria).

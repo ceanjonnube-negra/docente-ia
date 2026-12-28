@@ -9,7 +9,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { solicitudDePuntaje, sonIncisosAbiertos } from '../lib/verificacion/reactivos'
-import { type OpcionesPlan, aplicarEdicion, ensamblarEdicion, formatoSolicitado, lineaAlcance, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
+import { type OpcionesPlan, aplicarEdicion, ensamblarEdicion, formatoSolicitado, paresRepetidos, lineaAlcance, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
 import { compactarHistorialConReferente, conservacionExplicita, describirDocumento, historialParaGeneracion } from '../lib/chat/referenteDocumento'
 import { residualesDe } from '../lib/verificacion/reparacion'
 import { construirPromptAnexo, construirPromptParcial } from '../lib/asistente/documentos'
@@ -18,7 +18,8 @@ import { DEFECTOS_RESIDUALES } from '../lib/verificacion/advertencia'
 import { SISTEMA_CHAT_ESTATICO } from '../lib/asistente/sistemaChat'
 import { alcanceValido, conciliarDocumentoActivo, normalizarClasificacion, type ClasificacionNivel0 } from '../lib/clasificadorNivel0'
 import { aplicarParches, conservaFuera, huellaDe, validarParches } from '../lib/chat/parches'
-import { auditarReactivos, estructuraDe, evaluarPuntaje, reactivosDe, referenciasEstructurales, seccionDePuntaje, zonasDeReactivos } from '../lib/verificacion/reactivos'
+import { auditarReactivos, estructuraDe, evaluarPuntaje, finEditable, reactivosDe, referenciasEstructurales, seccionDePuntaje, tramosDeReactivos, zonasDeReactivos } from '../lib/verificacion/reactivos'
+import { unidadesPorRenglon } from '../lib/documentGen/unidadesDocumento'
 
 let fallos = 0
 const verificar = (ok: boolean, nombre: string) => { console.info(`${ok ? '✓' : '✗'} ${nombre}`); if (!ok) fallos++ }
@@ -693,6 +694,77 @@ verificar(detalles.every((d) => d.ok), '21e. Claves inválidas → rechazo segur
   verificar(iA.includes('sin respuestas, soluciones ni explicaciones') && !iA.includes('con su respuesta correcta') && iE2.includes('con su respuesta correcta y su explicación'),
     '25e. Instrucción de la zona: en la actividad del alumno no pide respuestas; en el examen con clave conserva la respuesta y su explicación')
   verificar(!!ok(s1) && 'texto' in t8, '25f. Claves docentes de los exámenes intactas (intercalada y agrupada) con la protección activa')
+}
+
+// 26. Unidad editable completa (prueba real de Production 27-dic 19:52: «convierte
+// únicamente el ejercicio 2 en una tabla» dejó las 4 preguntas originales debajo).
+{
+  const AGUA = readFileSync('scripts/fixtures/estructura/r41-actividad-estados-agua-4.txt', 'utf8')
+  const PIDE = 'Convierte únicamente el ejercicio 2 en una tabla con dos columnas: cambio de estado y nombre del proceso. Deja vacía la segunda columna y conserva todo lo demás exactamente igual.'
+  const ALCANCE: AlcanceEdicion = { cambios: [{ operacion: 'reformular', objetivo: ['R2'], aspecto: 'enunciado' }] }
+  const RENGLONES = ['Cuando el agua líquida se convierte en hielo: _______________', 'Cuando el hielo se convierte en agua líquida: _______________', 'Cuando el agua líquida se convierte en vapor: _______________', 'Cuando el vapor se convierte en agua líquida: _______________']
+  const veces = (t: string, x: string) => t.split(x).length - 1
+  const TABLA = '2. Completa la tabla escribiendo el nombre del proceso en cada cambio de estado:\n\nCambio de estado|Nombre del proceso\nEl agua líquida se convierte en vapor|\nEl vapor de agua se convierte en líquido|\nEl agua líquida se convierte en hielo|\nEl hielo se convierte en agua líquida|'
+  const tramos = tramosDeReactivos(AGUA)
+  const t2 = tramos.find((t) => t.numero === 2)!
+  const t4 = tramos.find((t) => t.numero === 4)!
+  verificar(tramos.length === 4 && RENGLONES.every((l) => AGUA.slice(t2.inicio, t2.fin).includes(l)) && AGUA.slice(t4.inicio, t4.fin).includes('Recuadro 3 — Estado gaseoso:') && !AGUA.slice(t4.inicio, t4.fin).includes('CIERRE') && tramos.every((t, i) => t.cierre === null && (!tramos[i + 1] || t.fin < tramos[i + 1].inicio)),
+    '26a. Tramo completo: el ejercicio 2 incluye sus 4 renglones; el 4, sus recuadros; ningún tramo invade al siguiente ni la sección «💬 CIERRE»')
+  const u = unidadesPorRenglon(AGUA), lineas = AGUA.split('\n')
+  const i2 = lineas.findIndex((l) => l.startsWith('2. ')), iCierre = lineas.findIndex((l) => l.includes('CIERRE'))
+  verificar(RENGLONES.every((l) => u[lineas.indexOf(l)] === u[i2]) && u[iCierre] === null, '26b. Paginación con la misma fuente: los 4 renglones van en la unidad del ejercicio 2; el cierre queda fuera')
+  verificar(formatoSolicitado(PIDE)?.formato === 'tabla' && formatoSolicitado('Convierte el ejercicio 2 en uno de relacionar dos columnas.')?.formato === 'relacion',
+    '26c. «Una tabla con dos columnas» es una tabla (antes: tabla + relación = ningún formato); «relacionar dos columnas» sigue siendo relación')
+  const d = planificarEdicion(AGUA, ALCANCE, null, { mensaje: PIDE })
+  const p = plan(d)
+  const z = p?.generar.find((g) => g.unidad === 'R2')
+  verificar(!!p && !!z && z.inicio === t2.inicio && z.fin === finEditable(AGUA, t2) && p.permitidos[2] === null && p.formatos?.[2]?.formato === 'tabla' && p.generar.length === 1,
+    '26d. Transformar el formato abarca la unidad completa (aunque Nivel0 nombre solo el enunciado): zona = tramo del ejercicio 2, formato tabla autorizado')
+  const r = p ? ensamblarEdicion(AGUA, p, { R2: TABLA }) : { motivo: 'sin_plan' }
+  const final = 'texto' in r ? r.texto : ''
+  const fuera = (t: string, ini: number, fin: number) => t.slice(0, ini) + '\u0000' + t.slice(fin)
+  const ft2 = tramosDeReactivos(final).find((t) => t.numero === 2)
+  verificar(!!final && RENGLONES.every((l) => veces(final, l) === 0) && veces(final, 'Cambio de estado|Nombre del proceso') === 1 && !!ft2 && fuera(final, ft2.inicio, ft2.fin) === fuera(AGUA, t2.inicio, t2.fin) && estructuraDe(final).reactivos.length === 4,
+    '26e. Caso real: la tabla sustituye el ejercicio 2 completo, sin las preguntas anteriores debajo; todo lo demás (ejercicios 1, 3, 4, cierre) byte a byte')
+  const dentro = p ? ensamblarEdicion(AGUA, p, { R2: `${TABLA}\n\n${RENGLONES.join('\n')}` }) : { motivo: '' }
+  const corto = p ? ensamblarEdicion(AGUA, { ...p, generar: p.generar.map((g) => ({ ...g, fin: AGUA.indexOf('proceso:') + 'proceso:'.length })) }, { R2: TABLA }) : { motivo: '' }
+  verificar('motivo' in dentro && dentro.motivo === 'duplicacion_estructural' && 'motivo' in corto && corto.motivo === 'residuo_de_unidad',
+    '26f. Validación posterior: la tabla junto con las preguntas originales se rechaza (duplicación estructural); el plan anterior, solo del enunciado, deja residuo y se rechaza')
+  // Reformular SOLO el enunciado: su tramo leído; los renglones del ejercicio se conservan.
+  const dE = planificarEdicion(AGUA, ALCANCE, null, { mensaje: 'Reformula solo el enunciado del ejercicio 2 para que sea más claro.' })
+  const pE = plan(dE)
+  const zE = pE?.generar[0]
+  const rE = pE ? ensamblarEdicion(AGUA, pE, { R2: '2. Escribe el nombre del proceso que ocurre en cada cambio de estado del agua:' }) : { motivo: '' }
+  verificar(!!zE && AGUA.slice(zE.inicio, zE.fin) === '2. Observa los siguientes cambios y escribe cómo se llama cada proceso:' && pE!.permitidos[2]?.join() === 'enunciado' && 'texto' in rE && RENGLONES.every((l) => veces(rE.texto, l) === 1) && rE.texto.includes('2. Escribe el nombre del proceso'),
+    '26g. Reformular solo el enunciado: la zona es el enunciado; los 4 renglones se conservan una sola vez')
+  // Sustituir el ejercicio completo (sin formato): todo su tramo.
+  const dS = planificarEdicion(AGUA, { cambios: [{ operacion: 'sustituir', objetivo: ['R2'] }] }, null, { mensaje: 'Cambia el ejercicio 2 por otro sobre la condensación.' })
+  const pS = plan(dS)
+  const nuevo2 = '2. Escribe qué ocurre en cada situación:\n\nUn vaso frío en un día caluroso: _______________\nEl espejo del baño después de bañarte: _______________'
+  const rS = pS ? ensamblarEdicion(AGUA, pS, { R2: nuevo2 }) : { motivo: '' }
+  verificar(!!pS && pS.generar[0].fin === finEditable(AGUA, t2) && 'texto' in rS && RENGLONES.every((l) => !rS.texto.includes(l)) && rS.texto.includes('El espejo del baño'),
+    '26h. Sustituir el ejercicio completo: se reemplaza todo su tramo, sin restos del anterior')
+  // Repetición pedagógica legítima: una mención del enunciado en la tabla (un solo
+  // par) y una repetición que ya tenía el original no son duplicación accidental.
+  const unaMencion = p ? ensamblarEdicion(AGUA, p, { R2: `${TABLA}\nEl agua líquida se convierte en vapor al hervir|` }) : { motivo: '' }
+  const conEco = AGUA.replace('El rocío en las hojas por la mañana: _______________', 'El rocío en las hojas por la mañana: _______________\nEl agua de un vaso de la cocina: _______________\nEl agua de un vaso de la cocina: _______________')
+  const pEco = plan(planificarEdicion(conEco, { cambios: [{ operacion: 'reformular', objetivo: ['R1'], aspecto: 'enunciado' }] }, null, { mensaje: 'Reformula solo el enunciado del ejercicio 1.' }))
+  const rEco = pEco ? ensamblarEdicion(conEco, pEco, { R1: '1. Escribe el estado del agua en cada ejemplo:' }) : { motivo: '' }
+  verificar('texto' in unaMencion && 'texto' in rEco && paresRepetidos(conEco.slice(tramosDeReactivos(conEco)[0].inicio, tramosDeReactivos(conEco)[0].fin)) >= 1,
+    '26i. Repetición legítima: una mención aislada y una repetición que ya existía en el original se aceptan')
+  // Eliminar y mover también usan la unidad completa (antes dejaban renglones huérfanos).
+  const sinDos = textoDe(aplicarEdicion(AGUA, plan(planificarEdicion(AGUA, { cambios: [{ operacion: 'eliminar', objetivo: ['R2'] }] }))!))
+  const movido = textoDe(aplicarEdicion(AGUA, plan(planificarEdicion(AGUA, { cambios: [{ operacion: 'mover', objetivo: ['R2'], destino: { despuesDe: 'R3' } }] }))!))
+  const t3m = movido ? tramosDeReactivos(movido).find((t) => t.numero === 3) : null
+  verificar(!!sinDos && RENGLONES.every((l) => !sinDos.includes(l)) && estructuraDe(sinDos).reactivos.length === 3 && !!movido && !!t3m && movido.slice(t3m.inicio, t3m.fin).startsWith('3. Observa los siguientes cambios') && RENGLONES.every((l) => veces(movido.slice(t3m.inicio, t3m.fin), l) === 1),
+    '26j. Eliminar el ejercicio 2 quita también sus renglones; moverlo los lleva con él (renumerado como 3)')
+  // Cierre sin título tras el último reactivo: pertenece a la paginación del
+  // ejercicio, pero la edición lo conserva fuera de la unidad.
+  const R3P = F('r3-problemas-perimetro-sin-encabezado.txt')
+  const t10 = tramosDeReactivos(R3P).find((t) => t.numero === 10)!
+  const p10 = plan(planificarEdicion(R3P, { cambios: [{ operacion: 'sustituir', objetivo: ['R10'] }] }))
+  verificar(t10.cierre !== null && R3P.slice(t10.cierre, t10.fin).startsWith('¿Los quieres como hoja') && !!p10 && p10.generar[0].fin <= t10.cierre,
+    '26k. Cierre final sin título (pregunta al maestro): se pagina con el último ejercicio, pero sustituir ese ejercicio no lo incluye')
 }
 
 console.info('')

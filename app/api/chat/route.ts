@@ -31,7 +31,7 @@ import { lineaSeleccionConceptual, seleccionConceptual } from '@/lib/verificacio
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { semanticaActiva } from '@/lib/verificacion/verificador'
-import { lecturaPuntaje, modeloDePuntaje, patronesDeOpciones, reactivosDe, seccionDePuntaje, senalesSemanticas, solicitudDePuntaje, zonasDeReactivos } from '@/lib/verificacion/reactivos'
+import { lecturaPuntaje, modeloDePuntaje, patronesDeOpciones, reactivosDe, seccionDePuntaje, senalesSemanticas, solicitudDePuntaje, tramosDeReactivos, zonasDeReactivos } from '@/lib/verificacion/reactivos'
 import { conTituloDeMaterial, encabezadoDeMaterial } from '@/lib/asistente/encabezadoMaterial'
 import { aplicarParches as aplicarParchesTexto, huellaDe, validarParches as validarParchesTexto } from '@/lib/chat/parches'
 import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial, corregirPuntaje, lineaCorreccion } from '@/lib/verificacion/correccion'
@@ -1721,10 +1721,15 @@ ${partes.claves}` : partes.reactivos
     const residualesSemanticos = (consolidado.residualesSemanticos ?? []).map((r) => ({ ...r, reactivo: r.reactivo === null ? null : aFinal(r.reactivo) }))
     if (!consolidado.cambio) return { fragmentos, residualesSemanticos }
     // Re-separación por número: cada zona generada toma su texto consolidado.
+    // Primera zona de cada reactivo: su tramo completo (tablas, renglones de
+    // respuesta e incisos), la misma fuente que el mapa de la edición.
+    const tc = tramosDeReactivos(consolidado.texto)
     const zc = zonasDeReactivos(consolidado.texto)
     const nuevos: Record<string, string> = { ...fragmentos }
     for (const g of zonas) {
       const zs = zc.filter((z) => z.numero === g.numero)
+      const tramo = tc.find((t) => t.numero === g.numero)
+      if (tramo && zs[0]) zs[0] = { ...zs[0], fin: Math.max(zs[0].fin, tramo.fin) }
       const u = original(g.numero!)
       const indice = u.zonas!.findIndex((z) => g.inicio >= z.inicio && g.fin <= z.fin)
       const z = zs[indice]
