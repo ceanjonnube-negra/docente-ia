@@ -20,10 +20,11 @@
 // edición completa); dependencia no comprobable → documento vigente intacto.
 
 import { aplicarParches, conservaFuera, huellaDe, validarParches, type Parche, type Rango } from './parches'
-import { type ResolucionPuntaje, racionalDeLectura, cocienteRacional as cocienteRacionalExacto, type SolicitudPuntaje, lineaPuntajeCanonico, modeloDePuntaje, resolverSolicitudPuntaje, valorDeRacional, cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, type Reactivo } from '../verificacion/reactivos'
+import { type ResolucionPuntaje, racionalDeLectura, cocienteRacional as cocienteRacionalExacto, type SolicitudPuntaje, lineaPuntajeCanonico, modeloDePuntaje, resolverSolicitudPuntaje, valorDeRacional, cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, sonIncisosAbiertos, type Reactivo } from '../verificacion/reactivos'
 import { corregirClave, reescribirClave } from '../verificacion/correccion'
 import { criterioDeDefecto, JERARQUIA_INSTRUCCIONES } from '../verificacion/criterios'
-import { aceptarReparacion, dependenciaDeSustitucion, llamarModeloReparacion, MODELO_REPARACION, repararReactivoProgramatico, residualesDe, type DefectoReparable, type ResultadoReparacion } from '../verificacion/reparacion'
+import { aceptarReparacion, dependenciaDeSustitucion, llamarModeloReparacion, MODELO_REPARACION, opcionesSolicitadas, repararReactivoProgramatico, residualesDe, type DefectoReparable, type ResultadoReparacion } from '../verificacion/reparacion'
+import { tablasDelTexto } from '../documentGen/parseContenido'
 import { explicacionNombraOtraLetra } from '../verificacion/correccion'
 import { distractoresCondicionados, reactivosDe, senalesSemanticas } from '../verificacion/reactivos'
 import { costoEstimadoUsd } from '../asistente/telemetriaUso'
@@ -184,6 +185,10 @@ export type PlanEdicion = {
   protegidas: Record<number, string[]>
   // Reactivos con modificaciones explícitas del docente (número FINAL).
   delDocente?: number[]
+  // Cambio de formato EXPLÍCITO del docente en la sustitución de UN reactivo
+  // (número FINAL → formato pedido): solo ese reactivo puede dejar su formato
+  // y la cantidad de opciones, y solo hacia el formato pedido.
+  formatos?: Record<number, FormatoSolicitado>
 }
 export type DecisionEdicion =
   | { via: 'completa' }
@@ -832,7 +837,13 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   for (const [k, a] of permitidos) permitidosFinales[final(k)] = a
   const protegidasFinales: Record<number, string[]> = {}
   for (const [k, l] of protegidas) protegidasFinales[final(k)] = l
-  return { via: 'parches', plan: { ...(opciones.porZonas && mapa.motivo === 'numeracion' ? { numeracionLibre: true } : {}), huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, valorQ, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales, ...(delDocente.length ? { delDocente: delDocente.map(final) } : {}) } }
+  // Formato pedido de forma explícita para la sustitución de UN solo reactivo
+  // («cambia el ejercicio 2 por uno de completar una tabla»): la autorización
+  // queda limitada a ese reactivo y a ese formato.
+  const pedido = opciones.mensaje ? formatoSolicitado(opciones.mensaje) : null
+  const sustituidos = [...new Set(cambios.filter((c) => c.operacion === 'sustituir' || c.operacion === 'reformular').flatMap((c) => c.objetivo).filter((o) => /^R\d+$/.test(o)).map((o) => Number(o.slice(1))))]
+  const formatos = pedido && sustituidos.length === 1 && !cambios.some((c) => c.objetivo.includes('documento')) ? { [final(sustituidos[0])]: pedido } : null
+  return { via: 'parches', plan: { ...(opciones.porZonas && mapa.motivo === 'numeracion' ? { numeracionLibre: true } : {}), huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, valorQ, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales, ...(delDocente.length ? { delDocente: delDocente.map(final) } : {}), ...(formatos ? { formatos } : {}) } }
 }
 
 // Zona de reactivo con su número de cabecera cambiado (null si no se puede
@@ -1043,6 +1054,18 @@ function conExplicacion(texto: string, r: Reactivo): boolean {
   const fijos = new Set([r.inicio, ...[...r.opciones.values()].map((o) => o.inicio), ...r.claves.map((c) => c.inicio)])
   return zonasDeReactivos(texto).filter((z) => z.numero === r.numero).some((z) => renglonesDe(texto.slice(z.inicio, z.fin)).some((l) => !fijos.has(z.inicio + l.inicio) && l.texto.trim().split(/\s+/).length >= 5 && !fijos.has(z.inicio + l.inicio + (l.texto.length - l.texto.trimStart().length))))
 }
+// Explicación DESPUÉS de la clave (donde va siempre): para un formato nuevo sin
+// opciones, cuyos renglones de trabajo (tabla, «( ) Verdadero ( ) Falso») no
+// son explicación aunque tengan varias palabras.
+function explicacionTrasClave(texto: string, r: Reactivo): boolean {
+  const desde = Math.min(...r.claves.map((c) => c.inicio))
+  if (!Number.isFinite(desde)) return false
+  const fijos = new Set(r.claves.map((c) => c.inicio))
+  return zonasDeReactivos(texto).filter((z) => z.numero === r.numero).some((z) => renglonesDe(texto.slice(z.inicio, z.fin)).some((l) => {
+    const inicio = z.inicio + l.inicio + (l.texto.length - l.texto.trimStart().length)
+    return inicio > desde && !fijos.has(inicio) && !fijos.has(z.inicio + l.inicio) && l.texto.trim().split(/\s+/).length >= 5
+  }))
+}
 // Explicación de un reactivo: sus renglones que no son enunciado, opción ni
 // clave (para conservarla cuando no se autorizó cambiarla).
 function explicacionDe(texto: string, r: Reactivo): string {
@@ -1069,7 +1092,48 @@ function renglonDeClave(texto: string, inicio: number, de: number, a: number): s
   const renglon = texto.slice(inicio, fin < 0 ? texto.length : fin).trimEnd()
   return de === a ? renglon : renglon.replace(new RegExp(`\\b${de}\\b`), String(a))
 }
+// --- Cambio de formato explícito de un reactivo ---
+// El docente nombra UN formato de reactivo para la sustitución («por uno de
+// completar una tabla», «conviértela en verdadero o falso»). Dos formatos a la
+// vez o ninguno: null (sin autorización; rige la conservación de opciones).
+export type FormatoReactivo = 'tabla' | 'verdadero_falso' | 'relacion' | 'opcion_multiple' | 'abierta' | 'completar'
+export type FormatoSolicitado = { formato: FormatoReactivo; opciones?: number }
+const PATRONES_FORMATO: [FormatoReactivo, RegExp][] = [
+  ['tabla', /\b(?:tabla|cuadro)\b/],
+  ['verdadero_falso', /\bverdadero\s*(?:o|\/|y)\s*falso\b/],
+  ['relacion', /\b(?:relacion(?:ar)?|relaciona|relacione|une con lineas|dos columnas)\b/],
+  ['opcion_multiple', /\bopcion(?:es)? multiples?\b|\b(?:dos|tres|cuatro|cinco|[2-5])\s+opciones\b/],
+  ['abierta', /\b(?:pregunta|respuesta|ejercicio) abiert[oa]\b|\babierta\b/],
+  ['completar', /\b(?:completar|completa|espacios? en blanco|llenar los espacios)\b/],
+]
+export const NOMBRE_FORMATO: Record<FormatoReactivo, string> = { tabla: 'un ejercicio con una tabla para completar', verdadero_falso: 'un ejercicio de verdadero o falso', relacion: 'un ejercicio de relacionar columnas', opcion_multiple: 'una pregunta de opción múltiple', abierta: 'una pregunta abierta', completar: 'un ejercicio de completar' }
+const FORMATO_SIN_OPCIONES = new Set<FormatoReactivo>(['tabla', 'verdadero_falso', 'relacion', 'abierta', 'completar'])
+export function formatoSolicitado(mensaje: string): FormatoSolicitado | null {
+  const n = mensaje.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  // Un formato de destino: «por uno/una de…», «en/a (formato de)…», «conviértelo en…».
+  if (!/\b(?:por|en|a|como)\s+(?:un|una|uno|formato)\b|\bconvi[e]rte|\btransforma|\bformato\b/.test(n)) return null
+  let hallados = PATRONES_FORMATO.filter(([, p]) => p.test(n)).map(([f]) => f)
+  // «completar una tabla» es una tabla; «opción múltiple con cuatro opciones», un solo formato.
+  if (hallados.includes('tabla')) hallados = hallados.filter((f) => f !== 'completar')
+  if (hallados.length !== 1) return null
+  const cantidad = opcionesSolicitadas(mensaje)
+  return { formato: hallados[0], ...(hallados[0] === 'opcion_multiple' && cantidad ? { opciones: cantidad } : {}) }
+}
+// ¿El reactivo nuevo tiene el formato pedido? (evidencia estructural mínima).
+function cumpleFormato(f: FormatoSolicitado, r: Reactivo, generado: string): boolean {
+  switch (f.formato) {
+    case 'opcion_multiple': return r.opciones.size >= 2 && !sonIncisosAbiertos(r) && (!f.opciones || r.opciones.size === f.opciones)
+    case 'tabla': return tablasDelTexto(generado).length > 0
+    case 'verdadero_falso': return /\bverdadero\b/i.test(generado) && /\bfalso\b/i.test(generado) || (generado.match(/\(\s*[VF]?\s*\)/g) ?? []).length >= 2
+    case 'relacion': return (generado.match(/\(\s*\)/g) ?? []).length >= 2 || tablasDelTexto(generado).length > 0
+    case 'abierta': return r.opciones.size === 0 || sonIncisosAbiertos(r)
+    case 'completar': return /_{3,}/.test(generado)
+  }
+}
+
 function validarEdicion(original: string, final: string, plan: PlanEdicion, fragmentos: Record<string, string>): string | null {
+  // Texto generado para la zona del reactivo (incluye tablas y renglones que el lector no asigna al reactivo).
+  const generadoDe = (num: number) => plan.generar.filter((g) => g.numero === num).map((g) => fragmentos[g.unidad] ?? '').join('\n')
   const ea = estructuraDe(original)
   const ef = estructuraDe(final)
   const n = ea.reactivos.length
@@ -1099,8 +1163,13 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
       // conserva (null = reactivo completo, sin restricciones de contenido).
       const permitido = b in plan.permitidos ? plan.permitidos[b] : plan.corregidos.includes(b) ? ['clave'] as Aspecto[] : null
       const libre = (x: Aspecto) => !permitido || permitido.includes(x)
-      // La cantidad de opciones solo cambia con el aspecto «opciones» explícito.
-      if (ro.opciones.size && (rn.opciones.size < 2 || (!permitido?.includes('opciones') && rn.opciones.size !== ro.opciones.size))) return 'opciones'
+      // Cambio de formato explícito (solo este reactivo): el nuevo debe tener el
+      // formato pedido. Sin él, las opciones de SELECCIÓN conservan su cantidad
+      // salvo con el aspecto «opciones» explícito; los incisos de un ejercicio
+      // abierto (sonIncisosAbiertos) no son opciones de selección.
+      const formato = plan.formatos?.[b] ?? null
+      if (formato && !cumpleFormato(formato, rn, generadoDe(b))) return `formato:pedido=${formato.formato} reactivo=${b}`
+      if (!formato && ro.opciones.size && !sonIncisosAbiertos(ro) && (rn.opciones.size < 2 || (!permitido?.includes('opciones') && rn.opciones.size !== ro.opciones.size))) return 'opciones'
       if (rn.apariciones && rn.apariciones.length !== rn.opciones.size) return 'opciones'
       if (!libre('enunciado') && rn.enunciado.trim() !== ro.enunciado.trim()) return 'contexto_modificado'
       // Opciones protegidas por el docente: misma letra, texto idéntico.
@@ -1111,8 +1180,12 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
       const claves = (regla: string) => `claves:regla=${regla} reactivo=${b} claves_antes=${ro.claves.length}@${secciones(ro) || '-'} claves_despues=${rn.claves.length}@${secciones(rn) || '-'} letras_antes=${ro.claves.map((c) => c.letra ?? '?').join('') || '-'} letras_despues=${rn.claves.map((c) => c.letra ?? '?').join('') || '-'} opciones=${[...rn.opciones.keys()].join('') || '-'}`
       if (secciones(ro) !== secciones(rn)) return claves('seccion')
       if (rn.claves.length !== ro.claves.length) return claves('cantidad')
-      if (ro.claves.every((c) => c.letra) && rn.claves.some((c) => !c.letra)) return claves('sin_letra')
-      if (ro.claves.every((c) => c.letra) && rn.claves.some((c) => !rn.opciones.has(c.letra!))) return claves('letra_inexistente')
+      // Formato nuevo sin opciones: la respuesta se escribe sin letra (una letra
+      // sin opciones a las que apunte es incoherente y se rechaza).
+      const sinOpciones = !!formato && rn.opciones.size === 0
+      if (sinOpciones && rn.claves.some((c) => c.letra)) return claves('letra_sin_opciones')
+      if (!sinOpciones && ro.claves.every((c) => c.letra) && rn.claves.some((c) => !c.letra)) return claves('sin_letra')
+      if (!sinOpciones && ro.claves.every((c) => c.letra) && rn.claves.some((c) => !rn.opciones.has(c.letra!))) return claves('letra_inexistente')
       // Sin autorización sobre la respuesta: misma letra y la MISMA opción correcta.
       if (!libre('clave') && (rn.claves.map((c) => c.letra).join() !== ro.claves.map((c) => c.letra).join() || ro.claves.some((c) => c.letra && rn.opciones.get(c.letra)?.texto.trim() !== ro.opciones.get(c.letra)?.texto.trim()))) return claves('respuesta_modificada')
       // Sin autorización sobre la respuesta, su renglón se conserva LITERAL
@@ -1120,6 +1193,7 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
       if (!libre('clave') && ro.claves.some((c, i) => renglonDeClave(original, c.inicio, a, b) !== renglonDeClave(final, rn.claves[i].inicio, b, b))) return claves('renglon_modificado')
       if (!libre('explicacion') && !libre('clave') && explicacionDe(original, ro) !== explicacionDe(final, rn)) return 'contexto_modificado'
       if (conExplicacion(original, ro) && !conExplicacion(final, rn)) return 'explicaciones'
+      if (formato && ro.claves.length && conExplicacion(original, ro) && !explicacionTrasClave(final, rn)) return 'explicaciones'
     }
     // Corrección de defectos detectados: en esos reactivos no puede quedar
     // ningún defecto (ni el pedido ni uno nuevo). Los demás residuales del
@@ -1305,6 +1379,8 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
     return { renglon, encabezado: m?.[1]?.trim() || null, conTexto: !!m?.[2]?.replace(/[\s).:—–-]/g, '') }
   }
   const instruccionClave = (g: ZonaPorGenerar): string => {
+    const nuevoFormato = plan.formatos?.[g.numero!]
+    if (nuevoFormato && FORMATO_SIN_OPCIONES.has(nuevoFormato.formato) && claveLibre(g.numero!)) return `Escribe la respuesta correcta del reactivo ${g.numero} en su formato nuevo (${NOMBRE_FORMATO[nuevoFormato.formato]}), como texto y sin letra de opción, y su explicación si la clave actual la tiene; empieza con el mismo encabezado de la clave actual.`
     const num = g.numero!
     const a = conjuntoDe(g)
     const f = formatoClave(g)
@@ -1325,6 +1401,8 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
     const respuesta = agrupada
       ? `. SIN su respuesta: la respuesta va en la zona R${num}.clave${zonaDe(num, '.clave') && nuevas ? ' y debe corresponder a las opciones que escribas aquí' : ''}`
       : `, con su respuesta correcta y su explicación como la actual${nuevas ? ', correspondientes a las opciones que escribas' : ''}`
+    const formato = plan.formatos?.[num]
+    if (formato) return `Escribe el reactivo ${num} completo con el número ${num}, ahora como ${NOMBRE_FORMATO[formato.formato]}${formato.opciones ? ` con ${formato.opciones} opciones` : ''}, que es el formato que pidió el docente${FORMATO_SIN_OPCIONES.has(formato.formato) ? ', sin opciones con letra' : ''}${respuesta}.`
     return `Escribe la pregunta ${num} completa con el número ${num}, el mismo formato y la misma cantidad de opciones${respuesta}.`
   }
   // Total exacto para las instrucciones (nunca un residuo de coma flotante).

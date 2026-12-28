@@ -8,8 +8,8 @@
 //   npx tsx scripts/verificar-edicion-parcial.ts
 
 import { readdirSync, readFileSync } from 'node:fs'
-import { solicitudDePuntaje } from '../lib/verificacion/reactivos'
-import { type OpcionesPlan, aplicarEdicion, ensamblarEdicion, lineaAlcance, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
+import { solicitudDePuntaje, sonIncisosAbiertos } from '../lib/verificacion/reactivos'
+import { type OpcionesPlan, aplicarEdicion, ensamblarEdicion, formatoSolicitado, lineaAlcance, lineaEdicion, normalizarAlcance, mapaCompacto, mapaDelDocumento, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type AlcanceEdicion, type DecisionEdicion, type PlanEdicion } from '../lib/chat/edicionParcial'
 import { compactarHistorialConReferente, conservacionExplicita, describirDocumento, historialParaGeneracion } from '../lib/chat/referenteDocumento'
 import { residualesDe } from '../lib/verificacion/reparacion'
 import { construirPromptAnexo, construirPromptParcial } from '../lib/asistente/documentos'
@@ -592,6 +592,83 @@ verificar(detalles.every((d) => d.ok), '21e. Claves inválidas → rechazo segur
   const iV = dV.via === 'parches' ? zonasParaPrompt(V7, dV.plan).zonas.find((z) => z.id === 'R10.clave')!.indicacion : ''
   verificar(iV.includes('seguido de la letra y el texto de la opción correcta') && iV.includes('«PREGUNTA 10 — Respuesta correcta:»'),
     '23b. Documento cuya clave lleva letra y texto (v7): el formato derivado lo conserva')
+}
+
+// 24. Cambio de formato de un reactivo (prueba real 16:26, actividad de fracciones):
+// incisos abiertos frente a opciones de selección y formato explícito del docente,
+// limitado al reactivo y al formato pedidos; la clave sigue al formato.
+{
+  const R37 = readFileSync('scripts/fixtures/estructura/r37-t1-actividad-fracciones-4.txt', 'utf8')
+  const seccionDePuntajeDe = (r: object) => ('texto' in r && typeof r.texto === 'string' ? seccionDePuntaje(r.texto) : null)
+  const conMensaje = (t: string, a: AlcanceEdicion, mensaje: string, generado: string) => {
+    const d = planificarEdicion(t, a, null, { mensaje })
+    if (d.via !== 'parches') return { motivo: `sin_plan:${d.via}`, plan: null }
+    const z = separarZonas(generado, d.plan)
+    if ('motivo' in z) return { ...z, plan: d.plan }
+    return { ...ensamblarEdicion(t, d.plan, z.fragmentos), plan: d.plan }
+  }
+  const S2: AlcanceEdicion = { cambios: [{ operacion: 'sustituir', objetivo: ['R2'] }] }
+  const TABLA2 = '2. Completa la tabla escribiendo dos fracciones equivalentes a cada fracción.\n\nFracción | Equivalente 1 | Equivalente 2\n1/2 | | \n2/3 | | \n3/5 | | '
+  const z2 = mapaDelDocumento(R37).unidades.find((u) => u.id === 'R2')!
+  const t1 = conMensaje(R37, S2, 'Cambia el ejercicio 2 por uno de completar una tabla.', `@@ZONA:R2@@\n${TABLA2}`)
+  // (separarZonas recorta el espacio final de la zona generada)
+  verificar('texto' in t1 && t1.texto === R37.slice(0, z2.inicio) + TABLA2.trimEnd() + R37.slice(z2.fin) && JSON.stringify(t1.plan?.formatos) === JSON.stringify({ 2: { formato: 'tabla' } }),
+    '24a. Actividad real: «Cambia el ejercicio 2 por uno de completar una tabla» se aplica; el resto del documento queda byte a byte y la autorización es solo para R2 y para «tabla»')
+  const r2 = estructuraDe(R37).reactivos.find((r) => r.numero === 2)!
+  const cuatro = '2. Observa cada par de fracciones y escribe si son equivalentes o no.\n\na) 1/3 y 2/6  →  ¿Son equivalentes? _______\n\nb) 3/4 y 6/9  →  ¿Son equivalentes? _______\n\nc) 2/5 y 4/10  →  ¿Son equivalentes? _______\n\nd) 5/6 y 10/12  →  ¿Son equivalentes? _______'
+  const t2 = conMensaje(R37, S2, 'Cambia el ejercicio 2 por otro parecido.', `@@ZONA:R2@@\n${cuatro}`)
+  verificar(sonIncisosAbiertos(r2) && 'texto' in t2 && !t2.plan?.formatos,
+    '24b. Ejercicio abierto con incisos y sin clave (cada inciso con su espacio de respuesta): sus incisos no son opciones de selección; pueden cambiar de cantidad sin pedir formato')
+  const MC = R37.replace(/2\. Observa[\s\S]*?(?=\n3\. )/, '2. ¿Qué fracción es equivalente a 1/2?\n\na) 2/4\nb) 2/3\nc) 3/5\n')
+  const rMC = estructuraDe(MC).reactivos.find((r) => r.numero === 2)!
+  const t3 = conMensaje(MC, S2, 'Cambia la pregunta 2 por otra.', '@@ZONA:R2@@\n2. ¿Qué fracción es equivalente a 2/3?\n\na) 4/6\nb) 3/4')
+  const t3b = conMensaje(MC, S2, 'Cambia la pregunta 2 por otra.', `@@ZONA:R2@@\n${TABLA2}`)
+  verificar(!sonIncisosAbiertos(rMC) && rMC.claves.length === 0 && 'motivo' in t3 && t3.motivo === 'opciones' && 'motivo' in t3b && t3b.motivo === 'opciones',
+    '24c. Pregunta real de opción múltiple SIN clave: sigue protegida (no cambia su cantidad de opciones ni pasa a tabla sin que el docente lo pida)')
+  const S7: AlcanceEdicion = { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }] }
+  const t4 = conMensaje(R14, S7, 'Cambia la pregunta 7 por otra.', `@@ZONA:R7@@\n${R7N.replace('\nd) 9/12', '')}`)
+  verificar('motivo' in t4 && t4.motivo === 'opciones', '24d. Examen con clave: cambiar la cantidad de opciones sin autorización se rechaza (como siempre)')
+  const VF = '7. Indica si la afirmación es verdadera o falsa: 8/12 es una fracción equivalente a 2/3.\n\n( ) Verdadero     ( ) Falso\n\nRespuesta correcta: Verdadero\nExplicación: Se multiplica numerador y denominador de 2/3 por 4: 2×4 = 8 y 3×4 = 12, obteniendo 8/12.'
+  const t5 = conMensaje(R14, S7, 'Cambia la pregunta 7 por una de verdadero o falso.', `@@ZONA:R7@@\n${VF}`)
+  const t5b = conMensaje(R14, S7, 'Cambia la pregunta 7 por una de verdadero o falso.', `@@ZONA:R7@@\n${R7N}`)
+  verificar('texto' in t5 && JSON.stringify(t5.plan?.formatos) === JSON.stringify({ 7: { formato: 'verdadero_falso' } }) && 'motivo' in t5b && t5b.motivo === 'formato',
+    '24e. Cambio de formato explícito autorizado (examen, opción múltiple → verdadero o falso): se aplica; si el reactivo nuevo no tiene el formato pedido, se rechaza (formato)')
+  const ambos: AlcanceEdicion = { cambios: [{ operacion: 'sustituir', objetivo: ['R7'] }, { operacion: 'sustituir', objetivo: ['R8'] }] }
+  const dAmbos = planificarEdicion(R14, ambos, null, { mensaje: 'Cambia las preguntas 7 y 8 por unas de verdadero o falso.' })
+  const t6 = conMensaje(R37, S2, 'Cambia el ejercicio 2 por uno de completar una tabla.', `@@ZONA:R2@@\n${TABLA2}\n\n3. Ejercicio agregado. _______`)
+  verificar(dAmbos.via === 'parches' && !dAmbos.plan.formatos && 'motivo' in t6 && t6.motivo === 'estructura'
+      && formatoSolicitado('Cambia la pregunta 3 por una tabla o por una de verdadero o falso') === null && formatoSolicitado('Agrega una tabla de puntaje') === null,
+    '24f. La autorización no se extiende: con dos reactivos o dos formatos no hay permiso de formato; una zona que agrega o altera otros reactivos se rechaza (estructura)')
+  const t7 = conMensaje(R14, S7, 'Cambia la pregunta 7 por una de verdadero o falso.', `@@ZONA:R7@@\n${VF.replace('Respuesta correcta: Verdadero', 'Respuesta correcta: c')}`)
+  const t7b = conMensaje(R14, S7, 'Cambia la pregunta 7 por una de verdadero o falso.', `@@ZONA:R7@@\n${VF.replace(/\nExplicación:.*$/, '')}`)
+  verificar('motivo' in t7 && t7.motivo === 'claves' && 'motivo' in t7b && t7b.motivo === 'explicaciones' && 'texto' in t5 && 'residuales' in t5 && !t5.residuales.length,
+    '24g. Clave coherente tras la transformación: una letra sin opciones a las que apunte se rechaza; la explicación se conserva; la versión aceptada no deja residuales')
+  const dZ = planificarEdicion(R14, S7, null, { mensaje: 'Cambia la pregunta 7 por una de verdadero o falso.' })
+  const ind = dZ.via === 'parches' ? zonasParaPrompt(R14, dZ.plan).zonas.find((z) => z.id === 'R7')!.indicacion : ''
+  verificar(ind.includes('verdadero o falso') && !ind.includes('la misma cantidad de opciones'), '24h. La instrucción de la zona pide el formato solicitado (no «la misma cantidad de opciones»)')
+
+  // Clave agrupada (formato editorial estándar): examen real del Sistema Solar (7 reactivos, 16:20).
+  const SS = readFileSync('scripts/fixtures/estructura/r37-t2-examen-sistema-solar-6.txt', 'utf8')
+  const S3: AlcanceEdicion = { cambios: [{ operacion: 'sustituir', objetivo: ['R3'] }] }
+  const PEDIDO = 'Cambia la pregunta 3 por una de verdadero o falso.'
+  const P3 = '3. Indica si la afirmación es verdadera o falsa: Júpiter es el planeta más grande del Sistema Solar.   ( )\n\n( ) Verdadero     ( ) Falso'
+  const C3 = '3. Respuesta correcta: Verdadero\nJúpiter es el planeta más grande del Sistema Solar; su masa equivale a más de dos veces la suma de todos los demás planetas juntos.'
+  const t8 = conMensaje(SS, S3, PEDIDO, `@@ZONA:R3@@\n${P3}\n@@ZONA:R3.clave@@\n${C3}`)
+  // Zonas del plan: el reactivo 3 y su entrada de la clave (respuesta y explicación).
+  const zr3 = t8.plan?.generar.find((g) => g.unidad === 'R3'), zc3 = t8.plan?.generar.find((g) => g.unidad === 'R3.clave')
+  const esperado = zr3 && zc3 ? SS.slice(0, zr3.inicio) + P3 + SS.slice(zr3.fin, zc3.inicio) + C3 + SS.slice(zc3.fin) : null
+  const eA = estructuraDe(SS), eF = 'texto' in t8 ? estructuraDe(t8.texto) : null
+  const igualesSalvo3 = !!eF && eA.reactivos.filter((r) => r.numero !== 3).every((r) => { const f = eF.reactivos.find((x) => x.numero === r.numero)!; return f.enunciado === r.enunciado && JSON.stringify([...f.opciones].map(([l, o]) => [l, o.texto])) === JSON.stringify([...r.opciones].map(([l, o]) => [l, o.texto])) && JSON.stringify(f.claves.map((c) => [c.letra, c.valor, c.seccion])) === JSON.stringify(r.claves.map((c) => [c.letra, c.valor, c.seccion])) })
+  const r3 = eF?.reactivos.find((r) => r.numero === 3)
+  verificar('texto' in t8 && t8.texto === esperado && JSON.stringify(t8.plan?.generar.map((g) => g.unidad)) === JSON.stringify(['R3', 'R3.clave']) && JSON.stringify(t8.plan?.formatos) === JSON.stringify({ 3: { formato: 'verdadero_falso' } }),
+    '24i. Clave agrupada (examen real del Sistema Solar): solo cambian el reactivo 3 y su entrada en la clave; el resto del documento queda byte a byte')
+  verificar(igualesSalvo3 && eF!.reactivos.map((r) => r.numero).join() === '1,2,3,4,5,6,7' && seccionDePuntajeDe(t8)?.texto === seccionDePuntaje(SS)?.texto
+      && !!r3 && r3.opciones.size === 0 && r3.claves.length === 1 && r3.claves[0].seccion === 'clave' && r3.claves[0].letra === null && /Verdadero/.test(r3.claves[0].valor) && 'residuales' in t8 && !t8.residuales.length,
+    '24j. Los otros seis reactivos y sus respuestas intactos; numeración 1–7 y puntaje idénticos; la clave nueva es coherente con verdadero o falso (sin letra, en la sección del docente) y sin residuales')
+  const conLetra = conMensaje(SS, S3, PEDIDO, `@@ZONA:R3@@\n${P3}\n@@ZONA:R3.clave@@\n${C3.replace('Respuesta correcta: Verdadero', 'Respuesta correcta: d) Júpiter')}`)
+  const sinClave = conMensaje(SS, S3, PEDIDO, `@@ZONA:R3@@\n${P3}\n@@ZONA:R3.clave@@\nJúpiter es el planeta más grande del Sistema Solar; su masa equivale a más de dos veces la suma de todos los demás planetas juntos.`)
+  verificar('motivo' in conLetra && conLetra.motivo === 'claves' && 'motivo' in sinClave && !('texto' in sinClave),
+    '24k. Clave agrupada incoherente con el nuevo formato (letra de una opción que ya no existe) o sin respuesta: rechazo seguro')
 }
 
 console.info('')

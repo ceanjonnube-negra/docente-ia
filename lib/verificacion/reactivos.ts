@@ -412,6 +412,14 @@ export function estructuraDe(texto: string): Estructura {
   return { reactivos, secciones, confiable: !motivo, motivo }
 }
 export const reactivosDe = (texto: string): Reactivo[] => estructuraDe(texto).reactivos
+
+// Incisos de un ejercicio ABIERTO, no opciones de selección: el reactivo no
+// tiene clave y CADA renglón con letra lleva su propio espacio de respuesta
+// («a) 3/6 y 1/2 → ¿Son equivalentes? ____»). Sin esa evidencia completa, las
+// líneas con letra son opciones de selección (aunque no haya clave docente).
+const ESPACIO_RESPUESTA = /_{3,}|\.{4,}/
+export const sonIncisosAbiertos = (r: Reactivo): boolean =>
+  r.claves.length === 0 && r.opciones.size > 0 && (r.apariciones ?? [...r.opciones.values()]).every((o) => ESPACIO_RESPUESTA.test(o.texto))
 export const seccionesDe = (texto: string): Seccion_[] => estructuraDe(texto).secciones
 
 // Reactivo y sección de una posición del texto.
