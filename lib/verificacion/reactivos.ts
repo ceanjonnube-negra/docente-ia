@@ -321,10 +321,50 @@ export function estructuraDe(texto: string): Estructura {
   const lineas = texto.split('\n')
   const inicios: number[] = []
   { let p = 0; for (const l of lineas) { inicios.push(p); p += l.length + 1 } }
-  // ¿Hay opciones o respuesta antes del siguiente reactivo o título?
+  // Lista numerada INTERNA del reactivo abierto (columna de un ejercicio de
+  // relación, pasos, conceptos o elementos que el enunciado presenta): sus
+  // renglones son material del reactivo, no reactivos. Se exigen a la vez:
+  //   - contexto del padre: el renglón con contenido previo es del reactivo
+  //     abierto y la introduce (termina en «:»);
+  //   - bloque subordinado: renglones contiguos numerados 1, 2, 3… (al menos
+  //     2), breves, sin pregunta, espacio de respuesta, opciones, respuesta ni
+  //     explicación propias;
+  //   - continuidad de la numeración principal: el siguiente renglón numerado
+  //     después de la lista (antes de un título) es el número siguiente al del
+  //     padre, o no hay otro en la sección.
+  // Cualquier duda (ejercicios abiertos realmente repetidos, una serie que no
+  // empieza en 1, otra numeración después) conserva la lectura de reactivos
+  // (y su aviso de numeración repetida). Devuelve el renglón donde termina.
+  const listaInterna = (i: number, padre: Reactivo | null): number | null => {
+    const primera = lineas[i].match(NUMERADO)
+    if (!padre || !primera || Number(primera[1]) !== 1) return null
+    let k = i - 1
+    while (k >= 0 && !lineas[k].trim()) k--
+    if (k < 0 || inicios[k] < padre.inicio || !/:\s*$/.test(lineas[k])) return null
+    let j = i
+    for (let esperado = 1; j < lineas.length; esperado++, j++) {
+      const m = lineas[j].match(NUMERADO)
+      if (!m || Number(m[1]) !== esperado) break
+      if (/[?¿]|_{3,}/.test(m[2]) || RESPUESTA.test(lineas[j]) || EXPLICACION.test(m[2]) || m[2].trim().split(/\s+/).length > 12) return null
+    }
+    if (j - i < 2) return null
+    const despues = lineas[j]
+    if (despues !== undefined && despues.trim() && (OPCION.test(despues) || RESPUESTA.test(despues) || EXPLICACION.test(despues))) return null
+    for (let q = j; q < lineas.length; q++) {
+      const l = lineas[q]
+      if (esTitulo(l) && !NUMERADO.test(l)) break
+      const m = l.match(NUMERADO)
+      if (m) { if (Number(m[1]) !== padre.numero + 1) return null; break }
+    }
+    return j
+  }
+  const internas = new Set<number>()
+  // ¿Hay opciones o respuesta antes del siguiente reactivo o título? (una
+  // lista interna del reactivo no es el siguiente reactivo)
   const opcionesMasAdelante = (i: number) => {
     for (let j = i; j < lineas.length; j++) {
       const l = lineas[j]
+      if (j > i && NUMERADO.test(l) && (internas.has(j) || listaInterna(j, actual) !== null)) continue
       if (j > i && (NUMERADO.test(l) || (esTitulo(l) && !NUMERADO.test(l)))) return false
       if (OPCION.test(l) || RESPUESTA.test(l)) return true
     }
@@ -370,6 +410,15 @@ export function estructuraDe(texto: string): Estructura {
       continue
     }
     const n = linea.match(NUMERADO)
+    if (n && actual && !internas.has(i)) { const j = listaInterna(i, actual); if (j !== null) for (let q = i; q < j; q++) internas.add(q) }
+    if (n && actual && internas.has(i)) {
+      // Elemento de la lista interna: parte del enunciado del reactivo abierto.
+      trasVacio = false
+      actual.fin = fin
+      actual.enunciado = `${actual.enunciado}\n${linea.trim()}`
+      actual.partes!.push({ papel: 'enunciado', inicio, fin })
+      continue
+    }
     if (n) {
       trasVacio = false
       if (actual) actual.fin = inicio

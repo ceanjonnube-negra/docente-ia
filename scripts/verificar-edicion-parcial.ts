@@ -767,6 +767,57 @@ verificar(detalles.every((d) => d.ok), '21e. Claves inválidas → rechazo segur
     '26k. Cierre final sin título (pregunta al maestro): se pagina con el último ejercicio, pero sustituir ese ejercicio no lo incluye')
 }
 
+// 27. Listas numeradas INTERNAS de un reactivo (Preview 27-dic 20:58: la columna
+// «1. Evaporación … 4. Solidificación» del ejercicio de relación se leía como
+// cuatro reactivos repetidos). Se distinguen por el contexto del padre, la
+// continuidad de la numeración principal y el bloque subordinado; ante la
+// duda, se conserva la lectura de reactivos (aviso de numeración repetida).
+{
+  const REL = readFileSync('scripts/fixtures/estructura/r42-actividad-relacion-lista-interna-4.txt', 'utf8')
+  const LISTA = ['1. Evaporación', '2. Condensación', '3. Fusión', '4. Solidificación']
+  const BLANCOS = ['___ El agua líquida se convierte en hielo al enfriarse.', '___ El agua líquida se convierte en vapor al calentarse.']
+  const numeros = (t: string) => estructuraDe(t).reactivos.map((r) => r.numero).join(',')
+  const duplicada = (t: string) => residualesDe(t).some((x) => x.defecto === 'numeracion_duplicada')
+  const tramo = (t: string, k: number) => { const x = tramosDeReactivos(t).find((y) => y.numero === k)!; return t.slice(x.inicio, x.fin) }
+  const m = mapaDelDocumento(REL)
+  verificar(numeros(REL) === '1,2,3,4' && estructuraDe(REL).confiable && !duplicada(REL) && m.confiable && new Set(m.unidades.filter((u) => u.tipo === 'reactivo').map((u) => u.id)).size === 4 && [...LISTA, ...BLANCOS].every((l) => tramo(REL, 2).includes(l)),
+    '27a. Caso real (relación): 4 reactivos, sin aviso de numeración repetida; la lista y los renglones ___ pertenecen al ejercicio 2')
+  const conParentesis = REL.replace(/^([1-4])\. (Evaporación|Condensación|Fusión|Solidificación)$/gm, '$1) $2')
+  verificar(numeros(conParentesis) === '1,2,3,4' && !duplicada(conParentesis), '27b. La misma lista con «1)» en lugar de «1.» también es interna')
+  const PASOS = '✏️ EJERCICIOS\n\n1. Escribe el estado del agua en cada caso:\n\na) El hielo: ________\nb) El vapor: ________\n\n2. Realiza el experimento siguiendo estos pasos:\n\n1. Llena un vaso con agua.\n2. Colócalo al sol durante dos horas.\n3. Observa el nivel del agua.\n\nEscribe lo que observaste: ________________\n\n3. Dibuja el ciclo del agua.\n\n[espacio para dibujar]\n'
+  verificar(numeros(PASOS) === '1,2,3' && !duplicada(PASOS) && tramo(PASOS, 2).includes('3. Observa el nivel del agua.') && tramo(PASOS, 2).includes('Escribe lo que observaste'),
+    '27c. Lista interna de instrucciones (pasos de un experimento): pertenece al ejercicio 2')
+  const ULTIMO = '✏️ EJERCICIOS\n\n1. Escribe un ejemplo de agua en estado sólido: ________\n\n2. Define con tus palabras los siguientes conceptos:\n\n1. Evaporación\n2. Condensación\n3. Fusión\n\n________________________________\n\n💬 CIERRE\nComenta con tu compañero lo que aprendiste.\n'
+  verificar(numeros(ULTIMO) === '1,2' && !duplicada(ULTIMO) && tramo(ULTIMO, 2).includes('3. Fusión') && !tramo(ULTIMO, 2).includes('CIERRE'),
+    '27d. Lista interna de conceptos en el ÚLTIMO ejercicio de la sección: no abre reactivos ni invade el cierre')
+  // Duplicaciones reales (comportamiento seguro): preguntas abiertas repetidas,
+  // con o sin espacio de respuesta, y series que no continúan la numeración.
+  const ABIERTAS = '✏️ EJERCICIOS\n\n1. ¿Qué es la evaporación?\n\n________\n\n2. ¿Qué es la condensación?\n\n________\n\n1. ¿Qué es la evaporación?\n\n________\n\n2. ¿Qué es la condensación?\n\n________\n'
+  const SIN_ESPACIO = '✏️ EJERCICIOS\n\n1. Explica qué es la evaporación.\n2. Explica qué es la condensación.\n1. Explica qué es la evaporación.\n2. Explica qué es la condensación.\n'
+  const TRAS_DOS_PUNTOS = '✏️ EJERCICIOS\n\n1. Contesta en tu cuaderno:\n2. Describe el ciclo del agua.\n3. Responde lo siguiente:\n1. ¿Qué es la fusión?\n2. ¿Qué es la solidificación?\n4. Dibuja un ejemplo.\n'
+  const SIN_CONTINUIDAD = '✏️ EJERCICIOS\n\n1. Escribe un ejemplo: ________\n\n2. Relaciona los procesos:\n\n1. Evaporación\n2. Condensación\n\n5. Dibuja un ejemplo.\n'
+  verificar([ABIERTAS, SIN_ESPACIO, TRAS_DOS_PUNTOS, SIN_CONTINUIDAD].every(duplicada) && numeros(ABIERTAS) === '1,2,1,2' && numeros(SIN_ESPACIO) === '1,2,1,2',
+    '27e. Duplicaciones reales de preguntas abiertas (con y sin espacio de respuesta), sub-preguntas con «¿?» y series sin continuidad: se conserva el aviso seguro')
+  // Unidades editables: cada ejercicio con su tramo, sin traslapes ni huecos de contenido.
+  const rs = m.unidades.filter((u) => u.tipo === 'reactivo')
+  const textoFuera = rs.reduce((t, u) => t.slice(0, u.inicio) + '\u0000'.repeat(u.fin - u.inicio) + t.slice(u.fin), REL)
+  verificar(rs.every((u, i) => !rs[i + 1] || u.fin < rs[i + 1].inicio) && !textoFuera.slice(REL.indexOf('✏️ EJERCICIOS') + 13).replace(/\u0000/g, '').trim(),
+    '27f. Unidades editables íntegras: los 4 ejercicios cubren todo su contenido, sin traslapes ni renglones huérfanos')
+  const PIDE = 'Convierte el ejercicio 2 en una tabla con dos columnas: proceso y definición. Deja vacía la segunda columna.'
+  const d = planificarEdicion(REL, { cambios: [{ operacion: 'reformular', objetivo: ['R2'], aspecto: 'enunciado' }] }, null, { mensaje: PIDE })
+  const p = plan(d)
+  const TABLA = '2. Completa la tabla escribiendo la definición de cada proceso:\n\nProceso|Definición\nEvaporación|\nCondensación|\nFusión|\nSolidificación|'
+  const r = p ? ensamblarEdicion(REL, p, { R2: TABLA }) : { motivo: motivo(d) }
+  const final = 'texto' in r ? r.texto : ''
+  const u2 = rs.find((u) => u.id === 'R2')!
+  const tf2 = final ? tramosDeReactivos(final).find((t) => t.numero === 2) : undefined
+  verificar(!!p && p.generar.length === 1 && p.generar[0].inicio === u2.inicio && p.generar[0].fin === u2.fin && p.formatos?.[2]?.formato === 'tabla' && !!final && !!tf2
+    && [...LISTA, ...BLANCOS].every((l) => !final.includes(l)) && final.slice(0, tf2.inicio) + final.slice(tf2.fin) === REL.slice(0, u2.inicio) + REL.slice(u2.fin) && numeros(final) === '1,2,3,4' && !duplicada(final),
+    '27g. Ejercicio 2 completo en tabla: sin la lista ni los renglones anteriores; todo lo demás byte a byte; 4 reactivos sin avisos')
+  const u = unidadesPorRenglon(REL), lineas = REL.split('\n')
+  verificar([...LISTA, ...BLANCOS].every((l) => u[lineas.indexOf(l)] === u[lineas.findIndex((x) => x.startsWith('2. Relaciona'))]), '27h. Paginación: la lista interna y sus renglones van en la unidad del ejercicio 2')
+}
+
 console.info('')
 if (fallos) { console.info(`${fallos} prueba(s) fallaron.`); process.exit(1) }
 console.info('Todas las pruebas pasaron.')

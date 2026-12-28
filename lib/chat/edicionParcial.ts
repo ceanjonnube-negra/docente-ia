@@ -1078,7 +1078,10 @@ export function ensamblarEdicion(texto: string, plan: PlanEdicion, fragmentos: R
 // clave) con al menos 5 palabras.
 function conExplicacion(texto: string, r: Reactivo): boolean {
   const fijos = new Set([r.inicio, ...[...r.opciones.values()].map((o) => o.inicio), ...r.claves.map((c) => c.inicio)])
-  return zonasDeReactivos(texto).filter((z) => z.numero === r.numero).some((z) => renglonesDe(texto.slice(z.inicio, z.fin)).some((l) => !fijos.has(z.inicio + l.inicio) && l.texto.trim().split(/\s+/).length >= 5 && !fijos.has(z.inicio + l.inicio + (l.texto.length - l.texto.trimStart().length))))
+  // En el bloque del reactivo, lo que el lector ya reconoce como enunciado
+  // (contexto, lista interna, renglones para completar) no es explicación.
+  const enunciado = new Set((r.partes ?? []).filter((x) => x.papel === 'enunciado').map((x) => x.inicio))
+  return zonasDeReactivos(texto).filter((z) => z.numero === r.numero).some((z) => renglonesDe(texto.slice(z.inicio, z.fin)).some((l) => !fijos.has(z.inicio + l.inicio) && !enunciado.has(z.inicio + l.inicio) && l.texto.trim().split(/\s+/).length >= 5 && !fijos.has(z.inicio + l.inicio + (l.texto.length - l.texto.trimStart().length))))
 }
 // Explicación DESPUÉS de la clave (donde va siempre): para un formato nuevo sin
 // opciones, cuyos renglones de trabajo (tabla, «( ) Verdadero ( ) Falso») no
