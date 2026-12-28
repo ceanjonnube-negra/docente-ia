@@ -303,7 +303,154 @@ function esRenglonDeClave(linea: string, reactivos: Reactivo[]): boolean {
   if (!m || !reactivos.some((r) => r.numero === Number(m[1]))) return false
   return PREFIJO_CLAVE_EN_SECCION.test(m[2].trim()) || claveDe(m[2], 0, 0, 'clave').letra !== null
 }
+// Lectura en etapas (una sola fuente para todos los consumidores):
+//   1. renglones clasificados por su FORMA (clasificarRenglones);
+//   2. bloques de renglones contiguos (sin renglón vacío);
+//   3. jerarquía de la numeración: la secuencia PRINCIPAL de la sección y las
+//      series SUBORDINADAS de un reactivo (jerarquiaDeNumeracion);
+//   4. composición de cada reactivo (leerEstructura): enunciado, opciones,
+//      incisos, respuesta y explicación, con la jerarquía ya resuelta.
+// Una serie subordinada siempre reinicia la numeración, así que solo puede
+// existir cuando la lectura base encuentra números repetidos: sin repetición,
+// la lectura es exactamente la base.
 export function estructuraDe(texto: string): Estructura {
+  const base = leerEstructura(texto, null)
+  if (base.motivo !== 'numeracion_duplicada') return base
+  const jerarquia = jerarquiaDeNumeracion(texto, base)
+  if (!jerarquia.subordinados.size) return base
+  // Todo o nada: la jerarquía se acepta solo si resuelve TODA la repetición
+  // (numeración principal única). Si queda alguna, la lectura base completa
+  // (con su aviso) es la segura: nunca una asignación parcial dudosa.
+  const resuelta = leerEstructura(texto, jerarquia)
+  return resuelta.motivo === 'numeracion_duplicada' ? base : resuelta
+}
+
+// ---- Etapa 1: clase de cada renglón por su forma ----
+export type ClaseRenglon = 'vacio' | 'titulo' | 'numerado' | 'letra' | 'casilla' | 'espacio' | 'tabla' | 'respuesta' | 'explicacion' | 'rotulo' | 'texto'
+export type RenglonClasificado = { indice: number; inicio: number; fin: number; clase: ClaseRenglon; numero: number | null; contenido: string }
+// Casilla de un ejercicio de relación o de marcar: «(   ) texto», «[ ] texto»,
+// «___ texto», «☐ texto» (sin número propio).
+const CASILLA = /^\s*(?:\(\s*\)|\[\s*\]|_{2,}|[☐□▢◻⬜])\s+\S/
+// Espacio para responder o dibujar: solo relleno, un rótulo breve con su
+// relleno («Situación: ______») o un recuadro indicado («[espacio para dibujar]»).
+const ESPACIO = /^\s*(?:[^_\n]{0,60}?(?:_{3,}|\.{4,})[\s_.]*|\[[^\]]*\]|\(\s*espacio[^)]*\))\s*$/i
+// Rótulo intermedio: renglón sin número que presenta el bloque siguiente («Conceptos:»).
+const ROTULO = /^\s*[^\s_|].{0,80}:\s*$/
+export function clasificarRenglones(texto: string): RenglonClasificado[] {
+  let pos = 0
+  return texto.split('\n').map((l, indice) => {
+    const inicio = pos
+    pos += l.length + 1
+    const n = l.match(NUMERADO)
+    const clase: ClaseRenglon = !l.trim() ? 'vacio'
+      : esTitulo(l) && !n ? 'titulo'
+      : n ? 'numerado'
+      : RESPUESTA.test(l) ? 'respuesta'
+      : EXPLICACION.test(l) ? 'explicacion'
+      : OPCION.test(l) ? 'letra'
+      : l.includes('|') ? 'tabla'
+      : CASILLA.test(l) ? 'casilla'
+      : ESPACIO.test(l) ? 'espacio'
+      : ROTULO.test(l) ? 'rotulo'
+      : 'texto'
+    return { indice, inicio, fin: inicio + l.length, clase, numero: n ? Number(n[1]) : null, contenido: n ? n[2].trim() : l.trim() }
+  })
+}
+
+// ---- Etapa 2: bloques (renglones contiguos sin renglón vacío) ----
+export type BloqueDeRenglones = { desde: number; hasta: number }
+export function bloquesDeRenglones(renglones: RenglonClasificado[]): BloqueDeRenglones[] {
+  const bloques: BloqueDeRenglones[] = []
+  for (const r of renglones) {
+    if (r.clase === 'vacio') continue
+    const ultimo = bloques[bloques.length - 1]
+    if (ultimo && ultimo.hasta === r.indice - 1 && renglones[r.indice - 1].clase !== 'vacio') ultimo.hasta = r.indice
+    else bloques.push({ desde: r.indice, hasta: r.indice })
+  }
+  return bloques
+}
+
+// ---- Etapa 3: jerarquía de la numeración ----
+// subordinados: renglón de la serie → renglón del encabezado de su reactivo
+// padre; retener: inicio del padre → renglón con que termina su última serie.
+export type JerarquiaNumeracion = { subordinados: Map<number, number>; retener: Map<number, number> }
+// Una serie que reinicia en 1 dentro del cuerpo de un reactivo principal es
+// SUBORDINADA solo con evidencia conjunta; si alguna falta, la lectura segura
+// (reactivos con su aviso de numeración repetida) se conserva:
+//   - límites: la serie está en el cuerpo del padre (sin título intermedio) y
+//     el padre no ha cerrado su propia respuesta antes de ella;
+//   - continuidad: después de la serie, la numeración principal sigue con el
+//     número del padre + 1, o la sección termina;
+//   - sin réplica: ningún elemento repite un reactivo principal (una copia
+//     es duplicación real, tenga o no espacio de respuesta);
+//   - forma subordinada: una serie ATÓMICA (un solo bloque, un renglón por
+//     elemento) basta con la continuidad hacia el reactivo siguiente; al final
+//     de la sección, o con elementos que tienen su propio cuerpo (subpreguntas
+//     con espacio), exige además que el padre la presente (un rótulo o el
+//     renglón previo que la introduce, o casillas de relación en su cuerpo),
+//     y con elementos con cuerpo, que ninguno use el número que sigue al padre.
+export function jerarquiaDeNumeracion(texto: string, base: Estructura): JerarquiaNumeracion {
+  const renglones = clasificarRenglones(texto)
+  const bloques = bloquesDeRenglones(renglones)
+  const bloqueDe = (i: number) => bloques.find((b) => b.desde <= i && i <= b.hasta)
+  const enClaves = (pos: number) => base.secciones.some((s) => s.tipo === 'claves' && pos >= s.inicio && pos < s.fin)
+  const numerados = renglones.filter((r) => r.clase === 'numerado' && !enClaves(r.inicio))
+  const comparable = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const tituloEntre = (a: number, b: number) => renglones.slice(a + 1, b).some((r) => r.clase === 'titulo')
+  const subordinados = new Map<number, number>()
+  const retener = new Map<number, number>()
+  const principales: RenglonClasificado[] = []
+  let padre: RenglonClasificado | null = null
+  for (let k = 0; k < numerados.length; k++) {
+    const r = numerados[k]
+    const p = padre?.numero ?? 0
+    if (r.numero! > p || !padre || r.numero !== 1 || tituloEntre(padre.indice, r.indice)) {
+      if (r.numero! > p || !padre) { padre = r; principales.push(r) }
+      continue
+    }
+    // Serie candidata: 1, 2, 3… desde aquí. Atómica: sus elementos son los
+    // renglones numerados contiguos de UN bloque; con cuerpo: elementos
+    // consecutivos en bloques distintos.
+    const bloque = bloqueDe(r.indice)!
+    const contiguos: RenglonClasificado[] = []
+    for (let q = k; q < numerados.length && numerados[q].numero === contiguos.length + 1 && numerados[q].indice === r.indice + contiguos.length && numerados[q].indice <= bloque.hasta; q++) contiguos.push(numerados[q])
+    // Atómica: la serie ocupa renglones contiguos y ningún renglón del bloque
+    // tras ella es otro elemento numerado; con cuerpo: elementos consecutivos
+    // en bloques distintos, antes del número que sigue al padre.
+    const atomica = contiguos.length >= 2 && !renglones.slice(contiguos[contiguos.length - 1].indice + 1, bloque.hasta + 1).some((x) => x.clase === 'numerado')
+    const conCuerpo: RenglonClasificado[] = []
+    if (!atomica) for (let q = k; q < numerados.length && numerados[q].numero === conCuerpo.length + 1 && numerados[q].numero !== p + 1 && !tituloEntre(padre.indice, numerados[q].indice); q++) conCuerpo.push(numerados[q])
+    const elementos = atomica ? contiguos : conCuerpo
+    if (elementos.length < 2) continue
+    const ultimo = elementos[elementos.length - 1]
+    const siguiente = numerados.slice(k + elementos.length).find((x) => x.indice > ultimo.indice)
+    const finDeSeccion = !siguiente || tituloEntre(ultimo.indice, siguiente.indice)
+    const continua = !finDeSeccion && siguiente!.numero === p + 1
+    if (!finDeSeccion && !continua) continue
+    // El padre no cerró su respuesta antes de la serie.
+    const reactivoPadre = base.reactivos.find((x) => x.inicio === padre!.inicio)
+    if (reactivoPadre?.claves.some((c) => c.seccion === 'respuesta' && c.inicio < r.inicio)) continue
+    // Réplica de reactivos principales: duplicación real.
+    const textos = new Set(principales.map((x) => comparable(x.contenido)).filter((t) => t.split(' ').length >= 2))
+    if (elementos.some((x) => textos.has(comparable(x.contenido)))) continue
+    // Presentación por el padre: el renglón con contenido previo a la serie
+    // (de su bloque o anterior) es un rótulo o la introduce; o el cuerpo del
+    // padre tiene casillas de relación.
+    let previo = r.indice - 1
+    while (previo > padre.indice && renglones[previo].clase === 'vacio') previo--
+    const limite = siguiente && !finDeSeccion ? siguiente.indice : renglones.length
+    const presentada = renglones[previo].clase === 'rotulo' || /:\s*$/.test(texto.slice(renglones[previo].inicio, renglones[previo].fin))
+      || renglones.slice(padre.indice + 1, limite).filter((x) => x.clase === 'casilla').length >= 2
+    if (atomica ? !continua && !presentada : !(continua && presentada)) continue
+    for (const x of elementos) subordinados.set(x.indice, padre.indice)
+    retener.set(padre.inicio, Math.max(retener.get(padre.inicio) ?? -1, ultimo.indice))
+    k += elementos.length - 1
+  }
+  return { subordinados, retener }
+}
+
+// ---- Etapa 4: composición de los reactivos ----
+function leerEstructura(texto: string, jerarquia: JerarquiaNumeracion | null): Estructura {
   const reactivos: Reactivo[] = []
   const secciones: Seccion_[] = [{ tipo: 'encabezado', titulos: [], inicio: 0, fin: texto.length, subtitulos: [] }]
   let actual: Reactivo | null = null
@@ -321,50 +468,12 @@ export function estructuraDe(texto: string): Estructura {
   const lineas = texto.split('\n')
   const inicios: number[] = []
   { let p = 0; for (const l of lineas) { inicios.push(p); p += l.length + 1 } }
-  // Lista numerada INTERNA del reactivo abierto (columna de un ejercicio de
-  // relación, pasos, conceptos o elementos que el enunciado presenta): sus
-  // renglones son material del reactivo, no reactivos. Se exigen a la vez:
-  //   - contexto del padre: el renglón con contenido previo es del reactivo
-  //     abierto y la introduce (termina en «:»);
-  //   - bloque subordinado: renglones contiguos numerados 1, 2, 3… (al menos
-  //     2), breves, sin pregunta, espacio de respuesta, opciones, respuesta ni
-  //     explicación propias;
-  //   - continuidad de la numeración principal: el siguiente renglón numerado
-  //     después de la lista (antes de un título) es el número siguiente al del
-  //     padre, o no hay otro en la sección.
-  // Cualquier duda (ejercicios abiertos realmente repetidos, una serie que no
-  // empieza en 1, otra numeración después) conserva la lectura de reactivos
-  // (y su aviso de numeración repetida). Devuelve el renglón donde termina.
-  const listaInterna = (i: number, padre: Reactivo | null): number | null => {
-    const primera = lineas[i].match(NUMERADO)
-    if (!padre || !primera || Number(primera[1]) !== 1) return null
-    let k = i - 1
-    while (k >= 0 && !lineas[k].trim()) k--
-    if (k < 0 || inicios[k] < padre.inicio || !/:\s*$/.test(lineas[k])) return null
-    let j = i
-    for (let esperado = 1; j < lineas.length; esperado++, j++) {
-      const m = lineas[j].match(NUMERADO)
-      if (!m || Number(m[1]) !== esperado) break
-      if (/[?¿]|_{3,}/.test(m[2]) || RESPUESTA.test(lineas[j]) || EXPLICACION.test(m[2]) || m[2].trim().split(/\s+/).length > 12) return null
-    }
-    if (j - i < 2) return null
-    const despues = lineas[j]
-    if (despues !== undefined && despues.trim() && (OPCION.test(despues) || RESPUESTA.test(despues) || EXPLICACION.test(despues))) return null
-    for (let q = j; q < lineas.length; q++) {
-      const l = lineas[q]
-      if (esTitulo(l) && !NUMERADO.test(l)) break
-      const m = l.match(NUMERADO)
-      if (m) { if (Number(m[1]) !== padre.numero + 1) return null; break }
-    }
-    return j
-  }
-  const internas = new Set<number>()
-  // ¿Hay opciones o respuesta antes del siguiente reactivo o título? (una
-  // lista interna del reactivo no es el siguiente reactivo)
+  // ¿Hay opciones o respuesta antes del siguiente reactivo o título? (un
+  // renglón de una serie subordinada no es el siguiente reactivo)
   const opcionesMasAdelante = (i: number) => {
     for (let j = i; j < lineas.length; j++) {
       const l = lineas[j]
-      if (j > i && NUMERADO.test(l) && (internas.has(j) || listaInterna(j, actual) !== null)) continue
+      if (j > i && jerarquia?.subordinados.has(j)) continue
       if (j > i && (NUMERADO.test(l) || (esTitulo(l) && !NUMERADO.test(l)))) return false
       if (OPCION.test(l) || RESPUESTA.test(l)) return true
     }
@@ -410,9 +519,12 @@ export function estructuraDe(texto: string): Estructura {
       continue
     }
     const n = linea.match(NUMERADO)
-    if (n && actual && !internas.has(i)) { const j = listaInterna(i, actual); if (j !== null) for (let q = i; q < j; q++) internas.add(q) }
-    if (n && actual && internas.has(i)) {
-      // Elemento de la lista interna: parte del enunciado del reactivo abierto.
+    const padre = n ? jerarquia?.subordinados.get(i) : undefined
+    if (n && padre !== undefined) {
+      // Elemento de una serie subordinada (lista, columna de relación, pasos,
+      // subpreguntas): material del reactivo padre, nunca un reactivo.
+      actual = reactivos.find((r) => r.inicio === inicios[padre]) ?? actual
+      if (!actual) continue
       trasVacio = false
       actual.fin = fin
       actual.enunciado = `${actual.enunciado}\n${linea.trim()}`
@@ -431,7 +543,10 @@ export function estructuraDe(texto: string): Estructura {
     if (!actual) continue
     if (!linea.trim()) { trasVacio = true; continue }
     const fase = actual.claves.some((c) => c.seccion === 'respuesta') ? 'respuesta' : actual.apariciones!.length ? 'opciones' : 'enunciado'
-    if (trasVacio && !RESPUESTA.test(linea) && !OPCION.test(linea) && !OPERACION_ESCRITA.test(linea) && !/^\s*_{3,}/.test(linea)
+    // El reactivo con una serie subordinada sigue abierto hasta ella (rótulos
+    // intermedios y contexto entre su encabezado y la serie son suyos).
+    const retenido = (jerarquia?.retener.get(actual.inicio) ?? -1) > i
+    if (trasVacio && !retenido && !RESPUESTA.test(linea) && !OPCION.test(linea) && !OPERACION_ESCRITA.test(linea) && !/^\s*_{3,}/.test(linea)
       && !(fase !== 'enunciado' && EXPLICACION.test(linea)) && !(fase === 'enunciado' && opcionesMasAdelante(i))) { actual = null; trasVacio = false; continue }
     trasVacio = false
     actual.fin = fin
@@ -483,8 +598,14 @@ export function renglonesDeSolucion(texto: string): number {
 // («a) 3/6 y 1/2 → ¿Son equivalentes? ____»). Sin esa evidencia completa, las
 // líneas con letra son opciones de selección (aunque no haya clave docente).
 const ESPACIO_RESPUESTA = /_{3,}|\.{4,}/
+// Clasificación ÚNICA de un bloque de renglones con letra (auditoría, edición
+// y reparación): incisos abiertos si el reactivo no tiene clave y cada renglón
+// lleva su espacio de respuesta (o es solo el espacio); si no, opciones de
+// selección, donde una opción vacía sigue siendo un defecto.
+export const esBloqueDeIncisos = (r: Pick<Reactivo, 'claves'>, bloque: { texto: string }[]): boolean =>
+  r.claves.length === 0 && bloque.length > 0 && bloque.every((o) => ESPACIO_RESPUESTA.test(o.texto))
 export const sonIncisosAbiertos = (r: Reactivo): boolean =>
-  r.claves.length === 0 && r.opciones.size > 0 && (r.apariciones ?? [...r.opciones.values()]).every((o) => ESPACIO_RESPUESTA.test(o.texto))
+  r.opciones.size > 0 && esBloqueDeIncisos(r, r.apariciones ?? [...r.opciones.values()])
 export const seccionesDe = (texto: string): Seccion_[] => estructuraDe(texto).secciones
 
 // Reactivo y sección de una posición del texto.
@@ -528,8 +649,10 @@ export function integridadDe(r: Reactivo, o: { opcionesEsperadas?: number | null
   const letras = apariciones.map((a) => a.letra)
   if (bloques.length > 1 && bloques.filter((b) => b.length >= 2).length > 1) defectos.add('bloque_duplicado')
   else if (new Set(letras).size !== letras.length) defectos.add('letras_repetidas')
+  // Espacios de respuesta de incisos abiertos: no son opciones vacías.
+  const incisos = new Set(bloques.filter((b) => esBloqueDeIncisos(r, b)).flat())
   for (const a of apariciones) {
-    if (VACIO.test(a.texto)) defectos.add('opcion_vacia')
+    if (VACIO.test(a.texto) && !incisos.has(a)) defectos.add('opcion_vacia')
     if (DENOMINADOR_CERO.test(a.texto)) defectos.add('denominador_cero')
     if (AUTOCORRECCION.test(a.texto)) defectos.add('opcion_autocorregida')
   }
@@ -538,12 +661,12 @@ export function integridadDe(r: Reactivo, o: { opcionesEsperadas?: number | null
   // espacios, mayúsculas, signos finales y variantes de −/×), distinta de la
   // equivalencia matemática entre opciones diferentes. Independiente de la
   // polaridad; con letras repetidas o bloques duplicados ya hay otro defecto.
-  if (!defectos.has('bloque_duplicado') && !defectos.has('letras_repetidas')) {
+  if (!defectos.has('bloque_duplicado') && !defectos.has('letras_repetidas') && !sonIncisosAbiertos(r)) {
     const textos = [...r.opciones.values()].map((x) => textoComparable(x.texto)).filter(Boolean)
     if (new Set(textos).size !== textos.length) defectos.add('opciones_duplicadas')
   }
   if (o.numerosRepetidos?.has(r.numero)) defectos.add('numeracion_duplicada')
-  if (o.opcionesEsperadas && r.opciones.size >= 2 && !defectos.has('bloque_duplicado') && new Set(letras).size !== o.opcionesEsperadas) defectos.add('cantidad_opciones')
+  if (o.opcionesEsperadas && r.opciones.size >= 2 && !sonIncisosAbiertos(r) && !defectos.has('bloque_duplicado') && new Set(letras).size !== o.opcionesEsperadas) defectos.add('cantidad_opciones')
   return [...defectos]
 }
 
@@ -604,6 +727,53 @@ export function tramosDeReactivos(texto: string, estructura: Pick<ReturnType<typ
     if (ultimo) for (let i = bloques.length - 1; i >= 0 && !MATERIAL_DE_EJERCICIO.test(texto.slice(bloques[i].inicio, bloques[i].fin)); i--) cierre = bloques[i].inicio
     return { numero: r.numero, inicio: r.inicio, fin, cierre }
   })
+}
+// Recursos visuales que un reactivo afirma INCLUIR en el material y que su
+// tramo no contiene (sin IA; categorías de recurso, nunca temas). Distingue:
+//   - afirma incluir: el enunciado se refiere al recurso como parte del
+//     material («observa las siguientes imágenes», «en la figura», «el mapa
+//     de abajo»);
+//   - presente: SOLO una imagen insertada (Markdown o HTML); un marcador
+//     textual («[imagen: un cubo de hielo]») no muestra nada al alumno;
+//   - espacio intencional para dibujar: el alumno lo produce («dibuja…»,
+//     «[espacio para dibujar]»): no es un recurso referido;
+//   - recurso externo: libro, página, revista, periódico, internet, pizarrón,
+//     cartel, pantalla, lo que muestra el maestro: no se exige en el material;
+//   - observación del entorno («observa a tu alrededor», «el cielo») sin
+//     nombrar un recurso del material: no es una referencia.
+const RECURSO_VISUAL = String.raw`(?:im[aá]gen(?:es)?|figuras?|ilustraci[oó]n(?:es)?|fotograf[ií]as?|fotos?|gr[aá]ficas?|mapas?|esquemas?|diagramas?|dibujos?|l[aá]minas?)(?![\p{L}])`
+const DEICTICO = String.raw`(?:siguientes?|de\s+abajo|a\s+continuaci[oó]n|que\s+se\s+muestran?|mostrad[ao]s?|anteriores?|de\s+arriba)`
+// Solo afirmaciones FUERTES de inclusión: un deíctico del material o la orden
+// de observar el recurso. Una mención narrativa («la distancia en el mapa» de
+// un problema, «el perímetro de la figura») no afirma que el material lo traiga.
+const AFIRMA_INCLUIR = new RegExp(String.raw`(?<![\p{L}])(?:(?:l[ao]s?|el|est[ae]s?|cada)\s+${RECURSO_VISUAL}\s+${DEICTICO}|(?:l[ao]s?|est[ae]s?)\s+siguientes?\s+${RECURSO_VISUAL}|(?:observa|observen|mira|miren|analiza|analicen|f[ií]jate\s+en)\s+(?:con\s+atenci[oó]n\s+)?(?:l[ao]s?|el|est[ae]s?)\s+${RECURSO_VISUAL})`, 'iu')
+const RECURSO_EXTERNO = /\b(?:libros?|p[aá]ginas?|revistas?|peri[oó]dicos?|internet|pizarr[oó]n|pizarra|carteles?|pantalla|proyect\w*|tu\s+maestr[oa]|el\s+maestr[oa]|la\s+maestra|tu\s+cuaderno|tu\s+entorno|a\s+tu\s+alrededor)\b/iu
+const PRODUCE_EL_ALUMNO = /\b(?:dibuja|dibujen|dibujar|traza|trazar|ilustra|ilustren|colorea|representa\s+con\s+un\s+dibujo)\b/iu
+const PRESENTE = /!\[[^\]]*\]\([^)]+\)|<img\b/i
+export function recursosReferidosAusentes(texto: string, estructura: Pick<ReturnType<typeof estructuraDe>, 'reactivos' | 'secciones'> = estructuraDe(texto)): { reactivo: number; referencia: string }[] {
+  const ausentes: { reactivo: number; referencia: string }[] = []
+  for (const t of tramosDeReactivos(texto, estructura)) {
+    const tramo = texto.slice(t.inicio, t.fin)
+    if (PRESENTE.test(tramo)) continue
+    // Cada oración por separado: lo externo o lo que produce el alumno solo
+    // exime a la oración que lo dice.
+    let desde = 0
+    for (const oracion of tramo.split(/(?<=[.:;!?])\s+|\n/)) {
+      const posicion = tramo.indexOf(oracion, desde)
+      desde = posicion + oracion.length
+      const m = oracion.match(AFIRMA_INCLUIR)
+      if (!m || RECURSO_EXTERNO.test(oracion) || PRODUCE_EL_ALUMNO.test(oracion)) continue
+      // Recurso descrito en el propio material: los elementos que siguen a la
+      // referencia (opciones, incisos, lista o casillas) tienen contenido; si
+      // solo son espacios para responder, el recurso falta.
+      const elementos = clasificarRenglones(tramo.slice(desde)).filter((x) => x.clase === 'letra' || x.clase === 'numerado' || x.clase === 'casilla')
+      const descritos = elementos.filter((x) => x.contenido.replace(/^\(?[a-eA-E][).]\s*|^\(\s*\)\s*|_{2,}|\.{3,}/g, ' ').trim().split(/\s+/).filter((w) => /\p{L}/u.test(w)).length >= 3)
+      if (descritos.length >= 2) continue
+      ausentes.push({ reactivo: t.numero, referencia: m[0].trim() })
+      break
+    }
+  }
+  return ausentes
 }
 // Fin EDITABLE del reactivo: su tramo completo sin el cierre final.
 export const finEditable = (texto: string, t: TramoReactivo) => t.cierre === null ? t.fin : t.inicio + texto.slice(t.inicio, t.cierre).trimEnd().length
@@ -799,6 +969,9 @@ export function evaluarReactivo(r: Reactivo): EstadoReactivo {
   const integridad = integridadTotal.filter((d) => d !== 'cantidad_opciones' && d !== 'numeracion_duplicada' && d !== 'opciones_duplicadas')
   if (integridad.length) return { ...base, problemas: [...new Set([...problemas, ...integridad])] }
   if (integridadTotal.includes('opciones_duplicadas')) problemas.push('opciones_duplicadas')
+  // Incisos abiertos (clasificación única): espacios para responder, no
+  // opciones de selección; no hay respuesta correcta ni equivalencias que evaluar.
+  if (sonIncisosAbiertos(r)) return { ...base, problemas: [...new Set(problemas)] }
   // Polaridad ambigua: ninguna conclusión sobre la respuesta (ni clave, ni
   // correctas, ni opciones equivalentes); la aritmética explícita y la
   // estructura siguen comprobándose.

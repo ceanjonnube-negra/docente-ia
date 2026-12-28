@@ -44,6 +44,13 @@ export const CRITERIOS_CALIDAD: readonly CriterioCalidad[] = [
     texto: 'Numeración consecutiva. Si hay puntaje, usa valores exactos y sencillos (sin indicación del docente, 1 punto por reactivo): el valor por reactivo multiplicado por la cantidad da EXACTAMENTE el total, sin redondeos, y toda equivalencia o escala coincide con él (de 0 al total, sin huecos ni traslapes). Si se pide una calificación sobre 10 y la división no es exacta, conserva el puntaje bruto y agrega aparte la conversión proporcional (aciertos × 10 ÷ reactivos). Nunca cambies una escala que pidió el docente.',
   },
   {
+    // Recursos de TODO material educativo (no solo reactivos cerrados); su
+    // defecto lo detecta la lectura estructural (recursosReferidosAusentes).
+    id: 'recursos_presentes',
+    defectos: ['recurso_ausente'],
+    texto: 'Son materiales de texto: ningún ejercicio pide observar imágenes, figuras, fotografías, gráficas, mapas ni dibujos que el documento no incluye; si necesita un recurso visual, descríbelo en el texto, pide al alumno que lo dibuje en un espacio indicado o remítelo a un recurso concreto fuera del material (su libro de texto, su entorno).',
+  },
+  {
     // Contenido de TODO material educativo; su defecto lo señala la revisión conceptual (afirmacion_dudosa).
     id: 'contenido',
     defectos: ['afirmacion_dudosa'],
@@ -64,10 +71,12 @@ export const JERARQUIA_INSTRUCCIONES = 'JERARQUÍA DE INSTRUCCIONES — 1) la in
 // puede comprobar (las preguntas abiertas, rúbricas, planeaciones y demás
 // recursos conservan sus propias reglas).
 const CONTENIDO = CRITERIOS_CALIDAD.find((c) => c.id === 'contenido')!
+const RECURSOS = CRITERIOS_CALIDAD.find((c) => c.id === 'recursos_presentes')!
 export const BLOQUE_CALIDAD_VERIFICABLE = `CALIDAD VERIFICABLE
 Contenido — en todo material educativo, de preescolar a secundaria y en cualquier campo formativo: ${CONTENIDO.texto}
+Recursos — en todo material educativo: ${RECURSOS.texto}
 Reactivos — aplica SOLO a reactivos de respuesta cerrada (opción múltiple, respuesta única, operaciones) y a materiales con puntaje o escala: exámenes, cuestionarios y actividades con respuesta cerrada, también al agregar o modificar reactivos. No la impongas a preguntas abiertas, rúbricas, planeaciones ni otros recursos. El sistema comprueba en lo que entregas:
-${CRITERIOS_CALIDAD.filter((c) => c !== CONTENIDO).map((c) => `- ${c.texto}`).join('\n')}
+${CRITERIOS_CALIDAD.filter((c) => c !== CONTENIDO && c !== RECURSOS).map((c) => `- ${c.texto}`).join('\n')}
 Siempre con el nivel, grado, fase, propósito y contexto curricular del material.`
 
 // Criterio que corresponde a un defecto (corrección por zona y reparación).

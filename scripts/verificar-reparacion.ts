@@ -828,10 +828,10 @@ const fueraDe = (a: string, b: string, numeros: number[]) => {
 
     // Catálogo persistido: la última migración acepta exactamente la lista cerrada del código.
     const { DEFECTOS_RESIDUALES } = await import('../lib/verificacion/advertencia')
-    const sql = readFileSync('supabase/migrations/20261228000000_residuales_distractor_condicionado.sql', 'utf8')
+    const sql = readFileSync('supabase/migrations/20261230000000_residuales_recurso_ausente.sql', 'utf8')
     const lista = [...(sql.match(/coalesce\(r->>'defecto', ''\) not in \(([\s\S]*?)\)\s*\n/)?.[1] ?? '').matchAll(/'([a-z_]+)'/g)].map((m) => m[1])
-    verificar(JSON.stringify([...lista].sort()) === JSON.stringify([...DEFECTOS_RESIDUALES].sort()) && advertenciaDeResiduales([{ reactivo: 2, defecto: 'distractor_condicionado' }])!.includes('condición añadida'),
-      '19e. Una sola fuente del catálogo: la migración local 20261228000000 acepta exactamente DEFECTOS_RESIDUALES (con distractor_condicionado) y el aviso lo nombra')
+    verificar(JSON.stringify([...lista].sort()) === JSON.stringify([...DEFECTOS_RESIDUALES].sort()) && advertenciaDeResiduales([{ reactivo: 2, defecto: 'distractor_condicionado' }])!.includes('condición añadida') && advertenciaDeResiduales([{ reactivo: 1, defecto: 'recurso_ausente' }])!.includes('recurso visual'),
+      '19e. Una sola fuente del catálogo: la última migración local (20261230000000) acepta exactamente DEFECTOS_RESIDUALES (con distractor_condicionado y recurso_ausente) y el aviso los nombra')
   }
   // Costo con el tamaño real de las solicitudes de esta ronda.
   // Calibrado con el verificador real (22-dic): ~2,500 tokens fijos de esquema y

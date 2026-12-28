@@ -14,11 +14,11 @@ import { compactarHistorialConReferente, conservacionExplicita, describirDocumen
 import { residualesDe } from '../lib/verificacion/reparacion'
 import { construirPromptAnexo, construirPromptParcial } from '../lib/asistente/documentos'
 import { CRITERIOS_CALIDAD, BLOQUE_CALIDAD_VERIFICABLE, DEFECTOS_FUERA_DE_CRITERIOS, catalogoCubierto, conteoPorCriterio, criterioDeDefecto } from '../lib/verificacion/criterios'
-import { DEFECTOS_RESIDUALES } from '../lib/verificacion/advertencia'
+import { DEFECTOS_RESIDUALES, advertenciaDeResiduales, leerResiduales } from '../lib/verificacion/advertencia'
 import { SISTEMA_CHAT_ESTATICO } from '../lib/asistente/sistemaChat'
 import { alcanceValido, conciliarDocumentoActivo, normalizarClasificacion, type ClasificacionNivel0 } from '../lib/clasificadorNivel0'
 import { aplicarParches, conservaFuera, huellaDe, validarParches } from '../lib/chat/parches'
-import { auditarReactivos, estructuraDe, evaluarPuntaje, finEditable, reactivosDe, referenciasEstructurales, seccionDePuntaje, tramosDeReactivos, zonasDeReactivos } from '../lib/verificacion/reactivos'
+import { auditarReactivos, estructuraDe, evaluarPuntaje, finEditable, recursosReferidosAusentes, reactivosDe, referenciasEstructurales, seccionDePuntaje, tramosDeReactivos, zonasDeReactivos } from '../lib/verificacion/reactivos'
 import { unidadesPorRenglon } from '../lib/documentGen/unidadesDocumento'
 
 let fallos = 0
@@ -796,8 +796,10 @@ verificar(detalles.every((d) => d.ok), '21e. Claves inválidas → rechazo segur
   const SIN_ESPACIO = '✏️ EJERCICIOS\n\n1. Explica qué es la evaporación.\n2. Explica qué es la condensación.\n1. Explica qué es la evaporación.\n2. Explica qué es la condensación.\n'
   const TRAS_DOS_PUNTOS = '✏️ EJERCICIOS\n\n1. Contesta en tu cuaderno:\n2. Describe el ciclo del agua.\n3. Responde lo siguiente:\n1. ¿Qué es la fusión?\n2. ¿Qué es la solidificación?\n4. Dibuja un ejemplo.\n'
   const SIN_CONTINUIDAD = '✏️ EJERCICIOS\n\n1. Escribe un ejemplo: ________\n\n2. Relaciona los procesos:\n\n1. Evaporación\n2. Condensación\n\n5. Dibuja un ejemplo.\n'
-  verificar([ABIERTAS, SIN_ESPACIO, TRAS_DOS_PUNTOS, SIN_CONTINUIDAD].every(duplicada) && numeros(ABIERTAS) === '1,2,1,2' && numeros(SIN_ESPACIO) === '1,2,1,2',
-    '27e. Duplicaciones reales de preguntas abiertas (con y sin espacio de respuesta), sub-preguntas con «¿?» y series sin continuidad: se conserva el aviso seguro')
+  // (Con la jerarquía de la numeración, las subpreguntas breves presentadas por
+  // su reactivo y seguidas del número siguiente ya no son duplicación: 28d.)
+  verificar([ABIERTAS, SIN_ESPACIO, SIN_CONTINUIDAD].every(duplicada) && numeros(ABIERTAS) === '1,2,1,2' && numeros(SIN_ESPACIO) === '1,2,1,2' && numeros(TRAS_DOS_PUNTOS) === '1,2,3,4',
+    '27e. Duplicaciones reales de preguntas abiertas (con y sin espacio de respuesta) y series sin continuidad: se conserva el aviso seguro')
   // Unidades editables: cada ejercicio con su tramo, sin traslapes ni huecos de contenido.
   const rs = m.unidades.filter((u) => u.tipo === 'reactivo')
   const textoFuera = rs.reduce((t, u) => t.slice(0, u.inicio) + '\u0000'.repeat(u.fin - u.inicio) + t.slice(u.fin), REL)
@@ -816,6 +818,89 @@ verificar(detalles.every((d) => d.ok), '21e. Claves inválidas → rechazo segur
     '27g. Ejercicio 2 completo en tabla: sin la lista ni los renglones anteriores; todo lo demás byte a byte; 4 reactivos sin avisos')
   const u = unidadesPorRenglon(REL), lineas = REL.split('\n')
   verificar([...LISTA, ...BLANCOS].every((l) => u[lineas.indexOf(l)] === u[lineas.findIndex((x) => x.startsWith('2. Relaciona'))]), '27h. Paginación: la lista interna y sus renglones van en la unidad del ejercicio 2')
+}
+
+// 28. Lector estructural en etapas (Preview 27-dic 21:14: rótulos intermedios
+// «Conceptos:»/«Definiciones:», columna numerada y casillas de relación, e
+// incisos con espacio de respuesta leídos como opciones vacías). Matriz de
+// formas educativas, con pares positivo/negativo de forma parecida.
+{
+  const REAL = readFileSync('scripts/fixtures/estructura/r43-actividad-relacion-rotulos-incisos-4.txt', 'utf8')
+  const numeros = (t: string) => estructuraDe(t).reactivos.map((r) => r.numero).join(',')
+  const defectos = (t: string) => residualesDe(t).map((x) => `${x.reactivo}:${x.defecto}`)
+  const tramo = (t: string, k: number) => { const x = tramosDeReactivos(t).find((y) => y.numero === k)!; return t.slice(x.inicio, x.fin) }
+  const ENC = '✏️ EJERCICIOS\n\n'
+  verificar(numeros(REAL) === '1,2,3,4' && estructuraDe(REAL).confiable && defectos(REAL).join() === '1:recurso_ausente' && ['Conceptos:', '4. Fusión', 'Definiciones:', '(   ) Proceso por el cual el vapor de agua'].every((x) => tramo(REAL, 2).includes(x)),
+    '28a. Caso real: 4 reactivos sin avisos estructurales (solo el recurso ausente del ejercicio 1, 28k); rótulos, columna y casillas pertenecen al ejercicio 2; los incisos «a) ____» no son opciones vacías')
+  const SIN_ROTULO = `${ENC}1. Escribe un ejemplo: ________\n\n2. Relaciona cada proceso con su definición.\n\n1. Evaporación\n2. Fusión\n\n(   ) Del sólido al líquido.\n(   ) Del líquido al gas.\n\n3. Dibuja el ciclo del agua.\n`
+  const AL_FINAL_SIN_PRESENTAR = `${ENC}1. Escribe un ejemplo: ________\n\n2. Escribe una oración con cada palabra.\n\n1. Evaporación\n2. Fusión\n`
+  verificar(numeros(SIN_ROTULO) === '1,2,3' && !defectos(SIN_ROTULO).length && numeros(AL_FINAL_SIN_PRESENTAR) === '1,2,1,2' && defectos(AL_FINAL_SIN_PRESENTAR).some((d) => d.endsWith('numeracion_duplicada')),
+    '28b. Lista sin «:» seguida del ejercicio siguiente: subordinada; la misma lista al final de la sección sin presentación ni casillas: ambigua → lectura segura')
+  const PRESENTADA_AL_FINAL = `${ENC}1. Escribe un ejemplo: ________\n\n2. Escribe una oración con cada palabra:\n\n1. Evaporación\n2. Fusión\n`
+  verificar(numeros(PRESENTADA_AL_FINAL) === '1,2' && !defectos(PRESENTADA_AL_FINAL).length, '28c. Al final de la sección, la lista presentada por su reactivo («…cada palabra:») es subordinada')
+  const SUBPREGUNTAS = `${ENC}1. Escribe un ejemplo: ________\n\n2. Responde lo siguiente:\n1. ¿Qué es la fusión?\n2. ¿Qué es la solidificación?\n\n3. Dibuja un ejemplo.\n`
+  const CON_CUERPO = `${ENC}1. Escribe un ejemplo: ________\n\n2. Lee el texto y responde:\n\n1. ¿Qué le pasó al hielo?\n________\n\n2. ¿Por qué?\n________\n\n3. Dibuja un ejemplo.\n`
+  const CON_CUERPO_SIN_PRESENTAR = CON_CUERPO.replace('Lee el texto y responde:', 'Lee el texto con atención.')
+  verificar(numeros(SUBPREGUNTAS) === '1,2,3' && numeros(CON_CUERPO) === '1,2,3' && !defectos(CON_CUERPO).length && tramo(CON_CUERPO, 2).includes('2. ¿Por qué?') && numeros(CON_CUERPO_SIN_PRESENTAR) === '1,2,1,2,3',
+    '28d. Subpreguntas (breves o con su espacio) presentadas por el reactivo y seguidas del número siguiente: subordinadas; las mismas con cuerpo sin presentación: lectura segura')
+  // Duplicación real con la MISMA forma que una lista o subpreguntas legítimas.
+  const COPIA_ATOMICA = `${ENC}1. Explica qué es la evaporación.\n2. Explica qué es la fusión:\n1. Explica qué es la evaporación.\n2. Explica qué es la fusión.\n3. Dibuja un ejemplo.\n`
+  const COPIA_CON_CUERPO = `${ENC}1. ¿Qué es la evaporación?\n________\n\n2. Responde:\n\n1. ¿Qué es la evaporación?\n________\n\n2. ¿Qué es la fusión?\n________\n\n3. Dibuja un ejemplo.\n`
+  verificar([COPIA_ATOMICA, COPIA_CON_CUERPO].every((t) => defectos(t).some((d) => d.endsWith('numeracion_duplicada'))),
+    '28e. Copias de reactivos principales con forma de lista o de subpreguntas (presentadas y con continuidad): duplicación real, se conserva el aviso')
+  const MIXTO = `${SIN_ROTULO}\n3. Dibuja el ciclo del agua.\n`
+  verificar(defectos(MIXTO).some((d) => d.endsWith('numeracion_duplicada')) && numeros(MIXTO) === estructuraDe(MIXTO).reactivos.map((r) => r.numero).join(','),
+    '28f. Todo o nada: una lista legítima junto a una duplicación real deja la lectura segura completa (sin asignaciones parciales)')
+  // Incisos, espacios de respuesta y opciones de selección (clasificación única).
+  const INCISOS = `${ENC}1. Escribe el estado del agua:\n\na) El hielo: ________\nb) El vapor: ________\nc) ________\n`
+  const PARCIAL = `${ENC}1. ¿Cuál es mayor?\na) 3/4\nb) ________\nc) 1/2\n\nRespuesta correcta: a\n`
+  const TODAS_VACIAS = `${ENC}1. ¿Cuál es mayor?\na) ________\nb) ________\nc) ________\n\nRespuesta correcta: a\n`
+  const SIN_CLAVE_PARCIAL = `${ENC}1. ¿Cuál es mayor?\na) 3/4\nb)\nc) 1/2\n`
+  verificar(!defectos(INCISOS).length && defectos(PARCIAL).includes('1:opcion_vacia') && defectos(TODAS_VACIAS).includes('1:opcion_vacia') && defectos(SIN_CLAVE_PARCIAL).includes('1:opcion_vacia'),
+    '28g. Incisos con espacio de respuesta: sin aviso; opción vacía en un bloque de selección (parcial, todas con clave, o sin clave con otras con contenido): se detecta')
+  // Unidades editables y transformación del ejercicio 2 completo en tabla.
+  const m = mapaDelDocumento(REAL)
+  const u2 = m.unidades.find((u) => u.id === 'R2')!
+  const p = plan(planificarEdicion(REAL, { cambios: [{ operacion: 'reformular', objetivo: ['R2'], aspecto: 'enunciado' }] }, null, { mensaje: 'Convierte el ejercicio 2 en una tabla con dos columnas: concepto y definición.' }))
+  const TABLA = '2. Completa la tabla escribiendo la definición de cada concepto:\n\nConcepto|Definición\nEvaporación|\nCondensación|\nSolidificación|\nFusión|'
+  const r = p ? ensamblarEdicion(REAL, p, { R2: TABLA }) : { motivo: 'sin_plan' }
+  const final = 'texto' in r ? r.texto : ''
+  const tf = final ? tramosDeReactivos(final).find((t) => t.numero === 2) : undefined
+  verificar(m.confiable && new Set(m.unidades.filter((u) => u.tipo === 'reactivo').map((u) => u.id)).size === 4 && !!p && p.generar[0].inicio === u2.inicio && p.generar[0].fin === u2.fin && !!tf
+    && !['Conceptos:', 'Definiciones:', '(   )'].some((x) => final.includes(x)) && final.slice(0, tf.inicio) + final.slice(tf.fin) === REAL.slice(0, u2.inicio) + REAL.slice(u2.fin) && numeros(final) === '1,2,3,4',
+    '28h. Ejercicio 2 completo en tabla: reemplaza rótulos, columna y casillas, sin residuos; el resto del documento byte a byte')
+  // Recursos visuales referidos y ausentes (sin IA).
+  const casos: [string, boolean][] = [
+    [REAL, true],
+    [`${ENC}1. Observa las imágenes de tu libro de texto en la página 32 y escribe qué estado del agua muestran.\n\n________\n`, false],
+    [`${ENC}1. Dibuja el agua en sus tres estados.\n\n[espacio para dibujar]\n`, false],
+    [`${ENC}1. Observa a tu alrededor y escribe dónde encuentras agua.\n\n________\n`, false],
+    // Un marcador textual no muestra el recurso al alumno: sigue ausente; una imagen insertada, no.
+    [`${ENC}1. Observa la imagen y escribe su estado.\n\n[imagen: un cubo de hielo]\n\n________\n`, true],
+    [`${ENC}1. Observa la imagen y escribe su estado.\n\n![Cubo de hielo](https://ejemplo.mx/hielo.png)\n\n________\n`, false],
+    [`${ENC}1. Observa la imagen y escribe su estado.\n\n________\n`, true],
+    [F('r9-t2-examen-fracciones-equivalentes-4.txt'), false],
+    [readFileSync('scripts/fixtures/estructura/r28-t2-matematicas-proporcionalidad-6.txt', 'utf8'), false],
+    [readFileSync('scripts/fixtures/estructura/r28-t1-ciencias-fotosintesis-5.txt', 'utf8'), false],
+  ]
+  verificar(casos.every(([t, esperado]) => (recursosReferidosAusentes(t).length > 0) === esperado),
+    '28i. Recursos referidos: imágenes afirmadas y ausentes (también con solo un marcador textual) se detectan; libro de texto, espacio para dibujar, observación del entorno, imagen insertada, imágenes descritas en las opciones y menciones narrativas, no')
+  const recursos = CRITERIOS_CALIDAD.find((c) => c.id === 'recursos_presentes')
+  verificar(!!recursos && criterioDeDefecto('recurso_ausente') === recursos && BLOQUE_CALIDAD_VERIFICABLE.includes(`Recursos — en todo material educativo: ${recursos.texto}`) && SISTEMA_CHAT_ESTATICO.includes(recursos.texto) && SISTEMA_CHAT_ESTATICO.split(recursos.texto).length === 2,
+    '28j. Prevención en la generación: criterio «recursos_presentes» del catálogo (una sola vez en las instrucciones, para todo material)')
+  // Integración con el mecanismo de calidad existente (persistencia, recuperación, presentación y corrección).
+  const guardados = leerResiduales(JSON.parse(JSON.stringify(residualesDe(REAL))))
+  const aviso = advertenciaDeResiduales(guardados) ?? ''
+  verificar((DEFECTOS_RESIDUALES as readonly string[]).includes('recurso_ausente') && guardados.length === 1 && guardados[0].reactivo === 1 && guardados[0].defecto === 'recurso_ausente'
+    && aviso === 'Revisa antes de usar: el reactivo 1 pide observar un recurso visual que el material no incluye. Puedes pedirme que lo corrija.',
+    '28k. recurso_ausente: residual del catálogo cerrado; se recupera al recargar (lectura defensiva) y se presenta con el aviso existente')
+  const dC = planificarEdicion(REAL, { cambios: [{ operacion: 'corregir', objetivo: ['R1'] }] })
+  const pC = plan(dC)
+  const corregido = '1. Escribe debajo de cada ejemplo el estado del agua que representa: hielo, agua de un río y vapor que sale de una olla.\n\n(Espacio para escribir:)\n\na) _______________\nb) _______________\nc) _______________'
+  const rC = pC ? ensamblarEdicion(REAL, pC, { R1: corregido }) : { motivo: motivo(dC) }
+  const rSigue = pC ? ensamblarEdicion(REAL, pC, { R1: corregido.replace('Escribe debajo de cada ejemplo', 'Observa las siguientes imágenes y escribe debajo de cada una') }) : { motivo: '' }
+  verificar(!!pC && pC.permitidos[1]?.join() === 'enunciado' && pC.defectos.some((x) => x.numero === 1 && x.solicitados.includes('recurso_ausente')) && 'texto' in rC && !rC.residuales.length && 'motivo' in rSigue && rSigue.motivo === 'defecto_persistente',
+    '28l. «Corrígelo»: el defecto autoriza solo el enunciado; la corrección sin la referencia se acepta y el aviso desaparece; si la referencia sigue, se rechaza (defecto persistente)')
 }
 
 console.info('')

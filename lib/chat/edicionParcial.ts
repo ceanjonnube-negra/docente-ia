@@ -221,6 +221,9 @@ const TODOS_ASPECTOS: Aspecto[] = ['enunciado', 'opciones', 'clave', 'explicacio
 const DEFECTO_OPCIONES = new Set(['opciones_equivalentes', 'multiples_correctas', 'sin_opcion_correcta', 'letras_repetidas', 'opcion_vacia', 'cantidad_opciones', 'bloque_duplicado', 'opcion_autocorregida', 'clave_sin_opcion'])
 const DEFECTO_RESPUESTA = new Set(['clave_incorrecta', 'respuesta_incorrecta', 'respuesta_inconsistente_con_operacion'])
 const DEFECTO_EXPLICACION = new Set(['operacion_incorrecta', 'procedimiento_incorrecto'])
+// Recurso visual referido y ausente: se corrige en el enunciado (describirlo,
+// pedir que se dibuje o remitir a un recurso externo).
+const DEFECTO_ENUNCIADO = new Set(['recurso_ausente'])
 // Aspectos necesarios para corregir los defectos; null si alguno no tiene
 // categoría reconocida (nunca autoriza por sí solo el reactivo completo).
 export function aspectosDeDefectos(defectos: string[]): Aspecto[] | null {
@@ -229,14 +232,15 @@ export function aspectosDeDefectos(defectos: string[]): Aspecto[] | null {
     if (DEFECTO_OPCIONES.has(d)) ['opciones', 'clave', 'explicacion'].forEach((x) => a.add(x as Aspecto))
     else if (DEFECTO_RESPUESTA.has(d)) ['clave', 'explicacion'].forEach((x) => a.add(x as Aspecto))
     else if (DEFECTO_EXPLICACION.has(d)) a.add('explicacion')
+    else if (DEFECTO_ENUNCIADO.has(d)) a.add('enunciado')
     else return null
   }
   return TODOS_ASPECTOS.filter((x) => a.has(x))
 }
 // Aspecto principal de un defecto: si está autorizado, el defecto se considera
 // SOLICITADO (debe desaparecer); si no, es previo y se conserva como residual.
-const aspectoPrincipal = (d: string): Aspecto | null => (DEFECTO_OPCIONES.has(d) ? 'opciones' : DEFECTO_RESPUESTA.has(d) ? 'clave' : DEFECTO_EXPLICACION.has(d) ? 'explicacion' : null)
-const NOMBRE_DEFECTO: Record<string, string> = { opciones_equivalentes: 'opciones equivalentes', multiples_correctas: 'varias respuestas correctas', sin_opcion_correcta: 'ninguna opción correcta', clave_incorrecta: 'respuesta marcada incorrecta', operacion_incorrecta: 'operación incorrecta en la explicación', procedimiento_incorrecto: 'procedimiento incorrecto', respuesta_incorrecta: 'respuesta incorrecta', respuesta_inconsistente_con_operacion: 'respuesta inconsistente con la operación', letras_repetidas: 'letras de opciones repetidas', opcion_vacia: 'opción vacía', cantidad_opciones: 'cantidad de opciones distinta', bloque_duplicado: 'bloque duplicado', denominador_cero: 'denominador cero', opcion_autocorregida: 'opción autocorregida', clave_sin_opcion: 'respuesta sin opción', texto_mezclado: 'texto con caracteres mezclados' }
+const aspectoPrincipal = (d: string): Aspecto | null => (DEFECTO_OPCIONES.has(d) ? 'opciones' : DEFECTO_RESPUESTA.has(d) ? 'clave' : DEFECTO_EXPLICACION.has(d) ? 'explicacion' : DEFECTO_ENUNCIADO.has(d) ? 'enunciado' : null)
+const NOMBRE_DEFECTO: Record<string, string> = { recurso_ausente: 'pide observar un recurso visual que el material no incluye', opciones_equivalentes: 'opciones equivalentes', multiples_correctas: 'varias respuestas correctas', sin_opcion_correcta: 'ninguna opción correcta', clave_incorrecta: 'respuesta marcada incorrecta', operacion_incorrecta: 'operación incorrecta en la explicación', procedimiento_incorrecto: 'procedimiento incorrecto', respuesta_incorrecta: 'respuesta incorrecta', respuesta_inconsistente_con_operacion: 'respuesta inconsistente con la operación', letras_repetidas: 'letras de opciones repetidas', opcion_vacia: 'opción vacía', cantidad_opciones: 'cantidad de opciones distinta', bloque_duplicado: 'bloque duplicado', denominador_cero: 'denominador cero', opcion_autocorregida: 'opción autocorregida', clave_sin_opcion: 'respuesta sin opción', texto_mezclado: 'texto con caracteres mezclados' }
 export const nombreDefecto = (d: string) => NOMBRE_DEFECTO[d] ?? d.replace(/_/g, ' ')
 const ASPECTOS: readonly Aspecto[] = ['enunciado', 'opciones', 'clave', 'explicacion']
 

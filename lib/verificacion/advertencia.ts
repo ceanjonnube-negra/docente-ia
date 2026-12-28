@@ -22,6 +22,9 @@ export const DEFECTOS_RESIDUALES = [
   // V4 (migración 20261227000000): texto con alfabetos mezclados y afirmaciones
   // que la revisión semántica señaló sin que exista prueba (nunca «error»).
   'texto_mezclado', 'afirmacion_dudosa',
+  // Recurso visual que el reactivo afirma incluir y el material no trae
+  // (recursosReferidosAusentes, determinista; migración 20261230000000).
+  'recurso_ausente',
 ] as const
 export type DefectoResidual = (typeof DEFECTOS_RESIDUALES)[number]
 // reactivo: número del reactivo, o null si el defecto es de todo el material.
@@ -68,6 +71,7 @@ const DEL_REACTIVO: Partial<Record<DefectoResidual, string>> = {
   cantidad_opciones: 'no tiene la cantidad de opciones que pediste',
   texto_mezclado: 'tiene una palabra con caracteres de otro alfabeto',
   afirmacion_dudosa: 'tiene una afirmación que conviene revisar',
+  recurso_ausente: 'pide observar un recurso visual que el material no incluye',
 }
 const DEL_MATERIAL: Partial<Record<DefectoResidual, string>> = {
   puntaje_incoherente: 'el puntaje total no coincide con el valor por reactivo',

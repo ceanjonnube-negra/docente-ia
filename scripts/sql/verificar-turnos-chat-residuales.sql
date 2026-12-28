@@ -170,6 +170,44 @@ insert into resultados (nombre, ok) values ('6f. 20261229: RLS: otro docente no 
   not exists (select 1 from public.mensajes_chat where id = :'CA' || ':turno-' || :'t5'));
 reset role;
 
+
+-- 20261230000000: recurso_ausente se acepta; la lista sigue cerrada y todo lo
+-- válido antes sigue siéndolo (aditiva y retrocompatible).
+insert into public.mensajes_chat (id, conversacion_id, docente_id, rol, texto) values (:'CA' || ':m7', :'CA', :'A', 'usuario', 'Actividad que pide observar imágenes');
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false) \gset
+select public.adquirir_turno_chat('req-r-0007', :'CA', :'CA' || ':m7', repeat('7', 64), 1::smallint, null, 210) as r7 \gset
+select :'r7'::jsonb->>'ejecucion_id' as e7, :'r7'::jsonb->'turno'->>'id' as t7 \gset
+insert into resultados (nombre, ok) values ('7a. 20261230: el docente NO puede completar un turno con residuales (solo service_role)',
+  public.intentar(format('select public.completar_turno_chat(%L, %L, %L, %L, true, null, %L)', :'t7', :'e7', 'crudo', 'Texto', '{"residuales":[{"reactivo":1,"defecto":"recurso_ausente"}]}')) <> 'ok');
+reset role;
+set role service_role;
+select public.completar_turno_chat(:'t7', :'e7', 'crudo', 'Actividad…', true, null, jsonb_build_object('residuales', '[{"reactivo":1,"defecto":"recurso_ausente"},{"reactivo":3,"defecto":"opcion_vacia"}]'::jsonb, 'calidad', '{"fuentes":"solo_referencias"}'::jsonb)) as c7 \gset
+insert into resultados (nombre, ok) values ('7b. 20261230: recurso_ausente se guarda junto a otro residual y a la calidad, en la MISMA inserción',
+  (:'c7'::jsonb->>'resultado') = 'completado'
+  and (select contenido->'residuales'->0->>'defecto' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t7') = 'recurso_ausente'
+  and (select (contenido->'residuales'->0->>'reactivo')::int from public.mensajes_chat where id = :'CA' || ':turno-' || :'t7') = 1
+  and (select contenido->'calidad'->>'fuentes' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t7') = 'solo_referencias');
+insert into resultados (nombre, ok) values ('7c. 20261230: retrocompatible (todos los tipos anteriores siguen válidos) y la lista sigue cerrada (tipo inventado rechazado)',
+  public.residuales_material_validos('[{"reactivo":7,"defecto":"texto_mezclado"},{"reactivo":null,"defecto":"puntaje_incoherente"},{"reactivo":2,"defecto":"distractor_condicionado"},{"reactivo":9,"defecto":"afirmacion_dudosa"},{"reactivo":1,"defecto":"numeracion_duplicada"}]'::jsonb)
+  and public.residuales_material_validos('[{"reactivo":null,"defecto":"recurso_ausente"}]'::jsonb)
+  and not public.residuales_material_validos('[{"reactivo":1,"defecto":"recurso_inventado"}]'::jsonb)
+  and not public.residuales_material_validos('[{"reactivo":1,"defecto":"recurso_ausente","extra":1}]'::jsonb)
+  and has_function_privilege('service_role', 'public.completar_turno_chat(uuid,uuid,text,text,boolean,jsonb,jsonb)', 'execute')
+  and not has_function_privilege('authenticated', 'public.completar_turno_chat(uuid,uuid,text,text,boolean,jsonb,jsonb)', 'execute')
+  and not has_function_privilege('anon', 'public.residuales_material_validos(jsonb)', 'execute'));
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false) \gset
+insert into resultados (nombre, ok) values ('7d. 20261230: RLS: el docente recupera su aviso al recargar; otro docente no lo ve',
+  (select contenido->'residuales'->0->>'defecto' from public.mensajes_chat where id = :'CA' || ':turno-' || :'t7') = 'recurso_ausente');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'B', false) \gset
+insert into resultados (nombre, ok) values ('7e. 20261230: RLS: otro docente no ve el mensaje ni su aviso',
+  not exists (select 1 from public.mensajes_chat where id = :'CA' || ':turno-' || :'t7'));
+reset role;
+
 \echo == Resultados
 select n, case when ok then '✓' else '✗' end as r, nombre from public.resultados order by n;
 select count(*) filter (where not ok) as fallidas from public.resultados \gset

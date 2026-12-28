@@ -42,7 +42,7 @@
 import type { ContextoEducativo } from '@/lib/acervo/evidencia'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { explicacionNombraOtraLetra, reemplazar, reescribirClave, type SolicitudReparacion } from './correccion'
-import { AUTOCORRECCION, estructuraDe, racional, auditarReactivos, bloquesDe, palabrasMezcladas, reactivoEnPosicion, zonasDeReactivos, comparacionDe, polaridadDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
+import { AUTOCORRECCION, estructuraDe, recursosReferidosAusentes, racional, auditarReactivos, bloquesDe, palabrasMezcladas, reactivoEnPosicion, zonasDeReactivos, comparacionDe, polaridadDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
 import { motivoErrorApi } from './verificador'
 import { advertenciaDeResiduales, DEFECTOS_RESIDUALES, MAXIMO_RESIDUALES, type Residual } from './advertencia'
 
@@ -575,6 +575,8 @@ export function residualesDe(texto: string, o: { opcionesEsperadas?: number | nu
     ...(o.textoMezclado ? palabrasMezcladas(texto).map((p) => { const n = reactivoEnPosicion(zonas, p.posicion); return { reactivo: n !== null && n >= 1 && n <= 99 ? n : null, defecto: 'texto_mezclado' as const } }) : []),
     // Defectos que solo confirma una revisión semántica (nunca un marcador léxico).
     ...(o.semantica ?? []).filter((r) => r.defecto === 'afirmacion_dudosa' || r.defecto === 'distractor_condicionado'),
+    // Recursos visuales referidos que el material no incluye (estructural).
+    ...recursosReferidosAusentes(texto).filter((x) => x.reactivo >= 1 && x.reactivo <= 99).map((x) => ({ reactivo: x.reactivo, defecto: 'recurso_ausente' as const })),
   ]
   return lista.filter((r, i) => lista.findIndex((x) => x.reactivo === r.reactivo && x.defecto === r.defecto) === i).slice(0, MAXIMO_RESIDUALES)
 }
