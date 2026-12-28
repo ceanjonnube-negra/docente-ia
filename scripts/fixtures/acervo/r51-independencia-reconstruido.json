@@ -1,0 +1,429 @@
+{
+ "nota": "RECONSTRUCCIÓN del turno real del 24-dic-2026 23:28 UTC (E2E, conversación 622750ac, deployment 94909e0): examen de la Independencia, fase 4. NO conserva las marcas [E#] originales del modelo (el sistema las retira antes de guardar): las explicaciones son las del texto ENTREGADO y la relación cita-clave de las pruebas es una hipótesis explícita. Los fragmentos son los que devuelve buscar_acervo en E2E con los términos registrados (fase 4: 12 factuales y 4 curriculares).",
+ "terminos": [
+  "historia",
+  "independencia",
+  "mexico",
+  "plan",
+  "iguala",
+  "tres",
+  "garantias",
+  "consumacion"
+ ],
+ "piezas": {
+  "E1": "edu:sep:nuestros-saberes-6@200",
+  "E2": "edu:sep:nuestros-saberes-5@220",
+  "E3": "edu:sep:nuestros-saberes-2@152",
+  "E4": "edu:sep:nuestros-saberes-5@217"
+ },
+ "registro": "[ACERVO] citas=10 claves_validas=E2 rechazos=dato_sin_respaldo:3,sin_relacion:5,clave_inexistente:1 (E8)",
+ "explicaciones": [
+  {
+   "reactivo": 1,
+   "explicacion": "El 24 de febrero de 1821, Iturbide reunió a sus tropas en Iguala y les leyó el manifiesto conocido como Plan de Iguala, en el que declaró la necesidad de la independencia de México."
+  },
+  {
+   "reactivo": 2,
+   "explicacion": "El plan recibe su nombre del lugar donde fue proclamado: Iguala. Iturbide reunió ahí a sus tropas y les leyó el manifiesto, en el que declaró las tres garantías: religión, independencia y unión."
+  },
+  {
+   "reactivo": 3,
+   "explicacion": "El Ejército de las Tres Garantías defendía exactamente esas tres causas: la independencia de México, la religión católica y la unión de los habitantes del país, sin importar etnia o casta."
+  },
+  {
+   "reactivo": 4,
+   "explicacion": "Con la unión de las fuerzas realistas e insurgentes se formó el Ejército Trigarante, llamado así por las tres garantías que simbolizaba."
+  },
+  {
+   "reactivo": 5,
+   "explicacion": "La alianza entre Guerrero e Iturbide quedó sellada en el abrazo de Acatempan, donde los dos jefes pactaron la unión de sus fuerzas para consumar la independencia."
+  },
+  {
+   "reactivo": 6,
+   "explicacion": "De la unión de ambas tropas se formó el Ejército Trigarante y una bandera que simbolizaba esos ideales: el verde la independencia, el blanco la religión y el rojo la unión."
+  },
+  {
+   "reactivo": 7,
+   "explicacion": "Iturbide e Juan O'Donojú se reunieron en Córdoba, Veracruz, donde firmaron los tratados que ratificaron el Plan de Iguala y reconocieron a Nueva España como nación soberana e independiente."
+  },
+  {
+   "reactivo": 8,
+   "explicacion": "Juan O'Donojú llegó desde España para sustituir al virrey Apodaca; al comprobar el avance independentista, firmó junto a Iturbide los Tratados de Córdoba."
+  },
+  {
+   "reactivo": 9,
+   "explicacion": "Con la llegada del Ejército Trigarante a la Ciudad de México el 27 de septiembre de 1821 concluyó el movimiento de Independencia y nació México como país independiente."
+  },
+  {
+   "reactivo": 10,
+   "explicacion": "En los Tratados de Córdoba se acordó que la forma de gobierno sería una monarquía constitucional, ratificando lo establecido en el Plan de Iguala."
+  }
+ ],
+ "factual": [
+  {
+   "fragmento_id": 7073,
+   "identidad": "edu:sep:nuestros-saberes-6",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Sexto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2025-2026",
+   "pagina": 200,
+   "encabezado": "Nuestros saberes 6°, p. 200",
+   "texto": "Periodo de la historia de México que fue gobernado por Porfirio Díaz y duró de 1877 a 1911. En el ámbito político, el Porfiriato logró la estabilidad del país, pues desde la consumación de la Independencia hasta el inicio de este periodo, México estuvo sumido en guerras civiles que le impidieron tener una estabilidad duradera. Al asumir el poder, Porfirio Díaz aplicó una política de tolerancia con la Iglesia y sus adversarios, a quienes fue incorporando a su gobierno. La economía tuvo un crecimiento considerable, pero sólo una minoría se benefició de esto. La construcción de puertos y ferrocarriles favoreció el comercio exterior y marcó el inicio de la inversión extranjera en el país. México comerciaba con Estados Unidos y países de Europa, como Francia e Inglaterra. El país exportaba metales como plata, productos agropecuarios como vainilla, maderas finas, ganado y pieles. A su vez, importaba herramientas, maquinaria, productos manufacturados y algunos comestibles. La clase alta de la sociedad porfirista la conformaron hacendados (mexicanos o extranjeros), banqueros, industriales y comerciantes, quienes por lo general habitaron en las ciudades.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/8VFoT2SgWk-FA_N2_G6_Nuestros_Saberes.pdf#page=200",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    6
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 25.8719
+  },
+  {
+   "fragmento_id": 6586,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 220,
+   "encabezado": "Nuestros saberes 5°, p. 220",
+   "texto": "Vázquez, Josefina Zoraida (2012). La independencia. Adaptación gráfica, Francisco de la Mora y Rodrigo Santos, guion, México, Cámara de Diputados, LXI Legislatura. Código QR. Disponible en https://bit.ly/3Fdc23G Página 179 Campo formativo. Ética, naturaleza y sociedades. Ejes articuladores. Pensamiento crítico. EXPLOREMOS El México independiente El 24 de febrero del año 1821, Agustín de Iturbide promulgó el Plan de Iguala para declarar la Independencia. Tras algunos meses, logró consumarla el 27 de septiembre de ese año. El Congreso mexicano ratificó a Iturbide como emperador el 22 de mayo de 1822, pero era tan grave la situación económica y política que no pudo sostenerse en el poder. Tras la caída del Imperio en el año 1823, el Congreso instituyó un gobierno republicano y federal, el cual quedó establecido en la Constitución de 1824. El primer presidente electo fue Guadalupe Victoria. A él le sucedió Vicente Guerrero, quien hizo efectiva la abolición de la esclavitud y evitó un intento español para reconquistar México en el año 1829, por lo que decretó la expulsión de españoles del territorio nacional.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=220",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 18.9238
+  },
+  {
+   "fragmento_id": 5597,
+   "identidad": "edu:sep:nuestros-saberes-2",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Segundo grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2025-2026",
+   "pagina": 152,
+   "encabezado": "Nuestros saberes 2°, p. 152",
+   "texto": "Algunos ejemplos de símbolos de identidad comunes en todos los mexicanos son la cultura, el arte, la arquitectura, las tradiciones y las costumbres. También existen los símbolos patrios, que son la Bandera, el Himno y el Escudo nacionales. La Bandera Nacional tiene características particulares que la hacen única en el mundo: − Es un lienzo rectangular dividido en tres franjas verticales de tres colores distintos: verde, blanco y rojo. − En su centro se encuentra el Escudo Nacional. − Es el símbolo patrio más representativo, y está presente en todas las escuelas del país, donde cada lunes se le realiza un homenaje. − El Himno Nacional es un canto solemne que sintetiza la historia del país, en particular, alude a los difíciles años posteriores a la Independencia.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/YQGBsyYbcl-FA_N2_G2_Nuestros_Saberes.pdf#page=152",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    2
+   ],
+   "fases": [
+    3
+   ],
+   "puntaje": 16.6718
+  },
+  {
+   "fragmento_id": 6581,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 217,
+   "encabezado": "Nuestros saberes 5°, p. 217",
+   "texto": "Después de que Hidalgo fuera capturado y fusilado en el año 1811, José María Morelos continuó combatiendo para lograr la ruptura con España con la ayuda de un ejército de menor número, pero con mayor orden. Bajo su liderazgo se firmó por primera vez un acta solemne, con la declaración de la Independencia de la América Septentrional, el 6 de noviembre de 1813. Después de la muerte de Morelos, entre 1815 y 1820 no hubo un liderazgo claro. Cada jefe insurgente, como Vicente Guerrero y Guadalupe Victoria, se concentró en una zona específica y tuvo poco contacto con otros. Sin embargo, se mantuvieron leales al principio de independencia, que finalmente se alcanzó en 1821 cuando Guerrero pactó con el realista Agustín de Iturbide para impulsar el Plan de Iguala. Los ideales de la insurgencia Igualdad de derechos",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=217",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 15.717
+  },
+  {
+   "fragmento_id": 6592,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 223,
+   "encabezado": "Nuestros saberes 5°, p. 223",
+   "texto": "En el año 1862, el presidente Benito Juárez suspendió los pagos de las deudas que México había contraído, desde la época de la Independencia, con España, Inglaterra y Francia. En respuesta, estas tres naciones enviaron barcos de guerra para exigir el pago de la deuda. El gobierno de México llegó a un acuerdo con los representantes de España e Inglaterra, quienes se retiraron del territorio nacional. En cambio, los franceses desembarcaron a sus tropas para dirigirse a la capital de la República. El gobierno mexicano se vio obligado a salir de la capital y tuvo que reubicar su sede en varias ciudades del país. Cuando los invasores se apoderaron de la Ciudad de México se estableció un nuevo imperio gobernado por un príncipe europeo, Maximiliano de Habsburgo, quien llegó a México en el año 1864, junto con su esposa, Carlota Amelia, princesa de Bélgica. El gobierno liberal del presidente Juárez se negó a reconocer la autoridad del emperador europeo y resistió ante la invasión francesa. Poco a poco, las fuerzas republicanas rechazaron a los invasores y avanzaron hacia la capital.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=223",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 15.3421
+  },
+  {
+   "fragmento_id": 6584,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 219,
+   "encabezado": "Nuestros saberes 5°, p. 219",
+   "texto": "hoy constituyen el patrimonio histórico nacional, tales como la Alhóndiga de Granaditas o la Casa Natal de Morelos en la ciudad de Morelia. También se sugiere reflexionar sobre las ambiciones de algunos que los llevaron a mantener en la pobreza extrema a la mayoría de la población. Para que conozcan la participación de las mujeres y de los afrodescendientes en la guerra de Independencia, se sugiere consultar las siguientes obras: Saucedo Zarco, Carmen (2011). Ellas, que dan de qué hablar. Las mujeres en la Guerra de Independencia, México, Instituto Nacional de Estudios Históricos de las Revoluciones de México. Código QR. Disponible en https://bit.ly/3ZFTi4W Hernández-Jaimes, Jesús (2022). “Guerra de independencia, afrodescendientes y esclavitud en México”, en Temas de Nuestra América, vol. 38, núm. 71. Código QR. Disponible en http://bit.ly/3mBdt5i Para profundizar en conceptos, actores y escenarios de la guerra de Independencia, se sugiere la consulta del Diccionario de la Independencia de México (2010), México, UNAM. SITUACIONES PARA APRENDER EN FAMILIA En familia, se puede recorrer algún museo local que cuente con una sección dedicada a la guerra de Independencia.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=219",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 13.7953
+  },
+  {
+   "fragmento_id": 6063,
+   "identidad": "edu:sep:nuestros-saberes-3",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Tercer grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2025-2026",
+   "pagina": 202,
+   "encabezado": "Nuestros saberes 3°, p. 202",
+   "texto": "- Material. Plata. - Diámetro. 37 milímetros. - Colección. Casa de Moneda de México (CMM). - Museo. Numismático Nacional (MNN). Revisión histórica de monedas Moneda Insurgente SUD, Morelos - Valor. medio Real, Cordoncillo y flecha. - Año. 1813. - Material. Plata. - Diámetro. 15 milímetros. - Colección. Casa de Moneda de México. - Museo. Numismático Nacional. Página 184 PROFUNDICEMOS La tarea educativa es un servicio público que debe garantizar a las niñas, los niños y los adolescentes el pleno ejercicio de sus derechos. Desde el siglo pasado, ha sido clara la misión de la escuela acerca de concientizar a los estudiantes de que son sujetos de derechos, ofreciéndoles información, explicaciones y estrategias mediante las cuales conozcan y comprendan los marcos jurídicos que definen cómo deberán ejercer su ciudadanía y ofrecen garantías que les servirán a lo largo de la vida. Sin embargo, la práctica docente no siempre se ha apegado a esos marcos. En la actualidad, mucho se ha avanzado en establecer congruencias entre los derechos que se declaran y su ejercicio en la vida cotidiana de la escuela.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/3fIaM7JSPe-FA_N2_G3_Nuestros_Saberes.pdf#page=202",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    3
+   ],
+   "fases": [
+    4
+   ],
+   "puntaje": 12.3072
+  },
+  {
+   "fragmento_id": 7263,
+   "identidad": "edu:sep:nuestros-saberes-6",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Sexto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2025-2026",
+   "pagina": 297,
+   "encabezado": "Nuestros saberes 6°, p. 297",
+   "texto": "− Evaluar las opciones − Elegir una opción − Analizar las opciones − Analizar las consecuencias Revisión histórica de monedas. Medalla, Tenochtitlan 1325, Mundos Cruzados, Cruce de Caminos - Valor. Medalla. - Lugar y año. México, 1992. - Material. Plata. - Diámetro. 65 milímetros - Colección. Casa de Moneda de México. - Museo. Numismático Nacional. PROFUNDICEMOS Para ayudar a los estudiantes a comprender mejor la toma de decisiones, se pueden narrar situaciones históricas y especular sobre lo que hubiera pasado si se hubiera tomado una decisión diferente. Por ejemplo, refieran tres decisiones distintas que pudo tomar Cristóbal Colón y que hubieran cambiado la historia de América y explíquenlas. SITUACIONES PARA APRENDER EN FAMILIA Pueden dialogar sobre las decisiones que han tomado en conjunto y cómo les han afectado. También pueden imaginar lo que habría pasado si hubieran tomado una decisión diferente. Esto les ayudará a comprender mejor la importancia de evaluar las opciones y a tomar decisiones adecuadas. Página 237 Campo formativo. De lo humano y lo comunitario Ejes articuladores. Pensamiento crítico, Vida saludable",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/8VFoT2SgWk-FA_N2_G6_Nuestros_Saberes.pdf#page=297",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    6
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 12.2454
+  },
+  {
+   "fragmento_id": 7089,
+   "identidad": "edu:sep:nuestros-saberes-6",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Sexto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2025-2026",
+   "pagina": 207,
+   "encabezado": "Nuestros saberes 6°, p. 207",
+   "texto": "Sobre el gobierno de Álvaro Obregón pida que resalten la parte cultural con la creación de la Secretaría de Educación Pública (SEP) y el muralismo mexicano que resaltaba el nacionalismo revolucionario. De la presidencia de Calles solicite una investigación sobre la guerra cristera, tema vinculado al de la diversidad religiosa en México que es tratado en este contenido. Sobre el Maximato pida una investigación en torno a las políticas implementadas por los tres presidentes controlados por Calles. Por último, de Lázaro Cárdenas solicite que resalten la reforma agraria, la educación socialista y la Expropiación Petrolera, temas vinculados con los artículos de la constitución mencionados. Existen varias fuentes que pueden emplear los estudiantes. Los murales de José Clemente Orozco, Diego Rivera, Juan O’Gorman y David Alfaro Siqueiros son fuentes que adentran al estudio de la cultura en la posrevolución, pues dichos artistas buscaron expresar sus ideas políticas y sociales resaltando la historia nacional, incluyendo la Revolución Mexicana. Otras fuentes de consulta son los discursos dados por los presidentes, los cuales reflejan sus políticas sociales y económicas.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/8VFoT2SgWk-FA_N2_G6_Nuestros_Saberes.pdf#page=207",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    6
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 12.1619
+  },
+  {
+   "fragmento_id": 6588,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 221,
+   "encabezado": "Nuestros saberes 5°, p. 221",
+   "texto": "estados, para que cada uno tuviera su propia Constitución, gobernador, Poder Judicial y Congreso; además, consideraban que todos los hombres adultos debían participar en las elecciones. En medio del conflicto, se destacó el general Antonio López de Santa Anna, quien se unió a uno y otro bando dependiendo de sus intereses del momento, y en 1833 se convirtió por primera vez en presidente de México. Página 180 Las intervenciones extranjeras Entre los años 1829 y 1848, México fue invadido por ejércitos de diversas naciones que se aprovecharon de la inestabilidad política y la mala situación económica del gobierno mexicano. Estas intervenciones militares fueron impulsadas por ambiciones expansionistas. En 1829, el gobierno español intentó reconquistar México, pero la invasión fue rechazada en ese mismo año. En 1836 el estado de Texas, habitado en su mayoría por colonos estadounidenses, declaró su independencia de México y se anexó a Estados Unidos. Poco después, en 1838, barcos de guerra franceses bombardearon los puertos mexicanos del golfo de México para exigir el pago de una deuda de más de 600 mil pesos.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=221",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 10.8793
+  },
+  {
+   "fragmento_id": 6594,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 224,
+   "encabezado": "Nuestros saberes 5°, p. 224",
+   "texto": "PROFUNDICEMOS Para profundizar en los episodios históricos que componen este contenido, se recomienda la siguiente bibliografía: Timothy E. Anna (1991). El imperio de Iturbide, México, Consejo Nacional para la Cultura y las Artes/Alianza Editorial. De Gordejuela Urquijo Ruiz, Jesús (2019). Barradas: el último conquistador español. La invasión a México de 1829, México, Instituto Nacional de Estudios Históricos de las Revoluciones de México. Código QR. Disponible en https://bit.ly/3JdzZZw SITUACIONES PARA APRENDER EN FAMILIA Se recomienda recorrer el Museo Nacional de las Intervenciones, pues sus exposiciones permitirán un acercamiento a los episodios históricos (intento de reconquista española, independencia de Texas, guerra de los Pasteles, guerra contra Estados Unidos y la Segunda Intervención Francesa) donde se defendió la soberanía nacional. Para acercarse al periodo de la Reforma liberal y la lucha contra el Imperio de Maximiliano (1854-1867), se recomienda ver el siguiente recurso basado en la obra Patria de Paco Ignacio Taibo II: Gueilburt, Matías (2019). Patria [documental], Doc & Films Productions.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=224",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 10.7873
+  },
+  {
+   "fragmento_id": 8092,
+   "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-2",
+   "titulo": "Colección Sk’asolil. Saberes y pensamiento científico. Segundo grado de secundaria",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2025-2026",
+   "pagina": 145,
+   "encabezado": "Saberes y pensamiento científico 2° secundaria, p. 145",
+   "texto": "En esa época destacaron los estudios del matemático y astrónomo Francesco Maurolico (1494-1575) sobre el ciclo solar y el ciclo lunar y los de Bartolomé de la Hera de la Varra (1576-s.f.) sobre los planetas. Enrico Martínez (1550-1635), por su parte, estudió los fenómenos celestes y muchos otros colaterales que fueron posibles gracias al empleo de instrumentos científicos. Durante el periodo de la Ilustración, también hubo en México importantes avances en ingeniería y astronomía. Entre los científicos célebres de esta época destacó el astrónomo José Antonio de Álzate y Ramírez (1737-1799), quien fue uno de los primeros observadores de los fenómenos atmosféricos. Este científico también tuvo vocación por las ciencias exactas: matemáticas, física y astronomía. Años más tarde, se inauguró el Colegio de Minería y, con ello, fue posible abrir el primer laboratorio de física en México. Durante el periodo de la Independencia (1810-1821), el desarrollo científico se detuvo por completo. Tiempo después, con el comienzo de la industrialización,",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/qhSMTjPdR1-Formato%20accesible_Saberes%20y%20Pensamiento%20Cientifico_Segundo%20Grado%20Secundaria.pdf#page=145",
+   "niveles": [
+    "secundaria"
+   ],
+   "grados": [
+    2
+   ],
+   "fases": [
+    6
+   ],
+   "puntaje": 10.6216
+  }
+ ],
+ "curricular": [
+  {
+   "fragmento_id": 4786,
+   "identidad": "ref:sep:programa-sintetico-fase-4",
+   "titulo": "Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 4",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+   "autoridad": "curricular",
+   "ciclo": null,
+   "pagina": null,
+   "encabezado": "Programa Sintético de la Fase 4 · De lo Humano y lo Comunitario · Contenido: Construcción del proyecto de vida",
+   "texto": "Fase 4 (3° y 4° de primaria) · Campo formativo: De lo Humano y lo Comunitario\nContenido: Construcción del proyecto de vida\nProcesos de desarrollo de aprendizaje de la fase: Reflexiona acerca de logros cotidianos, académicos y emocionales, así como los aspectos que inciden en estos y los retos que tiene, para valorar su nivel de independencia y replantear sus metas. Explora las influencias de su familia, comunidad y cultura en la historia personal, para visualizar oportunidades y dificultades a superar en el planteamiento y logro de metas. Reconoce cambios en sus necesidades, intereses y logros, para ajustar metas y diseñar estrategias que permitan cumplirlas. Reflexiona acerca de los factores culturales, sociales u otros presentes en la conformación de las ideas, preferencias, necesidades y circunstancias, para determinar aspectos que posibilitan o limitan el desarrollo personal y colectivo.",
+   "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_4.pdf",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [],
+   "fases": [
+    4
+   ],
+   "puntaje": 12.315
+  },
+  {
+   "fragmento_id": 4515,
+   "identidad": "ref:sep:plan-de-estudio-2022",
+   "titulo": "Plan de Estudio para la educación preescolar, primaria y secundaria 2022 (edición SEP 2024)",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+   "autoridad": "curricular",
+   "ciclo": null,
+   "pagina": null,
+   "encabezado": "Plan de Estudio 2022 · 3 El currículo nacional desde la diversidad",
+   "texto": " primordial en la educación preescolar, primaria y secundaria de México se ha definido desde organismos internacionales como la Organización para la Cooperación y el Desarrollo Económicos (OCDE), que da prioridad al desarrollo de un conjunto de saberes, habilidades, conocimientos y actitudes que las niñas y los niños deben aprender en tres campos específicos: comprensión lectora, pensamiento lógico-matemático y habilidades científicas. El replanteamiento de los contenidos básicos en las diferentes reformas curriculares desde 1992 a 2017 ha tenido más peso que la definición del currículo nacional, trayendo como consecuencia que: 50 Plan de Estudio para la Educación Preescolar, Primaria y Secundaria 2022 y Se ignore la diversidad como elemento instituyente del currículo nacional. y No se dé prioridad a aquellos contenidos que sean verdaderamente significativos para las y los estudiantes. y Se mantenga una estructura curricular que favorece la fragmentación del conocimiento. y Se elaboren libros de texto dirigidos a las maestras y los maestros, cuando deben centrarse en las y los estudiantes, cuya estructura dirige la enseñanza a través de secuencias didácticas que no consideran el contexto educativo de las escuelas.",
+   "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Plan-de-Estudio-ISBN-ELECTRONICO.pdf",
+   "niveles": [
+    "preescolar",
+    "primaria",
+    "secundaria"
+   ],
+   "grados": [],
+   "fases": [
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "puntaje": 12.2505
+  },
+  {
+   "fragmento_id": 4544,
+   "identidad": "ref:sep:plan-de-estudio-2022",
+   "titulo": "Plan de Estudio para la educación preescolar, primaria y secundaria 2022 (edición SEP 2024)",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+   "autoridad": "curricular",
+   "ciclo": null,
+   "pagina": null,
+   "encabezado": "Plan de Estudio 2022 · 6 Fundamentos de la propuesta curricular › 6.1 La comunidad como el núcleo integrador de los procesos de enseñanza y aprendizaje",
+   "texto": "90 Es importante reconocer que el territorio no se reduce al espacio en el que habita una población ni al patrimonio natural dentro de sus límites; es un espacio que se construye y transforma 80 Plan de Estudio para la Educación Preescolar, Primaria y Secundaria 2022 continuamente a partir de la interrelación humana. El territorio es apropiado por diversas identidades en constante tensión191 que influyen en la dinámica escolar de varias formas: a través de la participación de familias con valores diversos; de la presencia de niñas, niños y adolescentes de familias migrantes o que realizan trabajo agrícola que requieren ser incluidos en la escuela; 192 así como de la ausencia total o parcial de conexión a internet de escuelas ubicadas en localidades sin este servicio público. De manera particular, las maestras y los maestros realizan su práctica educativa en el marco de distintos territorios productores y producidos por distintas relaciones con el saber, el medio ambiente, la política educativa y la formación personal, que se disputan cotidianamente como parte de una democracia participativa.193 Una característica de la comunidad-territorio en un país tan diverso como México, y el conjunto de América Latina, es que en un mismo espacio conviven múltiples temporalidades194 que se pueden manifestar a la hora de abordar un tema de historia, ciencia o artes, o en el momento de realizar un proyecto que integre uno o varios contenidos en un campo de formación en la escuela o la comunidad. El interés de estos procesos y temáticas formativas está relacionado con el hecho de que el profesorado y estudiantado se acercan al saber desde una o más formas temporales de vivir el conocimiento, es decir, a partir de: y Un espacio-tiempo ancestral que caracteriza a los pueblos indígenas y afromexicanos, con sus múltiples saberes indivisibles de la naturaleza. y La concepción de un espacio-universo homogéneo y experimentable que expande sus límites de acuerdo con las leyes de la ciencia y el progreso.195 y Una perspectiva en la que el tiempo y el espacio están disociados por el empleo de las tecnologías de la información y la comunicación en casi todos los ámbitos de la vida. Otro elemento que la comunidad introduce en la escuela, en sus procesos formativos y relaciones pedagógicas, es que el tiempo no se vive en un presente continuo inmutable ni lineal, sino que en la interacci",
+   "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Plan-de-Estudio-ISBN-ELECTRONICO.pdf",
+   "niveles": [
+    "preescolar",
+    "primaria",
+    "secundaria"
+   ],
+   "grados": [],
+   "fases": [
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "puntaje": 12.1894
+  },
+  {
+   "fragmento_id": 4576,
+   "identidad": "ref:sep:plan-de-estudio-2022",
+   "titulo": "Plan de Estudio para la educación preescolar, primaria y secundaria 2022 (edición SEP 2024)",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+   "autoridad": "curricular",
+   "ciclo": null,
+   "pagina": null,
+   "encabezado": "Plan de Estudio 2022 · 8 Organización curricular › 8.1 Ejes articuladores del currículo de la educación preescolar, primaria y secundaria › 8.1.3 Interculturalidad crítica",
+   "texto": " niños, adolescentes, maestras y maestros, pero en detrimento de otras y otros. 277 La interculturalidad crítica se diferencia del enfoque multicultural que ha prevalecido en la educación primaria y secundaria oficial durante décadas, desde la propuesta de Gonzalo Aguirre Beltrán sobre las regiones interculturales de México, pasando por las propuestas de educación intercultural bilingüe, hasta la interculturalidad para todas y todos, que tienen un enfoque cercano a la interculturalidad funcional. 278 El multiculturalismo surgió como respuesta a la emergencia política y social de los grupos considerados minoritarios en las sociedades modernas que reclaman reconocimiento a su identidad en su diferencia. Así, surge una política educativa que se caracteriza por el reconocimiento y respeto de todas las culturas, el derecho a una ciudadanía diferenciada y a la igualdad de oportunidades, en un marco de coexistencia sin interrelación y convivencia. El multiculturalismo es un racismo que mantiene las diferencias desde una distancia asentada en el privilegio de su posición universal: la escuela es la que se adjudica el derecho a reconocer a niñas, niños y adolescentes de otras culturas para mantener la coexistencia de los distintos modos de vida cultural que exige la globalización. La globalización es presentada como un conjunto de procesos económicos, innovación tecnológica, flujos de personas, información y capitales ligados al conocimiento que da la idea de un mundo en expansión que se recrea permanentemente y avanza hacia nuevas fronteras del saber y el universo; sin embargo, esta perspectiva de la globalización es despojada de la dimensión política que posibilita la incursión de la diversidad en el espacio público. 279 Es decir, se apela al reconocimiento de las diferencias, pero no se incluyen sus saberes en los programas de estudio y en los modelos educativos, de forma que ciencias como la química, las 113 Parte II: Estructura curricular matemáticas, la lengua y la historia sean reflexionadas desde las perspectivas de los pueblos indígenas y afrodescendientes, tomando en cuenta también a las colectividades de género y sexo, para mantener la distancia metodológica y epistémica en el currículo, la enseñanza, el aprendizaje y la vida escolar en su conjunto. En el mejor de los casos se conceden espacios en el mapa curricular para las lenguas originarias o licencias",
+   "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Plan-de-Estudio-ISBN-ELECTRONICO.pdf",
+   "niveles": [
+    "preescolar",
+    "primaria",
+    "secundaria"
+   ],
+   "grados": [],
+   "fases": [
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "puntaje": 12.1184
+  }
+ ],
+ "texto_entregado": "📝 EXAMEN\nFase: Fase 4\nCampo Formativo: Ética, Naturaleza y Sociedades\nTema: La Independencia de México — Plan de Iguala, las Tres Garantías y la Consumación\nFecha: _______________\n\n🎯 PROPÓSITO\nQue el alumno identifique los principales hechos, personajes y documentos que permitieron la consumación de la Independencia de México, con énfasis en el Plan de Iguala y las Tres Garantías.\n\n📋 INSTRUCCIONES\nLee cada pregunta con atención. Elige la opción que consideres correcta y márcala con una X. Solo hay una respuesta correcta por pregunta.\n\n✏️ REACTIVOS\n\n1. ¿Quién proclamó el Plan de Iguala el 24 de febrero de 1821?\n\na) Miguel Hidalgo\nb) Vicente Guerrero\nc) Agustín de Iturbide\nd) José María Morelos\n\n2. ¿En qué lugar se proclamó el Plan de Iguala?\n\na) Ciudad de México\nb) Córdoba, Veracruz\nc) Chilpancingo\nd) Iguala\n\n3. ¿Cuáles eran las Tres Garantías que defendía el Ejército Trigarante?\n\na) Independencia, Igualdad y Fraternidad\nb) Religión, Independencia y Unión\nc) Libertad, Igualdad y Tierra\nd) Educación, Religión y Paz\n\n4. ¿Cómo se llamó el ejército que se formó con la unión de las fuerzas realistas e insurgentes?\n\na) Ejército Nacional Mexicano\nb) Ejército Insurgente del Sur\nc) Ejército Trigarante\nd) Ejército de la Independencia\n\n5. ¿Cuál fue el acto que simbolizó la alianza entre Vicente Guerrero y Agustín de Iturbide?\n\na) La firma del Acta de Independencia\nb) El abrazo de Acatempan\nc) La firma de los Tratados de Córdoba\nd) El Grito de Independencia\n\n6. ¿Qué representaban los colores de la bandera del Ejército Trigarante?\n\na) Verde: esperanza, blanco: paz, rojo: sangre\nb) Verde: independencia, blanco: religión, rojo: unión entre españoles y americanos\nc) Verde: tierra, blanco: justicia, rojo: valentía\nd) Verde: naturaleza, blanco: pureza, rojo: libertad\n\n7. ¿Cómo se llaman los tratados en los que España reconoció la Independencia de la Nueva España?\n\na) Tratados de Guadalupe\nb) Tratados de Chilpancingo\nc) Tratados de Córdoba\nd) Tratados de Iguala\n\n8. ¿Quién firmó los Tratados de Córdoba junto con Agustín de Iturbide en representación de España?\n\na) El rey Fernando VII\nb) El virrey Apodaca\nc) Vicente Guerrero\nd) Juan O'Donojú\n\n9. ¿En qué fecha entró el Ejército Trigarante a la Ciudad de México, consumando la Independencia?\n\na) 16 de septiembre de 1810\nb) 24 de febrero de 1821\nc) 27 de septiembre de 1821\nd) 24 de agosto de 1821\n\n10. ¿Qué forma de gobierno estableció el Plan de Iguala para el México independiente?\n\na) Una república federal\nb) Una democracia directa\nc) Una monarquía constitucional\nd) Un gobierno militar\n\n📊 PUNTAJE\n10 reactivos — 1 punto cada uno — Total: 10 puntos\n\n📋 CLAVE DE RESPUESTAS\n\n1. Respuesta correcta: c) Agustín de Iturbide.\nEl 24 de febrero de 1821, Iturbide reunió a sus tropas en Iguala y les leyó el manifiesto conocido como Plan de Iguala, en el que declaró la necesidad de la independencia de México.\n\n2. Respuesta correcta: d) Iguala.\nEl plan recibe su nombre del lugar donde fue proclamado: Iguala. Iturbide reunió ahí a sus tropas y les leyó el manifiesto, en el que declaró las tres garantías: religión, independencia y unión.\n\n3. Respuesta correcta: b) Religión, Independencia y Unión.\nEl Ejército de las Tres Garantías defendía exactamente esas tres causas: la independencia de México, la religión católica y la unión de los habitantes del país, sin importar etnia o casta.\n\n4. Respuesta correcta: c) Ejército Trigarante.\nCon la unión de las fuerzas realistas e insurgentes se formó el Ejército Trigarante, llamado así por las tres garantías que simbolizaba.\n\n5. Respuesta correcta: b) El abrazo de Acatempan.\nLa alianza entre Guerrero e Iturbide quedó sellada en el abrazo de Acatempan, donde los dos jefes pactaron la unión de sus fuerzas para consumar la independencia.\n\n6. Respuesta correcta: b) Verde: independencia, blanco: religión, rojo: unión entre españoles y americanos.\nDe la unión de ambas tropas se formó el Ejército Trigarante y una bandera que simbolizaba esos ideales: el verde la independencia, el blanco la religión y el rojo la unión.\n\n7. Respuesta correcta: c) Tratados de Córdoba.\nIturbide e Juan O'Donojú se reunieron en Córdoba, Veracruz, donde firmaron los tratados que ratificaron el Plan de Iguala y reconocieron a Nueva España como nación soberana e independiente.\n\n8. Respuesta correcta: d) Juan O'Donojú.\nJuan O'Donojú llegó desde España para sustituir al virrey Apodaca; al comprobar el avance independentista, firmó junto a Iturbide los Tratados de Córdoba.\n\n9. Respuesta correcta: c) 27 de septiembre de 1821.\nCon la llegada del Ejército Trigarante a la Ciudad de México el 27 de septiembre de 1821 concluyó el movimiento de Independencia y nació México como país independiente.\n\n10. Respuesta correcta: c) Una monarquía constitucional.\nEn los Tratados de Córdoba se acordó que la forma de gobierno sería una monarquía constitucional, ratificando lo establecido en el Plan de Iguala.\n"
+}

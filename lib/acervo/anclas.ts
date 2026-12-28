@@ -106,7 +106,9 @@ export type Papel = 'enunciado' | 'correcta' | 'distractor' | 'opcion' | 'clave'
 // datos: la cita aceptada contiene un dato verificable (fecha, cifra, nombre con
 // número) que no es del ejercicio y que la fuente contiene en la misma oración:
 // única evidencia que RESPALDA una afirmación concreta (una coincidencia léxica no).
-export type EvidenciaEvaluada = EvidenciaCitada & { valida: boolean; motivo: string | null; ancla: string | null; papel: Papel | null; datos?: boolean; reactivo?: number | null }
+// alcance: «proposicion» (la oración pertinente cubre la afirmación) o «datos»
+// (solo sus fechas, años o cifras tienen respaldo en la fuente).
+export type EvidenciaEvaluada = EvidenciaCitada & { valida: boolean; motivo: string | null; ancla: string | null; papel: Papel | null; datos?: boolean; reactivo?: number | null; alcance?: 'proposicion' | 'datos' }
 
 // Negaciones y preguntas que invierten o niegan lo afirmado: con ellas no hay
 // proposición verificable de forma determinista (se conserva lo conservador).
@@ -205,26 +207,37 @@ export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: str
     if (operados.length) propiosDe.set(r.reactivo, [...(propiosDe.get(r.reactivo) ?? []), ...operados])
   }
   const citas: Cita[] = evaluables.map((x) => ({ clave: x.e.clave, oracion: unidad(x), ...(x.r?.reactivo != null && propiosDe.has(x.r.reactivo) ? { datosPropios: propiosDe.get(x.r.reactivo) } : {}) }))
-  const { validas, descartadas } = validarCitas(citas, [...piezas.values()])
-  // Papel sin respaldo posible (distractor, negación…) o polaridad distinta: la clave no se respalda a medias.
+  const { porCita } = validarCitas(citas, [...piezas.values()])
+  const validezDe = new Map(evaluables.map((x, i) => [x.e, porCita[i]]))
+  // Papel sin respaldo posible (distractor, negación…) o polaridad distinta: la
+  // fuente se está usando contra lo que dice; la clave no se respalda a medias.
+  // (Una cita que solo no encuentra respaldo ya no anula las demás de su clave.)
   const fallidas = new Set<string>()
   for (const x of evaluables) {
     if (x.motivo) fallidas.add(x.e.clave)
     else if (niega(unidad(x)) && !niega(x.e.respaldo)) fallidas.add(x.e.clave)
   }
+  // Una ASOCIACIÓN citada (lo que el modelo atribuyó a una fuente) se respalda
+  // completa o no se respalda: en la web, cada renglón del bloque citado tiene
+  // su clave (W…) y todas sus oraciones deben pasar; en el acervo, cada cita es
+  // su propia unidad. Asociaciones distintas de una misma clave del acervo son
+  // independientes: una cita fallida no anula las demás ni se respalda.
+  const asociacionConFalla = new Set(evaluables.filter((x) => x.e.procedencia !== 'acervo' && !validezDe.get(x.e)?.valida).map((x) => x.e.clave))
   const anclasPorClave = new Map<string, string[]>()
   const evaluadas: EvidenciaEvaluada[] = previo.map(({ e, r, motivo }) => {
     const evaluable = evaluables.some((x) => x.e === e)
-    const valida = evaluable && validas.has(e.clave) && !fallidas.has(e.clave)
-    const polaridad = evaluable && !motivo && fallidas.has(e.clave) && validas.has(e.clave)
+    const v = validezDe.get(e)
+    const asociacionFallida = !!v?.valida && asociacionConFalla.has(e.clave)
+    const valida = evaluable && !!v?.valida && !fallidas.has(e.clave) && !asociacionFallida
+    const polaridad = evaluable && !motivo && fallidas.has(e.clave) && !!v?.valida
     const ancla = valida && r?.huella && conteo.get(r.huella) === 1 ? r.huella : null
     if (ancla) { const l = anclasPorClave.get(e.clave) ?? []; if (!l.includes(ancla)) l.push(ancla); anclasPorClave.set(e.clave, l) }
-    const razon = valida ? null : motivo ?? (!r && e.procedencia === 'web_inspeccion' ? 'sin_renglon' : polaridad ? 'polaridad' : descartadas.find((d) => d.clave === e.clave)?.motivo ?? (fallidas.has(e.clave) ? 'clave_con_cita_sin_respaldo' : 'sin_respaldo'))
+    const razon = valida ? null : motivo ?? (!r && e.procedencia === 'web_inspeccion' ? 'sin_renglon' : polaridad ? 'polaridad' : asociacionFallida ? 'asociacion_con_afirmacion_sin_respaldo' : v?.motivo ?? (fallidas.has(e.clave) ? 'clave_con_cita_sin_respaldo' : 'sin_respaldo'))
     // Dato concreto: una cifra o fecha factual, o una cita textual que aparece
     // literalmente en el texto de la fuente (p. ej. un PDA citado entre comillas).
     const textoFuente = piezas.get(e.clave)?.fragmento.texto ?? e.respaldo ?? ''
     const conDatos = valida && (datosVerificables(unidad({ e, r })).some((d) => !(r?.reactivo != null && propiosDe.get(r.reactivo)?.includes(d))) || citasTextuales(unidad({ e, r })).some((c) => citaEnFuente(c, textoFuente)))
-    return { ...e, valida, motivo: razon, ancla, papel: r?.papel ?? null, reactivo: r?.reactivo ?? null, ...(conDatos ? { datos: true } : {}) }
+    return { ...e, valida, motivo: razon, ancla, papel: r?.papel ?? null, reactivo: r?.reactivo ?? null, ...(conDatos ? { datos: true } : {}), ...(valida && v?.alcance ? { alcance: v.alcance } : {}) }
   })
   // Una clave con alguna afirmación sin respaldo no se presenta (sin anclas).
   for (const k of fallidas) anclasPorClave.delete(k)
@@ -264,7 +277,14 @@ export function anclasPorFuente(evaluadas: EvidenciaEvaluada[], anclasPorClave: 
 export function resumenDeEvidencias(evaluadas: EvidenciaEvaluada[]): string {
   const cuenta = (f: (e: EvidenciaEvaluada) => string | null) => { const m = new Map<string, number>(); for (const e of evaluadas) { const k = f(e); if (k) m.set(k, (m.get(k) ?? 0) + 1) } return [...m].map(([k, v]) => `${k}:${v}`).join(',') || '-' }
   const motivo = (e: EvidenciaEvaluada) => (e.valida ? null : (e.motivo ?? 'sin_respaldo').replace(/:.*$/, '').replace(/^dato sin respaldo.*/, 'dato_sin_respaldo').replace(/^oraci[oó]n sin relaci[oó]n.*/, 'sin_relacion').replace(/^clave inexistente$/, 'clave_inexistente'))
-  return `candidatas=${cuenta((e) => e.procedencia)} validas=${cuenta((e) => (e.valida ? e.procedencia : null))} papeles=${cuenta((e) => e.papel ?? 'sin_ubicar')} rechazos=${cuenta(motivo)} anclas=${evaluadas.filter((e) => e.ancla).length}`
+  // Métricas separadas (sin presentar como comprobado lo que no se puede
+  // determinar): precisión de citas = asociaciones aceptadas / declaradas;
+  // alcance de lo aceptado (proposición completa o solo sus datos); cobertura
+  // factual MÍNIMA = afirmaciones con un dato localizado y anclado en la fuente
+  // (cota inferior: lo que el sistema no localiza no se da por cubierto ni por
+  // no cubierto). La pertinencia de la recuperación va en la línea [ACERVO] intencion.
+  const declaradas = evaluadas.filter((e) => e.procedencia !== 'web_inspeccion')
+  return `candidatas=${cuenta((e) => e.procedencia)} validas=${cuenta((e) => (e.valida ? e.procedencia : null))} papeles=${cuenta((e) => e.papel ?? 'sin_ubicar')} rechazos=${cuenta(motivo)} anclas=${evaluadas.filter((e) => e.ancla).length} precision_citas=${declaradas.filter((e) => e.valida).length}/${declaradas.length} alcance=${cuenta((e) => (e.valida ? e.alcance ?? 'proposicion' : null))} cobertura_factual_minima=${evaluadas.filter((e) => e.valida && e.datos && e.ancla).length}`
 }
 
 // Bloque de texto de la respuesta con sus citas web (asociación real de la API).

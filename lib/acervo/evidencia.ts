@@ -22,7 +22,11 @@ import { buscarAcervo, coinciden, terminosDeConsulta, type FragmentoAcervo } fro
 // curricular específico del grado de destino).
 export type PiezaEvidencia = { clave: string; fragmento: FragmentoAcervo; extracto: string; complementaria?: boolean }
 export type ContextoEducativo = { nivel: 'preescolar' | 'primaria' | 'secundaria' | null; grado: number | null; fase: number | null }
-export type EvidenciaAcervo = { piezas: PiezaEvidencia[]; terminos: string[]; fase: number | null; contexto: ContextoEducativo; cicloVigente: string; ms: number; recuperados: number }
+// pertinencia: términos distintivos del tema en la recuperación, cuántos se
+// exigieron por pieza factual y cuántos fragmentos factuales con términos de la
+// consulta quedaron fuera por coincidir solo en términos genéricos.
+export type PertinenciaRecuperacion = { distintivos: string[]; requeridos: number; genericos: number }
+export type EvidenciaAcervo = { piezas: PiezaEvidencia[]; terminos: string[]; fase: number | null; contexto: ContextoEducativo; cicloVigente: string; ms: number; recuperados: number; pertinencia?: PertinenciaRecuperacion }
 
 // Generación educativa del turno (por lo que GENERA, no por quién la pidió):
 // conversación o material nuevo, planeación (no su aprobación), documento
@@ -257,6 +261,18 @@ export function terminosPresentes(fragmento: string, terminos: string[]): string
   return terminos.filter((x) => palabras.has(x) || [...palabras].some((p) => coinciden(x, p)))
 }
 
+// Términos DISTINTIVOS del tema dentro de la propia recuperación: los que
+// aparecen en pocos de los fragmentos recuperados (a lo sumo el 35 %). Los que
+// aparecen en casi todos («historia», «México», «independencia» en una consulta
+// de historia de México) no distinguen el tema. Las variantes legítimas
+// (singular/plural, formas de la palabra) cuentan igual (terminosPresentes).
+// Con menos de 4 fragmentos no hay base para distinguir: ninguno.
+export function terminosDistintivos(fragmentos: FragmentoAcervo[], terminos: string[]): string[] {
+  if (fragmentos.length < 4) return []
+  const tope = Math.max(1, Math.floor(fragmentos.length * 0.35))
+  return terminos.filter((t) => { const n = fragmentos.filter((f) => terminosPresentes(`${f.encabezado} ${f.texto}`, [t]).length).length; return n >= 1 && n <= tope })
+}
+
 // Extracto de hasta 900 caracteres alrededor del primer término pertinente.
 export function extracto(texto: string, terminos: string[], maximo = 900): string {
   const plano = texto.replace(/\s+/g, ' ').trim()
@@ -317,12 +333,20 @@ export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: strin
   ])
   const minimo = Math.min(2, terminos.length)
   const pertinentes = (lista: FragmentoAcervo[], n: number) => lista.filter((f) => terminosPresentes(`${f.encabezado} ${f.texto}`, terminos).length >= minimo).slice(0, n)
+  // Pertinencia factual: una pieza debe tener términos DISTINTIVOS del tema (al
+  // menos dos si la consulta los tiene, o el único que tenga); coincidir solo
+  // en términos genéricos no la hace pertinente (la consulta ya lleva primero
+  // el tema de Nivel0). Sin términos distintivos, la regla de siempre.
+  const distintivos = terminosDistintivos([...factual, ...curricular], terminos)
+  const requeridos = Math.min(2, distintivos.length)
+  const candidatos = pertinentes(factual, 12)
+  const conTema = requeridos ? candidatos.filter((f) => terminosPresentes(`${f.encabezado} ${f.texto}`, distintivos).length >= requeridos) : candidatos
   const piezas: PiezaEvidencia[] = [
-    ...priorizarPorNivel(pertinentes(factual, 12), terminos, contexto, 4, opciones.preferidas).map((f, i) => ({ clave: `E${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos)), ...(esPropio(f, contexto) ? {} : { complementaria: true }) })),
+    ...priorizarPorNivel(conTema, terminos, contexto, 4, opciones.preferidas).map((f, i) => ({ clave: `E${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos)), ...(esPropio(f, contexto) ? {} : { complementaria: true }) })),
     ...pertinentes(curricular, 2).map((f, i) => ({ clave: `C${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos), 1200) })),
   ]
   const recuperados = factual.length + curricular.length
-  return { piezas, terminos, fase, contexto, cicloVigente: cicloEscolarVigente(opciones.ahora), ms: Date.now() - t0, recuperados }
+  return { piezas, terminos, fase, contexto, cicloVigente: cicloEscolarVigente(opciones.ahora), ms: Date.now() - t0, recuperados, pertinencia: { distintivos, requeridos, genericos: candidatos.length - conTema.length } }
 }
 
 const anterior = (ciclo: string | null, vigente: string) => !!ciclo && ciclo < vigente
@@ -347,8 +371,8 @@ export function bloqueEvidenciaAcervo(e: EvidenciaAcervo): string {
     'EVIDENCIA EDUCATIVA DEL ACERVO VERIFICADO (fragmentos recuperados para este turno):',
     lineas.join('\n\n'),
     'Cómo usarla:',
-    '1. Apóyate en estos fragmentos para lo que afirmes del tema. Cuando uses información de un fragmento, escribe su clave ([E1], [C2]…) al final de la oración o del párrafo que AFIRMA ese dato. Usa SOLO las claves de esta lista, tal como aparecen: nunca crees otras ni las numeres por reactivo. En exámenes, cuestionarios y actividades, escribe la clave al final del renglón de la explicación de la respuesta (o del renglón de la respuesta correcta, si no hay explicación); nunca en una opción incorrecta ni en una pregunta. El sistema retira las claves del texto y presenta las fuentes debajo.',
-    '2. Cita un fragmento solo donde dice lo mismo que afirmas (no basta con que comparta palabras): las fechas, cifras, nombres y clasificaciones de esa oración, párrafo o reactivo deben estar en él.',
+    '1. Apóyate en estos fragmentos para lo que afirmes del tema. Cuando un fragmento DICE lo que afirmas, escribe su clave ([E1], [C2]…) al final de la oración o del párrafo que lo afirma. Usa SOLO las claves de esta lista, tal como aparecen: nunca crees otras ni las numeres por reactivo. En exámenes, cuestionarios y actividades, si citas, escribe la clave al final del renglón de la explicación de la respuesta (o del renglón de la respuesta correcta, si no hay explicación); nunca en una opción incorrecta ni en una pregunta. El sistema retira las claves del texto y presenta las fuentes debajo.',
+    '2. Cita un fragmento solo donde su extracto respalda realmente lo que afirmas (no basta con que comparta palabras o trate el mismo tema): las fechas, cifras, nombres y clasificaciones de esa oración, párrafo o reactivo deben estar en él. No cites para cubrir cada renglón: una afirmación SIN clave es correcta; una clave en una afirmación que el fragmento no dice es un error. Si ningún fragmento dice algo, escríbelo sin clave, con la misma precisión.',
     '3. Si un fragmento pertinente contradice lo que sabes, prevalece el fragmento, dentro de su contexto (tema, grado y edición). En contenidos, PDA, campos formativos y fase manda la autoridad curricular SEP [C…] y los datos del docente; una fuente factual nunca los sustituye.',
     '4. Lo que no esté en los fragmentos es conocimiento general: úsalo sin clave y con la misma precisión. Los ejemplos, aunque sean ilustrativos, deben ser correctos: un ejemplo didáctico nunca justifica un error.',
     '5. Una edición anterior al ciclo vigente es referencia, no la edición vigente: no la presentes como vigente.',

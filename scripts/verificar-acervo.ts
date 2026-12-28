@@ -23,7 +23,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { FuentesVerificadas, filasDeEnlaces } from '../components/Asistente/FuentesVerificadas'
 import { afirmacionesDe, analizarRiesgo, lineaPrecision, metricasPrecision, senalesDe } from '../lib/acervo/riesgo'
 import { descargarSeguro, lookupSeguro, type RespuestaCruda } from '../lib/vigilancia/descargaSegura'
-import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, contextoDelGrupo, contextoExplicito, contextoDeDestino, esPropio, gradoExplicito, grupoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
+import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, prepararEvidenciaAcervo, terminosDistintivos, contextoDelGrupo, contextoExplicito, contextoDeDestino, esPropio, gradoExplicito, grupoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, datosVerificables } from '../lib/acervo/citas'
 import { claseDeFuente as claseDeFuente17, fuentesConEnlace, leerFuenteConfirmada } from '../lib/asistente/fuentesConfirmadas'
 import { anclasDeCitas, anclasPorFuente, anclasVigentes, combinarFuentes, datosLocalizados, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, renglonesDe, renglonesEstructurales, resumenDeEvidencias, normalizarRenglon, MAXIMO_FUENTES } from '../lib/acervo/anclas'
@@ -250,7 +250,7 @@ verificar(/userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocu
       && validas.some((e) => e.oracion.startsWith('El 24 de febrero de 1821, Iturbide')) && validas.some((e) => e.oracion.startsWith('Las Tres Garantías')) && validas.some((e) => e.oracion.startsWith('Iturbide y Juan O')) && validas.some((e) => e.papel === 'clave' && e.oracion.startsWith('9.'))
       && real.evaluadas.filter((e) => /28 de septiembre|Acta de Independencia/.test(e.oracion)).every((e) => !e.valida),
     '15a. Caso real (páginas de la SEP mostradas en T1): explicaciones de R1, R3 y R7, la clave y la respuesta correcta de R9 (proposición con su enunciado) quedan respaldadas; R10 no (la página dice «al día siguiente», no la fecha): la coincidencia localiza, el verificador decide')
-  verificar(/^candidatas=web_inspeccion:16 validas=web_inspeccion:10 papeles=correcta:4,explicacion:8,clave:4 rechazos=dato_sin_respaldo:6 anclas=10$/.test(resumenDeEvidencias(real.evaluadas)) && !/Iturbide|Iguala|1821/.test(resumenDeEvidencias(real.evaluadas)),
+  verificar(/^candidatas=web_inspeccion:16 validas=web_inspeccion:10 papeles=correcta:4,explicacion:8,clave:4 rechazos=dato_sin_respaldo:6 anclas=10 precision_citas=0\/0 alcance=[a-z]+:\d+(?:,[a-z]+:\d+)* cobertura_factual_minima=\d+$/.test(resumenDeEvidencias(real.evaluadas)) && !/Iturbide|Iguala|1821/.test(resumenDeEvidencias(real.evaluadas)),
     '15b. Telemetría estructural: candidatas y válidas por procedencia, papeles, motivos de rechazo y anclas, solo con conteos')
   // T2 real: cambiar el distractor a) del reactivo 10 conserva ambas fuentes.
   const T2 = T.replace('a) El Plan de Iguala', 'a) La Constitución de Cádiz')
@@ -436,8 +436,8 @@ const pMal = validarCitas([{ clave: 'E1', oracion: 'Los gases se comprimen fáci
 const rMal = validarCitas([{ clave: 'E1', oracion: '1. ¿Quién promulgó el Plan de Iguala en 1820?' }], [pieza('E1', IGUALA)])
 verificar(pOk.validas.has('E1') && !pMal.validas.size && /250/.test(pMal.descartadas[0].motivo) && !rMal.validas.size,
   '10f. Un párrafo citado se valida oración por oración: un dato de otra oración del párrafo sin respaldo descarta la cita; un reactivo con año erróneo también')
-verificar(/Cuando uses información de un fragmento, escribe su clave/.test(bloque) && /al final de la oración o del párrafo que AFIRMA ese dato/.test(bloque) && /Usa SOLO las claves de esta lista, tal como aparecen: nunca crees otras/.test(bloque)
-    && /al final del renglón de la explicación de la respuesta/.test(bloque) && /nunca en una opción incorrecta ni en una pregunta/.test(bloque) && /prevalece el fragmento, dentro de su contexto/.test(bloque) && !/SOLO si/.test(bloque),
+verificar(/Cuando un fragmento DICE lo que afirmas, escribe su clave/.test(bloque) && /al final de la oración o del párrafo que lo afirma/.test(bloque) && /Usa SOLO las claves de esta lista, tal como aparecen: nunca crees otras/.test(bloque)
+    && /si citas, escribe la clave al final del renglón de la explicación de la respuesta/.test(bloque) && /nunca en una opción incorrecta ni en una pregunta/.test(bloque) && /prevalece el fragmento, dentro de su contexto/.test(bloque) && !/SOLO si/.test(bloque),
   '10g. Instrucción de cita en positivo: en la oración o párrafo que afirma el dato; en materiales, en la explicación (o la respuesta correcta), nunca en una opción incorrecta ni en una pregunta; solo claves de la lista; prioridad de la evidencia pertinente')
 verificar(/con claridad y naturalidad, sin muletillas de duda/.test(INSTRUCCION_PRECISION_EDUCATIVA) && /excepción relevante/.test(INSTRUCCION_PRECISION_EDUCATIVA) && INSTRUCCION_PRECISION_EDUCATIVA.length < 800
   && /Precisión en TODA generación educativa \(con o sin acervo\)\.\n\s+contextoEnriquecido \+= `\\n\\n\$\{INSTRUCCION_PRECISION_EDUCATIVA\}`/.test(readFileSync('app/api/chat/route.ts', 'utf8')) && /una sola respuesta defendible/.test(INSTRUCCION_PRECISION_EDUCATIVA),
@@ -666,6 +666,49 @@ verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejec
   const conCorte = combinarFuentes([{ ...f, anclas: [...(f.anclas ?? [])] }] as never, [{ ...f, anclasConDato: undefined, datosEn: undefined }] as never).fuentes[0] as typeof f
   verificar(!!h && JSON.stringify(h.datosEn) === '[6]' && h.anclasConDato?.length === 1 && claseDeFuente17(h) === 'el dato del reactivo 6 aparece en esta fuente' && claseDeFuente17(conCorte) === 'un dato concreto del contenido aparece en esta fuente',
     '17c. Ediciones: la fuente heredada conserva el dato con su ancla y lo renumera (el reactivo 5 pasa a ser el 6); al fusionarse con una versión histórica sin ubicación, el dato deja de atribuirse a un reactivo')
+}
+
+// ============================================================
+// 18. Precisión de evidencia: examen real de la Independencia (24-dic, 23:28 UTC)
+//     RECONSTRUIDO (scripts/fixtures/acervo/r51-independencia-reconstruido.json):
+//     no conserva las marcas [E#] originales del modelo; la relación cita-clave
+//     de cada prueba es una hipótesis explícita.
+// ============================================================
+{
+  const R = JSON.parse(readFileSync('scripts/fixtures/acervo/r51-independencia-reconstruido.json', 'utf8')) as { terminos: string[]; piezas: Record<string, string>; explicaciones: { reactivo: number; explicacion: string }[]; factual: PiezaEvidencia['fragmento'][]; curricular: PiezaEvidencia['fragmento'][]; texto_entregado: string }
+  const fragDe = (k: string) => R.factual.find((f) => `${f.identidad}@${f.pagina}` === R.piezas[k])!
+  const P = (k: string): PiezaEvidencia => ({ clave: k, extracto: '', fragmento: fragDe(k) })
+  const exp = (n: number) => R.explicaciones.find((e) => e.reactivo === n)!.explicacion
+  const una = (k: string, n: number, piezas = [P(k)]) => validarCitas([{ clave: k, oracion: exp(n) }], piezas).porCita[0]
+  const r1 = una('E2', 1), r9 = una('E2', 9)
+  verificar(r1.valida && r1.alcance === 'proposicion', '18a. R1 (24 de febrero de 1821, Iturbide, Plan de Iguala) con E2 (Nuestros saberes 5.º p. 220): respaldo de la proposición')
+  verificar(r9.valida && r9.alcance === 'datos' && !una('E2', 9, [{ ...P('E2'), fragmento: { ...fragDe('E2'), texto: fragDe('E2').texto.replace('de ese año', 'de 1822') } }]).valida,
+    '18b. R9 con E2: la fecha de consumación («27 de septiembre de ese año» + 1821 de la oración anterior) se respalda SOLO como dato (alcance «datos»: la llegada del Ejército Trigarante no queda respaldada); con otro año, rechazo')
+  const r3 = una('E1', 3), r6 = una('E3', 6), r1e4 = una('E4', 1)
+  verificar(!r3.valida && !r6.valida && !r1e4.valida && /dato sin respaldo/.test(r1e4.motivo ?? ''),
+    '18c. Rechazos correctos: las Tres Garantías con E1 (Porfiriato), la bandera Trigarante con E3 (símbolos patrios actuales) y el 24 de febrero con E4 (p. 217, sin ese dato)')
+  verificar(validarCitas([{ clave: 'E8', oracion: exp(1) }], [P('E1'), P('E2'), P('E3'), P('E4')]).porCita[0].motivo === 'clave inexistente', '18d. Clave inexistente (E8): rechazo')
+  const ambigua = (previa: string) => validarCitas([{ clave: 'E1', oracion: 'El acta de independencia se firmó el 28 de septiembre de 1821.' }], [{ clave: 'E1', extracto: '', fragmento: { ...fragDe('E2'), texto: `${previa} El acta de independencia se firmó el 28 de septiembre de ese año.` } }]).porCita[0]
+  verificar(ambigua('La guerra inició en 1810 y terminó en 1821.').valida === false && ambigua('La guerra terminó tras once años de lucha.').valida === false && ambigua('La guerra terminó en 1821.').valida === true,
+    '18e. Referencia temporal: «ese año» solo se resuelve con el ÚNICO año de la oración inmediatamente anterior; con dos años o ninguno, rechazo')
+  // Independencia por cita: E2 respalda R1 y no R4; R1 conserva su respaldo y su ancla, R4 no se ancla.
+  const ev = (k: string, n: number) => ({ clave: k, fuente: R.piezas[k], procedencia: 'acervo' as const, oracion: exp(n), respaldo: `${fragDe(k).encabezado} ${fragDe(k).texto}` })
+  const ind = evaluarEvidencias([ev('E2', 1), ev('E2', 4)], R.texto_entregado)
+  verificar(ind.evaluadas[0].valida && !!ind.evaluadas[0].ancla && ind.evaluadas[0].datos === true && !ind.evaluadas[1].valida && !ind.evaluadas[1].ancla && ind.anclasPorClave.get('E2')?.length === 1,
+    '18f. Cada relación afirmación-evidencia vale por sí misma: la cita válida de E2 (R1) conserva respaldo y ancla aunque otra cita de E2 (R4) falle; la fallida no se ancla ni se respalda')
+  const resumen = resumenDeEvidencias(ind.evaluadas)
+  verificar(/precision_citas=1\/2/.test(resumen) && /alcance=proposicion:1/.test(resumen) && /cobertura_factual_minima=1/.test(resumen),
+    `18g. Métricas separadas: precisión de citas, alcance de lo aceptado y cobertura factual MÍNIMA (cota inferior, nunca «comprobada») («${resumen.slice(resumen.indexOf('precision'))}»)`)
+  // Pertinencia de la recuperación (los 16 fragmentos reales de buscar_acervo).
+  const distintivos = terminosDistintivos([...R.factual, ...R.curricular], R.terminos)
+  const sb = { rpc: async (_: string, a: { p_autoridad: string }) => ({ data: a.p_autoridad === 'factual' ? R.factual : R.curricular, error: null }) } as never
+  const e = await prepararEvidenciaAcervo(sb, 'Hazme un examen de historia sobre la Independencia de México: Plan de Iguala, las Tres Garantías y la consumación', { faseGrupo: 4, curricular: true })
+  const factuales = e?.piezas.filter((p) => p.clave.startsWith('E')).map((p) => `${p.fragmento.identidad}@${p.fragmento.pagina}`) ?? []
+  verificar(distintivos.join(',') === 'plan,iguala,tres,garantias,consumacion' && factuales.sort().join(',') === 'edu:sep:nuestros-saberes-5@217,edu:sep:nuestros-saberes-5@220' && e?.pertinencia?.requeridos === 2 && (e?.pertinencia?.genericos ?? 0) > 0,
+    `18h. Pertinencia: «historia», «México» e «independencia» no distinguen el tema; solo las páginas del Plan de Iguala (NS5 pp. 217 y 220) entran como evidencia factual; el Porfiriato (NS6 p. 200) y los símbolos patrios (NS2 p. 152) quedan fuera («${factuales.join(' ')}»)`)
+  const bloqueTexto = e ? bloqueEvidenciaAcervo(e) : ''
+  verificar(bloqueTexto.includes('una afirmación SIN clave es correcta') && bloqueTexto.includes('No cites para cubrir cada renglón') && bloqueTexto.includes('si citas, escribe la clave'),
+    '18i. Instrucción contra la sobrecitación: citar solo donde el extracto respalda; una afirmación sin clave es correcta')
 }
 
 console.log('')

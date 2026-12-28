@@ -10,14 +10,18 @@
 //   - validarCitas: una fuente se presenta solo si el modelo la citó Y la cita
 //     pasa comprobaciones deterministas: la clave existe en el paquete del
 //     turno; cada fecha, año o cifra de CADA oración de la unidad citada
-//     aparece en UNA MISMA ORACIÓN del fragmento que comparte con esa oración
-//     al menos dos palabras de contenido (citar un párrafo nunca respalda un
-//     dato del párrafo que el fragmento no contiene) (un dato de otro hecho del mismo fragmento no
-//     cuenta: «1820» de otra oración no respalda «Plan de Iguala, 1820»); y
-//     la oración comparte con el fragmento al menos dos palabras de
-//     contenido. Estas comprobaciones son NECESARIAS, no suficientes: la
-//     correspondencia de sentido la juzga el modelo al citar; el sistema
-//     nunca rotula una afirmación como «comprobada».
+//     aparece en UNA MISMA ORACIÓN del fragmento (o en su antecedente temporal
+//     inequívoco: «ese año» con un solo año en la oración anterior) que
+//     comparte con esa oración al menos dos palabras de contenido (un dato de
+//     otro hecho del mismo fragmento no cuenta: «1820» de otra oración no
+//     respalda «Plan de Iguala, 1820»); y cada oración tiene en el fragmento
+//     una oración PERTINENTE que comparte al menos dos palabras de contenido y
+//     el 30 % de las suyas (nunca palabras dispersas por todo el fragmento).
+//     Con los datos respaldados pero sin oración pertinente, la cita vale solo
+//     para los datos (alcance «datos»). Cada cita vale por sí misma. Estas
+//     comprobaciones son NECESARIAS, no suficientes: la correspondencia de
+//     sentido la juzga el modelo al citar; el sistema nunca rotula una
+//     afirmación como «comprobada».
 //   - fuentesDeCitas: una fuente por documento y página, con enlace directo.
 
 import type { FuenteAcervo } from '@/lib/asistente/fuentesConfirmadas'
@@ -111,32 +115,68 @@ export const raiz = (w: string) => w.slice(0, 5)
 
 export type ResultadoCitas = { fuentes: FuenteAcervo[]; validas: string[]; descartadas: { clave: string; motivo: string }[] }
 
-export function validarCitas(citas: Cita[], piezas: PiezaEvidencia[]): { validas: Map<string, PiezaEvidencia>; descartadas: { clave: string; motivo: string }[] } {
+// Referencia temporal acotada en una oración del fragmento («ese año», «dicho
+// año», «ese mismo año», «aquel año»): se resuelve SOLO con el único año de la
+// oración inmediatamente anterior del mismo fragmento; sin año o con varios, es
+// ambigua y no aporta ningún año.
+const REFERENCIA_ANIO = /\b(?:ese|dicho|aquel)(?: mismo)? ano\b/
+const anios = (t: string) => [...new Set(t.match(/\b(?:1\d{3}|20\d{2})\b/g) ?? [])]
+// Proporción de las palabras de contenido de la oración citada que debe tener
+// la oración PERTINENTE del fragmento (al menos dos). Coincidencia léxica:
+// necesaria, nunca prueba de sentido.
+const PROPORCION_PERTINENTE = 0.3
+const umbralPertinente = (n: number) => Math.max(Math.min(2, n), Math.ceil(n * PROPORCION_PERTINENTE))
+// alcance: «proposicion» (la oración pertinente cubre la afirmación) o «datos»
+// (solo las fechas, años o cifras de la afirmación están respaldados; lo demás
+// de esa oración no se da por respaldado).
+export type ValidezCita = { clave: string; valida: boolean; alcance: 'proposicion' | 'datos' | null; motivo: string | null }
+export function validarCitas(citas: Cita[], piezas: PiezaEvidencia[]): { validas: Map<string, PiezaEvidencia>; descartadas: { clave: string; motivo: string }[]; porCita: ValidezCita[] } {
   const porClave = new Map(piezas.map((p) => [p.clave, p]))
   const validas = new Map<string, PiezaEvidencia>()
   const descartadas: { clave: string; motivo: string }[] = []
-  const fallidas = new Set<string>()
+  const porCita: ValidezCita[] = []
+  const rechazar = (c: Cita, motivo: string) => { descartadas.push({ clave: c.clave, motivo }); porCita.push({ clave: c.clave, valida: false, alcance: null, motivo }) }
   for (const c of citas) {
     const pieza = porClave.get(c.clave)
-    if (!pieza) { descartadas.push({ clave: c.clave, motivo: 'clave inexistente' }); continue }
+    if (!pieza) { rechazar(c, 'clave inexistente'); continue }
     const fuente = normal(`${pieza.fragmento.encabezado} ${pieza.fragmento.texto}`).replace(/\s+/g, ' ')
-    const oracionesFuente = fuente.split(/(?<=[.!?;])\s+/).map((o) => ({ texto: o, raices: new Set([...palabras(o)].map(raiz)) }))
-    // Cada oración de la unidad con datos: respaldo en una misma oración del fragmento.
-    let ausente: string | undefined
-    for (const oracion of c.oracion.split(/(?<=[.!?;…])\s+/)) {
-      const propias = [...palabras(oracion)].map(raiz)
-      ausente = datosVerificables(oracion).filter((d) => !c.datosPropios?.includes(d)).find((d) => !oracionesFuente.some((o) => o.texto.includes(d) && propias.filter((w) => o.raices.has(w)).length >= Math.min(2, propias.length)))
-      if (ausente) break
+    const oraciones = fuente.split(/(?<=[.!?;])\s+/).map((texto) => ({ texto, raices: new Set([...palabras(texto)].map(raiz)) }))
+    // Contexto de cada oración del fragmento: ella misma o, si tiene una
+    // referencia temporal resuelta, ella con su antecedente (y el año que aporta).
+    const contextos = oraciones.map((o, i) => {
+      const previa = oraciones[i - 1]
+      const resuelto = REFERENCIA_ANIO.test(o.texto) && !anios(o.texto).length && previa && anios(previa.texto).length === 1 ? anios(previa.texto)[0] : null
+      return { texto: o.texto, raices: resuelto ? new Set([...o.raices, ...previa.raices]) : o.raices, anio: resuelto }
+    })
+    let motivo: string | null = null
+    let alcance: 'proposicion' | 'datos' = 'proposicion'
+    const unidad = c.oracion.split(/(?<=[.!?;…])\s+/).map((oracion) => {
+      const propias = [...new Set([...palabras(oracion)].map(raiz))]
+      const comparte = (r: Set<string>) => propias.filter((w) => r.has(w)).length
+      return { propias, comparte, datos: datosVerificables(oracion).filter((d) => !c.datosPropios?.includes(d)), pertinente: !propias.length || contextos.some((x) => comparte(x.raices) >= umbralPertinente(propias.length)) }
+    })
+    // Primero los datos de TODAS las oraciones: cada dato, en UNA oración del
+    // fragmento (o con su antecedente temporal resuelto) que comparte al menos
+    // dos palabras de contenido con la oración que lo afirma.
+    for (const o of unidad) {
+      const ausente = o.datos.find((d) => !contextos.some((x) => (x.texto.includes(d) || x.anio === d) && o.comparte(x.raices) >= Math.min(2, o.propias.length)))
+      if (ausente) { motivo = `dato sin respaldo en una misma oración del fragmento: ${ausente}`; break }
     }
-    if (ausente) { fallidas.add(c.clave); descartadas.push({ clave: c.clave, motivo: `dato sin respaldo en una misma oración del fragmento: ${ausente}` }); continue }
-    const enFuente = new Set([...palabras(fuente)].map(raiz))
-    const comunes = [...palabras(c.oracion)].filter((w) => enFuente.has(raiz(w)))
-    if (comunes.length < 2) { fallidas.add(c.clave); descartadas.push({ clave: c.clave, motivo: 'oración sin relación con el fragmento' }); continue }
+    // Después, la oración pertinente: sin datos, es indispensable; con datos
+    // respaldados pero sin oración pertinente, la cita vale solo para los datos.
+    if (!motivo) for (const o of unidad) {
+      if (o.pertinente) continue
+      if (o.datos.length) { alcance = 'datos'; continue }
+      motivo = 'oración sin relación con el fragmento'
+      break
+    }
+    if (motivo) { rechazar(c, motivo); continue }
+    // Cada relación afirmación-evidencia vale por sí misma: una cita fallida de
+    // la misma clave no anula esta (y esta no respalda a aquella).
     validas.set(c.clave, pieza)
+    porCita.push({ clave: c.clave, valida: true, alcance, motivo: null })
   }
-  // Una clave con alguna cita fallida no se presenta (no se respalda a medias).
-  for (const k of fallidas) validas.delete(k)
-  return { validas, descartadas }
+  return { validas, descartadas, porCita }
 }
 
 // Datos LOCALIZADOS (lib/acervo/anclas.ts, datosLocalizados): anclas cuyo

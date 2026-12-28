@@ -2562,7 +2562,7 @@ ${partes.claves}` : partes.reactivos
             // La precisión ya va en todo turno educativo (arriba); aquí solo la evidencia.
             if (bloqueAcervo) contextoEnriquecido += `\n\n${bloqueAcervo}`
             caracteresEvidencia = bloqueAcervo.length
-            console.log(`[ACERVO] intencion=${clasificacion.intencion_principal} fase=${evidenciaAcervo?.fase ?? '-'} terminos=${evidenciaAcervo?.terminos.join(',') ?? '-'} recuperados=${evidenciaAcervo?.recuperados ?? 0} piezas=${evidenciaAcervo?.piezas.map((x) => `${x.clave}:${x.fragmento.identidad}${x.fragmento.pagina ? `@${x.fragmento.pagina}` : ''}${x.complementaria ? '(complementaria)' : ''}`).join(',') || '-'} caracteres=${bloqueAcervo.length} ms=${evidenciaAcervo?.ms ?? 0}`)
+            console.log(`[ACERVO] intencion=${clasificacion.intencion_principal} fase=${evidenciaAcervo?.fase ?? '-'} terminos=${evidenciaAcervo?.terminos.join(',') ?? '-'} recuperados=${evidenciaAcervo?.recuperados ?? 0} piezas=${evidenciaAcervo?.piezas.map((x) => `${x.clave}:${x.fragmento.identidad}${x.fragmento.pagina ? `@${x.fragmento.pagina}` : ''}${x.complementaria ? '(complementaria)' : ''}`).join(',') || '-'} caracteres=${bloqueAcervo.length} ms=${evidenciaAcervo?.ms ?? 0} pertinencia=distintivos:${evidenciaAcervo?.pertinencia?.distintivos.join('+') || '-'},requeridos:${evidenciaAcervo?.pertinencia?.requeridos ?? 0},genericos_descartados:${evidenciaAcervo?.pertinencia?.genericos ?? 0}`)
           } catch (e) {
             evidenciaAcervo = null
             console.error('[ACERVO] sin evidencia (falla de recuperación):', (e as Error).message)
