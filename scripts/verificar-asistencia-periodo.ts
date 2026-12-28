@@ -186,6 +186,16 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const otroGrupo = await enviar('¿Y quién tiene más?', { historial: h2, fuentesReferidas: [{ ...(cont.fuentes[0] as object), grupoId: 'g-otro' }] })
   verificar(otroGrupo.ia >= 1, '4c. Un referente de otro grupo no se hereda: pasa por Nivel 0')
 
+  // ---------- 4d. Concordancia del resumen de un día (prueba real 27-nov) ----------
+  {
+    const { textoAsistenciaGrupo } = await import('../lib/asistencia/textoAsistencia')
+    const dia = (presentes: string[], faltas: string[], retardos: string[], justificadas: string[] = []) => textoAsistenciaGrupo({ periodo: { tipo: 'dia', desde: '2026-11-27', hasta: '2026-11-27', etiqueta: 'el viernes 27 de noviembre' }, alumnos: [], fechasConRegistro: ['2026-11-27'], cobertura: 'completa', alumnosIncompletos: 0, diasHabiles: null, ultimoRegistro: null, porDia: { presentes, faltas, retardos, justificadas, sinRegistro: [] } } as never, { categoria: null, nivel: null, ranking: false }, presentes.length + faltas.length + retardos.length)
+    const uno = dia(['Ana'], ['Beto'], [])
+    const varios = dia(['Ana', 'Caro'], ['Beto', 'Dani'], ['Eva', 'Fer'], ['Gil'])
+    verificar(uno.startsWith('El viernes 27 de noviembre: 1 presente, 1 falta, 0 retardos.') && uno.includes('Faltaron: Beto.') && varios.includes('2 presentes, 2 faltas, 2 retardos, 1 justificada'),
+      `4d. Resumen de un día con singular y plural correctos («${uno.slice(0, 60)}…»); consultas y cálculos sin cambios`)
+  }
+
   // ---------- 5. Fallback seguro (pasa por Nivel 0; la herramienta aclara) ----------
   const N0_GRUPO = { intencion_principal: 'consultar_asistencia_grupo', nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, nivel_detalle_asistencia_grupo: 'nombres', categoria_asistencia_grupo: 'faltas' }
   const dos = await enviar('¿Quién faltó este mes y el pasado?', {}, N0_GRUPO)

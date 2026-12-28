@@ -20,7 +20,7 @@
 // edición completa); dependencia no comprobable → documento vigente intacto.
 
 import { aplicarParches, conservaFuera, huellaDe, validarParches, type Parche, type Rango } from './parches'
-import { type ResolucionPuntaje, racionalDeLectura, cocienteRacional as cocienteRacionalExacto, type SolicitudPuntaje, lineaPuntajeCanonico, modeloDePuntaje, resolverSolicitudPuntaje, valorDeRacional, cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, sonIncisosAbiertos, type Reactivo } from '../verificacion/reactivos'
+import { type ResolucionPuntaje, racionalDeLectura, cocienteRacional as cocienteRacionalExacto, type SolicitudPuntaje, lineaPuntajeCanonico, modeloDePuntaje, resolverSolicitudPuntaje, valorDeRacional, cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, renglonesDeSolucion, sonIncisosAbiertos, type Reactivo } from '../verificacion/reactivos'
 import { corregirClave, reescribirClave } from '../verificacion/correccion'
 import { criterioDeDefecto, JERARQUIA_INSTRUCCIONES } from '../verificacion/criterios'
 import { aceptarReparacion, dependenciaDeSustitucion, llamarModeloReparacion, MODELO_REPARACION, opcionesSolicitadas, repararReactivoProgramatico, residualesDe, type DefectoReparable, type ResultadoReparacion } from '../verificacion/reparacion'
@@ -189,6 +189,9 @@ export type PlanEdicion = {
   // (número FINAL → formato pedido): solo ese reactivo puede dejar su formato
   // y la cantidad de opciones, y solo hacia el formato pedido.
   formatos?: Record<number, FormatoSolicitado>
+  // El docente pidió expresamente respuestas, soluciones o la clave en esta
+  // edición: los reactivos generados pueden incorporarlas aunque no las tuvieran.
+  respuestasSolicitadas?: true
 }
 export type DecisionEdicion =
   | { via: 'completa' }
@@ -843,7 +846,8 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   const pedido = opciones.mensaje ? formatoSolicitado(opciones.mensaje) : null
   const sustituidos = [...new Set(cambios.filter((c) => c.operacion === 'sustituir' || c.operacion === 'reformular').flatMap((c) => c.objetivo).filter((o) => /^R\d+$/.test(o)).map((o) => Number(o.slice(1))))]
   const formatos = pedido && sustituidos.length === 1 && !cambios.some((c) => c.objetivo.includes('documento')) ? { [final(sustituidos[0])]: pedido } : null
-  return { via: 'parches', plan: { ...(opciones.porZonas && mapa.motivo === 'numeracion' ? { numeracionLibre: true } : {}), huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, valorQ, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales, ...(delDocente.length ? { delDocente: delDocente.map(final) } : {}), ...(formatos ? { formatos } : {}) } }
+  const conRespuestas = !!opciones.mensaje && respuestasSolicitadas(opciones.mensaje)
+  return { via: 'parches', plan: { ...(opciones.porZonas && mapa.motivo === 'numeracion' ? { numeracionLibre: true } : {}), huella: mapa.huella, cambios, parches: finales, generar, dependencias: [...dependencias], reactivos, valor, valorQ, corregidos: corregidos.map(final), fusiones, mencionadas, permitidos: permitidosFinales, defectos: [...defectosObjetivo].map(([k, d]) => ({ numero: final(k), ...d })), protegidas: protegidasFinales, ...(delDocente.length ? { delDocente: delDocente.map(final) } : {}), ...(formatos ? { formatos } : {}), ...(conRespuestas ? { respuestasSolicitadas: true as const } : {}) } }
 }
 
 // Zona de reactivo con su número de cabecera cambiado (null si no se puede
@@ -1092,6 +1096,13 @@ function renglonDeClave(texto: string, inicio: number, de: number, a: number): s
   const renglon = texto.slice(inicio, fin < 0 ? texto.length : fin).trimEnd()
   return de === a ? renglon : renglon.replace(new RegExp(`\\b${de}\\b`), String(a))
 }
+// El docente pide expresamente respuestas, soluciones o la clave en la edición
+// («agrégale la respuesta», «con su solución», «incluye la clave»).
+export const respuestasSolicitadas = (mensaje: string) => {
+  const n = mensaje.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  return /\b(?:con|incluye|incluir|agrega|agregale|agregar|anade|anadele|pon|ponle|escribe|muestra|y)\s+(?:(?:su|sus|la|las|el|los|una|un)\s+)?(?:respuestas?(?:\s+correctas?)?|soluci(?:on|ones)|solucionario|claves?(?:\s+de\s+respuestas?)?)\b/.test(n)
+}
+
 // --- Cambio de formato explícito de un reactivo ---
 // El docente nombra UN formato de reactivo para la sustitución («por uno de
 // completar una tabla», «conviértela en verdadero o falso»). Dos formatos a la
@@ -1134,6 +1145,9 @@ function cumpleFormato(f: FormatoSolicitado, r: Reactivo, generado: string): boo
 function validarEdicion(original: string, final: string, plan: PlanEdicion, fragmentos: Record<string, string>): string | null {
   // Texto generado para la zona del reactivo (incluye tablas y renglones que el lector no asigna al reactivo).
   const generadoDe = (num: number) => plan.generar.filter((g) => g.numero === num).map((g) => fragmentos[g.unidad] ?? '').join('\n')
+  // Texto original de las zonas del reactivo (número ORIGINAL), para compararlo con lo generado.
+  const originalDe = (num: number) => { const zs = zonasDeReactivos(original).filter((z) => z.numero === num); return zs.length ? zs.map((z) => original.slice(z.inicio, z.fin)).join('\n') : plan.generar.filter((g) => g.numero !== undefined && mapaNumero(g.numero) === num).map((g) => original.slice(g.inicio, g.fin)).join('\n') }
+  const mapaNumero = (final: number) => plan.reactivos?.mapeo.find(([, y]) => y === final)?.[0] ?? final
   const ea = estructuraDe(original)
   const ef = estructuraDe(final)
   const n = ea.reactivos.length
@@ -1169,6 +1183,10 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
       // abierto (sonIncisosAbiertos) no son opciones de selección.
       const formato = plan.formatos?.[b] ?? null
       if (formato && !cumpleFormato(formato, rn, generadoDe(b))) return `formato:pedido=${formato.formato} reactivo=${b}`
+      // Contenido del alumno: un reactivo que no tenía respuestas, soluciones ni
+      // explicación no las recibe sin que el docente las pida (las claves docentes
+      // de un examen ya existen en el original y se conservan como siempre).
+      if (!plan.respuestasSolicitadas && ro.claves.length === 0 && renglonesDeSolucion(originalDe(a)) === 0 && renglonesDeSolucion(generadoDe(b)) > 0) return `respuestas_no_solicitadas:reactivo=${b}`
       if (!formato && ro.opciones.size && !sonIncisosAbiertos(ro) && (rn.opciones.size < 2 || (!permitido?.includes('opciones') && rn.opciones.size !== ro.opciones.size))) return 'opciones'
       if (rn.apariciones && rn.apariciones.length !== rn.opciones.size) return 'opciones'
       if (!libre('enunciado') && rn.enunciado.trim() !== ro.enunciado.trim()) return 'contexto_modificado'
@@ -1395,11 +1413,15 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
       : `${zonaPregunta ? `Las opciones de la pregunta ${num} no cambian` : `La pregunta ${num} no cambia${g.contexto ? ' (se muestra como contexto)' : ''}`}: la letra debe ser una de sus opciones actuales.`
     return `Escribe la respuesta correcta y su explicación de la pregunta ${num}. ${formato} ${letra}`
   }
+  // Reactivo que hoy no tiene respuesta, solución ni explicación (contenido del
+  // alumno) y sin petición expresa del docente: no se le agregan.
+  const sinRespuestas = (num: number) => !plan.respuestasSolicitadas && !reactivosCanonicos.find((r) => r.numero === original(num))?.claves.length && renglonesDeSolucion(zonasDeReactivos(texto).filter((z) => z.numero === original(num)).map((z) => texto.slice(z.inicio, z.fin)).join('\n')) === 0
   const instruccionReactivo = (g: ZonaPorGenerar, agrupada: boolean): string => {
     const num = g.numero!
     const nuevas = opcionesNuevas(num) && claveLibre(num)
     const respuesta = agrupada
       ? `. SIN su respuesta: la respuesta va en la zona R${num}.clave${zonaDe(num, '.clave') && nuevas ? ' y debe corresponder a las opciones que escribas aquí' : ''}`
+      : sinRespuestas(num) ? ', sin respuestas, soluciones ni explicaciones: es contenido para el alumno (conserva o escribe solo sus espacios de respuesta)'
       : `, con su respuesta correcta y su explicación como la actual${nuevas ? ', correspondientes a las opciones que escribas' : ''}`
     const formato = plan.formatos?.[num]
     if (formato) return `Escribe el reactivo ${num} completo con el número ${num}, ahora como ${NOMBRE_FORMATO[formato.formato]}${formato.opciones ? ` con ${formato.opciones} opciones` : ''}, que es el formato que pidió el docente${FORMATO_SIN_OPCIONES.has(formato.formato) ? ', sin opciones con letra' : ''}${respuesta}.`

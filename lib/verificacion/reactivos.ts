@@ -413,6 +413,22 @@ export function estructuraDe(texto: string): Estructura {
 }
 export const reactivosDe = (texto: string): Reactivo[] => estructuraDe(texto).reactivos
 
+// Renglones de SOLUCIÓN (contenido para el docente): «Respuesta correcta: …»,
+// «Respuestas correctas:», «Solución(es):», «Solucionario», «Clave(s) de
+// respuestas», «Explicación: …». Un espacio de respuesta para el alumno
+// («Respuesta: ______», «Respuesta:» sola) no es solución.
+const ROTULO_SOLUCION = /^\s*(?:[✅✔️☑️🔑]\uFE0F?\s*)?(respuestas?(?:\s+(?:correctas?|esperadas?))?|soluci[oó]n(?:es)?|solucionario|claves?(?:\s+de\s+(?:las\s+)?respuestas?)?|explicaci[oó]n|justificaci[oó]n)\s*:?\s*(.*)$/iu
+export function renglonesDeSolucion(texto: string): number {
+  return texto.split('\n').filter((l) => {
+    const m = l.match(ROTULO_SOLUCION)
+    if (!m || (!/:/.test(l) && !/^soluci|^clave|^solucionario/i.test(m[1]))) return false
+    const valor = m[2].trim()
+    if (valor) return !VACIO.test(valor)
+    // Rótulo sin valor: solo es solución si es un encabezado de respuestas (no el espacio «Respuesta:»).
+    return /^(?:respuestas?\s+(?:correctas?|esperadas?)|respuestas|soluci[oó]n(?:es)?|solucionario|claves?)/i.test(m[1])
+  }).length
+}
+
 // Incisos de un ejercicio ABIERTO, no opciones de selección: el reactivo no
 // tiene clave y CADA renglón con letra lleva su propio espacio de respuesta
 // («a) 3/6 y 1/2 → ¿Son equivalentes? ____»). Sin esa evidencia completa, las

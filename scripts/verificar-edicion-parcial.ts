@@ -669,6 +669,30 @@ verificar(detalles.every((d) => d.ok), '21e. Claves inválidas → rechazo segur
   const sinClave = conMensaje(SS, S3, PEDIDO, `@@ZONA:R3@@\n${P3}\n@@ZONA:R3.clave@@\nJúpiter es el planeta más grande del Sistema Solar; su masa equivale a más de dos veces la suma de todos los demás planetas juntos.`)
   verificar('motivo' in conLetra && conLetra.motivo === 'claves' && 'motivo' in sinClave && !('texto' in sinClave),
     '24k. Clave agrupada incoherente con el nuevo formato (letra de una opción que ya no existe) o sin respuesta: rechazo seguro')
+
+  // 25. Contenido del alumno sin soluciones no solicitadas (prueba real 17:32).
+  const REAL_1732 = '2. Completa la tabla escribiendo la fracción equivalente que falta. Multiplica o divide el numerador y el denominador por el mismo número.\n\nFracción dada | Operación | Fracción equivalente\n1/2 | × 3 | ___/___\n2/3 | × 4 | ___/___\n15/20 | ÷ 5 | ___/___\n4/6 | ÷ 2 | ___/___\n3/5 | × 2 | ___/___\n\nRespuestas correctas:\n1/2 × 3 = 3/6\n2/3 × 4 = 8/12\n15/20 ÷ 5 = 3/4\n4/6 ÷ 2 = 2/3\n3/5 × 2 = 6/10\n\nExplicación: dos fracciones son equivalentes cuando al multiplicar o dividir el numerador y el denominador por un mismo número se obtiene la otra fracción.'
+  const PIDE_TABLA = 'Cambia el ejercicio 2 por uno de completar una tabla.'
+  const real = conMensaje(R37, S2, PIDE_TABLA, `@@ZONA:R2@@\n${REAL_1732}`)
+  const limpio = REAL_1732.replace(/\n\nRespuestas correctas:[\s\S]*$/, '')
+  const sinSol = conMensaje(R37, S2, PIDE_TABLA, `@@ZONA:R2@@\n${limpio}`)
+  verificar('motivo' in real && real.motivo === 'respuestas_no_solicitadas' && 'texto' in sinSol && sinSol.texto.includes('Fracción dada | Operación') && !sinSol.texto.includes('Respuestas correctas'),
+    '25a. Actividad real: la tabla con «Respuestas correctas:» y «Explicación:» no pedidas se rechaza; la misma tabla sin soluciones se aplica')
+  const variantes = ['Respuesta correcta: 3/6', 'Solución: 3/6, 8/12, 3/4, 2/3 y 6/10', 'Soluciones:\n3/6, 8/12', '🔑 CLAVE DE RESPUESTAS\n3/6, 8/12', 'Clave de respuestas: 3/6, 8/12']
+  // (el título «🔑 CLAVE DE RESPUESTAS» además abre una sección: lo detiene antes la validación de estructura)
+  verificar(variantes.every((v) => { const r = conMensaje(R37, S2, PIDE_TABLA, `@@ZONA:R2@@\n${limpio}\n\n${v}`); return 'motivo' in r && (r.motivo === 'respuestas_no_solicitadas' || (v.startsWith('🔑') && r.motivo === 'estructura')) }),
+    '25b. Variantes protegidas (todas rechazadas): «Respuesta correcta:», «Solución:», «Soluciones:», «Clave de respuestas», «🔑 CLAVE DE RESPUESTAS»')
+  const espacios = conMensaje(R37, S2, PIDE_TABLA, `@@ZONA:R2@@\n${limpio}\n\nRespuesta: ________________________\nEjemplo: 1/2 = 2/4`)
+  verificar('texto' in espacios, '25c. Un espacio de respuesta («Respuesta: ____») o un ejemplo didáctico no son soluciones: se aceptan')
+  const pedidas = conMensaje(R37, S2, 'Cambia el ejercicio 2 por uno de completar una tabla y agrégale sus respuestas.', `@@ZONA:R2@@\n${REAL_1732}`)
+  verificar('texto' in pedidas && pedidas.plan?.respuestasSolicitadas === true && pedidas.texto.includes('Respuestas correctas:'), '25d. Si el docente pide expresamente las respuestas, se respeta su autorización')
+  const dA = planificarEdicion(R37, S2, null, { mensaje: PIDE_TABLA })
+  const iA = dA.via === 'parches' ? zonasParaPrompt(R37, dA.plan).zonas.find((z) => z.id === 'R2')!.indicacion : ''
+  const dE = planificarEdicion(R14, S7, null, { mensaje: 'Cambia la pregunta 7 por otra.' })
+  const iE2 = dE.via === 'parches' ? zonasParaPrompt(R14, dE.plan).zonas.find((z) => z.id === 'R7')!.indicacion : ''
+  verificar(iA.includes('sin respuestas, soluciones ni explicaciones') && !iA.includes('con su respuesta correcta') && iE2.includes('con su respuesta correcta y su explicación'),
+    '25e. Instrucción de la zona: en la actividad del alumno no pide respuestas; en el examen con clave conserva la respuesta y su explicación')
+  verificar(!!ok(s1) && 'texto' in t8, '25f. Claves docentes de los exámenes intactas (intercalada y agrupada) con la protección activa')
 }
 
 console.info('')

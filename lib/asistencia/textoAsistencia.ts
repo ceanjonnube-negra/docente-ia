@@ -45,7 +45,7 @@ export function textoAsistenciaGrupo(d: AsistenciaPeriodo, c: ConsultaAsistencia
     if (c.categoria === 'faltas') return `${C}: ${pd.faltas.length ? (c.nivel === 'cantidad' ? plural(pd.faltas.length, 'falta registrada', 'faltas registradas') : `faltaron ${lista(pd.faltas)}`) : 'no hay faltas registradas'}.${sinRegistro}`
     if (c.categoria === 'retardos') return `${C}: ${pd.retardos.length ? (c.nivel === 'cantidad' ? plural(pd.retardos.length, 'retardo registrado', 'retardos registrados') : `llegaron tarde ${lista(pd.retardos)}`) : 'no hay retardos registrados'}.${sinRegistro}`
     if (c.categoria === 'presentes') return `${C}: ${pd.presentes.length ? (c.nivel === 'cantidad' ? plural(pd.presentes.length, 'presente', 'presentes') : `estuvieron presentes ${lista(pd.presentes)}`) : 'nadie aparece como presente'}.${sinRegistro}`
-    const resumen = [`${pd.presentes.length} presentes`, `${pd.faltas.length} faltas`, `${pd.retardos.length} retardos`, ...(pd.justificadas.length ? [`${pd.justificadas.length} justificadas`] : []), ...(pd.sinRegistro.length ? [`${pd.sinRegistro.length} sin registro`] : [])]
+    const resumen = [plural(pd.presentes.length, 'presente', 'presentes'), plural(pd.faltas.length, 'falta', 'faltas'), plural(pd.retardos.length, 'retardo', 'retardos'), ...(pd.justificadas.length ? [plural(pd.justificadas.length, 'justificada', 'justificadas')] : []), ...(pd.sinRegistro.length ? [`${pd.sinRegistro.length} sin registro`] : [])]
     const nombres = [...(pd.faltas.length ? [`Faltaron: ${lista(pd.faltas)}.`] : []), ...(pd.retardos.length ? [`Con retardo: ${lista(pd.retardos)}.`] : [])]
     return `${C}: ${resumen.join(', ')}.${nombres.length ? ` ${nombres.join(' ')}` : ''}`
   }

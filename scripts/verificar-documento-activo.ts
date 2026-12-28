@@ -1705,6 +1705,49 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     delete process.env.CORRECCION_DETERMINISTA; delete process.env.CORRECCION_REPARACION
   }
 
+  // ---- 18. Estabilización (configuración de Production: acervo apagado) ----
+  {
+    const { extraerCalidad } = await import('../lib/asistente/textoFinalChat')
+    const { estadoDeFuentes } = await import('../lib/verificacion/avisosCalidad')
+    const SS = readFileSync('scripts/fixtures/estructura/r37-t2-examen-sistema-solar-6.txt', 'utf8')
+    const PIDE = 'Hazme un examen de 7 preguntas de opción múltiple sobre el sistema solar para 6.º grado, con fuentes oficiales.'
+    const herramientasWeb = (g: unknown) => ((g as { tools?: { type?: string; name?: string }[] } | undefined)?.tools ?? []).filter((t) => /web_search/.test(`${t.type ?? ''} ${t.name ?? ''}`))
+    const nuevo = (msg: string) => { nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'nuevo', perfil_contenido: { tipos: ['evaluacion_con_claves'], riesgo: 'medio' } })]; generado = SS; return enviar(msg, { historial: [], documentoReferente: undefined }) }
+    canonico = ''; contenidoCanonico = {}; filasAcervo = []
+    process.env.VERCEL_ENV = 'preview'; process.env.ACERVO_EDUCATIVO = '0'
+    let a1 = await nuevo(PIDE)
+    const politica1 = registro.find((l) => l.startsWith('[FUENTES_POLITICA] fase=acervo')) ?? ''
+    verificar(rpcs.filter((x) => x.nombre === 'buscar_acervo').length === 0 && herramientasWeb(a1.generacion).length === 1 && /acervo=no_consultado externa=si motivo=acervo_insuficiente/.test(politica1)
+        && extraerCalidad(a1.texto).calidad?.fuentes === 'sin_respaldo' && !/\[\[FUENTES_CONFIRMADAS:/.test(a1.texto) && llamadas.filter((c) => !c.stream).length === 1,
+      '18a. Acervo apagado (Sistema Solar, «con fuentes oficiales»): cero consultas al acervo, búsqueda oficial habilitada UNA vez, una sola clasificación; sin resultados, aviso «sin respaldo» y ninguna fuente inventada')
+    a1 = await nuevo('Hazme un examen de 7 preguntas de opción múltiple sobre el sistema solar para 6.º grado.')
+    verificar(rpcs.length === 0 && herramientasWeb(a1.generacion).length === 0 && !extraerCalidad(a1.texto).calidad, '18b. Sin petición de fuentes: ni acervo ni búsqueda externa, ni aviso')
+    delete process.env.ACERVO_EDUCATIVO
+    a1 = await nuevo(PIDE)
+    verificar(rpcs.filter((x) => x.nombre === 'buscar_acervo').length >= 1 && herramientasWeb(a1.generacion).length === 1 && registro.some((l) => /fase=acervo .*acervo=insuficiente externa=si/.test(l)),
+      '18c. Acervo activo sin evidencia suficiente: se consulta el acervo y la búsqueda oficial se habilita una sola vez (sin duplicados)')
+    // B. Continuidad del aviso: la ampliación del examen que ya tenía «sin respaldo».
+    process.env.ACERVO_EDUCATIVO = '0'
+    canonico = SS; contenidoCanonico = { calidad: { fuentes: 'sin_respaldo' } }
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', perfil_contenido: { tipos: ['evaluacion_con_claves'], riesgo: 'medio' } })]
+    generado = SS.replace('d) Cometa Halley', 'd) El cometa Halley')
+    const b1 = await enviar('Hazlo un poco más claro para mis alumnos.', { historial: [{ role: 'user', content: PIDE }, { role: 'assistant', content: SS }], documentoReferente: { id: 'msg-ss', texto: SS } })
+    verificar(b1.versionDe === 'msg-ss' && extraerCalidad(b1.texto).calidad?.fuentes === 'sin_respaldo' && registro.some((l) => l.startsWith('[CALIDAD_ENTREGA] continuidad referente=sin_respaldo reactivos=7 resultado=sin_respaldo')),
+      '18d. Una edición no elimina el aviso de ausencia de respaldo: la versión nueva lo conserva y se guarda con ella (lo heredan sus conversiones)')
+    canonico = ''; contenidoCanonico = {}
+    delete process.env.ACERVO_EDUCATIVO; delete process.env.VERCEL_ENV
+    // Regla pura: actualización legítima solo con cobertura real.
+    const datos = (reactivos: number[]) => ({ tipo: 'oficial_externa', respaldo: 'datos' as const, anclas: ['1:a'], datosEn: reactivos })
+    const consulta = { tipo: 'oficial_externa', anclas: ['1:b'] }
+    const todos = [1, 2, 3, 4, 5, 6, 7]
+    verificar(estadoDeFuentes({ fuentes: [], solicitadas: false, heredado: 'sin_respaldo', reactivos: todos }) === 'sin_respaldo'
+        && estadoDeFuentes({ fuentes: [consulta], solicitadas: false, heredado: 'sin_respaldo', reactivos: todos }) === 'solo_referencias'
+        && estadoDeFuentes({ fuentes: [datos([3])], solicitadas: false, heredado: 'sin_respaldo', reactivos: todos }) === 'solo_referencias'
+        && estadoDeFuentes({ fuentes: [datos([1, 2, 3, 4]), datos([5, 6, 7])], solicitadas: false, heredado: 'solo_referencias', reactivos: todos }) === null
+        && estadoDeFuentes({ fuentes: [datos([3])], solicitadas: true, reactivos: todos }) === null && estadoDeFuentes({ fuentes: [], solicitadas: true }) === 'sin_respaldo' && estadoDeFuentes({ fuentes: [], solicitadas: false }) === null,
+      '18e. Recalculo por cobertura real: fuentes de consulta o un dato parcial no quitan el aviso heredado (pasa a «solo referencias»); solo desaparece si cada reactivo tiene un dato localizado; sin aviso previo, la regla de siempre')
+  }
+
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   verificar(/Una sola observación por material, con la MISMA evidencia evaluada que el modo operativo/.test(ruta) && /if \(observacionActiva\(\) && !observacionDelTurno\)/.test(ruta) && !/\(observacionActiva\(\) \|\| semanticaActiva\(\)\)/.test(ruta), '14g. Una sola observación por material, solo con su propia bandera y con la misma evidencia evaluada que el modo operativo: CORRECCION_SEMANTICA es el interruptor del modo operativo (nunca ambas revisiones pagadas)')
   verificar(/generaContenidoEducativo\(\{ intencion: clasificacion\.intencion_principal/.test(ruta) && /observacionDelTurno = \{ texto, ruta, contexto: contextoEducativoDelTurno, evidencia: evidenciaAcervo/.test(ruta) && !/if \(!evidenciaAcervo\) return\n/.test(ruta),

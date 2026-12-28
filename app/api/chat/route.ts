@@ -38,7 +38,7 @@ import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial,
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
 import { cambiosPorRenglon, LIMITES_REPARACION, lineaIntegridad, lineaReparacion, nivelesDeValidacion, opcionesSolicitadas, repararIntegridad, repararMaterial, reparacionActiva, residualesDe } from '@/lib/verificacion/reparacion'
 import { leerResiduales, type Residual } from '@/lib/verificacion/advertencia'
-import type { CalidadEntrega } from '@/lib/verificacion/avisosCalidad'
+import { estadoDeFuentes, type CalidadEntrega } from '@/lib/verificacion/avisosCalidad'
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
@@ -1183,17 +1183,24 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // (con anclas); una referencia consultada o complementaria no es respaldo.
   // Estado de calidad del turno (null si no hay nada que avisar): el mismo
   // para el marcador del Chat y para el anexo de un archivo del turno.
-  const calidadDelTurno = (fuentes: FuenteConfirmada[]): CalidadEntrega | null => {
+  // texto: el documento entregado (para medir la cobertura real del respaldo en
+  // una edición de un documento que ya tenía aviso de fuentes).
+  const calidadDelTurno = (fuentes: FuenteConfirmada[], texto?: string): CalidadEntrega | null => {
     // Respaldo: un dato concreto demostrado (no una coincidencia léxica) o una
     // referencia normativa u oficial canónica; si solo hay referencias de consulta,
     // se dice así (sin inventar fuentes).
-    const respaldada = fuentes.some((f) => (f.tipo === 'acervo' || f.tipo === 'oficial_externa') ? f.respaldo === 'datos' && (f.anclas?.length ?? 0) > 0 : f.tipo === 'normativa' || f.tipo === 'referencia_oficial')
-    const referencias = fuentes.some((f) => f.tipo === 'acervo' || f.tipo === 'oficial_externa')
-    const calidad = { ...(revisionNoRealizadaDelTurno ? { revision: 'no_realizada' as const } : {}), ...(solicitaFuentesOficiales(String(mensaje ?? '')) && !respaldada ? { fuentes: referencias ? 'solo_referencias' as const : 'sin_respaldo' as const } : {}) }
+    // Continuidad (estadoDeFuentes): la edición de un documento con aviso de
+    // fuentes lo conserva salvo cobertura REAL de cada reactivo con un dato
+    // localizado; sin aviso previo, la regla de siempre.
+    const heredado = edicionDelReferente && referente ? procedenciaDelReferente.calidad?.fuentes ?? null : null
+    const reactivos = heredado && texto ? reactivosDe(texto).map((r) => r.numero) : []
+    const estado = estadoDeFuentes({ fuentes, solicitadas: solicitaFuentesOficiales(String(mensaje ?? '')), heredado, reactivos })
+    const calidad = { ...(revisionNoRealizadaDelTurno ? { revision: 'no_realizada' as const } : {}), ...(estado ? { fuentes: estado } : {}) }
+    if (heredado) console.log(`[CALIDAD_ENTREGA] continuidad referente=${heredado} reactivos=${reactivos.length} resultado=${estado ?? 'respaldado'}`)
     return calidad.revision || calidad.fuentes ? calidad : null
   }
-  const marcarCalidadDelTurno = (fuentes: FuenteConfirmada[]): string => {
-    const calidad = calidadDelTurno(fuentes)
+  const marcarCalidadDelTurno = (fuentes: FuenteConfirmada[], texto?: string): string => {
+    const calidad = calidadDelTurno(fuentes, texto)
     if (!calidad) return ''
     console.log(`[CALIDAD_ENTREGA] revision=${calidad.revision ?? '-'} fuentes=${calidad.fuentes ?? '-'}`)
     diferirCalidadAlTurno(calidad)
@@ -2537,6 +2544,7 @@ ${partes.claves}` : partes.reactivos
         // generar): no hace falta evidencia curricular.
         const soloEstructural = !!parcialDelTurno && parcialDelTurno.generar.every((g) => g.motivo === 'dependencia')
         if (soloEstructural) console.log('[ACERVO] omitido motivo=edicion_estructural')
+        let acervoConsultado = false
         if (acervoActivo() && contextoEducativoDelTurno && !soloEstructural) {
           try {
             const temaEdicion = edicionConContenido ? temaDelDocumento(edicionConContenido.texto) : null
@@ -2554,15 +2562,18 @@ ${partes.claves}` : partes.reactivos
             evidenciaAcervo = null
             console.error('[ACERVO] sin evidencia (falla de recuperación):', (e as Error).message)
           }
-          // Política única, fase de evidencia: el acervo primero; la consulta
-          // externa solo si el docente la pidió y el acervo no cubre el contenido,
-          // o si se requieren datos actuales.
-          if (materialDelTurnoFuentes && clasificacion.consulta_normativa !== true) {
-            const entrada = { material: true, explicita: solicitaFuentesOficiales(String(mensaje ?? '')), vigencia: requiereVigencia(String(mensaje ?? '')), normativa: false, nivel0: clasificacion.requiere_consulta_oficial === true, acervo: suficienciaDelAcervo(evidenciaAcervo) }
-            const p = politicaDeRecuperacion(entrada)
-            requiereConsultaOficial = p.externa
-            console.log(lineaPoliticaFuentes(p, entrada, 'acervo'))
-          }
+          acervoConsultado = true
+        }
+        // Política única, fase de evidencia (independiente de ACERVO_EDUCATIVO):
+        // el acervo primero si está activo; la consulta oficial externa si el
+        // docente la pidió y el acervo no cubre el contenido (o no se consultó:
+        // acervo apagado = cero consultas al acervo), o si se requieren datos
+        // actuales. Solo fija la habilitación de la búsqueda (una por turno).
+        if (materialDelTurnoFuentes && clasificacion.consulta_normativa !== true && !soloEstructural) {
+          const entrada = { material: true, explicita: solicitaFuentesOficiales(String(mensaje ?? '')), vigencia: requiereVigencia(String(mensaje ?? '')), normativa: false, nivel0: clasificacion.requiere_consulta_oficial === true, acervo: acervoConsultado ? suficienciaDelAcervo(evidenciaAcervo) : 'no_consultado' as const }
+          const p = politicaDeRecuperacion(entrada)
+          requiereConsultaOficial = p.externa
+          console.log(lineaPoliticaFuentes(p, entrada, 'acervo'))
         }
       }
       // La asistencia siempre se vuelve a consultar con su periodo (nuevo o
@@ -3324,7 +3335,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // medias; las acota el límite global de la operación.
           progreso('archivo', null)
           // Fuentes con evidencia, residuales y calidad de ESTE turno (los mismos que se guardan con el mensaje).
-          const procedencia = { fuentes: fuentesDelTurno.filter(conEvidencia), residuales: consolidadoDocumento.residuales ?? [], calidad: calidadDelTurno(fuentesDelTurno.filter(conEvidencia)) }
+          const procedencia = { fuentes: fuentesDelTurno.filter(conEvidencia), residuales: consolidadoDocumento.residuales ?? [], calidad: calidadDelTurno(fuentesDelTurno.filter(conEvidencia), texto) }
           const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoCaso3, texto, perfil, zonaHoraria, supabaseRAG, userId, { ...opcionesArchivo, procedencia }), 'generar-archivo-combinado', cancelacion.señal)
           const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
           // El CASO 3 nunca manda el contenido redactado como texto plano
@@ -3356,9 +3367,9 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           }
           if (edicionDelReferente && resultadoEdicion === 'version') {
             vincularResultado({ versionDe: edicionDelReferente })
-            return `${confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}${marcarCalidadDelTurno(fuentesDelTurno.filter(conEvidencia))}`
+            return `${confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}${marcarCalidadDelTurno(fuentesDelTurno.filter(conEvidencia), texto)}`
           }
-          return `${confirmacionFinalOperacion({ resultado: 'nuevo', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}${marcarCalidadDelTurno(fuentesDelTurno.filter(conEvidencia))}`
+          return `${confirmacionFinalOperacion({ resultado: 'nuevo', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadConfirmada(texto, tipoDelDocumento(texto)) })}\n${marcador}\n${marcadorContenido}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}${marcarCalidadDelTurno(fuentesDelTurno.filter(conEvidencia), texto)}`
         }
         console.log(`[PIPELINE ${etiquetaCaso3}:contenido] Claude no produjo un documento formal — se entrega como respuesta normal`)
         // Claude no produjo un documento formal (era más bien una consulta
@@ -3990,7 +4001,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         observarPrecision(textoEntregado, citasDefinitivas(filtroCitas?.citas ?? []), filtroCitas ? presentarCitasAcervo(citasDefinitivas(filtroCitas.citas), textoEntregado) : new Set(), 'chat', edicionDelReferente && referente ? referente.texto : null)
         }
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcarFuentesDelTurno(fuentesDelTurno)))
-        if (!edicionDescartada) { const marcaCalidad = marcarCalidadDelTurno(fuentesDelTurno); if (marcaCalidad) controller.enqueue(encoder.encode(marcaCalidad)) }
+        if (!edicionDescartada) { const marcaCalidad = marcarCalidadDelTurno(fuentesDelTurno, textoEntregado); if (marcaCalidad) controller.enqueue(encoder.encode(marcaCalidad)) }
         if (presentacionDelTurno && userId) {
           const marca = await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [presentacionDelTurno], fuentesDelTurno)
           if (marca) controller.enqueue(encoder.encode(marca))
