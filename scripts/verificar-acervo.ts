@@ -21,7 +21,7 @@ import { X509Certificate } from 'node:crypto'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { FuentesVerificadas, filasDeEnlaces } from '../components/Asistente/FuentesVerificadas'
-import { afirmacionesDe, analizarRiesgo, lineaPrecision, metricasPrecision, senalesDe } from '../lib/acervo/riesgo'
+import { afirmacionesDe, analizarRiesgo, lineaPrecision, metricasPrecision, senalesDe, senalesDeRevision } from '../lib/acervo/riesgo'
 import { descargarSeguro, lookupSeguro, type RespuestaCruda } from '../lib/vigilancia/descargaSegura'
 import { INSTRUCCION_PRECISION_EDUCATIVA, bloqueEvidenciaAcervo, prepararEvidenciaAcervo, terminosDistintivos, contextoDelGrupo, contextoExplicito, contextoDeDestino, esPropio, gradoExplicito, grupoExplicito, priorizarPorNivel, cicloEscolarVigente, faseExplicita, terminosPresentes, type EvidenciaAcervo, type PiezaEvidencia } from '../lib/acervo/evidencia'
 import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, validarCitas, datosVerificables } from '../lib/acervo/citas'
@@ -756,6 +756,69 @@ verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejec
   verificar(!!grupo && grupo.enlaces.map((e) => e.etiqueta).join(',') === 'p. 217,p. 220' && grupo.enlaces.every((e) => /#page=\d+$/.test(e.url))
       && /^edición del ciclo 2023-2024 \(anterior al ciclo vigente 2026-2027\) · p\. 217: el dato del reactivo 7 aparece en esta fuente; p\. 220: los datos de los reactivos 1, 6, 8, 9 y 10 aparecen en esta fuente$/.test(grupo.nota ?? ''),
     `19g. Fuentes agrupadas: una sola edición, un enlace directo por página y la nota de CADA página (ninguna se descarta) («${grupo?.nota}»)`)
+}
+
+// ============================================================
+// 20. Calidad conceptual transversal: extractos compartidos, prioridad por riesgo,
+//     solicitud real al revisor, telemetría y títulos de fuentes
+//     (pruebas reales del 28-dic: r53 y r54; sin las marcas originales del modelo)
+// ============================================================
+{
+  const { seleccionConceptual, lineaSeleccionConceptual } = await import('../lib/verificacion/seleccionConceptual')
+  const { incidenciasSemanticas, conSeleccionConceptual, revisionSemanticaLocalizada } = await import('../lib/chat/edicionParcial')
+  const { esCuerpoTruncado, nombreDeArchivo, seleccionarFuentesExternas } = await import('../lib/asistente/fuentesExternas')
+  const perfil = { tipos: ['factual', 'conceptual', 'evaluacion_con_claves'], riesgo: 'alto' } as never
+  // Prueba 1 (r53): citas reconstruidas desde los datos localizados guardados.
+  const R1 = JSON.parse(readFileSync('scripts/fixtures/acervo/r53-consumacion-quinto.json', 'utf8')) as { factual: PiezaEvidencia['fragmento'][]; texto_entregado: string }
+  const T1 = R1.texto_entregado
+  const p217 = R1.factual.find((f) => f.pagina === 217)!, p220 = R1.factual.find((f) => f.pagina === 220)!
+  const lineaDe = (t: string, n: number) => t.slice(t.indexOf('CLAVE DE RESPUESTAS')).match(new RegExp(`^${n}\\. Respuesta correcta:[^\\n]*\\n([^\\n]+)`, 'm'))![1]
+  const ev = (t: string, f: PiezaEvidencia['fragmento'], k: string, n: number) => ({ clave: k, fuente: `${f.identidad}@${f.pagina}`, procedencia: 'acervo' as const, oracion: lineaDe(t, n), respaldo: `${f.encabezado} ${f.texto}` })
+  const ev1 = evaluarEvidencias([ev(T1, p220, 'E2', 1), ev(T1, p217, 'E1', 2), ev(T1, p220, 'E2', 6), ev(T1, p217, 'E1', 7), ev(T1, p220, 'E2', 8), ev(T1, p220, 'E2', 9), ev(T1, p220, 'E2', 10)], T1).evaluadas
+  const piezas1 = [p217, p220].map((f, i) => ({ clave: `E${i + 1}`, extracto: '', fragmento: f })) as never
+  const s1 = seleccionConceptual(T1, { perfil, evaluadas: ev1, piezas: piezas1 })
+  verificar(s1.seleccionadas.length > 2 && s1.tokens <= s1.presupuesto && s1.evidencias.length <= 2 && s1.reutilizadas > 0 && s1.referencias >= s1.seleccionadas.length,
+    `20a. Extractos compartidos (prueba 1): más unidades revisadas con el mismo presupuesto (antes 2: R7 y R8; ahora ${s1.seleccionadas.map((u) => u.id).join(', ')}; ${s1.tokens}/${s1.presupuesto} tokens), un extracto por fuente y referencias reutilizadas`)
+  const asociado = s1.seleccionadas.every((u) => u.evidencias.every((id) => { const e = s1.evidencias.find((x) => x.id === id); return !!e && !!u.estadosEvidencia[id] && e.extracto.length > 0 }))
+  verificar(asociado && new Set(s1.evidencias.map((e) => e.fuente)).size === s1.evidencias.length,
+    '20b. Asociación inequívoca: cada unidad referencia evidencias existentes, con SU estado para esa afirmación; una fuente, un extracto')
+  // La solicitud REAL al revisor (cliente simulado, sin IA): cada extracto una vez, referencias por id.
+  let enviado = ''
+  const cliente = { messages: { create: async (p: { messages: { content: string }[] }) => { enviado = p.messages[0].content; const ns = [...enviado.matchAll(/### Reactivo (\d+)\n/g)].map((m) => Number(m[1])); return { content: [{ type: 'text', text: JSON.stringify({ reactivos: ns.map((n) => ({ numero: n, veredicto: 'legitimo', dimension: 'conceptual', motivo: 'sin_defecto', problema: '', resolucion: '', impacto: 'bajo', confianza: 'alta', zonas: [] })) }) }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } } } } }
+  const rv = await revisionSemanticaLocalizada(cliente as never, T1, { seleccion: s1, modo: 'operativo' } as never)
+  const veces = (x: string) => enviado.split(x).length - 1
+  const extractos = s1.evidencias.filter((e) => enviado.includes(`[${e.id}]`))
+  verificar(rv.estado === 'revisada' && extractos.length > 0 && extractos.every((e) => veces(`\n[${e.id}] (`) === 1 && veces(e.extracto) === 1) && veces('· Evidencia [') >= extractos.length,
+    '20c. Solicitud al revisor: cada extracto se envía UNA vez y cada reactivo lo cita por su id con su estado (misma llamada Haiku)')
+  // Prueba 2 (r54): R7 y R8 citados HIPOTÉTICAMENTE a la p. 220 (sin sus datos) → rechazo por dato.
+  const R2 = JSON.parse(readFileSync('scripts/fixtures/acervo/r54-consumacion-complemento.json', 'utf8')) as { texto_entregado: string; fuentes: never[] }
+  const T2 = R2.texto_entregado
+  const ev2 = evaluarEvidencias([ev(T2, p220, 'E2', 1), ev(T2, p220, 'E2', 9), ev(T2, p220, 'E2', 7), ev(T2, p220, 'E2', 8)], T2).evaluadas
+  const s2 = seleccionConceptual(T2, { perfil, evaluadas: ev2, piezas: [{ clave: 'E2', extracto: '', fragmento: p220 }] as never })
+  const r = (n: number) => s2.unidades.find((u) => u.reactivo === n)!
+  verificar(ev2[2].valida === false && /dato sin respaldo/.test(ev2[2].motivo ?? '') && r(7).razones.includes('dato_sin_respaldo') && r(8).razones.includes('dato_sin_respaldo') && s2.seleccionadas.some((u) => u.reactivo === 7) && s2.seleccionadas.some((u) => u.reactivo === 8),
+    `20d. Prioridad por riesgo (prueba 2): las fechas que el verificador rechazó (R7 «24 de agosto», R8 «30 de julio») se priorizan y se revisan (${s2.seleccionadas.map((u) => u.id).join(', ')})`)
+  // Sin evidencia evaluada, la ausencia de cita no es señal de dato sin respaldo ni un defecto.
+  const s0 = seleccionConceptual(T2, { perfil })
+  const ops = conSeleccionConceptual(incidenciasSemanticas(T2, null, { precision: false }), s0)
+  verificar(!s0.unidades.some((u) => u.razones.includes('dato_sin_respaldo')) && ops.every((x) => !x.defectos.length) && r(4).estadoEvidencia !== 'posible_contradiccion',
+    '20e. Sin falsos positivos por ausencia de citas: sin evidencia evaluada no hay «dato sin respaldo», y la selección nunca crea defectos (solo candidaturas)')
+  verificar(r(7).razones.includes('atribucion') && s2.unidades.some((u) => u.razones.includes('cronologia_o_causa')) && senalesDeRevision('La alianza quedó sellada de manera indiscutible.').includes('absoluto'),
+    '20f. Señales generales: atribución de acciones, relaciones cronológicas o causales y certeza categórica («indiscutible») priorizan sin reglas de un tema')
+  const linea = lineaSeleccionConceptual(s1, 'chat')
+  verificar(/candidatas=\d+ pendientes_presupuesto=\d+ cobertura_unidades=\d+\/\d+ extractos_unicos=\d+ referencias=\d+ reutilizadas=\d+ riesgos=/.test(linea) && !/[áéíóúñ¿«]/i.test(linea),
+    `20g. Telemetría: candidatas, pendientes por presupuesto, cobertura de unidades (parcial, nunca «validación completa»), extractos únicos, referencias reutilizadas y señales; solo conteos («${linea.slice(linea.indexOf('candidatas'))}»)`)
+  // Títulos de fuentes: cuerpo truncado → nombre del archivo o denominación neutral; nunca se inventa ni se altera el URL.
+  const PDF = 'https://www.gob.mx/cms/uploads/attachment/file/3175/fasciculo_3_momentos_estelares.pdf'
+  const HASH = 'https://www.gob.mx/cms/uploads/attachment/file/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822c.pdf'
+  const titulo = (url: string, buscador: string) => seleccionarFuentesExternas({ resultados: new Map([[url, buscador]]), citadas: new Set([url]), inspecciones: new Map([[url, { url, formato: 'pdf', titulo: null, ultimaReforma: null, texto: '' }]]) as never, respuesta: 'x', historico: false, consultadoEn: '2026-12-28T00:00:00Z' }).fuentes[0]
+  const truncado = titulo(PDF, '1 la Consumación de la Independencia Introducción Después de la Muerte de Don')
+  const neutral = titulo(HASH, '1 la consumación de la independencia de')
+  const legitimo = titulo(PDF, 'Introducción a la Consumación de la Independencia')
+  verificar(esCuerpoTruncado('1 la Consumación de la Independencia Introducción Después de la Muerte de Don') && !esCuerpoTruncado('Introducción a la Ley General de Educación') && !esCuerpoTruncado('Programa Sectorial de Educación 2020-2024') && !esCuerpoTruncado('1821: la consumación de la Independencia')
+      && truncado?.titulo === 'Fasciculo 3 momentos estelares — Gobierno de México (PDF)' && truncado.url === PDF && nombreDeArchivo(HASH) === null && neutral?.titulo === 'Gobierno de México (PDF)' && neutral.url === HASH
+      && legitimo?.titulo === 'Introducción a la Consumación de la Independencia — Gobierno de México (PDF)',
+    `20h. Títulos: el fragmento truncado del buscador se sustituye por el nombre descriptivo del archivo («${truncado?.titulo}») o una denominación neutral; un título legítimo con «Introducción» o cifras se conserva; el URL no cambia`)
 }
 
 console.log('')

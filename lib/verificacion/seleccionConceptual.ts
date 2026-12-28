@@ -50,10 +50,16 @@ export type UnidadConceptual = {
   prioridad: number
   critica: boolean
   estadoEvidencia: EstadoEvidencia
+  // Evidencias de la unidad: un id por FUENTE (extracto compartido entre las
+  // unidades que la usan) y el estado de ESTA unidad frente a cada una.
   evidencias: string[]
+  estadosEvidencia: Record<string, EstadoEvidencia>
   tokens: number
 }
-export type SeleccionConceptual = { unidades: UnidadConceptual[]; seleccionadas: UnidadConceptual[]; evidencias: EvidenciaDeUnidad[]; presupuesto: number; tokens: number }
+// referencias: menciones de una evidencia desde las unidades seleccionadas;
+// reutilizadas: las que apuntan a un extracto que ya enviaba otra unidad;
+// pendientes: unidades elegibles que no cupieron en el presupuesto.
+export type SeleccionConceptual = { unidades: UnidadConceptual[]; seleccionadas: UnidadConceptual[]; evidencias: EvidenciaDeUnidad[]; presupuesto: number; tokens: number; referencias: number; reutilizadas: number; pendientes: number; elegibles: number }
 
 // Presupuesto de entrada (tokens estimados) por riesgo del perfil: una fracción
 // del material (para priorizar y no enviarlo completo) con un tope; las
@@ -71,6 +77,12 @@ const RELACION = /\b(?:es|son|era|fue|fueron|se llama|se llaman|se conoce|se den
 // Identidad terminológica (nombrar, equiparar o alternar términos): donde se
 // concentra la confusión entre conceptos relacionados, en cualquier disciplina.
 const IDENTIDAD = /\b(?:se llaman?|se denominan?|se conocen? (?:tambi[eé]n )?como|tambi[eé]n (?:se )?(?:llamad[oa]s?|conocid[oa]s?|denominad[oa]s?)|conocid[oa]s? (?:tambi[eé]n )?como|es decir|o sea|sin[oó]nimo|es lo mismo que|equivale a)\b/i
+// Atribución de una acción a alguien (persona, institución, grupo): un verbo de
+// acción con un nombre propio en la misma oración (sin reglas por tema).
+const ACCION = /\b(?:proclam|firm|promulg|fund|descubr|invent|escrib|declar|decret|encabez|dirig|lider|orden|establec|cre[oó]\b|reconoc|derrot|conquist|gobern|aprob|public|formul|propus|elabor|construy|nombr|otorg|rechaz|abol|instaur|dise[nñ]|desarroll|pact|sell|acord|ali[oóa]|uni[oó]|inici|consum|logr)\p{L}*/iu
+const NOMBRE_PROPIO = /(?<=\S\s+)(?:\p{Lu}\p{Ll}{2,})(?:\s+(?:de\s+|del\s+|la\s+)?\p{Lu}\p{Ll}+)*/u
+// Relación cronológica o causal (orden, consecuencia, origen).
+const CRONOLOGIA = /\b(?:tras|despu[eé]s de|antes de|al d[ií]a siguiente|a partir de|hasta que|desde que|primer[oa]?|[uú]ltim[oa]|luego|posteriormente|anteriormente|por lo que|debido a|dio lugar|condujo|origin[oó]|a consecuencia de|gracias a)\b/iu
 // Premisa dentro de una pregunta: una cláusula que afirma algo (relativa o subordinada con verbo).
 const PREMISA = /\b(?:en (?:el|la|los|las) que|del que|de la que|de los que|de las que|por (?:el|la) que|donde|cuando|porque|ya que|si)\s+\p{L}+/iu
 
@@ -149,14 +161,23 @@ export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido
     parrafo.indices.push(i)
   })
 
+  // Evidencia COMPARTIDA: una entrada por fuente (identidad@página o URL); cada
+  // unidad aporta sus oraciones pertinentes (las que su afirmación necesita) y
+  // se envían una sola vez aunque varias unidades las usen.
   const pool: EvidenciaDeUnidad[] = []
-  const enPool = (procedencia: EvidenciaDeUnidad['procedencia'], fuente: string, extracto: string, estado: EstadoEvidencia) => {
-    const clave = normalizarRenglon(extracto)
-    const previa = pool.find((x) => normalizarRenglon(x.extracto) === clave && x.fuente === fuente)
-    if (previa) { if (GRAVEDAD.indexOf(estado) < GRAVEDAD.indexOf(previa.estado)) previa.estado = estado; return previa.id }
-    const id = `V${pool.length + 1}`
-    pool.push({ id, procedencia, fuente, extracto, estado })
-    return id
+  const oracionesDe = new Map<string, Map<string, string[]>>() // id → unidad → oraciones
+  const enPool = (procedencia: EvidenciaDeUnidad['procedencia'], fuente: string, extracto: string, estado: EstadoEvidencia, unidad: string) => {
+    let previa = pool.find((x) => x.fuente === fuente)
+    if (!previa) { previa = { id: `V${pool.length + 1}`, procedencia, fuente, extracto: '', estado }; pool.push(previa) }
+    if (GRAVEDAD.indexOf(estado) < GRAVEDAD.indexOf(previa.estado)) previa.estado = estado
+    // Una fuente evaluada (acervo o web) prevalece sobre su mención como material recuperado.
+    if (previa.procedencia === 'acervo_recuperado' && procedencia !== 'acervo_recuperado') previa.procedencia = procedencia
+    const porUnidad = oracionesDe.get(previa.id) ?? new Map<string, string[]>()
+    const propias = porUnidad.get(unidad) ?? []
+    for (const o of extracto.split(/(?<=[.!?;])\s+/).map((x) => x.trim()).filter(Boolean)) if (!propias.includes(o)) propias.push(o)
+    porUnidad.set(unidad, propias)
+    oracionesDe.set(previa.id, porUnidad)
+    return previa.id
   }
 
   const unidades: UnidadConceptual[] = []
@@ -191,14 +212,21 @@ export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido
     if (afirmativos.some((x) => IDENTIDAD.test(x.linea))) { prioridad += 1.5; razones.push('identidad_terminologica') }
     // Cantidades y fechas en contenido factual: verificables y susceptibles de desactualizarse.
     if (tipos.has('factual') || tipos.has('tecnico_cientifico')) { if (afirmativos.some((x) => datosVerificables(x.linea).length)) { prioridad += 1; razones.push('dato_cuantitativo') } }
+    // Atribuciones y relaciones cronológicas o causales: riesgo conceptual (priorizan, no son defectos).
+    if (afirmativos.some((x) => ACCION.test(x.linea) && NOMBRE_PROPIO.test(x.linea.replace(/^\s*(?:\d+[.)]\s*)?(?:Respuesta correcta:\s*)?/i, '')))) { prioridad += 0.5; razones.push('atribucion') }
+    if (afirmativos.some((x) => CRONOLOGIA.test(x.linea))) { prioridad += 0.5; razones.push('cronologia_o_causa') }
     const senales = [...new Set(afirmativos.flatMap((x) => senalesDeRevision(x.linea)))]
     if (senales.length) { prioridad += Math.min(1.5, 0.5 * senales.length); razones.push(...senales.map((s) => `senal:${s}`)) }
+    // Afirmación categórica (absoluta o de certeza) en contenido factual o conceptual: riesgo propio.
+    if (senales.includes('absoluto') && (tipos.has('factual') || tipos.has('conceptual') || tipos.has('tecnico_cientifico'))) { prioridad += 1; razones.push('afirmacion_categorica') }
     if (det?.defectos.length) { prioridad += 3; razones.push('defecto_determinista') }
     if (det?.senales.length) { prioridad += 1; razones.push('distractor_senalado') }
 
     // Evidencia del turno: evaluada (aceptada o rechazada) y recuperada pertinente.
     const estados: EstadoEvidencia[] = []
     const ids: string[] = []
+    const estadoPorId: Record<string, EstadoEvidencia> = {}
+    const relacionar = (id: string, estado: EstadoEvidencia) => { ids.push(id); if (!estadoPorId[id] || GRAVEDAD.indexOf(estado) < GRAVEDAD.indexOf(estadoPorId[id])) estadoPorId[id] = estado }
     const visibles = rs.map((x) => x.r.visible)
     for (const e of o.evaluadas ?? []) {
       const oracion = normalizarRenglon(e.oracion)
@@ -207,7 +235,7 @@ export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido
       const papel = rs[idx].r.papel
       const extracto = extractoPertinente(e.respaldo, raices(e.oracion), PRESUPUESTO_SELECCION.extracto)
       // Un distractor que coincide con la fuente puede ser otra respuesta correcta (calidad didáctica).
-      if (papel === 'distractor' || papel === 'opcion') { if (extracto.comunes >= 3) { prioridad += 2; razones.push('distractor_con_evidencia'); ids.push(enPool(e.procedencia, e.fuente, extracto.texto, 'posible_contradiccion')); estados.push('posible_contradiccion') } continue }
+      if (papel === 'distractor' || papel === 'opcion') { if (extracto.comunes >= 3) { prioridad += 2; razones.push('distractor_con_evidencia'); relacionar(enPool(e.procedencia, e.fuente, extracto.texto, 'posible_contradiccion', g.id), 'posible_contradiccion'); estados.push('posible_contradiccion') } continue }
       // Afirmación del material: con proposición y, en el enunciado, solo su parte
       // declarativa (una pregunta no afirma; su premisa previa sí).
       const linea = rs[idx].linea
@@ -215,7 +243,7 @@ export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido
       const propios = rs.filter((x) => ['enunciado', 'distractor', 'correcta', 'opcion'].includes(x.r.papel)).map((x) => x.linea).join(' ')
       const estado = estadoDe(e, extracto, afirmativa, propios)
       estados.push(estado)
-      ids.push(enPool(e.procedencia, e.fuente, extracto.texto, estado))
+      relacionar(enPool(e.procedencia, e.fuente, extracto.texto, estado, g.id), estado)
     }
     for (const p of o.piezas ?? []) {
       const respaldo = `${p.fragmento.encabezado ?? ''} ${p.fragmento.texto}`
@@ -224,12 +252,18 @@ export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido
       const fuente = `${p.fragmento.identidad}@${p.fragmento.pagina ?? ''}`
       if (pool.some((x) => x.fuente === fuente && ids.includes(x.id))) continue
       estados.push('evidencia_disponible')
-      ids.push(enPool('acervo_recuperado', fuente, extracto.texto, 'evidencia_disponible'))
+      relacionar(enPool('acervo_recuperado', fuente, extracto.texto, 'evidencia_disponible', g.id), 'evidencia_disponible')
     }
     const estadoEvidencia = estados.length ? GRAVEDAD.find((s) => estados.includes(s))! : 'sin_evidencia'
     if (estadoEvidencia === 'posible_contradiccion') { prioridad += 3; razones.push('posible_contradiccion') }
     else if (estadoEvidencia === 'evidencia_insuficiente' || estadoEvidencia === 'evidencia_disponible') { prioridad += 0.5; razones.push(estadoEvidencia) }
     else if (estadoEvidencia === 'sin_evidencia' && tipos.has('factual') && perfil?.riesgo === 'alto') { prioridad += 0.5; razones.push('sin_evidencia') }
+    // Fechas o cifras factuales cuyo dato el verificador RECHAZÓ contra una fuente
+    // del turno (señal fuerte y específica: la fuente trata el renglón y no tiene
+    // ese dato). Las nunca citadas ya suman como «sin_evidencia» y «dato_cuantitativo».
+    // Es una señal de riesgo para revisar, nunca un error por sí misma.
+    const rechazadas = (o.evaluadas ?? []).filter((e) => !e.valida && /^dato sin respaldo/.test(e.motivo ?? '')).map((e) => normalizarRenglon(e.oracion))
+    if ((tipos.has('factual') || tipos.has('tecnico_cientifico')) && rs.some((x) => rechazadas.some((v) => v === x.r.visible || (v.length > 15 && x.r.visible.includes(v))))) { prioridad += 1.5; razones.push('dato_sin_respaldo') }
 
     const dimensiones = new Set<Dimension>()
     if (tipos.has('factual')) dimensiones.add('factual')
@@ -239,7 +273,7 @@ export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido
     const critica = razones.includes('defecto_determinista') || razones.includes('posible_contradiccion')
     const primero = renglones[g.indices[0]]
     const ultimo = renglones[g.indices[g.indices.length - 1]]
-    unidades.push({ id: g.id, reactivo: g.reactivo, inicio: primero.inicio, fin: ultimo.fin, papeles, dimensiones: [...dimensiones], razones, prioridad: Math.round(prioridad * 100) / 100, critica, estadoEvidencia, evidencias: [...new Set(ids)].sort((a, b) => GRAVEDAD.indexOf(pool.find((x) => x.id === a)!.estado) - GRAVEDAD.indexOf(pool.find((x) => x.id === b)!.estado)).slice(0, PRESUPUESTO_SELECCION.evidenciasPorUnidad), tokens: tokensDe(textoUnidad) })
+    unidades.push({ id: g.id, reactivo: g.reactivo, inicio: primero.inicio, fin: ultimo.fin, papeles, dimensiones: [...dimensiones], razones, prioridad: Math.round(prioridad * 100) / 100, critica, estadoEvidencia, evidencias: [...new Set(ids)].sort((a, b) => GRAVEDAD.indexOf(estadoPorId[a]) - GRAVEDAD.indexOf(estadoPorId[b])).slice(0, PRESUPUESTO_SELECCION.evidenciasPorUnidad), estadosEvidencia: estadoPorId, tokens: tokensDe(textoUnidad) })
   }
 
   const riesgo = perfil?.riesgo ?? 'sinPerfil'
@@ -256,24 +290,47 @@ export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido
   // evidencia compartida se cuenta una sola vez.
   const limiteCriticas = Math.min(PRESUPUESTO_SELECCION.tope[riesgo], Math.max(presupuesto * PRESUPUESTO_SELECCION.techoCriticas, PRESUPUESTO_SELECCION.tope.bajo))
   const orden = [...elegibles].sort((a, b) => Number(b.critica) - Number(a.critica) || b.prioridad - a.prioridad || a.inicio - b.inicio)
-  const contadas = new Set<string>()
-  const costo = (u: UnidadConceptual) => u.tokens + u.evidencias.filter((id) => !contadas.has(id)).reduce((t, id) => t + tokensDe(pool.find((x) => x.id === id)!.extracto), 0)
+  // Costo REAL de lo que se envía: el texto de la unidad, la referencia a cada
+  // evidencia (con su estado), el encabezado de cada fuente la primera vez y
+  // solo las oraciones que aún no envía otra unidad (extracto compartido).
+  // Medido sobre el formato real de la solicitud (edicionParcial): «  · Evidencia [V1] (estado breve)»,
+  // «[V1] (procedencia) «…»» y el título de la sección la primera vez que hay evidencia.
+  const REFERENCIA = 9, ENCABEZADO_FUENTE = 7, LEYENDA = 14
+  const enviadas = new Map<string, string[]>() // id → oraciones ya incluidas
+  const nuevasDe = (u: UnidadConceptual, id: string) => (oracionesDe.get(id)?.get(u.id) ?? []).filter((o) => !(enviadas.get(id) ?? []).includes(o))
+  const costo = (u: UnidadConceptual) => u.tokens + (u.evidencias.length && !enviadas.size ? LEYENDA : 0) + u.evidencias.reduce((t, id) => t + REFERENCIA + (enviadas.has(id) ? 0 : ENCABEZADO_FUENTE) + nuevasDe(u, id).reduce((n, o) => n + tokensDe(o) + 1, 0), 0)
   const seleccionadas: UnidadConceptual[] = []
   let usados = 0
-  for (const u of orden) {
+  let referencias = 0, reutilizadas = 0
+  const tomar = (u: UnidadConceptual) => {
     const c = costo(u)
-    const limite = u.critica ? limiteCriticas : presupuesto
-    if (usados + c > limite) continue
+    if (usados + c > (u.critica ? limiteCriticas : presupuesto)) return false
+    for (const id of u.evidencias) { referencias++; if (enviadas.has(id)) reutilizadas++; enviadas.set(id, [...(enviadas.get(id) ?? []), ...nuevasDe(u, id)]) }
     seleccionadas.push(u)
     usados += c
-    u.evidencias.forEach((id) => contadas.add(id))
+    return true
   }
+  // Diversidad: en una primera vuelta ninguna categoría de riesgo (su razón
+  // principal) toma más de dos unidades, salvo los defectos deterministas; en
+  // la segunda, el presupuesto que quede, por prioridad.
+  // (Solo las categorías que pueden acaparar el presupuesto: las críticas por
+  // contradicción o distractor y los datos sin respaldo; las demás razones son
+  // comunes a casi todo reactivo y no limitan.)
+  const categoria = (u: UnidadConceptual) => ['defecto_determinista', 'posible_contradiccion', 'distractor_con_evidencia', 'dato_sin_respaldo'].find((r) => u.razones.includes(r)) ?? null
+  const porCategoria = new Map<string, number>()
+  for (const u of orden) {
+    const k = categoria(u)
+    if (k && k !== 'defecto_determinista' && (porCategoria.get(k) ?? 0) >= 2) continue
+    if (tomar(u) && k) porCategoria.set(k, (porCategoria.get(k) ?? 0) + 1)
+  }
+  for (const u of orden) if (!seleccionadas.includes(u)) tomar(u)
   const ids = new Set(seleccionadas.flatMap((u) => u.evidencias))
-  return { unidades, seleccionadas: seleccionadas.sort((a, b) => a.inicio - b.inicio), evidencias: pool.filter((x) => ids.has(x.id)), presupuesto, tokens: usados }
+  const evidencias = pool.filter((x) => ids.has(x.id)).map((x) => ({ ...x, extracto: (enviadas.get(x.id) ?? []).join(' ') }))
+  return { unidades, seleccionadas: seleccionadas.sort((a, b) => a.inicio - b.inicio), evidencias, presupuesto, tokens: usados, referencias, reutilizadas, pendientes: elegibles.length - seleccionadas.length, elegibles: elegibles.length }
 }
 
 // Telemetría estructural (solo conteos, sin texto).
 export function lineaSeleccionConceptual(s: SeleccionConceptual, ruta: string): string {
   const cuenta = (xs: string[]) => { const m = new Map<string, number>(); for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1); return [...m].map(([k, v]) => `${k}:${v}`).join(',') || '-' }
-  return `[SELECCION_CONCEPTUAL] ruta=${ruta} unidades=${s.unidades.length} seleccionadas=${s.seleccionadas.length} criticas=${s.seleccionadas.filter((u) => u.critica).length} tokens=${s.tokens}/${s.presupuesto} evidencia=${s.evidencias.length} estados=${cuenta(s.seleccionadas.map((u) => u.estadoEvidencia))} dimensiones=${cuenta(s.seleccionadas.flatMap((u) => u.dimensiones))} papeles=${cuenta(s.seleccionadas.flatMap((u) => u.papeles))}`
+  return `[SELECCION_CONCEPTUAL] ruta=${ruta} unidades=${s.unidades.length} seleccionadas=${s.seleccionadas.length} criticas=${s.seleccionadas.filter((u) => u.critica).length} tokens=${s.tokens}/${s.presupuesto} evidencia=${s.evidencias.length} estados=${cuenta(s.seleccionadas.map((u) => u.estadoEvidencia))} dimensiones=${cuenta(s.seleccionadas.flatMap((u) => u.dimensiones))} papeles=${cuenta(s.seleccionadas.flatMap((u) => u.papeles))} candidatas=${s.elegibles} pendientes_presupuesto=${s.pendientes} cobertura_unidades=${s.seleccionadas.length}/${s.elegibles} extractos_unicos=${s.evidencias.length} referencias=${s.referencias} reutilizadas=${s.reutilizadas} riesgos=${cuenta(s.seleccionadas.flatMap((u) => u.razones.filter((r) => ['defecto_determinista', 'posible_contradiccion', 'distractor_con_evidencia', 'dato_sin_respaldo', 'atribucion', 'cronologia_o_causa', 'afirmacion_categorica', 'premisa'].includes(r) || r.startsWith('senal:'))))}`
 }

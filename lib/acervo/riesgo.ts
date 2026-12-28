@@ -117,7 +117,8 @@ export function lineaPrecision(m: MetricasPrecision, contexto: { ruta: string; e
 // mayoría de las oraciones marcadas son correctas.
 export type SenalRevision = 'absoluto' | 'causal' | 'condicion_necesaria' | 'equivalencia_o_definicion' | 'generalizacion_de_clase' | 'comparacion'
 const PATRONES_REVISION: [SenalRevision, RegExp][] = [
-  ['absoluto', /\b(todos?|todas?|ningun[oa]?|nadie|nunca|jamas|siempre|solo|solamente|unicamente|exclusiv\w*|cualquier[a]?|completamente|totalmente|indefinidamente|imposible|necesariamente)\b/],
+  // Cuantificadores absolutos y certeza categórica («indiscutible», «sin duda»): generales, no de un tema.
+  ['absoluto', /\b(todos?|todas?|ningun[oa]?|nadie|nunca|jamas|siempre|solo|solamente|unicamente|exclusiv\w*|cualquier[a]?|completamente|totalmente|indefinidamente|imposible|necesariamente|indiscutibl\w*|indudabl\w*|incuestionabl\w*|irrefutabl\w*|innegabl\w*|sin (?:lugar a )?dudas?|absolutamente|definitivamente)\b/],
   ['causal', /\b(porque|debido a|se debe a|por eso|por lo que|por lo tanto|ya que|gracias a|provoca|causa|origina|hace que|lo que (?:le )?(?:da|permite|hace|explica)|esto explica|explica por que)\b/],
   ['condicion_necesaria', /\b(necesita|necesitan|requiere|requieren|es necesario|hace falta|solo si|unicamente si|siempre que|basta con|al aumentar|al disminuir|cuando\b[^.]{0,60}\blo suficiente)\b/],
   ['equivalencia_o_definicion', /\b(tambien (?:se )?(?:conoce|llama|denomina)|conocid[oa]s? (?:tambien )?como|es decir|es lo mismo que|equivale a|sinonimo|se le llama|es el mismo (?:principio|proceso|fenomeno))\b|^(?:el|la|los|las) [^,.]{3,40} (?:es|son) (?:una? |el |la )?[a-z]+cion\b|\b(?:es|son) (?:el|la|los|las|un|una) (?:proceso|fenomeno|cambio|paso|conjunto|tipo|forma|estado|periodo|movimiento|acontecimiento)s?\b[^.]{0,40}\b(?:por el cual|por la cual|en el que|en la que|mediante el cual|provocad[oa]s? por|causad[oa]s? por|producid[oa]s? por|debid[oa]s? a)\b/],

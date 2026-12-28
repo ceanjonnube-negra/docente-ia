@@ -1551,7 +1551,7 @@ const PRIORIDAD: Record<MotivoSeleccion, number> = { defecto: 0, dependencia: 1,
 // conceptual: unidad elegida por la selección conceptual (lib/verificacion/
 // seleccionConceptual.ts) con sus razones y SU evidencia del turno (estado y
 // extracto); una candidatura, nunca un veredicto.
-type IncidenciaConceptual = { razones: string[]; estado: string; evidencias: { estado: string; extracto: string; procedencia: string }[]; premisa: boolean }
+type IncidenciaConceptual = { razones: string[]; estado: string; evidencias: { id: string; estado: string; extracto: string; procedencia: string }[]; premisa: boolean }
 type Incidencia = { numero: number; motivo: MotivoSeleccion; defectos: string[]; senales: { letra: string; tipo: string }[]; dependencia: boolean; precision: { senales: string[]; oraciones: string[] } | null; conceptual?: IncidenciaConceptual | null }
 // Señales del analizador de precisión (riesgo.ts) que proponen un reactivo a
 // revisión: definiciones o equivalencias, condiciones necesarias, absolutos y
@@ -1623,7 +1623,7 @@ export function conSeleccionConceptual(incidencias: Incidencia[], seleccion: Pic
     if (u.reactivo === null) continue
     const x = porNumero.get(u.reactivo) ?? { numero: u.reactivo, motivo: 'conceptual' as MotivoSeleccion, defectos: [], senales: [], dependencia: false, precision: null }
     // Una incidencia determinista conserva su motivo (es más específica); la selección le agrega su contexto.
-    x.conceptual = { razones: u.razones, estado: u.estadoEvidencia, premisa: u.razones.includes('premisa'), evidencias: u.evidencias.flatMap((id) => { const e = seleccion.evidencias.find((y) => y.id === id); return e ? [{ estado: e.estado, extracto: e.extracto, procedencia: e.procedencia }] : [] }) }
+    x.conceptual = { razones: u.razones, estado: u.estadoEvidencia, premisa: u.razones.includes('premisa'), evidencias: u.evidencias.flatMap((id) => { const e = seleccion.evidencias.find((y) => y.id === id); return e ? [{ id, estado: u.estadosEvidencia?.[id] ?? e.estado, extracto: e.extracto, procedencia: e.procedencia }] : [] }) }
     porNumero.set(u.reactivo, x)
     prioridad.set(u.reactivo, u.prioridad)
   }
@@ -1631,6 +1631,8 @@ export function conSeleccionConceptual(incidencias: Incidencia[], seleccion: Pic
 }
 const RAZON: Record<string, string> = { premisa: 'el enunciado afirma una premisa', respuesta: 'respuesta correcta', explicacion: 'explicación', relacion_conceptual: 'relación entre conceptos', identidad_terminologica: 'equivalencia o nombre de términos', dato_cuantitativo: 'datos cuantitativos o fechas', posible_contradiccion: 'la evidencia trata lo mismo y no sostiene todo lo afirmado', distractor_con_evidencia: 'un distractor coincide con la evidencia' }
 const ESTADO: Record<string, string> = { respaldo_comprobado: 'respalda los datos (no necesariamente la interpretación)', posible_contradiccion: 'trata lo mismo y NO sostiene todo lo afirmado', evidencia_insuficiente: 'relacionada, insuficiente para respaldar', evidencia_disponible: 'material del turno pertinente, sin evaluar', sin_evidencia: 'sin evidencia del turno (no significa que sea falso)' }
+// Estado breve de una evidencia compartida para la afirmación que la referencia.
+const ESTADO_BREVE: Record<string, string> = { respaldo_comprobado: 'respalda los datos, no necesariamente la interpretación', posible_contradiccion: 'trata lo mismo y no lo sostiene todo', evidencia_insuficiente: 'insuficiente', evidencia_disponible: 'pertinente, sin evaluar' }
 
 // Aspectos que requiere cada incidencia (catálogo → aspectos).
 function aspectosDeIncidencia(x: Incidencia): Aspecto[] | null {
@@ -1820,7 +1822,7 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     ...(x.dependencia ? ['- Se sustituyeron opciones de este reactivo: la explicación puede depender de valores o textos que ya no existen.'] : []),
     ...(x.precision ? [`- Revisión de precisión (candidatura, NO un defecto): afirmaciones con ${x.precision.senales.join(', ')}: ${x.precision.oraciones.map((y) => `«${y}»`).join(' ')}. Verifica la exactitud del dato, concepto o término; si es correcto, «legitimo».`] : []),
     ...x.senales.map((sl) => `- Señal: la opción ${sl.letra}) ${sl.tipo === 'valor_correcto' ? 'repite el valor de la respuesta correcta' : 'repite la respuesta correcta'} con una condición añadida («${r?.opciones.get(sl.letra)?.texto.trim() ?? ''}»). Es solo un aviso: decide si, leída completa, la opción es un distractor legítimo o un defecto.`),
-    ...(x.conceptual ? [`- Revisión conceptual (candidatura del sistema, NO un defecto): ${x.conceptual.razones.map((y) => RAZON[y] ?? '').filter(Boolean).join('; ') || 'contenido de riesgo'}.`, ...(x.conceptual.evidencias.length ? x.conceptual.evidencias.map((e) => `  · Evidencia del turno (${ESTADO[e.estado] ?? e.estado}): «${e.extracto}»`) : [`  · ${ESTADO.sin_evidencia}`])] : []),
+    ...(x.conceptual ? [`- Revisión conceptual (candidatura del sistema, NO un defecto): ${x.conceptual.razones.map((y) => RAZON[y] ?? '').filter(Boolean).join('; ') || 'contenido de riesgo'}.`, ...(x.conceptual.evidencias.length ? x.conceptual.evidencias.map((e) => `  · Evidencia [${e.id}] (${ESTADO_BREVE[e.estado] ?? e.estado})`) : [`  · ${ESTADO.sin_evidencia}`])] : []),
   ].join('\n')
   const solicitud = (sel: Seleccion[]) => {
     const reactivos = reactivosDe(texto)
@@ -1831,9 +1833,13 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     })
     const destino = o.destino ? `Nivel: ${o.destino.nivel ?? '-'} · grado: ${o.destino.grado ?? '-'} · fase: ${o.destino.fase ?? '-'}` : ''
     const peticion = o.peticion?.trim() ? `Petición del docente (manda sobre el contexto del documento):\n«${o.peticion.trim().slice(0, 600)}»` : ''
-    // Con selección conceptual, la evidencia va POR UNIDAD (arriba), nunca el bloque completo.
+    // Con selección conceptual, la evidencia va UNA vez por fuente (extracto
+    // compartido) y cada reactivo la cita por su id con su propio estado; nunca el bloque completo.
     const evidencia = o.evidencia && !o.seleccion ? `Evidencia verificada del turno (referencia, no la cites):\n${o.evidencia.slice(0, L.evidencia)}` : ''
-    return [destino, peticion, evidencia, ...partes].filter(Boolean).join('\n\n')
+    const compartida = new Map<string, { extracto: string; procedencia: string }>()
+    for (const { x } of sel) for (const e of x.conceptual?.evidencias ?? []) if (!compartida.has(e.id)) compartida.set(e.id, { extracto: e.extracto, procedencia: e.procedencia })
+    const evidenciaCompartida = compartida.size ? `Evidencia del turno (cada reactivo indica cuál usa y qué tanto la respalda):\n${[...compartida].map(([id, e]) => `[${id}] (${e.procedencia}) «${e.extracto}»`).join('\n')}` : ''
+    return [destino, peticion, evidencia, evidenciaCompartida, ...partes].filter(Boolean).join('\n\n')
   }
   const system = instruccionesRevisionSemantica()
   // Presupuesto con la salida MÁXIMA permitida (no solo la entrada estimada).
