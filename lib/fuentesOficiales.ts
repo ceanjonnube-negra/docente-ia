@@ -42,16 +42,19 @@ export const DOMINIOS_OFICIALES_SEP: string[] = ['gob.mx', 'sep.gob.mx', 'dof.go
 // en un solo turno (costo/latencia acotados) — casi ninguna pregunta de
 // este tipo necesita más de 1-2 búsquedas reales.
 const MAX_USOS_POR_TURNO = 3
+// Material educativo (política de recuperación): UNA búsqueda complementaria por
+// turno; el límite lo aplica la propia herramienta, no solo la instrucción.
+export const MAX_USOS_MATERIAL = 1
 
 // Objeto listo para spread en `tools` de client.messages.create() — se
 // construye como función (no constante estática) por si en el futuro
 // necesita variar user_location según el estado del docente; hoy siempre
 // devuelve la misma configuración.
-export function construirHerramientaConsultaOficial() {
+export function construirHerramientaConsultaOficial(maxUsos: number = MAX_USOS_POR_TURNO) {
   return {
     type: 'web_search_20250305' as const,
     name: 'web_search' as const,
     allowed_domains: DOMINIOS_OFICIALES_SEP,
-    max_uses: MAX_USOS_POR_TURNO,
+    max_uses: maxUsos,
   }
 }

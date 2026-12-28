@@ -82,6 +82,26 @@ const CONECTORES = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y', 'e'])
 // oración, o unidas por conectores a otra con mayúscula); se devuelven en su
 // orden original.
 export function terminosDeConsulta(consulta: string, maximo = 8): string[] {
+  return analizarConsulta(consulta, maximo).terminos
+}
+
+// Expresiones de ENCUADRE de la solicitud, reconocidas por su función en la
+// frase (nunca por una lista de palabras): el verbo de una cláusula relativa o
+// pasiva que describe el tema («los elementos que NECESITAN», «los productos
+// que se GENERAN») y el infinitivo con pronombre pegado («para REALIZARLA»).
+// La misma palabra fuera de esa función sigue siendo un término del tema.
+const VERBO_PLURAL = /(?:an|en|amos|emos|imos|aron|ieron|aban|ian)$/
+const INFINITIVO_CON_PRONOMBRE = /^[a-zñ]{3,}(?:ar|er|ir)(?:la|las|lo|los|le|les|se)$/
+function esEncuadre(palabras: string[], i: number): boolean {
+  const p = palabras[i], a = palabras[i - 1], b = palabras[i - 2]
+  if (INFINITIVO_CON_PRONOMBRE.test(p)) return true
+  // Solo en una cláusula relativa («que se generan»); en una pregunta directa
+  // («¿Cuándo se firmó…?») el verbo es lo que se pregunta.
+  if (a === 'se' && b === 'que') return true
+  return a === 'que' && VERBO_PLURAL.test(p) && p.length > 4
+}
+
+export function analizarConsulta(consulta: string, maximo = 8): { terminos: string[]; encuadre: string[] } {
   const original = consulta.normalize('NFC')
   // Misma longitud que el original (carácter por carácter) para conservar posiciones.
   let texto = [...original].map((c) => { const n = normal(c); return n.length === 1 ? n : ' ' }).join('')
@@ -96,6 +116,8 @@ export function terminosDeConsulta(consulta: string, maximo = 8): string[] {
   const vistos = new Set<string>()
   const candidatos: { termino: string; orden: number; propio: boolean }[] = []
   const tokens = [...texto.matchAll(/[a-zñ]+|\d{3,4}/g)]
+  const palabras = tokens.map((m) => m[0])
+  const encuadre = new Set<string>()
   const mayuscula = (i: number) => { const c = original[tokens[i].index!]; return c !== c.toLowerCase() }
   const inicioDeOracion = (i: number) => /(^|[.!?¿¡:]\s*)$/.test(original.slice(0, tokens[i].index!).trimEnd() + (tokens[i].index ? ' ' : ''))
   // Palabra con mayúscula y vecina (salvando conectores) de otra con mayúscula.
@@ -110,19 +132,38 @@ export function terminosDeConsulta(consulta: string, maximo = 8): string[] {
   tokens.forEach((m, i) => {
     const p = m[0]
     if ((p.length < 3 && !/^\d/.test(p)) || VACIAS.has(p) || esVerboConversacional(p) || vistos.has(p)) return
+    if (esEncuadre(palabras, i)) { encuadre.add(p); return }
     vistos.add(p)
     candidatos.push({ termino: p, orden: i, propio: mayuscula(i) && (!inicioDeOracion(i) || enCompuesto(i)) })
   })
-  return candidatos
+  const terminos = candidatos
     .map((c, k) => ({ ...c, k }))
     .sort((a, b) => Number(b.propio) - Number(a.propio) || a.k - b.k)
     .slice(0, maximo)
     .sort((a, b) => a.k - b.k)
     .map((c) => c.termino)
+  // Una palabra que en otra parte del mensaje SÍ es tema no es encuadre.
+  return { terminos, encuadre: [...encuadre].filter((e) => !terminos.includes(e)) }
 }
 
-export async function buscarAcervo(sb: SupabaseClient, consulta: string, opciones: { fase?: number | null; autoridad?: AutoridadAcervo | null; limite?: number } = {}): Promise<FragmentoAcervo[]> {
-  const terminos = terminosDeConsulta(consulta)
+// Términos NUCLEARES del tema: el tema que Nivel0 ya extrajo (si el docente lo
+// dijo) o, sin él, el primer segmento tras la marca temática («sobre…»,
+// «acerca de…», «tema:») hasta su primera enumeración o cláusula («, los
+// elementos…», «: el Plan de Iguala…», «que…»). Son los conceptos que
+// originaron la búsqueda: su frecuencia en lo recuperado nunca los vuelve
+// genéricos. Sin tema ni marca temática: ninguno (la regla de siempre).
+export function nucleoDeConsulta(consulta: string, tema?: string | null): string[] {
+  const corte = (t: string) => t.split(/[,:;.()]|\s(?:y|e|que|con|para|incluye|utiliza)\s/i)[0]
+  const temaLimpio = tema?.trim()
+  if (temaLimpio) return analizarConsulta(corte(temaLimpio), 4).terminos
+  const plano = consulta.normalize('NFC')
+  const m = plano.match(/\b(?:sobre|acerca\s+de|tema(?:\s+de)?:?)\s/i)
+  if (!m) return []
+  return analizarConsulta(`sobre ${corte(plano.slice(m.index! + m[0].length))}`, 4).terminos
+}
+
+export async function buscarAcervo(sb: SupabaseClient, consulta: string, opciones: { fase?: number | null; autoridad?: AutoridadAcervo | null; limite?: number; terminos?: string[] } = {}): Promise<FragmentoAcervo[]> {
+  const terminos = opciones.terminos ?? terminosDeConsulta(consulta)
   if (!terminos.length) return []
   const r = await sb.rpc('buscar_acervo', { p_terminos: terminos, p_fase: opciones.fase ?? null, p_autoridad: opciones.autoridad ?? null, p_limite: opciones.limite ?? 6 })
   if (r.error) throw new Error(`acervo: ${r.error.message}`)

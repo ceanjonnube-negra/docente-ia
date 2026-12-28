@@ -1,0 +1,738 @@
+{
+ "nota": "Prueba real del 28-dic-2026 18:21 UTC (Preview d867f70, E2E, turno 3d745c6e): examen de fotosíntesis 5.º. Recuperación REAL de E2E (buscar_acervo, fase 5, solo lectura) con los términos del turno (anteriores) y con los términos sin encuadre (nuevos).",
+ "mensaje": "Hazme un examen de 10 preguntas de opción múltiple para quinto grado de primaria sobre la fotosíntesis, los elementos que necesitan las plantas para realizarla, los productos que se generan y su importancia para los seres vivos. Incluye la clave de respuestas con una explicación breve y utiliza fuentes oficiales.",
+ "terminos_anteriores": [
+  "fotosintesis",
+  "elementos",
+  "necesitan",
+  "plantas",
+  "realizarla",
+  "productos",
+  "generan",
+  "importancia"
+ ],
+ "anteriores": {
+  "factual": [
+   {
+    "fragmento_id": 7613,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 188,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 188",
+    "texto": "El carbono y el nitrógeno son diferentes entre sí, pero ambos son fundamentales para la vida, cada uno se encuentra en el medio ambiente de forma distinta y cuando se combinan con otros elementos pueden formar tanto compuestos necesarios para la vida como compuestos que son perjudiciales para los organismos. Página 208 Ciclos biogeoquímicos del carbono y del nitrógeno Los ciclos biogeoquímicos son de gran importancia para la vida porque permiten la reutilización de la materia. Entre ellos se encuentran los ciclos del carbono y del nitrógeno que son esenciales para los seres vivos. Ciclo del carbono Hay que recordar que el carbono se encuentra en la atmósfera terrestre principalmente como dióxido de carbono. − Las plantas transforman el CO2, que se encuentra en la atmósfera, en materia orgánica como la glucosa mediante la fotosíntesis. Dado que las plantas forman parte de la cadena alimentaria, este carbono pasa hacia los seres vivos que consumen a la planta. Ya que los animales herbívoros se han alimentado de las plantas, se tienen dos vías para continuar su ciclo: − La primera es la respiración de los seres vivos, como animales y plantas.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=188",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 19.0708
+   },
+   {
+    "fragmento_id": 8620,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-3",
+    "titulo": "Colección Nanahuatzin. Saberes y pensamiento científico. Tercer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 144,
+    "encabezado": "Saberes y pensamiento científico 3° secundaria, p. 144",
+    "texto": "para aislar y purificar los minerales para que al final se extraigan de ellos los elementos mencionados. En la naturaleza hay procesos complejos como la respiración de los seres vivos, la fotosíntesis y los ciclos biogeoquímicos de los elementos (como el carbono y el nitrógeno) que incluyen reacciones redox, donde se destaca la utilización del dióxido de carbono en las plantas y la fijación de nitrógeno por parte de bacterias en el suelo, por mencionar algunas. Las reacciones redox juegan papeles importantes en la naturaleza y en las actividades humanas con impacto directo en la conservación de los ecosistemas y en la salud y el desarrollo humano, por lo que se necesita mayor investigación para su sustentabilidad. Página 163 Desventajas de los procesos redox en el entorno Los procesos en los cuales intervienen reacciones redox pueden llevar a resultados no deseados como la contaminación, el deterioro de materiales, el daño al medio ambiente o la alteración de los ciclos naturales, entre otros. Las reacciones de combustión pueden darse en una gran variedad de circunstancias que difieren de la ideal.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kTCDKQIkb3-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Tercer%20grado_Secundaria.pdf#page=144",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     3
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 18.7364
+   },
+   {
+    "fragmento_id": 5906,
+    "identidad": "edu:sep:nuestros-saberes-3",
+    "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Tercer grado",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 120,
+    "encabezado": "Nuestros saberes 3°, p. 120",
+    "texto": "Es la transferencia de energía de un organismo a otro por medio de la formación de nutrientes (como las plantas y algas), o bien, la alimentación directa, cuando un ser vivo ingiere a otro. En una cadena alimentaria los seres vivos se clasifican en productores (llevan a cabo la fotosíntesis, como algas y plantas), consumidores primarios (animales que comen plantas o herbívoros), consumidores secundarios (animales que son carnívoros u omnívoros) y desintegradores (seres vivos que descomponen los restos de otros, por ejemplo: hongos, bacterias y algunos microorganismos llamados protozoarios). Página 115 Factores abióticos Es la materia inerte o no viva del ecosistema, necesaria para la subsistencia de los seres vivos como el agua, los minerales del suelo, el oxígeno y la luz solar, entre otros. Orgánico Elemento derivado de organismos vivos o de productos que pueden descomponerse de manera natural y reincorporarse al ecosistema. Agua Líquido constituido por moléculas formadas por dos átomos de hidrógeno (H2) y uno de oxígeno (O), por lo que en química se representa como H2O.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/3fIaM7JSPe-FA_N2_G3_Nuestros_Saberes.pdf#page=120",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [
+     3
+    ],
+    "fases": [
+     4
+    ],
+    "puntaje": 18.1458
+   },
+   {
+    "fragmento_id": 8881,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-3",
+    "titulo": "Colección Nanahuatzin. Saberes y pensamiento científico. Tercer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 283,
+    "encabezado": "Saberes y pensamiento científico 3° secundaria, p. 283",
+    "texto": "C6H12O6+O2=CO2+H2O+Energía en forma de ATP (Trifosfato de adenosina) Glucosa + Oxígeno (gas) = Dióxido de carbono + Agua + Energía en forma de ATP (Trifosfato de adenosina) Página 310 − La disolución de una sal en agua puede ser endotérmica o exotérmica. Esto dependerá del tipo de sal, de la cantidad de energía que se requiera para llevarla a cabo y del intercambio que tiene con el medio ambiente considerando una presión constante. − La fotosíntesis es uno de los pocos procesos endotérmicos que existen, ya que las plantas necesitan la energía solar para llevarla a cabo. Se requiere energía solar: H2O (agua) +CO2 (Dióxido de carbono)= C6H12O6 (Glucosa)+ O2 (Oxígeno(gas)) − La cocción de los alimentos igualmente es un proceso endotérmico, pues sin energía se descompondrían en lugar de cocerse. Las reacciones químicas tienen un cambio energético cuando ocurren, ya sea que liberen energía en forma de calor o que absorban energía, procesos que son llamados exotérmicos y endotérmicos, respectivamente.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kTCDKQIkb3-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Tercer%20grado_Secundaria.pdf#page=283",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     3
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 17.3777
+   },
+   {
+    "fragmento_id": 5689,
+    "identidad": "edu:sep:nuestros-saberes-2",
+    "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Segundo grado",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 199,
+    "encabezado": "Nuestros saberes 2°, p. 199",
+    "texto": "Para lograrlo debe ser paciente y tolerante, pues habrá momentos en los que tendrá que detenerse para poder escuchar con atención, platicar sobre las necesidades de sus hijas e hijos, y llegar a acuerdos para establecer soluciones. Motive que las niñas y los niños participen en algunas de las actividades realizadas con la familia para identificar que existen necesidades en común, que es importante satisfacer para el bienestar de todas y todos. Considere las siguientes propuestas para ponerlas en práctica. - Motive a las niñas y los niños a que expresen sus necesidades, proponga preguntas como ¿qué es lo que necesitas?, ¿para qué lo necesitas? - Fomente su participación en el cuidado del medio ambiente. Pida su ayuda para cuidar las plantas y el agua o limpiar las áreas comunes en la casa. - Permita que en ocasiones realice compras de productos que se necesitan en casa. Página 246 Campo formativo: De lo humano a lo comunitario Ejes articuladores: Inclusión, Pensamiento crítico EXPLOREMOS Participación La participación es una forma de colaboración para llegar a una meta común.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/YQGBsyYbcl-FA_N2_G2_Nuestros_Saberes.pdf#page=199",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [
+     2
+    ],
+    "fases": [
+     3
+    ],
+    "puntaje": 16.2026
+   },
+   {
+    "fragmento_id": 5150,
+    "identidad": "edu:sep:nuestros-saberes-1",
+    "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Primer grado",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2024-2025",
+    "pagina": 50,
+    "encabezado": "Nuestros saberes 1°, p. 50",
+    "texto": "Página 87 También es posible clasificarlas por sus usos o los elementos que producen; por ejemplo, en frutales y no frutales. PROFUNDICEMOS Las plantas son organismos pluricelulares, con células eucariotas y nutrición autótrofa llevada a cabo por medio de la fotosíntesis. Las células de las plantas cuentan con una pared celular formada en su mayoría por celulosa, la cual les confiere resistencia. Pueden reproducirse de manera sexual y asexual. Brindan diversos servicios a los seres humanos, tales como alimentos, oxígeno, papel, madera, fármacos, entre otros. Asimismo, brindan refugio y alimento a otros",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/formato_accesible/KwrSGk3Tgm-primaria_1g_fa_nuestrossaberes.pdf#page=50",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     3
+    ],
+    "puntaje": 16.0656
+   },
+   {
+    "fragmento_id": 7601,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 182,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 182",
+    "texto": "para generar energía es el principal factor del calentamiento global (consecuencia de los gases de efecto invernadero). Otro problema que resulta de las actividades industriales es cuando el agua de lluvia se combina con componentes como óxidos de azufre y nitrógeno ya que se forma la lluvia ácida que daña ecosistemas e incluso puede corroer cosas como estatuas y edificios. La explotación forestal en México es uno de los principales contribuyentes de las emisiones de gases de efecto invernadero, pues la deforestación incrementa la contaminación e interrumpe la fotosíntesis, lo que provoca que la cantidad de dióxido de carbono (CO2) devuelto a la atmósfera como producto de la respiración de los animales y otros organismos sea mayor a la cantidad que se utiliza por las plantas. La deforestación es un proceso que ha contribuido al calentamiento global, pues la falta de árboles reduce la protección de los suelos frente a la erosión (desgaste que se da en la superficie del suelo y en las rocas por el agua y el aire) e incrementa la cantidad de partículas que llegan a ríos y océanos.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=182",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 15.0001
+   },
+   {
+    "fragmento_id": 7619,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 191,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 191",
+    "texto": "Prácticas de consumo humano y alteración de los ciclos biogeoquímicos Las prácticas de consumo se refieren a la manera en que el ser humano utiliza los recursos para su beneficio. Muchas veces estas prácticas no se hacen con responsabilidad, lo que resulta en alteraciones en los ciclos biogeoquímicos y, por tanto, en el medio ambiente. Algunas prácticas que realiza el ser humano afectan los ciclos del carbono y del nitrógeno. Esto ocurre cuando hay quema de combustibles fósiles, por ejemplo, el petróleo, porque el carbono que forma parte de éste se libera a la atmósfera, aumentando en mayor cantidad que lo que las plantas pueden utilizar. Como se vio anteriormente, las plantas son importantes para llevar a cabo el ciclo del carbono. El proceso de fotosíntesis permite a las plantas reutilizar el CO2 para elaborar alimento (glucosa). El secuestro de carbono es un proceso que involucra periodos de tiempo prolongados de almacenamiento de carbono en sumideros como océanos, zonas boscosas y suelos.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=191",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 14.7542
+   },
+   {
+    "fragmento_id": 6397,
+    "identidad": "edu:sep:nuestros-saberes-5",
+    "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2023-2024",
+    "pagina": 122,
+    "encabezado": "Nuestros saberes 5°, p. 122",
+    "texto": "Página 100 Producción de oxígeno Forma parte del ciclo del oxígeno. Es un subproducto de la fotosíntesis. Se produce oxígeno a partir de la unión (y reacción) del dióxido carbono, CO2 (producto de la respiración), y agua, H2O, en presencia de la energía solar. Por esta reacción, se produce glucosa, C6H12O6 (azúcar de alta energía) y el oxígeno gas, O2, que va a la atmósfera. Los seres vivos toman el O2 de la atmósfera y se devuelve el CO2 y comienza, nuevamente, el ciclo. Las algas microscópicas unicelulares y las multicelulares son grandes productoras de oxígeno. En conjunto, producen alrededor de 70% del oxígeno del planeta; el resto es producido por las plantas terrestres superiores. 6CO2 (Dióxido de carbono) + 6H2O (Agua)=C6H12O6 (Energía) +6O2 (Oxigeno) Regulación del clima Es uno de los servicios que brindan los ecosistemas, con el que se moderan el clima y la calidad del aire, gracias a la capacidad de almacenamiento de dióxido de carbono en los tejidos de plantas en suelos y en los océanos para su síntesis y transformación en oxígeno.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=122",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [
+     5
+    ],
+    "fases": [
+     5
+    ],
+    "puntaje": 14.279
+   },
+   {
+    "fragmento_id": 7609,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 186,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 186",
+    "texto": "Qué es un ciclo biogeoquímico Los ciclos biogeoquímicos son importantes para el desarrollo y la continuación de la vida en el planeta, ya que, gracias a éstos, cuando un organismo muere las sustancias o elementos que libera en su descomposición pueden ser aprovechados por otros organismos vivos. Los ciclos biogeoquímicos son procesos naturales repetitivos que sirven de intercambio de elementos o combinaciones químicas entre los seres vivos y el medio ambiente. Su nombre proviene de las palabras griegas bios (vida) y geo (tierra). En estos ciclos intervienen todas las formas de vida como las plantas, animales y microorganismos. Un ciclo importante es el del agua o ciclo hidrológico que se representa en la imagen siguiente: Imagen. Ciclo del agua: precipitación, condensación, evaporación, recolección. En el curso de su vida, los organismos desechan diferentes tipos de sustancias que ya no necesitan, éstas se integran al medio ambiente de donde otros organismos los toman para aprovecharlas en distintas funciones.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=186",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 14.2198
+   },
+   {
+    "fragmento_id": 7772,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 266,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 266",
+    "texto": "Todos los seres vivos requieren energía para vivir, realizar actividades vitales, interactuar con otros y desarrollarse en el medio ambiente. A las plantas, por producir sus propios alimentos a partir de la luz solar (energía luminosa), agua y dióxido de carbono mediante un proceso llamado fotosíntesis, se les llama productores. En las sustancias que producen se almacena energía química. Esta energía se transfiere a los demás organismos a través de las cadenas de alimentación. La transferencia de energía entre los seres vivos comienza cuando las plantas (productores) son ingeridas por un consumidor, por ejemplo, una oruga (consumidor primario o herbívoro); la cual, en caso de ser cazada por una rana (consumidor secundario o carnívoro), le transfiere energía a ésta. Si la rana es cazada por una serpiente, le transfiere energía a la serpiente y así ocurre hasta finalizar la cadena trófica. Esto se puede observar con la muerte de cualquier organismo de la cadena: la materia orgánica que constituía a los seres vivos es transformada por los descomponedores (bacterias y hongos) en nutrientes que regresan al ambiente.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=266",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 13.6651
+   },
+   {
+    "fragmento_id": 7658,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 210,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 210",
+    "texto": "Página 232 Algunas acciones para proteger y recuperar un ecosistema: − Reforestar con especies de árboles nativos del ecosistema. Plantar más árboles es una forma de cuidar los ecosistemas: producen oxígeno, sirve de hábitat para muchos tipos de organismos como aves, insectos, roedores, entre otros. Todo esto contribuye al equilibrio ambiental. − Cuidar el agua. Es esencial para la vida, ya que, entre muchas otras cosas, es el medio de transporte de nutrientes en el cuerpo de los animales y participa en la digestión. En cuanto a las plantas, ayuda a regular la temperatura y es esencial en el proceso de la fotosíntesis. Por otro lado, es importante recordar que el agua es escasa, en algunos lugares la gente muere por no tener acceso a este líquido. − Separar la basura. Cuando se revuelven los desechos orgánicos con inorgánicos, se impide la recolección y reutilización de los primeros, lo cual produce mal olor, enfermedades y afecta al medio ambiente. También se pierde la posibilidad de reciclar los desechos inorgánicos. Separar la basura",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=210",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 13.4678
+   }
+  ],
+  "curricular": [
+   {
+    "fragmento_id": 4533,
+    "identidad": "ref:sep:plan-de-estudio-2022",
+    "titulo": "Plan de Estudio para la educación preescolar, primaria y secundaria 2022 (edición SEP 2024)",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+    "autoridad": "curricular",
+    "ciclo": null,
+    "pagina": null,
+    "encabezado": "Plan de Estudio 2022 · 5 Elementos centrales de la política curricular de la educación preescolar, primaria y secundaria › 5.2 Los profesionales de la docencia: revalorización de las maestras y los maestros",
+    "texto": "e educación preescolar, primaria y secundaria es un derecho y una conquista del magisterio; asimismo, es un principio curricular de toma de decisiones de las maestras y los maestros para plantear contenidos, didácticas y proyectos desde los territorios, de manera individual y colectiva,166 sin que ello implique desconocer la aplicabilidad y obligatoriedad de los programas de estudio a nivel nacional. La autonomía profesional del magisterio se entiende como un ejercicio crítico que practican maestras y maestros durante los procesos educativos, en diálogo constante con las y los estudiantes para decidir los alcances y limitaciones de sus acciones pedagógicas, dentro y fuera de la escuela. Su autonomía les permite una lectura permanente de la realidad para redefinir su enseñanza, planeación y evaluación de acuerdo con las circunstancias que marca cada proceso en relación con el sujeto y sus saberes. 69 Parte I: Marco curricular La autonomía profesional del magisterio se desarrolla en un contexto de relaciones sociales, por lo que se define en función del compromiso y la interacción que tienen con la escuela y con la comunidad. Es fundamental que las profesoras y los profesores dispongan y participen en la creación de puentes institucionales, organizativos y curriculares para construir, junto con sus estudiantes, vínculos pedagógicos con la comunidad, y así comprender las necesidades y demandas de ésta, especialmente a través de las familias.167 La autonomía profesional del magisterio implica que los programas de estudio, aplicables y obligatorios a nivel nacional, necesitan ser apropiados por las maestras y los maestros a través de su resignificación y contextualización de acuerdo con las necesidades formativas de las y los estudiantes, considerando las condiciones escolares, familiares, culturales, territoriales, sociales, educativas, ambientales, así como de diversidad sexual y de género en las que se ejerce la docencia.168, 169, 170 La realidad social e histórica, en sus distintos planos y dimensiones, tiene múltiples significados de acuerdo con los territorios en los que interactúan los miembros de la comunidad, incluyendo el medio ambiente, tal como lo dispone el artículo 20 de la LGE, que establece que: Las maestras y los maestros acompañarán a los educandos en sus trayectorias formativas en los distintos tipos, niveles, modalidades y opciones educativas,",
+    "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Plan-de-Estudio-ISBN-ELECTRONICO.pdf",
+    "niveles": [
+     "preescolar",
+     "primaria",
+     "secundaria"
+    ],
+    "grados": [],
+    "fases": [
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "puntaje": 11.5664
+   },
+   {
+    "fragmento_id": 4588,
+    "identidad": "ref:sep:plan-de-estudio-2022",
+    "titulo": "Plan de Estudio para la educación preescolar, primaria y secundaria 2022 (edición SEP 2024)",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+    "autoridad": "curricular",
+    "ciclo": null,
+    "pagina": null,
+    "encabezado": "Plan de Estudio 2022 · 8 Organización curricular › 8.1 Ejes articuladores del currículo de la educación preescolar, primaria y secundaria › 8.1.5 Vida saludable",
+    "texto": "ción de vínculos formativos con las familias para que conozcan lo que están aprendiendo las y los estudiantes sobre su salud, y puedan incorporar estos saberes y conocimientos en la vida cotidiana, por ejemplo, que las familias se habitúen a leer el etiquetado de los productos y puedan tomar decisiones conscientes e informadas. 125 Parte II: Estructura curricular Es necesario formar a niñas, niños y adolescentes para que comprendan que una alimentación sana precisa que aprendan a diferenciar entre los alimentos que son buenos para su salud de aquellos que no lo son. 314 Problematizar una dieta saludable en el salón de clases requiere identificar elementos biológicos, químicos, tecnológicos y geográficos con los que se elaboran los alimentos, incluyendo los pesticidas que en su mayoría causan efectos negativos en la salud. 315 Asimismo, requiere que aprendan que en la preparación de alimentos hay elementos éticos involucrados como el uso de granjas industriales donde se crían vacas, cerdos, pollos, ovejas y gallinas, muchas veces en condiciones de crueldad, lo que va acompañado de una agricultura industrial que va desplazando a la agricultura campesina 316 asentada en México en tierras ejidales, sobre todo a partir del maíz, que es un alimento y, a la vez, un elemento cultural que vincula la vida comunitaria con el medio ambiente, 317 en la que subsisten muchas y muchos niños, niñas y adolescentes. Se debe propiciar una perspectiva de género en la preparación de los alimentos, enseñando a niñas, niños y adolescentes que los hombres deben participar en la preparación de los alimentos, porque históricamente se ha dejado el cuidado de los alimentos a las mujeres. En las zonas rurales se ocupan fogones abiertos que causan daño en la salud de las mujeres, equivalente a fumar dos cajetillas de cigarrillos cada día. Con estos elementos, las y los estudiantes pueden construir una perspectiva más amplia de una dieta saludable, además de que se impulsa la toma de conciencia sobre el papel activo que requiere de ellos y de su comunidad, la preparación de los alimentos o la selección responsable de los mismos. Una educación que favorezca una vida saludable, implica que se enseñe a las y los estudiantes a desarrollar un poderoso sentido de dignidad sobre sí y sobre las demás personas, que les permita proyectar en el presente y en el futuro un sentido de certeza de que las",
+    "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Plan-de-Estudio-ISBN-ELECTRONICO.pdf",
+    "niveles": [
+     "preescolar",
+     "primaria",
+     "secundaria"
+    ],
+    "grados": [],
+    "fases": [
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "puntaje": 9.47435
+   },
+   {
+    "fragmento_id": 4561,
+    "identidad": "ref:sep:plan-de-estudio-2022",
+    "titulo": "Plan de Estudio para la educación preescolar, primaria y secundaria 2022 (edición SEP 2024)",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+    "autoridad": "curricular",
+    "ciclo": null,
+    "pagina": null,
+    "encabezado": "Plan de Estudio 2022 · 7 Perfil de egreso de las y los estudiantes de educación preescolar, primaria y secundaria",
+    "texto": "eza, conscientes del momento que viven en su ciclo de vida y la importancia de entender que el medio ambiente y su vida personal son parte de la misma trama, 98 Plan de Estudio para la Educación Preescolar, Primaria y Secundaria 2022 por lo que entienden la prioridad de relacionar el cuidado de su alimentación, su salud física, mental, sexual y reproductiva con la salud planetaria desde una visión sustentable y compatible. VII. Interpretan fenómenos, hechos y situaciones históricas, culturales, naturales y sociales a partir de temas diversos e indagan para explicarlos con base en razonamientos, modelos, datos e información con fundamentos científicos y saberes comunitarios, de tal manera que les permitan consolidar su autonomía para plantear y resolver problemas complejos considerando el contexto. VIII. Interactúan en procesos de diálogo con respeto y aprecio a la diversidad de capacidades, características, condiciones, necesidades, intereses y visiones al trabajar de manera cooperativa. Son capaces de aprender a su ritmo y respetar el de las demás personas, adquieren nuevas capacidades, construyen nuevas relaciones y asumen roles distintos en un proceso de constante cambio para emprender proyectos personales y colectivos dentro de un mundo en rápida transformación. IX. Intercambian ideas, cosmovisiones y perspectivas mediante distintos lenguajes, con el fin de establecer acuerdos en los que se respeten las ideas propias y las de otras y otros. Dominan habilidades de comunicación básica tanto en su lengua materna como en otras lenguas. Aprovechan los recursos y medios de la cultura digital, de manera ética y responsable para comunicarse, así como obtener información, seleccionarla, organizarla, analizarla y evaluarla. X. Desarrollan el pensamiento crítico que les permita valorar los conocimientos y saberes de las ciencias y humanidades, reconociendo la importancia que tienen la historia y la cultura para examinar críticamente sus propias ideas y el valor de los puntos de vista de las y los demás como elementos centrales para proponer transformaciones en su comunidad desde una perspectiva solidaria. 99 Parte II: Estructura curricular Con esta transformación curricular, el perfil de egreso define el ideal de ciudadanas y ciudadanos integrantes de una sociedad democrática acorde con el siglo XXI y con el cambio civilizatorio que ha surgido a raíz de la pandemia",
+    "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Plan-de-Estudio-ISBN-ELECTRONICO.pdf",
+    "niveles": [
+     "preescolar",
+     "primaria",
+     "secundaria"
+    ],
+    "grados": [],
+    "fases": [
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "puntaje": 8.23258
+   },
+   {
+    "fragmento_id": 4834,
+    "identidad": "ref:sep:programa-sintetico-fase-5",
+    "titulo": "Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 5",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+    "autoridad": "curricular",
+    "ciclo": null,
+    "pagina": null,
+    "encabezado": "Programa Sintético de la Fase 5 · Saberes y Pensamiento Científico · Contenido: Funciones vitales que caracterizan a plantas y animales como seres vivos, y su relación con el entorno natural, así como sus cambios a través del tiempo",
+    "texto": "Fase 5 (5° y 6° de primaria) · Campo formativo: Saberes y Pensamiento Científico\nContenido: Funciones vitales que caracterizan a plantas y animales como seres vivos, y su relación con el entorno natural, así como sus cambios a través del tiempo\nProcesos de desarrollo de aprendizaje de la fase: Explica la reproducción en plantas por semillas, tallos, hojas, raíces y su interacción con otros seres vivos y el entorno natural; identifica y representa las estructuras de una flor que participan en la reproducción. Describe interacciones que ocurren entre los factores físicos y biológicos que intervienen en el proceso de reproducción de las plantas: polinización, dispersión de semillas y frutos, o germinación. Indaga y explica cambios en los seres vivos y en el entorno natural a través del tiempo, a partir de reconocer causas y consecuencias de su extinción hace más de 10 000 años y en la actualidad, en México y el mundo. Comprende y explica la importancia de los fósiles como evidencia para la reconstrucción de la vida en el pasado, su relación con organismos y entornos actuales, y la evolución de los seres vivos; describe cómo se",
+    "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_5.pdf",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [],
+    "fases": [
+     5
+    ],
+    "puntaje": 7.96871
+   }
+  ]
+ },
+ "nuevos": {
+  "factual": [
+   {
+    "fragmento_id": 7613,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 188,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 188",
+    "texto": "El carbono y el nitrógeno son diferentes entre sí, pero ambos son fundamentales para la vida, cada uno se encuentra en el medio ambiente de forma distinta y cuando se combinan con otros elementos pueden formar tanto compuestos necesarios para la vida como compuestos que son perjudiciales para los organismos. Página 208 Ciclos biogeoquímicos del carbono y del nitrógeno Los ciclos biogeoquímicos son de gran importancia para la vida porque permiten la reutilización de la materia. Entre ellos se encuentran los ciclos del carbono y del nitrógeno que son esenciales para los seres vivos. Ciclo del carbono Hay que recordar que el carbono se encuentra en la atmósfera terrestre principalmente como dióxido de carbono. − Las plantas transforman el CO2, que se encuentra en la atmósfera, en materia orgánica como la glucosa mediante la fotosíntesis. Dado que las plantas forman parte de la cadena alimentaria, este carbono pasa hacia los seres vivos que consumen a la planta. Ya que los animales herbívoros se han alimentado de las plantas, se tienen dos vías para continuar su ciclo: − La primera es la respiración de los seres vivos, como animales y plantas.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=188",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 28.1113
+   },
+   {
+    "fragmento_id": 5906,
+    "identidad": "edu:sep:nuestros-saberes-3",
+    "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Tercer grado",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 120,
+    "encabezado": "Nuestros saberes 3°, p. 120",
+    "texto": "Es la transferencia de energía de un organismo a otro por medio de la formación de nutrientes (como las plantas y algas), o bien, la alimentación directa, cuando un ser vivo ingiere a otro. En una cadena alimentaria los seres vivos se clasifican en productores (llevan a cabo la fotosíntesis, como algas y plantas), consumidores primarios (animales que comen plantas o herbívoros), consumidores secundarios (animales que son carnívoros u omnívoros) y desintegradores (seres vivos que descomponen los restos de otros, por ejemplo: hongos, bacterias y algunos microorganismos llamados protozoarios). Página 115 Factores abióticos Es la materia inerte o no viva del ecosistema, necesaria para la subsistencia de los seres vivos como el agua, los minerales del suelo, el oxígeno y la luz solar, entre otros. Orgánico Elemento derivado de organismos vivos o de productos que pueden descomponerse de manera natural y reincorporarse al ecosistema. Agua Líquido constituido por moléculas formadas por dos átomos de hidrógeno (H2) y uno de oxígeno (O), por lo que en química se representa como H2O.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/3fIaM7JSPe-FA_N2_G3_Nuestros_Saberes.pdf#page=120",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [
+     3
+    ],
+    "fases": [
+     4
+    ],
+    "puntaje": 27.5404
+   },
+   {
+    "fragmento_id": 8620,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-3",
+    "titulo": "Colección Nanahuatzin. Saberes y pensamiento científico. Tercer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 144,
+    "encabezado": "Saberes y pensamiento científico 3° secundaria, p. 144",
+    "texto": "para aislar y purificar los minerales para que al final se extraigan de ellos los elementos mencionados. En la naturaleza hay procesos complejos como la respiración de los seres vivos, la fotosíntesis y los ciclos biogeoquímicos de los elementos (como el carbono y el nitrógeno) que incluyen reacciones redox, donde se destaca la utilización del dióxido de carbono en las plantas y la fijación de nitrógeno por parte de bacterias en el suelo, por mencionar algunas. Las reacciones redox juegan papeles importantes en la naturaleza y en las actividades humanas con impacto directo en la conservación de los ecosistemas y en la salud y el desarrollo humano, por lo que se necesita mayor investigación para su sustentabilidad. Página 163 Desventajas de los procesos redox en el entorno Los procesos en los cuales intervienen reacciones redox pueden llevar a resultados no deseados como la contaminación, el deterioro de materiales, el daño al medio ambiente o la alteración de los ciclos naturales, entre otros. Las reacciones de combustión pueden darse en una gran variedad de circunstancias que difieren de la ideal.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kTCDKQIkb3-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Tercer%20grado_Secundaria.pdf#page=144",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     3
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 25.7085
+   },
+   {
+    "fragmento_id": 6397,
+    "identidad": "edu:sep:nuestros-saberes-5",
+    "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2023-2024",
+    "pagina": 122,
+    "encabezado": "Nuestros saberes 5°, p. 122",
+    "texto": "Página 100 Producción de oxígeno Forma parte del ciclo del oxígeno. Es un subproducto de la fotosíntesis. Se produce oxígeno a partir de la unión (y reacción) del dióxido carbono, CO2 (producto de la respiración), y agua, H2O, en presencia de la energía solar. Por esta reacción, se produce glucosa, C6H12O6 (azúcar de alta energía) y el oxígeno gas, O2, que va a la atmósfera. Los seres vivos toman el O2 de la atmósfera y se devuelve el CO2 y comienza, nuevamente, el ciclo. Las algas microscópicas unicelulares y las multicelulares son grandes productoras de oxígeno. En conjunto, producen alrededor de 70% del oxígeno del planeta; el resto es producido por las plantas terrestres superiores. 6CO2 (Dióxido de carbono) + 6H2O (Agua)=C6H12O6 (Energía) +6O2 (Oxigeno) Regulación del clima Es uno de los servicios que brindan los ecosistemas, con el que se moderan el clima y la calidad del aire, gracias a la capacidad de almacenamiento de dióxido de carbono en los tejidos de plantas en suelos y en los océanos para su síntesis y transformación en oxígeno.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=122",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [
+     5
+    ],
+    "fases": [
+     5
+    ],
+    "puntaje": 22.9706
+   },
+   {
+    "fragmento_id": 7772,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 266,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 266",
+    "texto": "Todos los seres vivos requieren energía para vivir, realizar actividades vitales, interactuar con otros y desarrollarse en el medio ambiente. A las plantas, por producir sus propios alimentos a partir de la luz solar (energía luminosa), agua y dióxido de carbono mediante un proceso llamado fotosíntesis, se les llama productores. En las sustancias que producen se almacena energía química. Esta energía se transfiere a los demás organismos a través de las cadenas de alimentación. La transferencia de energía entre los seres vivos comienza cuando las plantas (productores) son ingeridas por un consumidor, por ejemplo, una oruga (consumidor primario o herbívoro); la cual, en caso de ser cazada por una rana (consumidor secundario o carnívoro), le transfiere energía a ésta. Si la rana es cazada por una serpiente, le transfiere energía a la serpiente y así ocurre hasta finalizar la cadena trófica. Esto se puede observar con la muerte de cualquier organismo de la cadena: la materia orgánica que constituía a los seres vivos es transformada por los descomponedores (bacterias y hongos) en nutrientes que regresan al ambiente.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=266",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 21.6823
+   },
+   {
+    "fragmento_id": 7615,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 189,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 189",
+    "texto": "o al agua, asimismo, la degradación de un cuerpo muerto produce un gas llamado metano (CH4) que se libera a la atmósfera. Todo lo que se desecha es aprovechado por otros organismos. − Luego, el carbono es incorporado de nuevo a la atmósfera mediante procesos de combustión como los incendios forestales, las erupciones volcánicas y actividades humanas, como la industria, el transporte y las labores domésticas. - No todo el carbono regresa a la atmósfera, pues existen los llamados depósitos de carbono donde éste se acumula y forma mantos petrolíferos, carbón vegetal o turberas, donde se almacena de manera natural. Página 209 Infografía. Ciclo del carbono Dióxido de carbono CO2 1. Combustibles fósiles, organismos muertos y desechos y respiración de las raíces. 2. Emisión de CO2 de fábricas y vehículos, respiración de plantas, respiración de animales. 3. Fotosíntesis. Ciclo del nitrógeno En la atmósfera el nitrógeno se encuentra en estado gaseoso (N2). Para ser parte de los seres vivos, debe transformarse en nitrógeno orgánico, es decir, el nitrógeno que forma parte de las proteínas y el ADN.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=189",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 21.1609
+   },
+   {
+    "fragmento_id": 8837,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-3",
+    "titulo": "Colección Nanahuatzin. Saberes y pensamiento científico. Tercer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 259,
+    "encabezado": "Saberes y pensamiento científico 3° secundaria, p. 259",
+    "texto": "Las reacciones ácido-base tienen múltiples aplicaciones en la vida cotidiana en productos que se usan de manera biológica o casera; para aprovechar al máximo sus propiedades, es necesario conocer sus características y cómo reaccionan. Página 285 Campo formativo. Saberes y pensamiento científico. Asignatura. Química. Reacciones óxido-reducción Las reacciones de óxido-reducción (redox) están presentes en las actividades humanas y en la naturaleza. Las hay en ambientes complejos, en los seres vivos, en los ciclos biogeoquímicos y en otros procesos naturales como la corrosión, los incendios o la fotosíntesis, incluso en los fenómenos que ocurren en la atmósfera —ya sea cerca de la superficie o en la estratósfera, como la formación del ozono (O3)—. También se encuentran en la vida cotidiana, en cambios visibles como el",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kTCDKQIkb3-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Tercer%20grado_Secundaria.pdf#page=259",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     3
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 20.9276
+   },
+   {
+    "fragmento_id": 7620,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 191,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 191",
+    "texto": "La deforestación también afecta este ciclo, ya que al eliminar los árboles no se puede absorber el CO2 en cantidades suficientes para llevar a cabo la fotosíntesis y disminuir la enorme cantidad de CO2 de la atmósfera. Las poblaciones de bacterias que viven en estos ambientes disminuyen y tampoco realizan la función en el ciclo del nitrógeno. Las actividades humanas han afectado los ciclos del carbono y del nitrógeno, que son esenciales porque permiten reutilizar los elementos compuestos necesarios para la vida en el planeta. Realizar dichas prácticas sin responsabilidad afecta a todos los seres vivos. Muchos elementos tienen sus ciclos biogeoquímicos. En estos ciclos, como en el del carbono y nitrógeno, intervienen todos los organismos y gracias a ello tienen continuidad. Sin embargo, las actividades humanas los han afectado y esto conlleva un gran riesgo para los seres vivos. Página 212",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=191",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 20.4945
+   },
+   {
+    "fragmento_id": 5499,
+    "identidad": "edu:sep:nuestros-saberes-2",
+    "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Segundo grado",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 103,
+    "encabezado": "Nuestros saberes 2°, p. 103",
+    "texto": "llegando a la Tierra y a los otros planetas. Existe una interacción entre el campo magnético de la Tierra y el campo magnético del Sol, los cuales están en equilibrio dinámico para preservar la vida. Todas las formas de energía en nuestro planeta son la transformación de la energía solar. El aire es una mezcla homogénea de varias sustancias gaseosas, principalmente nitrógeno (78%), oxígeno (21%) y otros gases como dióxido de carbono, vapor de agua y gases nobles (helio, neón, argón, kriptón y radón), que existe en la atmósfera terrestre. El aire es de vital importancia para el metabolismo de los seres vivos. Interviene en la respiración de la mayoría de los seres vivos a nivel celular: se intercambia el oxígeno del aire por dióxido de carbono. Por su parte, en la fotosíntesis el dióxido de carbono se transforma en glúcidos y como subproducto el oxígeno. El oxígeno y el dióxido de carbono intervienen en las reacciones bioquímicas de los seres vivos. El suelo es la superficie sólida de la corteza terrestre, es variable en forma y composición dependiendo de su ubicación en el planeta. Puede ser un suelo rocoso, arenoso, arcilloso, de tierra blanca o negra.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/YQGBsyYbcl-FA_N2_G2_Nuestros_Saberes.pdf#page=103",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [
+     2
+    ],
+    "fases": [
+     3
+    ],
+    "puntaje": 19.7775
+   },
+   {
+    "fragmento_id": 7776,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 268,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 268",
+    "texto": "La pirámide trófica es una representación de las cadenas tróficas donde se observa la jerarquía de cada uno de los organismos de acuerdo con el nivel correspondiente. Así, se representa la relación existente entre materia y energía al fluir en los organismos desde el primer nivel hasta el último, todo esto a través del alimento, lo que determina, entre otros factores, el equilibrio en la naturaleza. Una alteración en el flujo de energía entre los niveles tróficos implica una pérdida de energía, lo cual puede afectar la existencia de las especies. Cuando desaparece alguna especie por la acción de los seres humanos o por algún desastre natural, se produce una fuerte alteración en la pirámide trófica, por ejemplo, la pérdida de especies productoras. 1. Fotosíntesis (productores). 2. Hervíboros (consumidores primarios). 3. Carnívoros (consumidores secundarios). 4. Carnívoros y depredadores (consumidores terciarios). 5. Hongos y bacterias (descomponedores). La importancia de los niveles tróficos es que permiten comprender cómo se mantiene un equilibrio en el ecosistema y conocer mejor la forma en que los seres vivos interaccionan entre sí y con el ambiente.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=268",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 19.4417
+   },
+   {
+    "fragmento_id": 5150,
+    "identidad": "edu:sep:nuestros-saberes-1",
+    "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Primer grado",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2024-2025",
+    "pagina": 50,
+    "encabezado": "Nuestros saberes 1°, p. 50",
+    "texto": "Página 87 También es posible clasificarlas por sus usos o los elementos que producen; por ejemplo, en frutales y no frutales. PROFUNDICEMOS Las plantas son organismos pluricelulares, con células eucariotas y nutrición autótrofa llevada a cabo por medio de la fotosíntesis. Las células de las plantas cuentan con una pared celular formada en su mayoría por celulosa, la cual les confiere resistencia. Pueden reproducirse de manera sexual y asexual. Brindan diversos servicios a los seres humanos, tales como alimentos, oxígeno, papel, madera, fármacos, entre otros. Asimismo, brindan refugio y alimento a otros",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/formato_accesible/KwrSGk3Tgm-primaria_1g_fa_nuestrossaberes.pdf#page=50",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     3
+    ],
+    "puntaje": 18.5565
+   },
+   {
+    "fragmento_id": 7609,
+    "identidad": "edu:sep:saberes-pensamiento-cientifico-sec-1",
+    "titulo": "Colección Ximhai. Saberes y pensamiento científico. Primer grado de secundaria",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+    "autoridad": "factual",
+    "ciclo": "2025-2026",
+    "pagina": 186,
+    "encabezado": "Saberes y pensamiento científico 1° secundaria, p. 186",
+    "texto": "Qué es un ciclo biogeoquímico Los ciclos biogeoquímicos son importantes para el desarrollo y la continuación de la vida en el planeta, ya que, gracias a éstos, cuando un organismo muere las sustancias o elementos que libera en su descomposición pueden ser aprovechados por otros organismos vivos. Los ciclos biogeoquímicos son procesos naturales repetitivos que sirven de intercambio de elementos o combinaciones químicas entre los seres vivos y el medio ambiente. Su nombre proviene de las palabras griegas bios (vida) y geo (tierra). En estos ciclos intervienen todas las formas de vida como las plantas, animales y microorganismos. Un ciclo importante es el del agua o ciclo hidrológico que se representa en la imagen siguiente: Imagen. Ciclo del agua: precipitación, condensación, evaporación, recolección. En el curso de su vida, los organismos desechan diferentes tipos de sustancias que ya no necesitan, éstas se integran al medio ambiente de donde otros organismos los toman para aprovecharlas en distintas funciones.",
+    "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/kfGNBMILi0-Formato%20Accesible_Saberes%20y%20pensamiento%20cientifico_Primer%20Grado%20Secundaria.pdf#page=186",
+    "niveles": [
+     "secundaria"
+    ],
+    "grados": [
+     1
+    ],
+    "fases": [
+     6
+    ],
+    "puntaje": 18.1017
+   }
+  ],
+  "curricular": [
+   {
+    "fragmento_id": 4834,
+    "identidad": "ref:sep:programa-sintetico-fase-5",
+    "titulo": "Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 5",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+    "autoridad": "curricular",
+    "ciclo": null,
+    "pagina": null,
+    "encabezado": "Programa Sintético de la Fase 5 · Saberes y Pensamiento Científico · Contenido: Funciones vitales que caracterizan a plantas y animales como seres vivos, y su relación con el entorno natural, así como sus cambios a través del tiempo",
+    "texto": "Fase 5 (5° y 6° de primaria) · Campo formativo: Saberes y Pensamiento Científico\nContenido: Funciones vitales que caracterizan a plantas y animales como seres vivos, y su relación con el entorno natural, así como sus cambios a través del tiempo\nProcesos de desarrollo de aprendizaje de la fase: Explica la reproducción en plantas por semillas, tallos, hojas, raíces y su interacción con otros seres vivos y el entorno natural; identifica y representa las estructuras de una flor que participan en la reproducción. Describe interacciones que ocurren entre los factores físicos y biológicos que intervienen en el proceso de reproducción de las plantas: polinización, dispersión de semillas y frutos, o germinación. Indaga y explica cambios en los seres vivos y en el entorno natural a través del tiempo, a partir de reconocer causas y consecuencias de su extinción hace más de 10 000 años y en la actualidad, en México y el mundo. Comprende y explica la importancia de los fósiles como evidencia para la reconstrucción de la vida en el pasado, su relación con organismos y entornos actuales, y la evolución de los seres vivos; describe cómo se",
+    "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_5.pdf",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [],
+    "fases": [
+     5
+    ],
+    "puntaje": 17.5675
+   },
+   {
+    "fragmento_id": 4853,
+    "identidad": "ref:sep:programa-sintetico-fase-5",
+    "titulo": "Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 5",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+    "autoridad": "curricular",
+    "ciclo": null,
+    "pagina": null,
+    "encabezado": "Programa Sintético de la Fase 5 · Ética, Naturaleza y Sociedades · Contenido: Valoración de la biodiversidad en el territorio donde se ubica la localidad, entidad, México y el mundo, valores y acciones sustentables",
+    "texto": "Fase 5 (5° y 6° de primaria) · Campo formativo: Ética, Naturaleza y Sociedades\nContenido: Valoración de la biodiversidad en el territorio donde se ubica la localidad, entidad, México y el mundo, valores y acciones sustentables\nProcesos de desarrollo de aprendizaje de la fase: Comprende la biodiversidad, su función como elemento vital en la Tierra y en el equilibrio de la biosfera, así como la importancia para la vida humana y de las demás especies. Compara e interpreta representaciones cartográficas de la biodiversidad de México, su entidad y localidad, reconociendo su distribución y los elementos que la hacen posible (características y dinámica del suelo, tipo de clima, altitud, latitud y continentalidad, entre otros). Indaga cómo y por qué está desapareciendo la biodiversidad, incluyendo los cambios del clima global y sus riesgos para la vida. Propone y realiza acciones que ayuden a proteger la biodiversidad, de acuerdo con sus posibilidades, desde una perspectiva crítica. Comprende la biodiversidad en la Tierra, su sistema de relaciones e interdependencia global. Interpreta representaciones cartográficas de la riqueza en biodiversidad de continentes (África, América, Antártida, Asia, Europa, Oceanía), aguas oceánicas y continentales. Explica los procesos ecosistémicos de la biodiversidad, en relación con la circulación de energía, mediante las interacciones entre los seres humanos, otros seres vivos, el agua, el aire y el suelo, así como sus beneficios ambientales. Comprende relaciones sociales económicas, culturales y políticas en diversas interacciones mediadas por intereses (formas de producción, abastecimiento, distribución, estilos de consumo en el mundo, percepciones del entorno, tradiciones alimenticias, culturales, identidad cultural, sentido de pertenencia, inspiración estética o espiritual), así como formas de concebir la naturaleza, que favorecen relaciones armónicas o desfavorecen su integridad y su función para la vida incidiendo en el desbalance de la biósfera como lo evidencia el cambio climático. Analiza críticamente formas de cuidar, respetar y proteger la biodiversidad sustentablemente.",
+    "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_5.pdf",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [],
+    "fases": [
+     5
+    ],
+    "puntaje": 15.4336
+   },
+   {
+    "fragmento_id": 4835,
+    "identidad": "ref:sep:programa-sintetico-fase-5",
+    "titulo": "Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 5",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+    "autoridad": "curricular",
+    "ciclo": null,
+    "pagina": null,
+    "encabezado": "Programa Sintético de la Fase 5 · Saberes y Pensamiento Científico · Contenido: Pérdida de biodiversidad, problemas medio ambientales en la comunidad, México y el mundo, acciones orientadas a fortalecer estilos de vida sustentables",
+    "texto": "Fase 5 (5° y 6° de primaria) · Campo formativo: Saberes y Pensamiento Científico\nContenido: Pérdida de biodiversidad, problemas medio ambientales en la comunidad, México y el mundo, acciones orientadas a fortalecer estilos de vida sustentables\nProcesos de desarrollo de aprendizaje de la fase: Analiza y explica el impacto de las actividades humanas en la biodiversidad, en particular sobre la variedad y cantidad de seres vivos que habitan en la comunidad, y en la salud. Analiza situaciones relacionadas con la pérdida de biodiversidad a nivel local y nacional, reconoce las causas y las consecuencias para la salud y la dinámica de los ecosistemas; identifica y explica prácticas locales y estrategias estatales o nacionales para el cuidado de la biodiversidad. Comprende la importancia que tiene la biodiversidad y el valor del cuidado de los seres vivos y las condiciones naturales que favorecen su existencia; propone y practica acciones, como el consumo responsable que favorecen su cuidado. Analiza y explica algunos problemas medio ambientales de la comunidad, México y el mundo, sus causas y consecuencias en la salud ambiental. Comprende que el efecto invernadero es un proceso natural que favorece la vida en el planeta; establece relaciones entre su alteración, la contaminación del aire y el cambio climático, así como las consecuencias en el medio ambiente y la salud. Indaga y propone acciones orientadas a promover el consumo responsable en la escuela, familia y comunidad para favorecer estilos de vida sustentables y el bienestar común. Indaga proyectos de mejora del medio ambiente desarrollados por diversos pueblos, culturas, grupos y organizaciones de la sociedad civil, dependencias estatales o nacionales; y, reconoce el papel que desempeñan en la prevención y mitigación de diferentes problemáticas medio ambientales.",
+    "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_5.pdf",
+    "niveles": [
+     "primaria"
+    ],
+    "grados": [],
+    "fases": [
+     5
+    ],
+    "puntaje": 11.9062
+   },
+   {
+    "fragmento_id": 4609,
+    "identidad": "ref:sep:plan-de-estudio-2022",
+    "titulo": "Plan de Estudio para la educación preescolar, primaria y secundaria 2022 (edición SEP 2024)",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+    "autoridad": "curricular",
+    "ciclo": null,
+    "pagina": null,
+    "encabezado": "Plan de Estudio 2022 · 8 Organización curricular › 8.2 Campos formativos › 8.2.3 Ética, naturaleza y sociedades",
+    "texto": "tilos de vida que se comparten, y que se amplían al entorno local, nacional, regional y mundial. y Reconocimiento de las diversas sociedades y culturas para ejercer el pensamiento crítico en torno a sus historias, costumbres, tradiciones, saberes y formas de convivir, y de esta manera, dar significado y valor a su propia cultura y a otras. y Convicciones, principios éticos y valores democráticos como el respeto, la libertad, la justicia, la honestidad, la responsabilidad, la reciprocidad y la empatía, que les sirvan de guía para prácticas personales y colectivas, así como para reflexionar y hacer juicios críticos, tomar decisiones, participar y relacionarse de forma positiva y pacífica con las demás personas. y Respeto y protección de los derechos humanos conforme avancen en su trayecto educativo y de vida, y conozcan su importancia para la organización de la vida en sociedad, aprendan a defenderlos ante situaciones de desigualdad e injusticia, así como a ejercerlos de manera informada y pacífica; lo que supone exigir su cumplimiento para sí y para todas las personas, respetando todas las diversidades. y Responsabilidad en el cuidado y conservación de la naturaleza a partir de la concepción de que todas las personas forman parte de ella, y asuman compromisos de bajo impacto 150 Plan de Estudio para la Educación Preescolar, Primaria y Secundaria 2022 151 Parte II: Estructura curricular ambiental y de sustentabilidad para garantizar el derecho de todas las personas y seres vivos, a un ambiente sano en el presente y futuro. y Desarrollo de las conciencias histórica y geográfica basadas en el análisis de las transformaciones sociales, naturales, culturales, económicas y políticas ocurridas en su localidad, el país y el mundo en tiempos y espacios determinados para que comprendan que el presente es el resultado de las decisiones y acciones de las sociedades del pasado, y asimismo que el futuro depende de las decisiones y acciones actuales. En el caso particular de la educación secundaria las disciplinas que corresponden al presente campo son: Geografía, Historia y Formación Cívica y Ética.",
+    "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Plan-de-Estudio-ISBN-ELECTRONICO.pdf",
+    "niveles": [
+     "preescolar",
+     "primaria",
+     "secundaria"
+    ],
+    "grados": [],
+    "fases": [
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "puntaje": 11.7495
+   }
+  ]
+ }
+}

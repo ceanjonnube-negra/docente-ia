@@ -887,6 +887,68 @@ verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejec
     '21h. Telemetría por separado (nativas, detectadas, retiradas, válidas, anclas; sin nativas = cobertura parcial) e instrucción que distingue claves del acervo y citas nativas')
 }
 
+// ============================================================
+// 22. Tema central, subtemas y encuadre (prueba real de fotosíntesis, 28-dic
+//     18:21; recuperación REAL de E2E en solo lectura): la frecuencia en lo
+//     recuperado no invalida el concepto que originó la búsqueda
+// ============================================================
+{
+  const { analizarConsulta, nucleoDeConsulta } = await import('../lib/acervo/recuperar')
+  const pol = await import('../lib/acervo/politicaFuentes')
+  const { construirHerramientaConsultaOficial, MAX_USOS_MATERIAL } = await import('../lib/fuentesOficiales')
+  type Conjunto = { factual: PiezaEvidencia['fragmento'][]; curricular: PiezaEvidencia['fragmento'][] }
+  const F = JSON.parse(readFileSync('scripts/fixtures/acervo/r57-fotosintesis-recuperacion.json', 'utf8')) as { mensaje: string; anteriores: Conjunto; nuevos: Conjunto }
+  const destino = { contextoFijo: { nivel: 'primaria' as const, grado: 5, fase: 5 }, faseGrupo: 5, curricular: true }
+  let terminosUsados: string[] = []
+  const sb = (c?: Conjunto) => ({ rpc: async (_: string, a: { p_autoridad: string; p_terminos: string[] }) => { terminosUsados = a.p_terminos; const x = c ?? F.nuevos; return { data: a.p_autoridad === 'factual' ? x.factual : x.curricular, error: null } } }) as never
+  const pagina = (p: { fragmento: PiezaEvidencia['fragmento'] }) => `${p.fragmento.identidad}@${p.fragmento.pagina}`
+  const e = (await prepararEvidenciaAcervo(sb(), F.mensaje, destino as never))!
+  const propias = e.piezas.filter((p) => !p.complementaria && p.fragmento.autoridad === 'factual').map(pagina)
+  verificar(propias[0] === 'edu:sep:nuestros-saberes-5@122' && !e.piezas.some((p) => pagina(p) === 'edu:sep:nuestros-saberes-2@199') && JSON.stringify(e.pertinencia?.encuadre) === '["necesitan","realizarla","generan"]' && !terminosUsados.some((t) => ['necesitan', 'realizarla', 'generan'].includes(t)),
+    `22a. Fotosíntesis (caso real): NS5 p. 122 es la evidencia propia; el encuadre del encargo («necesitan», «realizarla», «generan») no se busca ni decide (${e.piezas.map(pagina).join(' ')})`)
+  // Aun con la recuperación ANTERIOR (que traía NS2 p. 199), el fragmento ajeno no gana.
+  const ant = (await prepararEvidenciaAcervo(sb(F.anteriores), F.mensaje, destino as never))!
+  verificar(!ant.piezas.some((p) => pagina(p) === 'edu:sep:nuestros-saberes-2@199') && ant.piezas.some((p) => pagina(p) === 'edu:sep:nuestros-saberes-5@122') && F.anteriores.factual.some((f) => `${f.identidad}@${f.pagina}` === 'edu:sep:nuestros-saberes-2@199'),
+    '22b. NS2 p. 199 (necesidades familiares) se excluye por falta de pertinencia aunque la recuperación la traiga: no trata el tema central')
+  const enTodo = F.nuevos.factual.filter((f) => /fotos[ií]ntesis/i.test(f.texto)).length / F.nuevos.factual.length
+  verificar(enTodo > 0.35 && JSON.stringify(e.pertinencia?.nucleo) === '["fotosintesis"]' && !e.pertinencia!.distintivos.includes('fotosintesis') && pol.suficienciaDelAcervo(e) === 'suficiente',
+    `22c. Concepto central frecuente protegido: «fotosíntesis» está en el ${Math.round(enTodo * 100)} % de lo recuperado y sigue siendo el núcleo (nunca genérico)`)
+  // Independencia: mismas piezas y mismos faltantes que antes (núcleo «consumación de la Independencia de México»).
+  const R = JSON.parse(readFileSync('scripts/fixtures/acervo/r53-consumacion-quinto.json', 'utf8')) as { mensaje: string; factual: PiezaEvidencia['fragmento'][]; curricular: PiezaEvidencia['fragmento'][] }
+  const ind = (await prepararEvidenciaAcervo(sb({ factual: R.factual, curricular: R.curricular }), R.mensaje, destino as never))!
+  verificar(ind.piezas.filter((p) => p.fragmento.autoridad === 'factual').map((p) => p.fragmento.pagina).join(',') === '217,220' && JSON.stringify(ind.pertinencia?.faltantes) === '["tres","garantias","trigarante"]' && JSON.stringify(ind.pertinencia?.nucleo) === '["consumacion","independencia","mexico"]',
+    '22d. Independencia conservada: NS5 pp. 217 y 220, faltantes «tres», «garantías», «trigarante» (el núcleo se trata como unidad)')
+  // Encuadre por su función en la frase, en distintas materias; nunca por lista.
+  const t = (m: string) => analizarConsulta(m)
+  const casos = [
+    t('Examen sobre los cambios de estado que se producen al calentar el agua'),
+    t('Cuestionario sobre los animales que viven en el desierto'),
+    t('Examen sobre los productos notables y su factorización'),
+    t('Cuestionario sobre las necesidades básicas de los seres vivos'),
+    t('¿Cuándo se firmó el Plan de Iguala?'),
+    t('Actividad sobre las palabras que necesitan acento'),
+  ]
+  verificar(casos[0].encuadre.includes('producen') && casos[0].terminos.includes('calentar')
+      && casos[1].encuadre.includes('viven') && casos[1].terminos.includes('animales')
+      && casos[2].terminos.includes('productos') && JSON.stringify(nucleoDeConsulta('Examen sobre los productos notables y su factorización')) === '["productos","notables"]'
+      && casos[3].terminos.includes('necesidades') && casos[4].terminos.includes('firmo') && casos[5].terminos.includes('acento')
+      && JSON.stringify(nucleoDeConsulta('Hazme un examen de quinto grado', null)) === '[]' && JSON.stringify(nucleoDeConsulta('x', 'Ecosistemas, cadenas alimentarias')) === '["ecosistemas"]',
+    '22e. Encuadre contextual en distintas materias: el verbo de una cláusula relativa («que se producen», «que viven») es encuadre; «productos notables», «necesidades básicas» o «firmó» en una pregunta siguen siendo tema; el tema de Nivel0 manda')
+  // Pertinencia ≠ suficiencia: el tema central hallado no cubre un subtema que la
+  // recuperación no tiene (la misma recuperación real, con un subtema más pedido) → parcial y complemento oficial.
+  const conSubtema = (await prepararEvidenciaAcervo(sb(), F.mensaje.replace('y su importancia', ', la clorofila y su importancia'), destino as never))!
+  const decision = pol.politicaDeRecuperacion({ material: true, explicita: true, vigencia: false, normativa: false, nivel0: true, acervo: pol.suficienciaDelAcervo(conSubtema) })
+  verificar(conSubtema.piezas.some((p) => pagina(p) === 'edu:sep:nuestros-saberes-5@122') && pol.suficienciaDelAcervo(conSubtema) === 'parcial' && JSON.stringify(conSubtema.pertinencia?.faltantes) === '["clorofila"]' && pol.instruccionComplementoOficial(conSubtema.pertinencia!.faltantes!).includes('«clorofila»') && decision.motivo === 'acervo_parcial' && decision.externa,
+    `22f. Pertinencia ≠ suficiencia: NS5 p. 122 trata el tema central pero no «clorofila» → acervo parcial y complementación oficial solo de ese subtema (faltantes: ${conSubtema.pertinencia?.faltantes?.join(', ')})`)
+  const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
+  verificar(construirHerramientaConsultaOficial(MAX_USOS_MATERIAL).max_uses === 1 && construirHerramientaConsultaOficial().max_uses === 3 && /construirHerramientaConsultaOficial\(materialDelTurnoFuentes \? MAX_USOS_MATERIAL : undefined\)/.test(ruta),
+    '22g. Una búsqueda complementaria por turno de material educativo, aplicada por la herramienta (max_uses=1); las consultas normativas o de vigencia conservan su límite')
+  const revisor = readFileSync('lib/chat/edicionParcial.ts', 'utf8')
+  const criterio = revisor.slice(revisor.indexOf('Distingue: simplificar'), revisor.indexOf('también simplifica.') + 20)
+  verificar(/omitir detalle sin volverse falso/.test(criterio) && /afirmación universal comprobada/.test(criterio) && /no son equivalentes/.test(criterio) && /Una fuente oficial respalda que lo dice, no que sea exacto/.test(criterio) && !/fotos[ií]ntesis|glucosa|ox[ií]geno|independencia|iturbide/i.test(criterio) && criterio.length < 500,
+    '22h. Criterios del revisor compactos y generales: simplificación vs. error, generalización vs. universal, conceptos relacionados no equivalentes, fuente oficial ≠ exactitud; sin temas')
+}
+
 console.log('')
 if (fallos) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }
 console.log('Todas las pruebas pasaron.')

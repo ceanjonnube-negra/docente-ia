@@ -16,7 +16,7 @@
 //     edición anterior al ciclo vigente se rotula como tal.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { buscarAcervo, coinciden, terminosDeConsulta, type FragmentoAcervo } from './recuperar'
+import { analizarConsulta, buscarAcervo, coinciden, nucleoDeConsulta, type FragmentoAcervo } from './recuperar'
 
 // complementaria: fragmento de otro grado o fase (referencia, nunca respaldo
 // curricular específico del grado de destino).
@@ -29,7 +29,7 @@ export type ContextoEducativo = { nivel: 'preescolar' | 'primaria' | 'secundaria
 // recuperación, incluidos los que ningún fragmento recuperado contiene) que no
 // aparecen en ninguna pieza factual propia del destino: subtemas sin cobertura
 // léxica (no es una prueba de cobertura factual; null si no se puede estimar).
-export type PertinenciaRecuperacion = { distintivos: string[]; requeridos: number; genericos: number; faltantes: string[] | null }
+export type PertinenciaRecuperacion = { distintivos: string[]; requeridos: number; genericos: number; faltantes: string[] | null; nucleo?: string[]; encuadre?: string[] }
 export type EvidenciaAcervo = { piezas: PiezaEvidencia[]; terminos: string[]; fase: number | null; contexto: ContextoEducativo; cicloVigente: string; ms: number; recuperados: number; pertinencia?: PertinenciaRecuperacion }
 
 // Generación educativa del turno (por lo que GENERA, no por quién la pidió):
@@ -321,9 +321,14 @@ export function priorizarPorNivel(fragmentos: FragmentoAcervo[], terminos: strin
 
 // contextoFijo: contexto canónico ya resuelto (contextoDeDestino); sin él se
 // deriva del mensaje y del grupo como siempre.
-export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: string, opciones: { faseGrupo: number | null; contextoGrupo?: ContextoEducativo; curricular: boolean; ahora?: Date; preferidas?: ReadonlySet<string>; contextoFijo?: ContextoEducativo }): Promise<EvidenciaAcervo | null> {
+// tema: el que Nivel0 ya extrajo del mensaje (si el docente lo dijo), sin otra llamada.
+export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: string, opciones: { faseGrupo: number | null; contextoGrupo?: ContextoEducativo; curricular: boolean; ahora?: Date; preferidas?: ReadonlySet<string>; contextoFijo?: ContextoEducativo; tema?: string | null }): Promise<EvidenciaAcervo | null> {
   const t0 = Date.now()
-  const terminos = terminosDeConsulta(mensaje)
+  // Tema central, subtemas y encuadre: los términos nucleares siempre se buscan
+  // (aunque el límite de términos los hubiera dejado fuera); el encuadre no.
+  const analisis = analizarConsulta(mensaje)
+  const nucleo = nucleoDeConsulta(mensaje, opciones.tema).filter((t) => !analisis.encuadre.includes(t))
+  const terminos = [...nucleo.filter((t) => !analisis.terminos.includes(t)), ...analisis.terminos]
   if (!terminos.length || (terminos.length === 1 && terminos[0].length < 8)) return null
   const explicito = contextoExplicito(mensaje)
   const grupo = opciones.contextoGrupo ?? { nivel: null, grado: null, fase: opciones.faseGrupo }
@@ -332,8 +337,8 @@ export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: strin
   // contexto canónico ya resuelto, si se recibe).
   const contexto: ContextoEducativo = opciones.contextoFijo ? { nivel: opciones.contextoFijo.nivel, grado: opciones.contextoFijo.grado, fase } : explicito.nivel ? { ...explicito, fase } : { ...grupo, fase }
   const [factual, curricular] = await Promise.all([
-    buscarAcervo(sb, mensaje, { fase, autoridad: 'factual', limite: 12 }),
-    opciones.curricular && fase ? buscarAcervo(sb, mensaje, { fase, autoridad: 'curricular', limite: 4 }) : Promise.resolve([] as FragmentoAcervo[]),
+    buscarAcervo(sb, mensaje, { fase, autoridad: 'factual', limite: 12, terminos }),
+    opciones.curricular && fase ? buscarAcervo(sb, mensaje, { fase, autoridad: 'curricular', limite: 4, terminos }) : Promise.resolve([] as FragmentoAcervo[]),
   ])
   const minimo = Math.min(2, terminos.length)
   const pertinentes = (lista: FragmentoAcervo[], n: number) => lista.filter((f) => terminosPresentes(`${f.encabezado} ${f.texto}`, terminos).length >= minimo).slice(0, n)
@@ -341,10 +346,24 @@ export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: strin
   // menos dos si la consulta los tiene, o el único que tenga); coincidir solo
   // en términos genéricos no la hace pertinente (la consulta ya lleva primero
   // el tema de Nivel0). Sin términos distintivos, la regla de siempre.
-  const distintivos = terminosDistintivos([...factual, ...curricular], terminos)
-  const requeridos = Math.min(2, distintivos.length)
+  // Tema central protegido: si algún candidato lo trata, solo cuentan los que lo
+  // tratan (un fragmento ajeno no gana por coincidir en subtemas o palabras
+  // comunes), y entre ellos los subtemas distintivos se exigen como siempre. La
+  // distintividad se mide solo en los subtemas: el núcleo está en casi todo lo
+  // recuperado precisamente porque originó la búsqueda.
+  const recuperacion = [...factual, ...curricular]
+  const texto = (f: FragmentoAcervo) => `${f.encabezado} ${f.texto}`
+  const subtemas = terminos.filter((t) => !nucleo.includes(t))
+  const distintivos = terminosDistintivos(recuperacion, subtemas)
   const candidatos = pertinentes(factual, 12)
-  const conTema = requeridos ? candidatos.filter((f) => terminosPresentes(`${f.encabezado} ${f.texto}`, distintivos).length >= requeridos) : candidatos
+  const conNucleo = nucleo.length ? candidatos.filter((f) => terminosPresentes(texto(f), nucleo).length) : []
+  const base = conNucleo.length ? conNucleo : candidatos
+  // Con el núcleo hallado, si ninguno reúne dos subtemas distintivos basta uno
+  // (el núcleo ya asegura el tema; la cobertura de subtemas se mide aparte).
+  const conDistintivos = (n: number) => base.filter((f) => terminosPresentes(texto(f), distintivos).length >= n)
+  let requeridos = Math.min(2, distintivos.length)
+  if (requeridos === 2 && conNucleo.length && !conDistintivos(2).length) requeridos = 1
+  const conTema = requeridos ? conDistintivos(requeridos) : base
   const piezas: PiezaEvidencia[] = [
     ...priorizarPorNivel(conTema, terminos, contexto, 4, opciones.preferidas).map((f, i) => ({ clave: `E${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos)), ...(esPropio(f, contexto) ? {} : { complementaria: true }) })),
     ...pertinentes(curricular, 2).map((f, i) => ({ clave: `C${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos), 1200) })),
@@ -353,12 +372,15 @@ export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: strin
   // Subtemas sin cobertura en las piezas factuales PROPIAS del destino (las
   // complementarias son referencia, no cobertura). Con menos de 4 fragmentos no
   // hay base para distinguir lo genérico: no se estima (null).
-  const recuperacion = [...factual, ...curricular]
+  // Pertinencia ≠ suficiencia: encontrar el tema central no cubre sus subtemas
+  // (se miden aparte, como siempre). El núcleo es una unidad: falta si ninguna
+  // pieza propia lo trata, aunque sea frecuente en lo recuperado.
   const tope = Math.max(1, Math.floor(recuperacion.length * 0.35))
-  const especificos = terminos.filter((t) => recuperacion.filter((f) => terminosPresentes(`${f.encabezado} ${f.texto}`, [t]).length).length <= tope)
+  const especificos = subtemas.filter((t) => recuperacion.filter((f) => terminosPresentes(texto(f), [t]).length).length <= tope)
   const propias = piezas.filter((p) => !p.complementaria && p.fragmento.autoridad === 'factual').map((p) => `${p.fragmento.encabezado} ${p.fragmento.texto}`)
-  const faltantes = recuperacion.length >= 4 ? especificos.filter((t) => !propias.some((x) => terminosPresentes(x, [t]).length)) : null
-  return { piezas, terminos, fase, contexto, cicloVigente: cicloEscolarVigente(opciones.ahora), ms: Date.now() - t0, recuperados, pertinencia: { distintivos, requeridos, genericos: candidatos.length - conTema.length, faltantes } }
+  const nucleoFaltante = nucleo.length && !propias.some((x) => terminosPresentes(x, nucleo).length) ? nucleo : []
+  const faltantes = recuperacion.length >= 4 ? [...nucleoFaltante, ...especificos.filter((t) => !propias.some((x) => terminosPresentes(x, [t]).length))] : null
+  return { piezas, terminos, fase, contexto, cicloVigente: cicloEscolarVigente(opciones.ahora), ms: Date.now() - t0, recuperados, pertinencia: { distintivos, requeridos, genericos: candidatos.length - conTema.length, faltantes, nucleo, encuadre: analisis.encuadre } }
 }
 
 const anterior = (ciclo: string | null, vigente: string) => !!ciclo && ciclo < vigente

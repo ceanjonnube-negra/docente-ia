@@ -86,7 +86,7 @@ import { completarBorradorCurricular } from '@/lib/planeacion/completarBorradorC
 import type { ResultadoContextoCurricularPlaneacion } from '@/lib/planeacion/resolverCurricularPlaneacion'
 import { esBorradorPlaneacion, extraerResumenBorrador, extraerTextoCompletoBorrador, PREFIJO_CONFIRMACION_APROBACION } from '@/lib/planeacion/extraerBorrador'
 import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'
-import { construirHerramientaConsultaOficial } from '@/lib/fuentesOficiales'
+import { construirHerramientaConsultaOficial, MAX_USOS_MATERIAL } from '@/lib/fuentesOficiales'
 import { construirHerramientaRegistroEscolar } from '@/lib/registroEscolarTool'
 import { archivoSinSesion, construirPromptAnexo, construirPromptEdicion, construirPromptParcial, contenidoParaArchivo, esDocumentoFormal, esDocumentoNuevoConFormatoExplicito, esDocumentoNuevoEntregable, esEdicionConFormato, finalizarArchivoExcedeLimite, instruccionDeEdicion, LIMITE_CARACTERES_DOCUMENTO, MENSAJE_ARCHIVO_SIN_SESION, MENSAJE_DOCUMENTO_DEMASIADO_LARGO, pideProducirDocumento, tipoArchivoSolicitado } from '@/lib/asistente/documentos'
 import type { AccionNavegacion } from '@/lib/asistente/tipos'
@@ -2571,12 +2571,12 @@ ${partes.claves}` : partes.reactivos
             const temaNivel0 = typeof clasificacion.tema_planeacion === 'string' && clasificacion.tema_planeacion.trim() ? `${clasificacion.tema_planeacion.trim()} ` : ''
             const consultaAcervo = temaEdicion ? `${temaEdicion.tema} ${String(mensaje ?? '')} ${temaEdicion.frecuentes}` : `${temaNivel0}${String(mensaje ?? '')}`
             const preferidas = edicionConContenido ? new Set(fuentesReferidasLeidas.filter((f) => f.tipo === 'acervo').map((f) => `${f.identidad}@${f.pagina ?? ''}`)) : undefined
-            evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, consultaAcervo, { faseGrupo: contextoEducativoDelTurno.fase, contextoGrupo: contextoEducativoDelTurno, contextoFijo: contextoEducativoDelTurno, curricular: true, preferidas })
+            evidenciaAcervo = await prepararEvidenciaAcervo(supabaseRAG, consultaAcervo, { faseGrupo: contextoEducativoDelTurno.fase, contextoGrupo: contextoEducativoDelTurno, contextoFijo: contextoEducativoDelTurno, curricular: true, preferidas, tema: temaEdicion ? temaEdicion.tema : temaNivel0.trim() || null })
             const bloqueAcervo = evidenciaAcervo ? bloqueEvidenciaAcervo(evidenciaAcervo) : ''
             // La precisión ya va en todo turno educativo (arriba); aquí solo la evidencia.
             if (bloqueAcervo) contextoEnriquecido += `\n\n${bloqueAcervo}`
             caracteresEvidencia = bloqueAcervo.length
-            console.log(`[ACERVO] intencion=${clasificacion.intencion_principal} fase=${evidenciaAcervo?.fase ?? '-'} terminos=${evidenciaAcervo?.terminos.join(',') ?? '-'} recuperados=${evidenciaAcervo?.recuperados ?? 0} piezas=${evidenciaAcervo?.piezas.map((x) => `${x.clave}:${x.fragmento.identidad}${x.fragmento.pagina ? `@${x.fragmento.pagina}` : ''}${x.complementaria ? '(complementaria)' : ''}`).join(',') || '-'} caracteres=${bloqueAcervo.length} ms=${evidenciaAcervo?.ms ?? 0} pertinencia=distintivos:${evidenciaAcervo?.pertinencia?.distintivos.join('+') || '-'},requeridos:${evidenciaAcervo?.pertinencia?.requeridos ?? 0},genericos_descartados:${evidenciaAcervo?.pertinencia?.genericos ?? 0}`)
+            console.log(`[ACERVO] intencion=${clasificacion.intencion_principal} fase=${evidenciaAcervo?.fase ?? '-'} terminos=${evidenciaAcervo?.terminos.join(',') ?? '-'} recuperados=${evidenciaAcervo?.recuperados ?? 0} piezas=${evidenciaAcervo?.piezas.map((x) => `${x.clave}:${x.fragmento.identidad}${x.fragmento.pagina ? `@${x.fragmento.pagina}` : ''}${x.complementaria ? '(complementaria)' : ''}`).join(',') || '-'} caracteres=${bloqueAcervo.length} ms=${evidenciaAcervo?.ms ?? 0} pertinencia=nucleo:${evidenciaAcervo?.pertinencia?.nucleo?.join('+') || '-'},encuadre:${evidenciaAcervo?.pertinencia?.encuadre?.join('+') || '-'},distintivos:${evidenciaAcervo?.pertinencia?.distintivos.join('+') || '-'},requeridos:${evidenciaAcervo?.pertinencia?.requeridos ?? 0},genericos_descartados:${evidenciaAcervo?.pertinencia?.genericos ?? 0}`)
           } catch (e) {
             evidenciaAcervo = null
             console.error('[ACERVO] sin evidencia (falla de recuperación):', (e as Error).message)
@@ -3180,7 +3180,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
     ...(requiereConsultaOficial || requiereRegistroEscolar
       ? {
           tools: [
-            ...(requiereConsultaOficial ? [construirHerramientaConsultaOficial()] : []),
+            ...(requiereConsultaOficial ? [construirHerramientaConsultaOficial(materialDelTurnoFuentes ? MAX_USOS_MATERIAL : undefined)] : []),
             ...(requiereRegistroEscolar ? [construirHerramientaRegistroEscolar()] : []),
           ],
         }
