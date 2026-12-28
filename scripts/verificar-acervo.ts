@@ -821,6 +821,72 @@ verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejec
     `20h. Títulos: el fragmento truncado del buscador se sustituye por el nombre descriptivo del archivo («${truncado?.titulo}») o una denominación neutral; un título legítimo con «Introducción» o cifras se conserva; el URL no cambia`)
 }
 
+// ============================================================
+// 21. Marcas de cita web simuladas (prueba real del 28-dic, 17:15): «[n-m]»
+//     escritas como texto en lugar de la cita nativa; se retiran sin
+//     asociarlas a nada, solo si son inequívocas
+// ============================================================
+{
+  const { FiltroMarcasCitaWeb, quitarMarcasCitaWeb } = await import('../lib/acervo/citas')
+  const { estructuraDe } = await import('../lib/verificacion/reactivos')
+  const { unidadesPorRenglon } = await import('../lib/documentGen/unidadesDocumento')
+  const R = JSON.parse(readFileSync('scripts/fixtures/acervo/r56-marcas-cita-web.json', 'utf8')) as { resultados_busqueda: number; texto_crudo: string; texto_entregado: string }
+  const MARCA = /\[\d{1,2}-\d{1,2}\]/g
+  const limpio = quitarMarcasCitaWeb(R.texto_entregado, R.resultados_busqueda)
+  verificar(limpio.detectadas === 18 && limpio.retiradas === 18 && !MARCA.test(limpio.texto),
+    `21a. Las 18 marcas residuales del examen real se detectan y se retiran (${limpio.detectadas} detectadas, ${limpio.retiradas} retiradas)`)
+  // Contenido educativo íntegro: el resultado es exactamente el texto sin las marcas (y su espacio previo), nada más.
+  verificar(limpio.texto === R.texto_entregado.replace(/ \[\d{1,2}-\d{1,2}\]/g, '') && limpio.texto.split('\n').length === R.texto_entregado.split('\n').length,
+    '21b. Contenido educativo íntegro: solo desaparecen las marcas; renglones, puntuación y texto se conservan')
+  // Stream en trozos de 1 a 13 caracteres = texto completo.
+  const f = new FiltroMarcasCitaWeb(() => R.resultados_busqueda)
+  let enStream = '', i = 0, n = 1
+  while (i < R.texto_crudo.length) { enStream += f.agregar(R.texto_crudo.slice(i, i + n)); i += n; n = n % 13 + 1 }
+  enStream += f.cerrar()
+  const completo = quitarMarcasCitaWeb(R.texto_crudo, R.resultados_busqueda)
+  verificar(enStream === completo.texto && f.cuenta.retiradas === 18 && f.cuenta.detectadas === 18,
+    '21c. En el stream (trozos de 1 a 13 caracteres) el resultado y los conteos son idénticos al texto completo')
+  // Expresiones legítimas de otras materias y casos no inequívocos: se conservan.
+  const legitimos = [
+    'Ubica en la recta numérica el intervalo [3-5] y marca sus extremos.',
+    'El conjunto solución es x ∈ [1-4].',
+    'Puntaje [1-4]',
+    'Calcula: 7 − [2-3] = ?',
+    'Véase el anexo [A-2]. Revisa la tabla [1–2].',
+    '```\nprint(lista[1-2]). [1-2]\n```',
+    'Fin de la explicación. [12-3]',
+    'Las páginas [10-12] del libro de texto.',
+  ]
+  const conservados = legitimos.every((t) => quitarMarcasCitaWeb(t, 10).texto === t) && quitarMarcasCitaWeb('Fin. [4-6]', 0).texto === 'Fin. [4-6]'
+  verificar(conservados,
+    '21d. Protección: intervalos, conjuntos, puntajes, operaciones, referencias, código, índices imposibles y turnos sin búsqueda web se conservan intactos')
+  // Claves del acervo intercaladas: se conservan para su propio filtro, con su renglón limpio.
+  const mixto = quitarMarcasCitaWeb('El Plan de Iguala se proclamó en 1821. [4-6] [E2]\nOtra línea.', 10)
+  const citasMixto = quitarCitasAcervo(mixto.texto)
+  verificar(mixto.texto === 'El Plan de Iguala se proclamó en 1821. [E2]\nOtra línea.' && citasMixto.citas.length === 1 && citasMixto.citas[0].clave === 'E2' && citasMixto.citas[0].oracion === 'El Plan de Iguala se proclamó en 1821.' && citasMixto.texto === 'El Plan de Iguala se proclamó en 1821.\nOtra línea.',
+    '21e. Las claves válidas del acervo se conservan y se registran con su renglón ya limpio')
+  // Citas nativas y anclas: un bloque citado con marcas, normalizado, produce las MISMAS anclas que sin marcas.
+  const URL = 'https://www.gob.mx/fuente-oficial'
+  const lineaA = 'El Ejército Trigarante entró a la Ciudad de México el 27 de septiembre de 1821.'
+  const citas = [{ url: URL, citado: 'El 27 de septiembre de 1821 el Ejército Trigarante entró a la Ciudad de México.' }]
+  const textoLimpio = `Examen\n${lineaA}\nOtra explicación.`
+  const sinMarcas = evaluarEvidencias(evidenciasWeb([{ texto: lineaA, citas }], new Set([URL])), textoLimpio)
+  const conMarcas = quitarMarcasCitaWeb(`${lineaA} [2-1] [5-1]`, 10).texto
+  const normalizado = evaluarEvidencias(evidenciasWeb([{ texto: conMarcas, citas }], new Set([URL])), quitarMarcasCitaWeb(`Examen\n${lineaA} [2-1] [5-1]\nOtra explicación.`, 10).texto)
+  const anclas = (r: typeof sinMarcas) => JSON.stringify([...r.anclasPorClave.entries()])
+  verificar(sinMarcas.evaluadas.some((e) => e.valida) && anclas(sinMarcas) === anclas(normalizado) && JSON.stringify(sinMarcas.evaluadas.map((e) => [e.valida, e.oracion])) === JSON.stringify(normalizado.evaluadas.map((e) => [e.valida, e.oracion])),
+    '21f. Citas nativas conservadas: con la normalización, las evidencias válidas y las anclas son idénticas a las de un texto sin marcas')
+  // Word y PDF: el documento canónico (texto normalizado) tiene la misma estructura y unidades que el original.
+  const eO = estructuraDe(R.texto_entregado), eL = estructuraDe(limpio.texto)
+  verificar(eL.reactivos.length === 10 && eO.reactivos.length === eL.reactivos.length && JSON.stringify(unidadesPorRenglon(R.texto_entregado)) === JSON.stringify(unidadesPorRenglon(limpio.texto)) && !MARCA.test(limpio.texto),
+    '21g. Contenido para Word y PDF: mismas unidades de paginación y 10 reactivos, sin marcas (Chat, Copiar y documento salen del mismo texto)')
+  const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
+  const bloque21 = bloque  // bloque de evidencia real del inicio de esta suite
+  verificar(/\[CITAS_WEB\] nativas=\$\{citasNativas\} marcas_detectadas=\$\{marcasWeb\.detectadas\} marcas_retiradas=\$\{marcasWeb\.retiradas\} evidencias_validas=/.test(ruta) && /sin_citas_nativas/.test(ruta) && !/cobertura=\$\{[^}]*completa/.test(ruta)
+      && /cita nativa que la herramienta adjunta/.test(bloque21) && /nunca la simules con números ni claves entre corchetes/.test(bloque21),
+    '21h. Telemetría por separado (nativas, detectadas, retiradas, válidas, anclas; sin nativas = cobertura parcial) e instrucción que distingue claves del acervo y citas nativas')
+}
+
 console.log('')
 if (fallos) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }
 console.log('Todas las pruebas pasaron.')

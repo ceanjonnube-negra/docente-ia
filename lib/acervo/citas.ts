@@ -89,6 +89,88 @@ export function quitarCitasAcervo(texto: string): { texto: string; citas: Cita[]
   return { texto: limpio, citas: f.citas }
 }
 
+// Marcas de cita web SIMULADAS («[4-6] [5-4]»): referencias numéricas que el
+// modelo escribe como texto en lugar de la cita nativa de la búsqueda web. No
+// se pueden resolver (los resultados de la búsqueda llegan cifrados): nunca se
+// asocian a una fuente, página o pasaje; solo se retiran. Se retira una marca
+// únicamente si es inequívoca:
+//   - el turno tuvo resultados de búsqueda web (resultados > 0) y el primer
+//     número es un índice posible de esos resultados (1..resultados);
+//   - forma exacta «[n-m]» (uno o dos dígitos), en un grupo AL FINAL del renglón
+//     y justo después de un signo de cierre de oración (. ! ? …, con comilla o
+//     paréntesis de cierre opcional); las claves del acervo ([E1], [C2])
+//     intercaladas en el grupo se conservan para su propio filtro;
+//   - fuera de un bloque de código (``` o ~~~).
+// Un intervalo, rango, puntaje o expresión matemática («[3-5]», «x ∈ [1-4]»,
+// «Puntaje [1-4]», «[2-3] = −1») no cumple estas condiciones y se conserva.
+const MARCA_WEB = /\[(\d{1,2})-(\d{1,2})\]/g
+const CLAVE_ACERVO = String.raw`\[[EC]\d{1,2}(?:\s*[,;]\s*[EC]\d{1,2})*\]`
+const GRUPO_FINAL = new RegExp(String.raw`([.!?…][»”"')]?)((?:[ \t]*(?:\[\d{1,2}-\d{1,2}\]|${CLAVE_ACERVO}))+)[ \t]*$`)
+// Final de un renglón incompleto que podría terminar en un grupo de marcas.
+const GRUPO_POSIBLE = /[.!?…][»”"')]?(?:[ \t]*\[(?:\d{0,2}(?:-\d{0,2})?\]?|[EC][\d\s,;EC]*\]?))*[ \t]*$/
+const VALLA = /^\s*(?:```|~~~)/
+
+export type MarcasCitaWeb = { detectadas: number; retiradas: number }
+
+// Retira el grupo final de marcas de la parte aún no transmitida del renglón
+// (el grupo empieza en el signo de cierre, que siempre queda retenido).
+function limpiarFinal(noEmitido: string, resultados: number, c: MarcasCitaWeb): string {
+  const m = noEmitido.match(GRUPO_FINAL)
+  if (!m || resultados <= 0) return noEmitido
+  const marcas = [...m[2].matchAll(MARCA_WEB)]
+  if (!marcas.length || marcas.some((x) => Number(x[1]) < 1 || Number(x[1]) > resultados)) return noEmitido
+  const claves = m[2].match(new RegExp(CLAVE_ACERVO, 'g')) ?? []
+  c.retiradas += marcas.length
+  return noEmitido.slice(0, m.index) + m[1] + (claves.length ? ' ' + claves.join(' ') : '')
+}
+
+// Filtro de stream: transmite cada renglón en cuanto se puede y retiene solo
+// su final cuando podría ser un grupo de marcas (o su inicio, mientras podría
+// ser una valla de código), hasta saber cómo termina el renglón.
+export class FiltroMarcasCitaWeb {
+  private pendiente = ''
+  private emitido = ''
+  private enCodigo = false
+  readonly cuenta: MarcasCitaWeb = { detectadas: 0, retiradas: 0 }
+  constructor(private readonly resultados: () => number) {}
+
+  private finalizar(noEmitido: string): string {
+    const renglon = this.emitido + noEmitido
+    this.emitido = ''
+    if (VALLA.test(renglon)) { this.enCodigo = !this.enCodigo; return noEmitido }
+    if (this.enCodigo) return noEmitido
+    this.cuenta.detectadas += (renglon.match(MARCA_WEB) ?? []).length
+    return limpiarFinal(noEmitido, this.resultados(), this.cuenta)
+  }
+
+  agregar(fragmento: string): string {
+    const partes = (this.pendiente + fragmento).split('\n')
+    this.pendiente = ''
+    const ultimo = partes.pop()!
+    let salida = partes.map((r) => this.finalizar(r) + '\n').join('')
+    if (this.enCodigo) { this.emitido += ultimo; return salida + ultimo }
+    if (/^\s*[`~]{0,2}$/.test(this.emitido + ultimo)) { this.pendiente = ultimo; return salida }
+    const p = ultimo.match(GRUPO_POSIBLE)
+    const corte = p ? p.index! : ultimo.length
+    this.pendiente = ultimo.slice(corte)
+    this.emitido += ultimo.slice(0, corte)
+    return salida + ultimo.slice(0, corte)
+  }
+
+  cerrar(): string {
+    const resto = this.pendiente
+    this.pendiente = ''
+    if (!resto && !this.emitido) return ''
+    return this.finalizar(resto)
+  }
+}
+
+export function quitarMarcasCitaWeb(texto: string, resultados: number): { texto: string } & MarcasCitaWeb {
+  const f = new FiltroMarcasCitaWeb(() => resultados)
+  const limpio = f.agregar(texto) + f.cerrar()
+  return { texto: limpio, ...f.cuenta }
+}
+
 const normal = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 const MESES = 'enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre'
 // Datos verificables de una oración: «24 de febrero», años y cifras.

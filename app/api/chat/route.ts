@@ -25,7 +25,7 @@ import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentaci
 import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
 import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, declararGradoDelMaterial, generaContenidoEducativo, grupoDelMaterial, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoDestino, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
-import { FiltroCitasAcervo, fuentesDeCitas, quitarCitasAcervo, respaldoDeDatos, type Cita } from '@/lib/acervo/citas'
+import { FiltroCitasAcervo, FiltroMarcasCitaWeb, fuentesDeCitas, quitarCitasAcervo, quitarMarcasCitaWeb, respaldoDeDatos, type Cita, type MarcasCitaWeb } from '@/lib/acervo/citas'
 import { anclasPorFuente, combinarFuentes, datosLocalizados, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, resumenDeEvidencias, type BloqueCitado, type EvidenciaCitada } from '@/lib/acervo/anclas'
 import { lineaSeleccionConceptual, seleccionConceptual } from '@/lib/verificacion/seleccionConceptual'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
@@ -1261,9 +1261,13 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Anclas de las fuentes externas del turno sobre el contenido DEFINITIVO: solo
   // las asociaciones de su cita que el verificador comprueba renglón por
   // renglón; una fuente sin ninguna queda sin derecho de herencia (anclas: []).
+  // Citas web por separado: nativas recibidas, marcas textuales detectadas y
+  // retiradas, evidencias válidas y anclas. Sin citas nativas la cobertura
+  // documental es parcial (solo la lectura de las páginas), nunca completa.
+  const lineaCitasWeb = (validas: number, anclas: number) => { if (requiereConsultaOficial) console.log(`[CITAS_WEB] nativas=${citasNativas} marcas_detectadas=${marcasWeb.detectadas} marcas_retiradas=${marcasWeb.retiradas} evidencias_validas=${validas} anclas=${anclas} cobertura=${citasNativas ? 'con_citas_nativas' : 'sin_citas_nativas'}`) }
   const anclarFuentesWeb = (textoFinal: string) => {
     const urls = new Set(fuentesDelTurno.flatMap((f) => (f.tipo === 'oficial_externa' && !f.heredada ? [f.url] : [])))
-    if (!urls.size) return
+    if (!urls.size) { lineaCitasWeb(0, 0); return }
     // Citas declaradas por la API y pasajes de las páginas que la inspección ya
     // descargó (en memoria): el mismo contrato de evidencia y el mismo verificador.
     const paginas = [...urls].filter((url) => !!inspecciones.get(url)?.legible)
@@ -1273,6 +1277,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     const externas = fuentesDelTurno.filter((f): f is FuenteOficialExterna => f.tipo === 'oficial_externa' && !f.heredada).map((f) => ({ ...f, anclas: porFuente.get(f.url) ?? [], ...respaldoDeDatos(conDatos.get(f.url), porFuente.get(f.url) ?? []) }))
     const c = incorporarEvidencia(externas, evidenciaDelTurno().filter((f) => !(f.tipo === 'oficial_externa' && !f.heredada)))
     console.log(`[FUENTES_EXTERNAS] evidencias=${evaluadas.length} validas=${evaluadas.filter((e) => e.valida).length} anclas=${externas.reduce((t, f) => t + (f.anclas?.length ?? 0), 0)} sin_ancla=${externas.filter((f) => !f.anclas?.length).length}${c.fusionadas ? ` fusionadas=${c.fusionadas}` : ''} paginas=${paginas.length} ${resumenDeEvidencias(evaluadas)}`)
+    lineaCitasWeb(evaluadas.filter((e) => e.valida).length, externas.reduce((t, f) => t + (f.anclas?.length ?? 0), 0))
   }
   // Detector de riesgo factual (observación): solo métricas, sin cambiar la respuesta.
   // Verificación selectiva (V2, solo observación en Preview con bandera): el
@@ -1828,6 +1833,12 @@ ${partes.claves}` : partes.reactivos
   }
   const resultadosOficiales = new Map<string, string>()
   const citadasOficiales = new Set<string>()
+  // Citas web del turno: nativas (web_search_result_location) y marcas que el
+  // modelo escribió como texto en su lugar (no resolubles: solo se retiran).
+  let resultadosBusqueda = 0
+  let citasNativas = 0
+  const marcasWeb: MarcasCitaWeb = { detectadas: 0, retiradas: 0 }
+  const sinMarcasWeb = (t: string, resultados = resultadosBusqueda) => { if (!resultados) return t; const r = quitarMarcasCitaWeb(t, resultados); marcasWeb.detectadas += r.detectadas; marcasWeb.retiradas += r.retiradas; return r.texto }
   // Verificación determinista de las fuentes de la búsqueda (sin IA): se
   // inicia al llegar los resultados, en paralelo con la respuesta.
   const inspecciones = new Map<string, Inspeccion>()
@@ -1837,6 +1848,7 @@ ${partes.claves}` : partes.reactivos
   // consulta oficial, se inicia su verificación. Mismo criterio para el
   // streaming y para la respuesta completa del CASO 3.
   const registrarResultadosBusqueda = (resultados: { url: string; title: string }[]) => {
+    resultadosBusqueda += resultados.length
     for (const r of resultados) if (esDominioOficial(r.url)) resultadosOficiales.set(r.url, r.title)
     if (!requiereConsultaOficial) return
     const nuevas = resultados.map((r) => r.url).filter((u) => esDominioOficial(u)).sort((a, b) => rangoDeFuente(b) - rangoDeFuente(a)).slice(0, Math.max(0, MAX_INSPECCIONES - inspeccionesEnCurso.length))
@@ -3280,7 +3292,8 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           progreso('redaccion', TIMEOUT_ANTHROPIC_DOCUMENTO_MS)
           return medirCliente(client, telemetriaUso, 'respuesta').messages.create({ ...parametrosClaude, system: systemCaso3, stream: false }, { timeout: TIMEOUT_ANTHROPIC_DOCUMENTO_MS, signal: cancelacion.señal, maxRetries: 0 })
         }, 'claude-documento-combinado', cancelacion.señal)
-        const textoModelo = respuestaCompleta.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+        const resultadosDocumento = respuestaCompleta.content.reduce((t, b) => t + (b.type === 'web_search_tool_result' && Array.isArray(b.content) ? b.content.length : 0), 0)
+        const textoModelo = sinMarcasWeb(respuestaCompleta.content.map((b) => (b.type === 'text' ? b.text : '')).join(''), resultadosDocumento)
         // Edición PARCIAL con archivo: el documento se ensambla con los
         // parches autorizados (V3 solo sobre lo generado) y el archivo sale de
         // ESE documento. Si falla, ni versión ni archivo: documento vigente.
@@ -3392,8 +3405,8 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // bloques de fuentes ni enlaces no verificados escritos por el modelo.
         for (const b of respuestaCompleta.content) {
           if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) registrarResultadosBusqueda(b.content)
-          if (b.type === 'text') for (const c of b.citations ?? []) if (c.type === 'web_search_result_location') citadasOficiales.add(c.url)
-          if (b.type === 'text' && requiereConsultaOficial && b.citations?.length) { const bw = bloqueWeb(`c${bloquesWeb.size}`); bw.texto = b.text; for (const c of b.citations) if (c.type === 'web_search_result_location') bw.citas.push({ url: c.url, citado: c.cited_text ?? '' }) }
+          if (b.type === 'text') for (const c of b.citations ?? []) if (c.type === 'web_search_result_location') { citadasOficiales.add(c.url); citasNativas++ }
+          if (b.type === 'text' && requiereConsultaOficial && b.citations?.length) { const bw = bloqueWeb(`c${bloquesWeb.size}`); bw.texto = sinMarcasWeb(b.text, resultadosDocumento); for (const c of b.citations) if (c.type === 'web_search_result_location') bw.citas.push({ url: c.url, citado: c.cited_text ?? '' }) }
         }
         const filtro = normativaDelTurno || requiereConsultaOficial || turnoConReferencias ? new FiltroBloqueFuentes() : null
         const visible = filtro ? filtro.agregar(texto) + filtro.cerrar() : texto
@@ -3480,7 +3493,11 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   // Claves del acervo ([E1], [C2]): retiradas del texto, registradas con su oración.
   const filtroCitas = evidenciaAcervo?.piezas.length ? new FiltroCitasAcervo() : null
   const sinCitas = (t: string) => (filtroCitas ? filtroCitas.agregar(t) : t)
-  const pasarTexto = (delta: string) => pasarFiltrado(filtroPresentacion.agregar(sinCitas(filtroVisual.agregar(delta))))
+  // Marcas de cita web simuladas: retiradas ANTES de registrar las claves del
+  // acervo (sus renglones quedan iguales al contenido definitivo).
+  const filtroMarcas = requiereConsultaOficial ? new FiltroMarcasCitaWeb(() => resultadosBusqueda) : null
+  const sinMarcas = (t: string) => (filtroMarcas ? filtroMarcas.agregar(t) : t)
+  const pasarTexto = (delta: string) => pasarFiltrado(filtroPresentacion.agregar(sinCitas(sinMarcas(filtroVisual.agregar(delta)))))
   // V3-A: un material educativo sujeto a corrección (interruptor activo,
   // generación educativa y perfil de material) NO se muestra provisional: su
   // texto se retiene (la conexión sigue viva con [[LATIDO]] al ritmo de la
@@ -3518,6 +3535,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           if (event.type === 'content_block_start' && event.content_block.type === 'web_search_tool_result' && Array.isArray(event.content_block.content)) registrarResultadosBusqueda(event.content_block.content)
           if (event.type === 'content_block_delta' && event.delta.type === 'citations_delta' && event.delta.citation.type === 'web_search_result_location') {
             citadasOficiales.add(event.delta.citation.url)
+            citasNativas++
             if (requiereConsultaOficial) bloqueWeb(`s${event.index}`).citas.push({ url: event.delta.citation.url, citado: event.delta.citation.cited_text ?? '' })
           }
           if (requiereConsultaOficial && event.type === 'content_block_delta' && event.delta.type === 'text_delta') bloqueWeb(`s${event.index}`).texto += event.delta.text
@@ -3619,7 +3637,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // procesa, guarda ni entrega como definitivo.
         if (!generacionCompleta && cancelacion.cancelada) throw new CancelacionChat('claude_stream')
         // Final retenido por el filtro de presentación (nunca una apertura completa).
-        const restoModelo = pasarFiltrado(filtroPresentacion.agregar(sinCitas(filtroVisual.cerrar()) + (filtroCitas ? filtroCitas.cerrar() : '')) + filtroPresentacion.cerrar())
+        const restoModelo = pasarFiltrado(filtroPresentacion.agregar(sinCitas(sinMarcas(filtroVisual.cerrar()) + (filtroMarcas ? filtroMarcas.cerrar() : '')) + (filtroCitas ? filtroCitas.cerrar() : '')) + filtroPresentacion.cerrar())
+        if (filtroMarcas) { marcasWeb.detectadas += filtroMarcas.cuenta.detectadas; marcasWeb.retiradas += filtroMarcas.cuenta.retiradas }
+        // Texto de la edición del referente y bloques con cita nativa: mismas marcas retiradas.
+        if (filtroMarcas && resultadosBusqueda) { textoEdicionReferente = quitarMarcasCitaWeb(textoEdicionReferente, resultadosBusqueda).texto; for (const b of bloquesWeb.values()) b.texto = quitarMarcasCitaWeb(b.texto, resultadosBusqueda).texto }
         emitirVisible(restoModelo)
         // Última línea retenida por el filtro de fuentes.
         const restoFuentes = filtroFuentes ? filtroFuentes.cerrar() : ''
