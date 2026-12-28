@@ -126,10 +126,14 @@ const anios = (t: string) => [...new Set(t.match(/\b(?:1\d{3}|20\d{2})\b/g) ?? [
 // necesaria, nunca prueba de sentido.
 const PROPORCION_PERTINENTE = 0.3
 const umbralPertinente = (n: number) => Math.max(Math.min(2, n), Math.ceil(n * PROPORCION_PERTINENTE))
-// alcance: «proposicion» (la oración pertinente cubre la afirmación) o «datos»
-// (solo las fechas, años o cifras de la afirmación están respaldados; lo demás
-// de esa oración no se da por respaldado).
-export type ValidezCita = { clave: string; valida: boolean; alcance: 'proposicion' | 'datos' | null; motivo: string | null }
+// alcance: «proposicion» (cada oración tiene en el fragmento su oración
+// pertinente), «parcial» (unas oraciones respaldadas como proposición y otras
+// solo en sus datos) o «datos» (solo las fechas, años o cifras están
+// respaldados; lo demás de esas oraciones no se da por respaldado). Una
+// referencia temporal resuelta («ese año») localiza el DATO, nunca eleva la
+// pertinencia de la proposición.
+export type AlcanceCita = 'proposicion' | 'parcial' | 'datos'
+export type ValidezCita = { clave: string; valida: boolean; alcance: AlcanceCita | null; motivo: string | null }
 export function validarCitas(citas: Cita[], piezas: PiezaEvidencia[]): { validas: Map<string, PiezaEvidencia>; descartadas: { clave: string; motivo: string }[]; porCita: ValidezCita[] } {
   const porClave = new Map(piezas.map((p) => [p.clave, p]))
   const validas = new Map<string, PiezaEvidencia>()
@@ -146,14 +150,15 @@ export function validarCitas(citas: Cita[], piezas: PiezaEvidencia[]): { validas
     const contextos = oraciones.map((o, i) => {
       const previa = oraciones[i - 1]
       const resuelto = REFERENCIA_ANIO.test(o.texto) && !anios(o.texto).length && previa && anios(previa.texto).length === 1 ? anios(previa.texto)[0] : null
-      return { texto: o.texto, raices: resuelto ? new Set([...o.raices, ...previa.raices]) : o.raices, anio: resuelto }
+      return { texto: o.texto, propias: o.raices, raices: resuelto ? new Set([...o.raices, ...previa.raices]) : o.raices, anio: resuelto }
     })
     let motivo: string | null = null
-    let alcance: 'proposicion' | 'datos' = 'proposicion'
+    let alcance: AlcanceCita = 'proposicion'
     const unidad = c.oracion.split(/(?<=[.!?;…])\s+/).map((oracion) => {
       const propias = [...new Set([...palabras(oracion)].map(raiz))]
       const comparte = (r: Set<string>) => propias.filter((w) => r.has(w)).length
-      return { propias, comparte, datos: datosVerificables(oracion).filter((d) => !c.datosPropios?.includes(d)), pertinente: !propias.length || contextos.some((x) => comparte(x.raices) >= umbralPertinente(propias.length)) }
+      // Pertinencia contra la oración PROPIA del fragmento (sin su antecedente).
+      return { propias, comparte, datos: datosVerificables(oracion).filter((d) => !c.datosPropios?.includes(d)), pertinente: !propias.length || contextos.some((x) => comparte(x.propias) >= umbralPertinente(propias.length)) }
     })
     // Primero los datos de TODAS las oraciones: cada dato, en UNA oración del
     // fragmento (o con su antecedente temporal resuelto) que comparte al menos
@@ -164,11 +169,11 @@ export function validarCitas(citas: Cita[], piezas: PiezaEvidencia[]): { validas
     }
     // Después, la oración pertinente: sin datos, es indispensable; con datos
     // respaldados pero sin oración pertinente, la cita vale solo para los datos.
-    if (!motivo) for (const o of unidad) {
-      if (o.pertinente) continue
-      if (o.datos.length) { alcance = 'datos'; continue }
-      motivo = 'oración sin relación con el fragmento'
-      break
+    if (!motivo) {
+      const conContenido = unidad.filter((o) => o.propias.length)
+      const soloDatos = conContenido.filter((o) => !o.pertinente && o.datos.length)
+      if (conContenido.some((o) => !o.pertinente && !o.datos.length)) motivo = 'oración sin relación con el fragmento'
+      else if (soloDatos.length) alcance = soloDatos.length === conContenido.length ? 'datos' : 'parcial'
     }
     if (motivo) { rechazar(c, motivo); continue }
     // Cada relación afirmación-evidencia vale por sí misma: una cita fallida de

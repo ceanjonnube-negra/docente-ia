@@ -711,6 +711,53 @@ verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejec
     '18i. Instrucción contra la sobrecitación: citar solo donde el extracto respalda; una afirmación sin clave es correcta')
 }
 
+// ============================================================
+// 19. Suficiencia por subtema, alcance de la evidencia y notas agrupadas
+//     (prueba real del 28-dic, 16:20 UTC: scripts/fixtures/acervo/r53-consumacion-quinto.json;
+//     sin las marcas originales del modelo)
+// ============================================================
+{
+  const pol = await import('../lib/acervo/politicaFuentes')
+  const R = JSON.parse(readFileSync('scripts/fixtures/acervo/r53-consumacion-quinto.json', 'utf8')) as { mensaje: string; factual: PiezaEvidencia['fragmento'][]; curricular: PiezaEvidencia['fragmento'][]; fuentes: never[]; texto_entregado: string }
+  const destino = { contextoFijo: { nivel: 'primaria' as const, grado: 5, fase: 5 }, faseGrupo: 3, curricular: true }
+  const con = (factual: PiezaEvidencia['fragmento'][]) => ({ rpc: async (_: string, a: { p_autoridad: string }) => ({ data: a.p_autoridad === 'factual' ? factual : R.curricular, error: null }) }) as never
+  const real = await prepararEvidenciaAcervo(con(R.factual), R.mensaje, destino as never)
+  const dec = (acervo: ReturnType<typeof pol.suficienciaDelAcervo>, explicita = true) => pol.politicaDeRecuperacion({ material: true, explicita, vigencia: false, normativa: false, nivel0: true, acervo })
+  verificar(pol.suficienciaDelAcervo(real) === 'parcial' && JSON.stringify(real?.pertinencia?.faltantes) === '["tres","garantias","trigarante"]' && dec('parcial').externa && dec('parcial').motivo === 'acervo_parcial',
+    '19a. Cobertura parcial (caso real): las páginas del Plan de Iguala no cubren las Tres Garantías ni el Ejército Trigarante; con fuentes oficiales pedidas, la consulta oficial complementa (acervo_parcial)')
+  const instruccion = pol.instruccionComplementoOficial(real?.pertinencia?.faltantes ?? [])
+  verificar(/SOLO para lo que el acervo no cubre \(«tres», «garantias», «trigarante»\)/.test(instruccion) && /consérvala y cita sus claves/.test(instruccion) && /una sola búsqueda/.test(instruccion) && pol.instruccionComplementoOficial([]) === '',
+    '19b. Complementación oficial dirigida: solo los subtemas que faltan, conservando la evidencia del acervo, en la búsqueda existente (una por turno); sin faltantes, ninguna instrucción')
+  // Cobertura completa: el mismo examen sin los subtemas que el acervo no tiene.
+  const completo = await prepararEvidenciaAcervo(con(R.factual), 'Hazme un examen de 10 preguntas para quinto grado sobre el Plan de Iguala, Agustín de Iturbide y Vicente Guerrero. Utiliza fuentes oficiales.', destino as never)
+  verificar(pol.suficienciaDelAcervo(completo) === 'suficiente' && !dec('suficiente').externa && dec('suficiente').motivo === 'acervo_suficiente',
+    `19c. Cobertura completa: los subtemas pedidos están en las piezas propias; sin búsqueda externa innecesaria (faltantes=${JSON.stringify(completo?.pertinencia?.faltantes)})`)
+  const energia = terminosDeConsulta('Elabora un examen sobre las fuentes de energía. Utiliza fuentes oficiales.')
+  verificar(energia.includes('fuentes') && energia.includes('energia') && !energia.includes('oficiales') && !terminosDeConsulta('Hazme una guía del Plan de Iguala. Utiliza fuentes oficiales.').includes('fuentes'),
+    '19c2. La petición de procedencia («Utiliza fuentes oficiales.») no es un subtema; «fuentes de energía» sí lo es')
+  // Coincidencias solo genéricas: sin piezas con términos distintivos, no hay cobertura.
+  const genericos = R.factual.filter((f) => !/iguala|garant|trigarante/i.test(`${f.encabezado} ${f.texto}`))
+  const sinTema = await prepararEvidenciaAcervo(con(genericos), R.mensaje, destino as never)
+  verificar(pol.suficienciaDelAcervo(sinTema) !== 'suficiente' && dec(pol.suficienciaDelAcervo(sinTema)).externa,
+    `19d. Coincidencias genéricas («independencia», «México») sin los subtemas: el acervo no se da por suficiente; con fuentes pedidas, consulta oficial (${pol.suficienciaDelAcervo(sinTema)})`)
+  verificar(!dec('parcial', false).externa && !dec('insuficiente', false).externa && dec('parcial', false).motivo === 'sin_solicitud',
+    '19e. Sin petición de fuentes oficiales, un material no abre la consulta externa por cobertura parcial (sin búsquedas ni costos indiscriminados)')
+  // Alcance: el antecedente temporal localiza el dato; nunca eleva la proposición.
+  const p220 = R.factual.find((f) => f.pagina === 220)!
+  const pieza220: PiezaEvidencia = { clave: 'E2', extracto: '', fragmento: p220 }
+  const explicacion = (n: number) => R.texto_entregado.slice(R.texto_entregado.indexOf('CLAVE DE RESPUESTAS')).match(new RegExp(`^${n}\\. Respuesta correcta:[^\\n]*\\n([^\\n]+)`, 'm'))![1]
+  const alc = (n: number) => validarCitas([{ clave: 'E2', oracion: explicacion(n) }], [pieza220]).porCita[0]
+  const mezcla = validarCitas([{ clave: 'E2', oracion: `${explicacion(1)} ${explicacion(6)}` }], [pieza220]).porCita[0]
+  verificar(alc(6).valida && alc(6).alcance === 'datos' && alc(1).alcance === 'proposicion' && alc(8).alcance === 'proposicion' && mezcla.valida && mezcla.alcance === 'parcial',
+    '19f. Alcance: R6 («27 de septiembre de 1821, cuando el Ejército Trigarante entró…») solo como DATO (la entrada del Trigarante no se respalda); R1 y R8 como proposición; una unidad con ambas, respaldo PARCIAL')
+  // Notas al agrupar páginas del mismo documento y edición (caso real: p. 217 → R7; p. 220 → R1, R6, R8, R9, R10).
+  const filas = filasDeEnlaces(fuentesConEnlace(R.fuentes))
+  const grupo = filas.find((f) => f.tipo === 'grupo') as { nota?: string; enlaces: { etiqueta?: string; url: string }[] } | undefined
+  verificar(!!grupo && grupo.enlaces.map((e) => e.etiqueta).join(',') === 'p. 217,p. 220' && grupo.enlaces.every((e) => /#page=\d+$/.test(e.url))
+      && /^edición del ciclo 2023-2024 \(anterior al ciclo vigente 2026-2027\) · p\. 217: el dato del reactivo 7 aparece en esta fuente; p\. 220: los datos de los reactivos 1, 6, 8, 9 y 10 aparecen en esta fuente$/.test(grupo.nota ?? ''),
+    `19g. Fuentes agrupadas: una sola edición, un enlace directo por página y la nota de CADA página (ninguna se descarta) («${grupo?.nota}»)`)
+}
+
 console.log('')
 if (fallos) { console.error(`${fallos} prueba(s) fallaron.`); process.exit(1) }
 console.log('Todas las pruebas pasaron.')

@@ -25,7 +25,11 @@ export type ContextoEducativo = { nivel: 'preescolar' | 'primaria' | 'secundaria
 // pertinencia: términos distintivos del tema en la recuperación, cuántos se
 // exigieron por pieza factual y cuántos fragmentos factuales con términos de la
 // consulta quedaron fuera por coincidir solo en términos genéricos.
-export type PertinenciaRecuperacion = { distintivos: string[]; requeridos: number; genericos: number }
+// faltantes: términos ESPECÍFICOS de la consulta (no genéricos en la
+// recuperación, incluidos los que ningún fragmento recuperado contiene) que no
+// aparecen en ninguna pieza factual propia del destino: subtemas sin cobertura
+// léxica (no es una prueba de cobertura factual; null si no se puede estimar).
+export type PertinenciaRecuperacion = { distintivos: string[]; requeridos: number; genericos: number; faltantes: string[] | null }
 export type EvidenciaAcervo = { piezas: PiezaEvidencia[]; terminos: string[]; fase: number | null; contexto: ContextoEducativo; cicloVigente: string; ms: number; recuperados: number; pertinencia?: PertinenciaRecuperacion }
 
 // Generación educativa del turno (por lo que GENERA, no por quién la pidió):
@@ -346,7 +350,15 @@ export async function prepararEvidenciaAcervo(sb: SupabaseClient, mensaje: strin
     ...pertinentes(curricular, 2).map((f, i) => ({ clave: `C${i + 1}`, fragmento: f, extracto: extracto(f.texto, terminosPresentes(f.texto, terminos), 1200) })),
   ]
   const recuperados = factual.length + curricular.length
-  return { piezas, terminos, fase, contexto, cicloVigente: cicloEscolarVigente(opciones.ahora), ms: Date.now() - t0, recuperados, pertinencia: { distintivos, requeridos, genericos: candidatos.length - conTema.length } }
+  // Subtemas sin cobertura en las piezas factuales PROPIAS del destino (las
+  // complementarias son referencia, no cobertura). Con menos de 4 fragmentos no
+  // hay base para distinguir lo genérico: no se estima (null).
+  const recuperacion = [...factual, ...curricular]
+  const tope = Math.max(1, Math.floor(recuperacion.length * 0.35))
+  const especificos = terminos.filter((t) => recuperacion.filter((f) => terminosPresentes(`${f.encabezado} ${f.texto}`, [t]).length).length <= tope)
+  const propias = piezas.filter((p) => !p.complementaria && p.fragmento.autoridad === 'factual').map((p) => `${p.fragmento.encabezado} ${p.fragmento.texto}`)
+  const faltantes = recuperacion.length >= 4 ? especificos.filter((t) => !propias.some((x) => terminosPresentes(x, [t]).length)) : null
+  return { piezas, terminos, fase, contexto, cicloVigente: cicloEscolarVigente(opciones.ahora), ms: Date.now() - t0, recuperados, pertinencia: { distintivos, requeridos, genericos: candidatos.length - conTema.length, faltantes } }
 }
 
 const anterior = (ciclo: string | null, vigente: string) => !!ciclo && ciclo < vigente

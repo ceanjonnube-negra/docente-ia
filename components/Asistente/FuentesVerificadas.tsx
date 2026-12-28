@@ -50,7 +50,20 @@ export function filasDeEnlaces(enlaces: EnlaceFuente[]): Fila[] {
     filas.push(nuevo)
   }
   const pagina = (e: EnlaceFuente) => Number(e.etiqueta?.match(/\d+/)?.[0] ?? 0)
-  for (const g of grupos.values()) g.enlaces.sort((a, b) => pagina(a) - pagina(b))
+  for (const g of grupos.values()) {
+    g.enlaces.sort((a, b) => pagina(a) - pagina(b))
+    // Páginas con notas distintas (p. ej. qué reactivos tienen su dato en cada
+    // una): la edición común una vez y la nota propia de cada página, sin
+    // descartar ninguna.
+    const notas = g.enlaces.map((e) => (e.grupo?.nota ?? '').split(' · ').filter(Boolean))
+    if (new Set(notas.map((n) => n.join(' · '))).size > 1) {
+      let comun = 0
+      while (notas.every((n) => n[comun] !== undefined && n[comun] === notas[0][comun])) comun++
+      const propias = g.enlaces.map((e, i) => { const resto = notas[i].slice(comun).join(' · '); return resto ? `${e.etiqueta ?? 'documento'}: ${resto}` : '' }).filter(Boolean)
+      const nota = [...notas[0].slice(0, comun), propias.join('; ')].filter(Boolean).join(' · ')
+      if (nota) g.nota = nota; else delete g.nota
+    }
+  }
   return filas
 }
 

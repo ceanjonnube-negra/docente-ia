@@ -60,6 +60,10 @@ const OPERATIVAS: RegExp[] = [
   // Procedencia pedida: «utiliza fuentes históricas verificadas», «con fuentes oficiales».
   /\b(?:utiliza|usa|cita|consulta|con|incluye|agrega)\s+(?:las\s+|sus\s+)?fuentes(?:\s+(?:historicas|oficiales|verificadas|confiables|bibliograficas|primarias|secundarias))*\b/g,
   /\bfuentes(?:\s+(?:historicas|oficiales|bibliograficas))?\s+(?:verificadas|confiables)\b/g,
+  // La misma procedencia cuando el verbo de petición ya se retiró («Utiliza
+  // fuentes oficiales.» al inicio de una oración): exige un calificador de
+  // procedencia («fuentes de energía» es un tema, no una petición).
+  /\b(?:las\s+|sus\s+)?(?:fuentes|referencias)(?:\s+(?:historicas|oficiales|verificadas|confiables|bibliograficas|primarias|secundarias))+(?:\s+de\s+la\s+sep)?\b/g,
 ]
 // Verbo de petición al inicio de una cláusula («Elabora…», «… e incluye…»).
 const PETICION = /(^|[.;:,¡!¿?]|\s[ye]\s)(\s*)(elabora|incluye|agrega|anade|utiliza|usa|genera|haz|hazme|crea|prepara|redacta|escribe|disena|arma|organiza|incorpora|considera|realiza|dame|da|dime)\b/g

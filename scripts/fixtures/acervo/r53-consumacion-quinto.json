@@ -1,0 +1,434 @@
+{
+ "nota": "Prueba real del 28-dic-2026 16:20 UTC (Preview 7f3b0a7, E2E, turno 4828183f): examen de quinto grado sobre la consumación de la Independencia con fuentes oficiales. Recuperación: buscar_acervo en E2E con los términos registrados (fase 5: 12 factuales y 4 curriculares). Fuentes: las persistidas en mensajes_chat. Las citas del modelo NO se conservan; las pruebas las reconstruyen desde los datos localizados guardados (p. 217: R7; p. 220: R1, R6, R8, R9, R10).",
+ "mensaje": "Hazme un examen de 10 preguntas de opción múltiple para quinto grado sobre la consumación de la Independencia de México: el Plan de Iguala, las Tres Garantías y la entrada del Ejército Trigarante a la Ciudad de México. Incluye la clave de respuestas con una explicación breve y utiliza fuentes oficiales.",
+ "terminos": [
+  "independencia",
+  "mexico",
+  "plan",
+  "iguala",
+  "tres",
+  "garantias",
+  "ejercito",
+  "trigarante"
+ ],
+ "factual": [
+  {
+   "fragmento_id": 6581,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 217,
+   "encabezado": "Nuestros saberes 5°, p. 217",
+   "texto": "Después de que Hidalgo fuera capturado y fusilado en el año 1811, José María Morelos continuó combatiendo para lograr la ruptura con España con la ayuda de un ejército de menor número, pero con mayor orden. Bajo su liderazgo se firmó por primera vez un acta solemne, con la declaración de la Independencia de la América Septentrional, el 6 de noviembre de 1813. Después de la muerte de Morelos, entre 1815 y 1820 no hubo un liderazgo claro. Cada jefe insurgente, como Vicente Guerrero y Guadalupe Victoria, se concentró en una zona específica y tuvo poco contacto con otros. Sin embargo, se mantuvieron leales al principio de independencia, que finalmente se alcanzó en 1821 cuando Guerrero pactó con el realista Agustín de Iturbide para impulsar el Plan de Iguala. Los ideales de la insurgencia Igualdad de derechos",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=217",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 23.9591
+  },
+  {
+   "fragmento_id": 6586,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 220,
+   "encabezado": "Nuestros saberes 5°, p. 220",
+   "texto": "Vázquez, Josefina Zoraida (2012). La independencia. Adaptación gráfica, Francisco de la Mora y Rodrigo Santos, guion, México, Cámara de Diputados, LXI Legislatura. Código QR. Disponible en https://bit.ly/3Fdc23G Página 179 Campo formativo. Ética, naturaleza y sociedades. Ejes articuladores. Pensamiento crítico. EXPLOREMOS El México independiente El 24 de febrero del año 1821, Agustín de Iturbide promulgó el Plan de Iguala para declarar la Independencia. Tras algunos meses, logró consumarla el 27 de septiembre de ese año. El Congreso mexicano ratificó a Iturbide como emperador el 22 de mayo de 1822, pero era tan grave la situación económica y política que no pudo sostenerse en el poder. Tras la caída del Imperio en el año 1823, el Congreso instituyó un gobierno republicano y federal, el cual quedó establecido en la Constitución de 1824. El primer presidente electo fue Guadalupe Victoria. A él le sucedió Vicente Guerrero, quien hizo efectiva la abolición de la esclavitud y evitó un intento español para reconquistar México en el año 1829, por lo que decretó la expulsión de españoles del territorio nacional.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=220",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 19.2238
+  },
+  {
+   "fragmento_id": 6591,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 222,
+   "encabezado": "Nuestros saberes 5°, p. 222",
+   "texto": "A partir de ese momento, los liberales gobernaron la nación y, siguiendo sus ideales, se encargaron de reformar las leyes para terminar con los privilegios de algunos sectores conservadores, como la Iglesia y el Ejército. Durante su gobierno se expidieron la Ley Juárez, la Ley Iglesias y la Ley Lerdo. La Constitución de 1857 Los liberales consideraron necesaria la creación de una nueva Constitución para modernizar al país y convocaron a un Congreso Constituyente para encargarse de esta tarea. Tras varios debates, se promulgó una nueva carta magna el 5 de febrero de 1857. La nueva Constitución, de tipo liberal, estableció las garantías individuales y la libertad de enseñanza, de expresión, de comercio y de asociación; prohibió la esclavitud y los castigos corporales, y estableció el liberalismo en términos económicos. La Segunda Intervención Francesa y el Imperio de Maximiliano",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=222",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 17.0991
+  },
+  {
+   "fragmento_id": 6548,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 201,
+   "encabezado": "Nuestros saberes 5°, p. 201",
+   "texto": "libre asociación, la reunión y la manifestación han sido reprimidos por el poder en turno. Como el caso ocurrido en la Ciudad de México el 2 de octubre del año 1968, cuando el Consejo Nacional de Huelga, conformado por estudiantes, convocó a un mitin en la Plaza de las Tres Culturas, en Tlatelolco, el cual buscaba crear condiciones para recuperar las escuelas del Casco de Santo Tomás del Instituto Politécnico Nacional (IP N). Los grupos pertenecientes a la policía y el ejército ocuparon múltiples puntos de la plaza y de la unidad habitacional de Tlatelolco para ejecutar las acciones enmarcadas en lo que denominaron Operación Galeana. Con una bengala, se inició la represión y el ejército avanzó. No tuvo piedad el grupo especial llamado Batallón Olimpia, que se distinguía por llevar un guante blanco. Al mismo tiempo, francotiradores del Estado Mayor Presidencial dispararon desde múltiples puntos a los asistentes al mitin. El ejército disparó en todas direcciones. Página 166 El gobierno masacró a estudiantes y a otros civiles, su ejército y sus policías asesinaron a unas quinientas personas.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=201",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 16.1123
+  },
+  {
+   "fragmento_id": 6592,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 223,
+   "encabezado": "Nuestros saberes 5°, p. 223",
+   "texto": "En el año 1862, el presidente Benito Juárez suspendió los pagos de las deudas que México había contraído, desde la época de la Independencia, con España, Inglaterra y Francia. En respuesta, estas tres naciones enviaron barcos de guerra para exigir el pago de la deuda. El gobierno de México llegó a un acuerdo con los representantes de España e Inglaterra, quienes se retiraron del territorio nacional. En cambio, los franceses desembarcaron a sus tropas para dirigirse a la capital de la República. El gobierno mexicano se vio obligado a salir de la capital y tuvo que reubicar su sede en varias ciudades del país. Cuando los invasores se apoderaron de la Ciudad de México se estableció un nuevo imperio gobernado por un príncipe europeo, Maximiliano de Habsburgo, quien llegó a México en el año 1864, junto con su esposa, Carlota Amelia, princesa de Bélgica. El gobierno liberal del presidente Juárez se negó a reconocer la autoridad del emperador europeo y resistió ante la invasión francesa. Poco a poco, las fuerzas republicanas rechazaron a los invasores y avanzaron hacia la capital.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=223",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 15.6421
+  },
+  {
+   "fragmento_id": 6584,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 219,
+   "encabezado": "Nuestros saberes 5°, p. 219",
+   "texto": "hoy constituyen el patrimonio histórico nacional, tales como la Alhóndiga de Granaditas o la Casa Natal de Morelos en la ciudad de Morelia. También se sugiere reflexionar sobre las ambiciones de algunos que los llevaron a mantener en la pobreza extrema a la mayoría de la población. Para que conozcan la participación de las mujeres y de los afrodescendientes en la guerra de Independencia, se sugiere consultar las siguientes obras: Saucedo Zarco, Carmen (2011). Ellas, que dan de qué hablar. Las mujeres en la Guerra de Independencia, México, Instituto Nacional de Estudios Históricos de las Revoluciones de México. Código QR. Disponible en https://bit.ly/3ZFTi4W Hernández-Jaimes, Jesús (2022). “Guerra de independencia, afrodescendientes y esclavitud en México”, en Temas de Nuestra América, vol. 38, núm. 71. Código QR. Disponible en http://bit.ly/3mBdt5i Para profundizar en conceptos, actores y escenarios de la guerra de Independencia, se sugiere la consulta del Diccionario de la Independencia de México (2010), México, UNAM. SITUACIONES PARA APRENDER EN FAMILIA En familia, se puede recorrer algún museo local que cuente con una sección dedicada a la guerra de Independencia.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=219",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 14.0953
+  },
+  {
+   "fragmento_id": 6588,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 221,
+   "encabezado": "Nuestros saberes 5°, p. 221",
+   "texto": "estados, para que cada uno tuviera su propia Constitución, gobernador, Poder Judicial y Congreso; además, consideraban que todos los hombres adultos debían participar en las elecciones. En medio del conflicto, se destacó el general Antonio López de Santa Anna, quien se unió a uno y otro bando dependiendo de sus intereses del momento, y en 1833 se convirtió por primera vez en presidente de México. Página 180 Las intervenciones extranjeras Entre los años 1829 y 1848, México fue invadido por ejércitos de diversas naciones que se aprovecharon de la inestabilidad política y la mala situación económica del gobierno mexicano. Estas intervenciones militares fueron impulsadas por ambiciones expansionistas. En 1829, el gobierno español intentó reconquistar México, pero la invasión fue rechazada en ese mismo año. En 1836 el estado de Texas, habitado en su mayoría por colonos estadounidenses, declaró su independencia de México y se anexó a Estados Unidos. Poco después, en 1838, barcos de guerra franceses bombardearon los puertos mexicanos del golfo de México para exigir el pago de una deuda de más de 600 mil pesos.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=221",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 13.8826
+  },
+  {
+   "fragmento_id": 7093,
+   "identidad": "edu:sep:nuestros-saberes-6",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Sexto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2025-2026",
+   "pagina": 209,
+   "encabezado": "Nuestros saberes 6°, p. 209",
+   "texto": "que son igualmente importantes de practicar con amigos y vecinos, como con los familiares más cercanos y amados. Es trabajo de padres y maestros construir la paz, cultivando sus beneficios en la mente y el corazón para practicarla con hijos y estudiantes. La Revolución Mexicana inspiró varias películas. Para aprender más sobre este tema, dos cintas emblemáticas son ¡Vámonos con Pancho Villa! (1936) y Enamorada (1946). La primera narra la historia de los “Leones de San Pablo”, quienes se unen al ejército de Pancho Villa. La segunda cuenta la historia de un general revolucionario que se enamora de la hija de un acaudalado comerciante. Además, ver filmes, también pueden visitar museos. Si viven en la Ciudad de México y tienen oportunidad, visiten el Museo Nacional de la Revolución, recinto que da a conocer al público los hechos más sobresalientes de este conflicto. También pueden leer en familia el libro Relatos de la Revolución Mexicana de Rafael F.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/8VFoT2SgWk-FA_N2_G6_Nuestros_Saberes.pdf#page=209",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    6
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 12.7099
+  },
+  {
+   "fragmento_id": 5597,
+   "identidad": "edu:sep:nuestros-saberes-2",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Segundo grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2025-2026",
+   "pagina": 152,
+   "encabezado": "Nuestros saberes 2°, p. 152",
+   "texto": "Algunos ejemplos de símbolos de identidad comunes en todos los mexicanos son la cultura, el arte, la arquitectura, las tradiciones y las costumbres. También existen los símbolos patrios, que son la Bandera, el Himno y el Escudo nacionales. La Bandera Nacional tiene características particulares que la hacen única en el mundo: − Es un lienzo rectangular dividido en tres franjas verticales de tres colores distintos: verde, blanco y rojo. − En su centro se encuentra el Escudo Nacional. − Es el símbolo patrio más representativo, y está presente en todas las escuelas del país, donde cada lunes se le realiza un homenaje. − El Himno Nacional es un canto solemne que sintetiza la historia del país, en particular, alude a los difíciles años posteriores a la Independencia.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/YQGBsyYbcl-FA_N2_G2_Nuestros_Saberes.pdf#page=152",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    2
+   ],
+   "fases": [
+    3
+   ],
+   "puntaje": 12.1174
+  },
+  {
+   "fragmento_id": 6063,
+   "identidad": "edu:sep:nuestros-saberes-3",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Tercer grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2025-2026",
+   "pagina": 202,
+   "encabezado": "Nuestros saberes 3°, p. 202",
+   "texto": "- Material. Plata. - Diámetro. 37 milímetros. - Colección. Casa de Moneda de México (CMM). - Museo. Numismático Nacional (MNN). Revisión histórica de monedas Moneda Insurgente SUD, Morelos - Valor. medio Real, Cordoncillo y flecha. - Año. 1813. - Material. Plata. - Diámetro. 15 milímetros. - Colección. Casa de Moneda de México. - Museo. Numismático Nacional. Página 184 PROFUNDICEMOS La tarea educativa es un servicio público que debe garantizar a las niñas, los niños y los adolescentes el pleno ejercicio de sus derechos. Desde el siglo pasado, ha sido clara la misión de la escuela acerca de concientizar a los estudiantes de que son sujetos de derechos, ofreciéndoles información, explicaciones y estrategias mediante las cuales conozcan y comprendan los marcos jurídicos que definen cómo deberán ejercer su ciudadanía y ofrecen garantías que les servirán a lo largo de la vida. Sin embargo, la práctica docente no siempre se ha apegado a esos marcos. En la actualidad, mucho se ha avanzado en establecer congruencias entre los derechos que se declaran y su ejercicio en la vida cotidiana de la escuela.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/3fIaM7JSPe-FA_N2_G3_Nuestros_Saberes.pdf#page=202",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    3
+   ],
+   "fases": [
+    4
+   ],
+   "puntaje": 12.0072
+  },
+  {
+   "fragmento_id": 6589,
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2023-2024",
+   "pagina": 221,
+   "encabezado": "Nuestros saberes 5°, p. 221",
+   "texto": "Los franceses abandonaron el territorio nacional cuando el gobierno mexicano les pagó un adelanto de la deuda. Entre 1846 y 1848, el ejército estadounidense invadió México con la ambición de apoderarse de varios territorios del norte. A pesar de su resistencia, el ejército mexicano fue derrotado y Estados Unidos se adueñó de poco más de la mitad del territorio nacional. Nota del adaptador. La siguiente infografía fue adaptada a lista. Mapa. La guerra con los Estados Unidos 1846-1847 Mapa de la República Mexicana. Con Rosa de los Vientos. Simbología: - Rutas invasoras. Por ejemplo, van desde Santa Fe, Mesilla, Santa Barbara, San Francisco, San José del Cabo, Mazatlán, San Blas, Parras, San Antonio Béjar, Corpus Christi, Tampico, Veracruz, Nueva Orleans.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=221",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    5
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 11.4078
+  },
+  {
+   "fragmento_id": 7105,
+   "identidad": "edu:sep:nuestros-saberes-6",
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Sexto grado",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Materiales Educativos)",
+   "autoridad": "factual",
+   "ciclo": "2025-2026",
+   "pagina": 215,
+   "encabezado": "Nuestros saberes 6°, p. 215",
+   "texto": "− Verbal. Ofender, decir groserías, poner apodos − Física. Aventar, golpear, jalar el cabello, patear, morder − Psicológica. Amenazar, chantajear, menospreciar, comparar − Digital. Compartir, publicar, comercializar fotos, audios, videos de manera dolosa − Sexual. Tocar, acariciar, obligar a ver películas, revistas o acciones de carácter sexual Revisión histórica de monedas. Medalla, Hombre en Rosa, Rufino Tamayo - Valor. 1 Onza. - Lugar y año. México, Sin fecha. - Material. Plata. - Diámetro. 38 milímetros - Colección. Casa de Moneda de México. - Museo. Numismático Nacional. Página 168 Violencia de Estado Es la distorsión del servicio público con la intención de intimidar, someter, inmovilizar, secuestrar, debilitar, desprestigiar, torturar o exiliar a los opositores políticos, lo que causa daños mentales, emocionales, físicos, económicos o morales. A lo largo de la historia, los políticos han empleado los servicios de personal a sueldo para perseguir a sus opositores, pero en el último siglo, los gobiernos de muchos países de América Latina se vincularon con el ejército y las diferentes corporaciones policiales para ejercer este tipo de violencia.",
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/Recursos_FA_2026/8VFoT2SgWk-FA_N2_G6_Nuestros_Saberes.pdf#page=215",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [
+    6
+   ],
+   "fases": [
+    5
+   ],
+   "puntaje": 11.3864
+  }
+ ],
+ "curricular": [
+  {
+   "fragmento_id": 4515,
+   "identidad": "ref:sep:plan-de-estudio-2022",
+   "titulo": "Plan de Estudio para la educación preescolar, primaria y secundaria 2022 (edición SEP 2024)",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+   "autoridad": "curricular",
+   "ciclo": null,
+   "pagina": null,
+   "encabezado": "Plan de Estudio 2022 · 3 El currículo nacional desde la diversidad",
+   "texto": " primordial en la educación preescolar, primaria y secundaria de México se ha definido desde organismos internacionales como la Organización para la Cooperación y el Desarrollo Económicos (OCDE), que da prioridad al desarrollo de un conjunto de saberes, habilidades, conocimientos y actitudes que las niñas y los niños deben aprender en tres campos específicos: comprensión lectora, pensamiento lógico-matemático y habilidades científicas. El replanteamiento de los contenidos básicos en las diferentes reformas curriculares desde 1992 a 2017 ha tenido más peso que la definición del currículo nacional, trayendo como consecuencia que: 50 Plan de Estudio para la Educación Preescolar, Primaria y Secundaria 2022 y Se ignore la diversidad como elemento instituyente del currículo nacional. y No se dé prioridad a aquellos contenidos que sean verdaderamente significativos para las y los estudiantes. y Se mantenga una estructura curricular que favorece la fragmentación del conocimiento. y Se elaboren libros de texto dirigidos a las maestras y los maestros, cuando deben centrarse en las y los estudiantes, cuya estructura dirige la enseñanza a través de secuencias didácticas que no consideran el contexto educativo de las escuelas.",
+   "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Plan-de-Estudio-ISBN-ELECTRONICO.pdf",
+   "niveles": [
+    "preescolar",
+    "primaria",
+    "secundaria"
+   ],
+   "grados": [],
+   "fases": [
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "puntaje": 12.2505
+  },
+  {
+   "fragmento_id": 4857,
+   "identidad": "ref:sep:programa-sintetico-fase-5",
+   "titulo": "Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 5",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+   "autoridad": "curricular",
+   "ciclo": null,
+   "pagina": null,
+   "encabezado": "Programa Sintético de la Fase 5 · Ética, Naturaleza y Sociedades · Contenido: Movimientos sociales en el México de los siglos XIX y XX: la Independencia y la Revolución Mexicana",
+   "texto": "Fase 5 (5° y 6° de primaria) · Campo formativo: Ética, Naturaleza y Sociedades\nContenido: Movimientos sociales en el México de los siglos XIX y XX: la Independencia y la Revolución Mexicana\nProcesos de desarrollo de aprendizaje de la fase: Indaga en fuentes bibliográficas, hemerográficas, digitales y fotográficas, las causas del movimiento de independencia, la injusticia social, las confrontaciones ideológicas entre grupos de criollos y peninsulares. Dialoga acerca de los ideales que impulsaron el movimiento independentista, tales como la libertad, la justicia, la abolición de la esclavitud, la igualdad de derechos y la defensa de la soberanía. Analiza la participación de las y los protagonistas del movimiento de independencia, por ejemplo: Miguel Hidalgo y Costilla, Josefa Ortiz de Domínguez, José María Indaga en fuentes bibliográficas, hemerográficas y digitales, así como en fotografías y objetos, las principales características sociales, económicas, políticas y culturales del Porfiriato. Indaga acerca de las causas que dieron origen al movimiento revolucionario de 1910, como las injusticias, entre las que se encuentran: el despojo de las tierras comunales de campesinos y pueblos originarios, la explotación laboral por las compañías extranjeras, casos como las huelgas de los trabajadores de Cananea, Sonora (1906) y de Río Blanco,",
+   "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_5.pdf",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [],
+   "fases": [
+    5
+   ],
+   "puntaje": 11.481
+  },
+  {
+   "fragmento_id": 4858,
+   "identidad": "ref:sep:programa-sintetico-fase-5",
+   "titulo": "Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 5",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+   "autoridad": "curricular",
+   "ciclo": null,
+   "pagina": null,
+   "encabezado": "Programa Sintético de la Fase 5 · Ética, Naturaleza y Sociedades · Contenido: Morelos y Pavón, Ignacio Allende, Leona Vicario, Vicente Guerrero y Agustín de Iturbide",
+   "texto": "Fase 5 (5° y 6° de primaria) · Campo formativo: Ética, Naturaleza y Sociedades\nContenido: Morelos y Pavón, Ignacio Allende, Leona Vicario, Vicente Guerrero y Agustín de Iturbide\nProcesos de desarrollo de aprendizaje de la fase: Analiza la participación de grupos no visibilizados: personas esclavizadas, pueblos originarios, afrodescendientes, migrantes, mujeres, niñas, niños, jóvenes y personas adultas mayores, entre otros. Identifica acontecimientos, personas y lugares representativos desde el inicio hasta la consumación de la independencia de México, reconociendo los cambios en el territorio de lo que aún se denominaba la Nueva España. Dialoga acerca de cómo la construcción de una identidad nacional, denominada mexicana, impactó en la constitución de las identidades culturales de los pueblos originarios y afrodescendientes que habitaban nuestro territorio. Representa en mapas, los lugares estratégicos y emblemáticos de las luchas por la independencia, así como, las rutas seguidas por los personajes que encabezaron este movimiento.",
+   "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_5.pdf",
+   "niveles": [
+    "primaria"
+   ],
+   "grados": [],
+   "fases": [
+    5
+   ],
+   "puntaje": 10.9166
+  },
+  {
+   "fragmento_id": 4615,
+   "identidad": "ref:sep:plan-de-estudio-2022",
+   "titulo": "Plan de Estudio para la educación preescolar, primaria y secundaria 2022 (edición SEP 2024)",
+   "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+   "autoridad": "curricular",
+   "ciclo": null,
+   "pagina": null,
+   "encabezado": "Plan de Estudio 2022 · 8 Organización curricular › 8.4 Fases de aprendizaje",
+   "texto": "l interés para la comunidad, como el cambio climático, la protección del medio ambiente, la interrelación de la diversidad sexual, cultural, social y de capacidades de todos los mexicanos y mexicanas; así como el cuidado del cuerpo humano y de la salud, la igualdad entre mujeres y hombres, la participación ciudadana conforme a principios y valores que garanticen el bienestar colectivo y cuestionen situaciones de violencia y discriminación, entre otros más. Es importante resaltar que los contenidos deben contemplarse como un todo y así debe ser su lectura. De este modo se permite identificar el orden y jerarquía que mejor responda a las necesidades e interés de cada escuela y comunidad. De igual forma, se debe subrayar que el cambio a campos formativos y la inclusión de las fases es de orden pedagógico didáctico y no afecta los tipos de contratación; esto es, se respetan los aspectos laborales de las maestras y los maestros. La formación escolar de niñas, niños y adolescentes desde cero a quince años se cursa a lo largo de seis fases y doce grados (tres grados de educación preescolar, seis de educación primaria y tres de educación secundaria), que se muestran en el siguiente esquema: INICIAL 0 a 2 años 11 meses 1o 2o 3o 1o 2o 3o 4 o 5o 6 o PREESCOLAR PRIMARIA SECUNDARIA 1o 2o 3o Fase 6 Fase 2 Fase 3 Fase 4 Fase 5 Fase 1 FASES Y GRADOS 161 Notas",
+   "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Plan-de-Estudio-ISBN-ELECTRONICO.pdf",
+   "niveles": [
+    "preescolar",
+    "primaria",
+    "secundaria"
+   ],
+   "grados": [],
+   "fases": [
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "puntaje": 10.5457
+  }
+ ],
+ "fuentes": [
+  {
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=217",
+   "nota": "p. 217 · edición del ciclo 2023-2024 (anterior al ciclo vigente 2026-2027)",
+   "tipo": "acervo",
+   "ciclo": "2023-2024",
+   "anclas": [
+    "1:9a3b34f21189538cd0da0684604ffaec699fcbc9cab4065ff821f183f3ed5b7a",
+    "1:b9d1b22a740042e4f3611baaf4100e7fdbc2578d60fb49788d33aab7551bdc1c"
+   ],
+   "pagina": 217,
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado — Secretaría de Educación Pública",
+   "datosEn": [
+    7
+   ],
+   "respaldo": "datos",
+   "autoridad": "factual",
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "consultadoEn": "2026-12-28T16:20:42.279Z",
+   "anclasConDato": [
+    "1:b9d1b22a740042e4f3611baaf4100e7fdbc2578d60fb49788d33aab7551bdc1c"
+   ],
+   "edicionAnterior": true
+  },
+  {
+   "url": "https://conocetuslibros.sep.gob.mx/storage/recursos/braile-primaria_2/bxSzuZHPex-5to%20grado_Nuestros%20Saberes_Formato%20accesible.pdf#page=220",
+   "nota": "p. 220 · edición del ciclo 2023-2024 (anterior al ciclo vigente 2026-2027)",
+   "tipo": "acervo",
+   "ciclo": "2023-2024",
+   "anclas": [
+    "1:04ca635b9530dbeea36a1409d42b5c705e6b0aa6652d2219f611d227038cc8bf",
+    "1:1e354ecbb3fae6308ca88cf3a5d07294ba21c53334c59797b4a76413e1ebabb8",
+    "1:6409c71f977b5d0807746211f70261c0649c4f77967cbbb3b0d58921d6a89f1a",
+    "1:32021f441bab0d82fc4d05b1e9fb5b6d965ac871f9fbb326ca3b8c5bb7dcf239",
+    "1:00740b1c78c346bca3c775a28e73f92719edff5f9cf389fa39d0767316725967"
+   ],
+   "pagina": 220,
+   "titulo": "Nuestros saberes: Libro para alumnos, maestros y familia. Quinto grado — Secretaría de Educación Pública",
+   "datosEn": [
+    1,
+    6,
+    8,
+    9,
+    10
+   ],
+   "respaldo": "datos",
+   "autoridad": "factual",
+   "identidad": "edu:sep:nuestros-saberes-5",
+   "consultadoEn": "2026-12-28T16:20:42.279Z",
+   "anclasConDato": [
+    "1:04ca635b9530dbeea36a1409d42b5c705e6b0aa6652d2219f611d227038cc8bf",
+    "1:1e354ecbb3fae6308ca88cf3a5d07294ba21c53334c59797b4a76413e1ebabb8",
+    "1:6409c71f977b5d0807746211f70261c0649c4f77967cbbb3b0d58921d6a89f1a",
+    "1:32021f441bab0d82fc4d05b1e9fb5b6d965ac871f9fbb326ca3b8c5bb7dcf239",
+    "1:00740b1c78c346bca3c775a28e73f92719edff5f9cf389fa39d0767316725967"
+   ],
+   "edicionAnterior": true
+  }
+ ],
+ "texto_entregado": "📝 EXAMEN\nFase: Fase 5 (5° y 6° de primaria)\nGrado: 5.º\nCampo Formativo: Ética, Naturaleza y Sociedades\nTema: La consumación de la Independencia de México\nFecha: _______________\n\n🎯 PROPÓSITO\nQue las y los alumnos identifiquen los eventos, personajes y principios que llevaron a la consumación de la Independencia de México: el Plan de Iguala, las Tres Garantías y la entrada del Ejército Trigarante a la Ciudad de México.\n\n📋 INSTRUCCIONES\nLee cada pregunta con atención y encierra en un círculo la letra de la respuesta correcta. Solo hay una respuesta correcta por pregunta.\n\n✏️ REACTIVOS\n\n1. ¿En qué año se promulgó el Plan de Iguala?\n\na) 1810\nb) 1813\nc) 1821\nd) 1824\n\n2. ¿Quiénes pactaron el Plan de Iguala para impulsar la Independencia de México?\n\na) Miguel Hidalgo y José María Morelos\nb) Vicente Guerrero y Agustín de Iturbide\nc) Guadalupe Victoria y Josefa Ortiz de Domínguez\nd) José María Morelos y Agustín de Iturbide\n\n3. Las Tres Garantías del Plan de Iguala eran Religión, Independencia y…\n\na) Democracia\nb) Igualdad\nc) Unión\nd) Libertad\n\n4. ¿Cómo se llamaba el ejército formado para defender las Tres Garantías del Plan de Iguala?\n\na) Ejército Realista\nb) Ejército Insurgente\nc) Ejército Trigarante\nd) Ejército Nacional\n\n5. ¿Qué representaban los colores de la bandera del Ejército Trigarante?\n\na) La sangre, el oro y el mar\nb) Las tres garantías: Religión, Independencia y Unión\nc) Los tres virreinatos de la Nueva España\nd) Los tres líderes principales de la Independencia\n\n6. ¿Cuándo consumó Agustín de Iturbide la Independencia de México?\n\na) 24 de febrero de 1821\nb) 16 de septiembre de 1810\nc) 6 de noviembre de 1813\nd) 27 de septiembre de 1821\n\n7. ¿Qué documento firmado en 1813 fue el primer acta solemne de declaración de Independencia, antes del Plan de Iguala?\n\na) El Plan de Ayala\nb) La Constitución de Apatzingán\nc) La Declaración de la Independencia de la América Septentrional\nd) El Plan de Iguala\n\n8. Después de la consumación de la Independencia, el Congreso mexicano otorgó a Agustín de Iturbide el título de…\n\na) Presidente de la República\nb) Virrey de México\nc) Emperador de México\nd) General de la Nación\n\n9. ¿Cuál fue el primer gobierno que se estableció en México tras la caída del Imperio de Iturbide en 1823?\n\na) Una monarquía constitucional\nb) Un gobierno republicano y federal\nc) Un gobierno virreinal provisional\nd) Una dictadura militar\n\n10. ¿Quién fue el primer presidente electo de México tras la Constitución de 1824?\n\na) Agustín de Iturbide\nb) Vicente Guerrero\nc) José María Morelos\nd) Guadalupe Victoria\n\n📊 PUNTAJE\nCada reactivo vale 1 punto.\nTotal: 10 puntos.\nCalificación: aciertos × 10 ÷ 10\n\n🔑 CLAVE DE RESPUESTAS (PARA EL DOCENTE)\n\n1. Respuesta correcta: c) 1821\nEl Plan de Iguala fue promulgado el 24 de febrero de 1821 por Agustín de Iturbide.\n\n2. Respuesta correcta: b) Vicente Guerrero y Agustín de Iturbide\nVicente Guerrero, jefe insurgente, pactó con el realista Agustín de Iturbide para impulsar el Plan de Iguala y lograr la Independencia.\n\n3. Respuesta correcta: c) Unión\nLas Tres Garantías del Plan de Iguala eran: Religión, Independencia y Unión. De ellas toma su nombre el Ejército Trigarante (tres garantías).\n\n4. Respuesta correcta: c) Ejército Trigarante\nEl Ejército Trigarante recibió ese nombre por defender las Tres Garantías del Plan de Iguala: Religión, Independencia y Unión.\n\n5. Respuesta correcta: b) Las tres garantías: Religión, Independencia y Unión\nCada color de la bandera trigarante representaba una de las tres garantías que sustentaban el Plan de Iguala.\n\n6. Respuesta correcta: d) 27 de septiembre de 1821\nLa consumación de la Independencia ocurrió el 27 de septiembre de 1821, cuando el Ejército Trigarante entró triunfante a la Ciudad de México.\n\n7. Respuesta correcta: c) La Declaración de la Independencia de la América Septentrional\nBajo el liderazgo de José María Morelos, se firmó el 6 de noviembre de 1813 el primer acta solemne de declaración de independencia, conocida como la Declaración de la Independencia de la América Septentrional.\n\n8. Respuesta correcta: c) Emperador de México\nEl Congreso mexicano ratificó a Iturbide como emperador el 22 de mayo de 1822.\n\n9. Respuesta correcta: b) Un gobierno republicano y federal\nTras la caída del Imperio de Iturbide en 1823, el Congreso instituyó un gobierno republicano y federal, establecido en la Constitución de 1824.\n\n10. Respuesta correcta: d) Guadalupe Victoria\nGuadalupe Victoria fue el primer presidente electo de México tras la promulgación de la Constitución de 1824.\n"
+}

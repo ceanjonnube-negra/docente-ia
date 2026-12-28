@@ -70,7 +70,7 @@ import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorCalidad, marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorVersionDe } from '@/lib/asistente/textoFinalChat'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
-import { lineaPoliticaFuentes, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
+import { instruccionComplementoOficial, lineaPoliticaFuentes, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
 import { agruparClavesDelExamen, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { ensamblarEdicion, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
@@ -1873,6 +1873,8 @@ ${partes.claves}` : partes.reactivos
   // scope (antes del try) para que parametrosClaude, más abajo, pueda
   // leerlo sin importar qué pasó dentro del bloque del clasificador.
   let requiereConsultaOficial = false
+  // Subtemas que la consulta oficial debe complementar (cobertura parcial del acervo).
+  let complementoOficial = ''
   // Generación de material educativo en este turno (política de fuentes).
   let materialDelTurnoFuentes = false
   // Documentos oficiales de referencia (lib/vigilancia/referencias): turno
@@ -2578,7 +2580,9 @@ ${partes.claves}` : partes.reactivos
           const entrada = { material: true, explicita: solicitaFuentesOficiales(String(mensaje ?? '')), vigencia: requiereVigencia(String(mensaje ?? '')), normativa: false, nivel0: clasificacion.requiere_consulta_oficial === true, acervo: acervoConsultado ? suficienciaDelAcervo(evidenciaAcervo) : 'no_consultado' as const }
           const p = politicaDeRecuperacion(entrada)
           requiereConsultaOficial = p.externa
-          console.log(lineaPoliticaFuentes(p, entrada, 'acervo'))
+          // Cobertura parcial: la consulta oficial complementa solo los subtemas que faltan.
+          if (p.motivo === 'acervo_parcial') complementoOficial = instruccionComplementoOficial(evidenciaAcervo?.pertinencia?.faltantes ?? [])
+          console.log(`${lineaPoliticaFuentes(p, entrada, 'acervo')}${p.motivo === 'acervo_parcial' ? ` faltantes=${evidenciaAcervo?.pertinencia?.faltantes?.join('+') || '-'}` : ''}`)
         }
       }
       // La asistencia siempre se vuelve a consultar con su periodo (nuevo o
@@ -3104,7 +3108,7 @@ Ejemplos: "¿Cuántos faltaron?" → "Faltaron cinco alumnos." "¿Cuántas niña
   // requiereConsultaOficial nunca ve este texto ni la herramienta.
   const bloqueConsultaOficial = requiereConsultaOficial ? `
 
-CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la herramienta web_search, restringida por la propia plataforma a fuentes oficiales (gob.mx, sep.gob.mx, dof.gob.mx). Tienes terminantemente PROHIBIDO decir "no tengo acceso a internet" o cualquier frase equivalente — si la pregunta es sobre calendario escolar oficial, ciclo escolar, planes y programas, campos formativos, lineamientos, normas, trámites o acuerdos SEP/DOF, USA la herramienta antes de responder. Nunca respondas una fecha o dato oficial solo por tu conocimiento general ("normalmente termina a finales de julio") — usa siempre el resultado real de la búsqueda. Prioriza: 1) el documento oficial vigente más reciente, 2) su fecha de publicación o actualización, 3) la autoridad responsable (SEP federal vs. autoridad educativa estatal), 4) el ciclo escolar exacto que preguntó el maestro. Si el calendario federal y el estatal difieren, explica ambos con claridad e indica cuál aplica. En tu respuesta de chat escrito, cita la fuente y autoridad (ej. "Fuente: calendario oficial SEP, publicado el [fecha]"). Si la búsqueda no encuentra el dato o falla, dilo con honestidad ("No pude consultar la fuente oficial en este momento. No quiero darte una fecha sin verificar.") — nunca inventes una fecha para no dejar la pregunta sin respuesta.` : ''
+CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la herramienta web_search, restringida por la propia plataforma a fuentes oficiales (gob.mx, sep.gob.mx, dof.gob.mx). Tienes terminantemente PROHIBIDO decir "no tengo acceso a internet" o cualquier frase equivalente — si la pregunta es sobre calendario escolar oficial, ciclo escolar, planes y programas, campos formativos, lineamientos, normas, trámites o acuerdos SEP/DOF, USA la herramienta antes de responder. Nunca respondas una fecha o dato oficial solo por tu conocimiento general ("normalmente termina a finales de julio") — usa siempre el resultado real de la búsqueda. Prioriza: 1) el documento oficial vigente más reciente, 2) su fecha de publicación o actualización, 3) la autoridad responsable (SEP federal vs. autoridad educativa estatal), 4) el ciclo escolar exacto que preguntó el maestro. Si el calendario federal y el estatal difieren, explica ambos con claridad e indica cuál aplica. En tu respuesta de chat escrito, cita la fuente y autoridad (ej. "Fuente: calendario oficial SEP, publicado el [fecha]"). Si la búsqueda no encuentra el dato o falla, dilo con honestidad ("No pude consultar la fuente oficial en este momento. No quiero darte una fecha sin verificar.") — nunca inventes una fecha para no dejar la pregunta sin respuesta.${complementoOficial}` : ''
 
   // Parámetros de la llamada a Claude, compartidos por el streaming
   // normal (abajo) y por el CASO 3 de FINALIZAR ARCHIVO (crear+entregar

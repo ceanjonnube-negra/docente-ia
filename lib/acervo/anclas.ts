@@ -108,7 +108,7 @@ export type Papel = 'enunciado' | 'correcta' | 'distractor' | 'opcion' | 'clave'
 // única evidencia que RESPALDA una afirmación concreta (una coincidencia léxica no).
 // alcance: «proposicion» (la oración pertinente cubre la afirmación) o «datos»
 // (solo sus fechas, años o cifras tienen respaldo en la fuente).
-export type EvidenciaEvaluada = EvidenciaCitada & { valida: boolean; motivo: string | null; ancla: string | null; papel: Papel | null; datos?: boolean; reactivo?: number | null; alcance?: 'proposicion' | 'datos' }
+export type EvidenciaEvaluada = EvidenciaCitada & { valida: boolean; motivo: string | null; ancla: string | null; papel: Papel | null; datos?: boolean; reactivo?: number | null; alcance?: 'proposicion' | 'parcial' | 'datos' }
 
 // Negaciones y preguntas que invierten o niegan lo afirmado: con ellas no hay
 // proposición verificable de forma determinista (se conserva lo conservador).

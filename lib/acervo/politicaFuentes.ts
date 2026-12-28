@@ -6,8 +6,10 @@
 // de material educativo su marca por sí sola no decide: solicitudes equivalentes
 // se resuelven igual en cualquier campo formativo. Criterios:
 //   1. intención explícita del docente (pide fuentes oficiales);
-//   2. pertinencia y 3. suficiencia del acervo (alguna pieza factual del grado,
-//      no complementaria, entre las recuperadas por su pertinencia);
+//   2. pertinencia y 3. suficiencia del acervo: alguna pieza factual del grado
+//      (no complementaria) Y que sus piezas cubran los subtemas específicos de
+//      la consulta; si faltan subtemas, la cobertura es PARCIAL (coincidencia
+//      léxica: no es cobertura factual comprobada);
 //   4. vigencia requerida (datos actuales o recientes);
 //   5. naturaleza normativa (la consulta normativa conserva su camino).
 // El acervo es la primera opción; la consulta externa entra cuando no cubre la
@@ -24,16 +26,27 @@ export const requiereVigencia = (mensaje: string) =>
 
 // Suficiencia del acervo para el contenido: alguna pieza factual del grado
 // (no complementaria); las referencias curriculares (programas) no respaldan
-// contenido factual por sí solas.
-export function suficienciaDelAcervo(e: EvidenciaAcervo | null | undefined): 'suficiente' | 'insuficiente' {
-  return e?.piezas.some((p) => !p.complementaria && p.fragmento.autoridad === 'factual') ? 'suficiente' : 'insuficiente'
+// contenido factual por sí solas. Con piezas propias, si los subtemas
+// específicos de la consulta no aparecen en ellas, la cobertura es PARCIAL
+// (sin estimación de subtemas, la regla de siempre).
+export type SuficienciaAcervo = 'suficiente' | 'parcial' | 'insuficiente'
+export function suficienciaDelAcervo(e: EvidenciaAcervo | null | undefined): SuficienciaAcervo {
+  if (!e?.piezas.some((p) => !p.complementaria && p.fragmento.autoridad === 'factual')) return 'insuficiente'
+  return e.pertinencia?.faltantes?.length ? 'parcial' : 'suficiente'
+}
+// Complemento de la consulta oficial cuando el acervo cubre parte del tema:
+// buscar SOLO lo que falta y conservar la evidencia del acervo (sin otra llamada).
+export function instruccionComplementoOficial(faltantes: string[]): string {
+  return faltantes.length ? `\nCOMPLEMENTO DEL ACERVO — la evidencia del acervo de este turno ya respalda parte del tema: consérvala y cita sus claves donde corresponda. Usa la búsqueda oficial SOLO para lo que el acervo no cubre (${faltantes.map((t) => `«${t}»`).join(', ')}), en una sola búsqueda; no vuelvas a buscar lo que ya respalda el acervo.` : ''
 }
 
-export type PoliticaRecuperacion = { externa: boolean; motivo: 'normativa' | 'vigencia' | 'acervo_insuficiente' | 'acervo_suficiente' | 'nivel0' | 'sin_solicitud' }
-export function politicaDeRecuperacion(o: { material: boolean; explicita: boolean; vigencia: boolean; normativa: boolean; nivel0: boolean; acervo: 'suficiente' | 'insuficiente' | 'no_consultado' }): PoliticaRecuperacion {
+export type PoliticaRecuperacion = { externa: boolean; motivo: 'normativa' | 'vigencia' | 'acervo_insuficiente' | 'acervo_parcial' | 'acervo_suficiente' | 'nivel0' | 'sin_solicitud' }
+export function politicaDeRecuperacion(o: { material: boolean; explicita: boolean; vigencia: boolean; normativa: boolean; nivel0: boolean; acervo: SuficienciaAcervo | 'no_consultado' }): PoliticaRecuperacion {
   if (o.normativa) return { externa: o.nivel0, motivo: 'normativa' }
   if (o.vigencia) return { externa: true, motivo: 'vigencia' }
-  if (o.explicita) return o.acervo === 'suficiente' ? { externa: false, motivo: 'acervo_suficiente' } : { externa: true, motivo: 'acervo_insuficiente' }
+  // Pedido explícito de fuentes oficiales: el acervo suficiente atiende solo; con
+  // cobertura parcial, la consulta oficial complementa lo que falta; sin acervo, la consulta.
+  if (o.explicita) return o.acervo === 'suficiente' ? { externa: false, motivo: 'acervo_suficiente' } : o.acervo === 'parcial' ? { externa: true, motivo: 'acervo_parcial' } : { externa: true, motivo: 'acervo_insuficiente' }
   // Sin petición explícita: un material usa el acervo; otra consulta conserva la intención de Nivel0.
   if (!o.material && o.nivel0) return { externa: true, motivo: 'nivel0' }
   return { externa: false, motivo: 'sin_solicitud' }
