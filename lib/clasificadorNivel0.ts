@@ -19,6 +19,7 @@ import type { DescriptorDocumento } from './chat/referenteDocumento';
 import type { AlcanceEdicion } from './chat/edicionParcial';
 import type { ConsultaCanonica } from './chat/consultaCanonica';
 import { debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from './ia/erroresProveedor';
+import { motorIA } from './ia/modelos';
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -592,7 +593,9 @@ function falloTecnico(motivo: NonNullable<ClasificacionNivel0['fallo_tecnico']>[
   return { ...FALLBACK, fallo_tecnico: fallo };
 }
 
-const MODELO_NIVEL0 = 'claude-sonnet-4-6';
+// Modelo del motor vigente (lib/ia/modelos.ts, MOTOR_IA); mismo contrato,
+// mismo prompt y sin razonamiento en ambos perfiles.
+const modeloNivel0 = () => motorIA().clasificacion.modelo;
 // Salida estructurada nativa no aplicable aquí: el contrato tiene 20 campos
 // anulables de tipo libre (cadena, número u objeto | null) y la API limita a
 // 16 los parámetros con tipos unión. Por eso, ante un JSON inválido (y solo
@@ -611,7 +614,7 @@ export async function clasificarNivel0(
   documentoActivo?: DescriptorDocumento
 ): Promise<ClasificacionNivel0> {
   const parametros: Anthropic.MessageCreateParamsNonStreaming = {
-    model: MODELO_NIVEL0,
+    model: modeloNivel0(),
     max_tokens: MAX_TOKENS_NIVEL0,
     system: construirSistema(sesion, historialReciente, documentoActivo),
     messages: [{ role: 'user', content: mensaje }],
@@ -657,7 +660,7 @@ async function intentarClasificacion(parametros: Anthropic.MessageCreateParamsNo
 
   // Observabilidad sin contenido: intento, modelo, duración y tokens.
   const u = respuesta.usage;
-  console.log(`[NIVEL0_USO] intento=${intento} modelo=${MODELO_NIVEL0} ms=${Date.now() - inicio} entrada=${u?.input_tokens ?? null} salida=${u?.output_tokens ?? null} cache_lectura=${u?.cache_read_input_tokens ?? 0} cache_escritura=${u?.cache_creation_input_tokens ?? 0} stop=${respuesta.stop_reason ?? null}`);
+  console.log(`[NIVEL0_USO] intento=${intento} modelo=${respuesta.model || parametros.model} ms=${Date.now() - inicio} entrada=${u?.input_tokens ?? null} salida=${u?.output_tokens ?? null} cache_lectura=${u?.cache_read_input_tokens ?? 0} cache_escritura=${u?.cache_creation_input_tokens ?? 0} stop=${respuesta.stop_reason ?? null}`);
   const bloque = respuesta.content.find((b) => b.type === 'text');
   if (!bloque || bloque.type !== 'text') return { resultado: falloTecnico('sin_texto', respuesta, 0, intento), reintento: null };
   const limpio = bloque.text.replace(/```json|```/g, '').trim();

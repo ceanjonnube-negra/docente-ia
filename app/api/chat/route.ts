@@ -36,6 +36,7 @@ import { conTituloDeMaterial, encabezadoDeMaterial } from '@/lib/asistente/encab
 import { aplicarParches as aplicarParchesTexto, huellaDe, validarParches as validarParchesTexto } from '@/lib/chat/parches'
 import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial, corregirPuntaje, lineaCorreccion } from '@/lib/verificacion/correccion'
 import { marcadorLatido } from '@/lib/asistente/progresoOperacion'
+import { parametrosGeneracion } from '@/lib/ia/modelos'
 import { cambiosPorRenglon, LIMITES_REPARACION, lineaIntegridad, lineaReparacion, nivelesDeValidacion, opcionesSolicitadas, repararIntegridad, repararMaterial, reparacionActiva, residualesDe } from '@/lib/verificacion/reparacion'
 import { leerResiduales, type Residual } from '@/lib/verificacion/advertencia'
 import { estadoDeFuentes, type CalidadEntrega } from '@/lib/verificacion/avisosCalidad'
@@ -3171,14 +3172,12 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   const compactacion = edicionDelReferente && referente ? historialParaGeneracion(historialMensajes, referente, { conservarVersiones: conservarVersionesDelTurno }) : null
   const historialGeneracion = compactacion?.historial ?? historialMensajes
   const parametrosClaude = {
-    model: 'claude-sonnet-4-6' as const,
-    // Antes en 3000 — un documento largo real (una planeación de 10 días
-    // con propósito, PDAs, actividades de inicio/desarrollo/cierre y
-    // evaluación POR DÍA) fácilmente pasa de esa cifra. Cuando el modelo
-    // se quedaba sin tokens a media respuesta, el flujo de streaming del
-    // cliente terminaba con muy poco o nada de texto útil — uno de los
-    // caminos reales hacia la "burbuja vacía" reportada.
-    max_tokens: 8000,
+    // Modelo, límite y razonamiento del motor vigente (lib/ia/modelos.ts,
+    // MOTOR_IA). El límite nunca baja de 8000 de texto visible: un documento
+    // largo real (una planeación de 10 días con propósito, PDAs, actividades
+    // de inicio/desarrollo/cierre y evaluación POR DÍA) pasa de 3000, y un
+    // corte a media respuesta era un camino real a la "burbuja vacía".
+    ...parametrosGeneracion(),
     system: sistemaChat,
     // "Consultar información oficial vigente de la SEP": la herramienta
     // nativa web_search SOLO se agrega cuando el Clasificador de Nivel 0
@@ -3472,6 +3471,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   // transmite en fragmentos (content_block_start -> delta -> stop) antes
   // de ejecutar el guardado real (ver lib/motorContexto.ts).
   let toolUseActivo: { id: string; name: string; inputJson: string } | null = null
+  // Razonamiento adaptativo (MOTOR_IA): la continuación de una herramienta
+  // debe devolver, tal cual y en orden, los bloques de razonamiento firmados
+  // que precedieron a la llamada; nunca se muestran al docente.
+  const bloquesRazonamiento = new Map<number, Anthropic.ThinkingBlockParam | Anthropic.RedactedThinkingBlockParam>()
   // Corrección funcional de C-005 — acumula el texto completo del
   // borrador mientras se transmite, para poder extraer su bloque de
   // resumen EN CUANTO termine el streaming, dentro del mismo turno
@@ -3540,6 +3543,15 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         for await (const event of stream) {
           if (event.type === 'message_stop') generacionCompleta = true
           registrarUso(event)
+          // Razonamiento: se conserva para la continuación y mantiene viva la
+          // conexión (latido) mientras aún no hay texto visible.
+          if (event.type === 'content_block_start' && event.content_block.type === 'thinking') bloquesRazonamiento.set(event.index, { type: 'thinking', thinking: event.content_block.thinking, signature: event.content_block.signature })
+          if (event.type === 'content_block_start' && event.content_block.type === 'redacted_thinking') bloquesRazonamiento.set(event.index, { type: 'redacted_thinking', data: event.content_block.data })
+          if (event.type === 'content_block_delta' && (event.delta.type === 'thinking_delta' || event.delta.type === 'signature_delta')) {
+            const b = bloquesRazonamiento.get(event.index)
+            if (b?.type === 'thinking') { if (event.delta.type === 'thinking_delta') b.thinking += event.delta.thinking; else b.signature += event.delta.signature }
+            if (Date.now() - ultimoLatido > 5_000) latirRetenido()
+          }
           // Fuentes oficiales externas: solo resultados reales de la búsqueda
           // (dominio oficial) que la respuesta cita.
           if (event.type === 'content_block_start' && event.content_block.type === 'web_search_tool_result' && Array.isArray(event.content_block.content)) registrarResultadosBusqueda(event.content_block.content)
@@ -3594,7 +3606,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
                   ...parametrosClaude,
                   messages: [
                     ...parametrosClaude.messages,
-                    { role: 'assistant' as const, content: [{ type: 'tool_use' as const, id: toolUseActivo!.id, name: toolUseActivo!.name, input }] },
+                    { role: 'assistant' as const, content: [...[...bloquesRazonamiento.entries()].sort(([a], [b]) => a - b).map(([, b]) => b), { type: 'tool_use' as const, id: toolUseActivo!.id, name: toolUseActivo!.name, input }] },
                     { role: 'user' as const, content: [{ type: 'tool_result' as const, tool_use_id: toolUseActivo!.id, content: JSON.stringify(resultadoGuardado) }] },
                   ],
                   stream: true,

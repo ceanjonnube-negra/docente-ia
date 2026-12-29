@@ -65,7 +65,7 @@ type Guion = {
   abortar: () => void
 }
 let guion: Guion
-type LlamadaIA = { stream: boolean; señal: AbortSignal | null }
+type LlamadaIA = { stream: boolean; señal: AbortSignal | null; cuerpo: Record<string, unknown> }
 let llamadasIA: LlamadaIA[] = []
 let alAutenticar: (() => void) | null = null
 let alLlamarNivel0: (() => void) | null = null
@@ -92,7 +92,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('api.anthropic.com')) {
     const cuerpo = JSON.parse(String(init?.body ?? '{}')) as { stream?: boolean }
     const señal = init?.signal ?? null
-    llamadasIA.push({ stream: cuerpo.stream === true, señal })
+    llamadasIA.push({ stream: cuerpo.stream === true, señal, cuerpo })
     if (cuerpo.stream !== true) {
       alLlamarNivel0?.()
       if (guion.nivel0 === 'cuelga') {
@@ -271,6 +271,44 @@ type Resultado = { status: number; texto: string; errorLectura: string | null; i
   {
     const r = await ejecutar({ guion: { streams: [[...texto('Dato privado de Alumna'), 'abortar', ...fin()]] } })
     verificar(cancelaciones(r).length === 2 && cancelaciones(r).every((l) => /^\[CANCELACION\]\[chat\] (solicitada origen=\w+ )?(observada )?etapa=\w+ ms=\d+$/.test(l) && !l.includes('Alumna')), `9. Dos líneas por cancelación (solicitada/observada), solo origen, etapa y ms (${cancelaciones(r).join(' | ')})`)
+  }
+
+
+  // 10. Motor Sonnet 5.6 (MOTOR_IA): razonamiento adaptativo en la respuesta y
+  // la continuación; los bloques de razonamiento firmados se devuelven antes
+  // de la herramienta y nunca llegan al docente; Nivel 0 sin razonamiento.
+  {
+    const razonamiento = (index: number, t: string, firma: string): Paso[] => [
+      { type: 'content_block_start', index, content_block: { type: 'thinking', thinking: '', signature: '' } } as never,
+      { type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking: t } } as never,
+      { type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: firma } } as never,
+      { type: 'content_block_stop', index } as never,
+    ]
+    const herramientaEn = (index: number): Paso[] => herramienta.map((p) => ({ ...(p as object), index }) as never)
+    const sinLatidos = (t: string) => t.replace(/\[\[LATIDO\]\]/g, '')
+    process.env.MOTOR_IA = 'sonnet-5-6'
+    const r = await ejecutar({ guion: { streams: [[...razonamiento(0, 'Pensamiento interno del modelo', 'firma-1'), ...texto('Voy a registrar. ', 1), ...herramientaEn(2), ...fin('tool_use')], [...razonamiento(0, 'Otro pensamiento', 'firma-2'), ...texto('Listo.', 1), ...fin()]] } })
+    const [clasificacion, respuesta, continuacion] = llamadasIA.map((l) => l.cuerpo as Record<string, unknown> & { messages: { role: string; content: unknown }[] })
+    const asistente = continuacion?.messages.at(-2)?.content as { type: string; thinking?: string; signature?: string }[] | undefined
+    verificar(r.status === 200 && sinLatidos(r.texto) === 'Voy a registrar. Listo.' && !r.texto.includes('Pensamiento') && !r.texto.includes('firma') && r.streams === 2,
+      `10a. Sonnet 5.6: herramienta + continuación completas; el razonamiento nunca llega al docente («${sinLatidos(r.texto)}»)`)
+    verificar(clasificacion?.model === 'claude-sonnet-5-6' && !('thinking' in clasificacion) && !('output_config' in clasificacion)
+      && [respuesta, continuacion].every((c) => c?.model === 'claude-sonnet-5-6' && c.max_tokens === 20000 && JSON.stringify(c.thinking) === '{"type":"adaptive"}' && JSON.stringify(c.output_config) === '{"effort":"medium"}' && !('temperature' in c) && !('top_k' in c) && !('tool_choice' in c)),
+      '10b. Parámetros del motor: Nivel 0 Sonnet 5.6 sin razonamiento; respuesta y continuación Sonnet 5.6, razonamiento adaptativo, esfuerzo medio, 20,000 tokens; sin temperature, top_k ni tool_choice')
+    verificar(asistente?.length === 2 && asistente[0].type === 'thinking' && asistente[0].thinking === 'Pensamiento interno del modelo' && asistente[0].signature === 'firma-1' && asistente[1].type === 'tool_use',
+      '10c. Continuación: el bloque de razonamiento firmado se devuelve íntegro y antes de la llamada a la herramienta')
+    verificar(/\[\[LATIDO\]\]/.test(r.texto) && !tiene(r, '[MOTOR_IA]'), '10d. Mientras el modelo razona sin texto visible, la conexión recibe latidos (el cliente los descarta)')
+    delete process.env.MOTOR_IA
+    const a = await ejecutar({ guion: { streams: [[...texto('Voy a registrar. '), ...herramienta, ...fin('tool_use')], [...texto('Listo.'), ...fin()]] } })
+    const [ca, ra, ka] = llamadasIA.map((l) => l.cuerpo as Record<string, unknown> & { messages: { content: unknown }[] })
+    verificar(a.texto === 'Voy a registrar. Listo.' && ca?.model === 'claude-sonnet-4-6' && [ra, ka].every((c) => c?.model === 'claude-sonnet-4-6' && c.max_tokens === 8000 && !('thinking' in c) && !('output_config' in c))
+      && JSON.stringify((ka?.messages.at(-2)?.content as { type: string }[]).map((b) => b.type)) === '["tool_use"]',
+      '10e. Sin MOTOR_IA: configuración anterior idéntica (Sonnet 4.6, 8000 tokens, sin razonamiento; continuación solo con la herramienta)')
+    process.env.MOTOR_IA = 'opus-desconocido'
+    const x = await ejecutar({ guion: { streams: [[...texto('Hola.'), ...fin()]] } })
+    verificar(x.texto === 'Hola.' && llamadasIA.every((l) => l.cuerpo.model === 'claude-sonnet-4-6') && llamadasIA.length === 2 && x.registro.filter((l) => l.startsWith('[MOTOR_IA] valor no reconocido')).length === 1,
+      '10f. Valor desconocido: no cambia el motor (anterior), lo registra como error y no hace llamadas adicionales')
+    delete process.env.MOTOR_IA
   }
 
   console.info(`\n${total - fallos}/${total} verificaciones correctas`)

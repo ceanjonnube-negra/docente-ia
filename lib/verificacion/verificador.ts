@@ -39,6 +39,7 @@ import { auditarReactivos, evaluarReactivo, reactivosDe, tramosDe, ubicar, type 
 import { contextoDelDocumento, type ContextoEducativo } from '@/lib/acervo/evidencia'
 import { createHash } from 'node:crypto'
 import { zonasDeReactivos } from './reactivos'
+import { motorIA } from '../ia/modelos'
 
 export { claveCalculada } from './reactivos'
 
@@ -456,7 +457,10 @@ export const semanticaActiva = (env = process.env) => env.CORRECCION_SEMANTICA =
 // (REVISION_INTEGRAL=1, además de CORRECCION_SEMANTICA) y modelo configurable.
 // Apagada, el revisor se comporta exactamente como antes (selección por riesgo, Haiku).
 export const MODELO_REVISION_INTEGRAL = 'claude-sonnet-5-6'
-export const revisionIntegralActiva = (env = process.env) => semanticaActiva(env) && env.REVISION_INTEGRAL === '1'
+// El motor vigente decide si admite la revisión integral (lib/ia/modelos.ts):
+// con MOTOR_IA=sonnet-5-6 queda desactivada para sus materiales, sin tocar
+// REVISION_INTEGRAL ni el código de la revisión.
+export const revisionIntegralActiva = (env = process.env) => semanticaActiva(env) && env.REVISION_INTEGRAL === '1' && motorIA(env).revisionIntegral
 export const modeloRevisionIntegral = (env = process.env) => env.REVISION_INTEGRAL_MODELO?.trim() || MODELO_REVISION_INTEGRAL
 const zonaDe = (texto: string, zonas: ReturnType<typeof zonasDeReactivos>, n: number) => zonas.filter((z) => z.numero === n).map((z) => texto.slice(z.inicio, z.fin).trim()).join('\n')
 const preambuloDe = (texto: string) => { const r = reactivosDe(texto)[0]; return r ? texto.slice(0, r.inicio).trim() : texto.trim() }

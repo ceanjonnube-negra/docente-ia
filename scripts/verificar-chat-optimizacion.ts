@@ -10,6 +10,7 @@ import { costoEstimadoUsd, medirCliente, TelemetriaTurno } from '../lib/asistent
 import { construirHerramientaConsultaOficial } from '../lib/fuentesOficiales'
 import { MARCO_CURRICULAR_VIGENTE } from '../lib/asistente/marcoCurricular'
 import { cacheInstruccionesNivel0 } from '../lib/clasificadorNivel0'
+import { MOTORES_IA } from '../lib/ia/modelos'
 
 let fallos = 0
 let total = 0
@@ -106,9 +107,9 @@ function verificar(ok: boolean, nombre: string) {
   const mig = readFileSync('supabase/migrations/20261217000000_uso_ia_chat.sql', 'utf-8')
   verificar(/try \{ after\(\(\) => enviarTelemetria\(supabaseRAG, telemetriaUso\)\) \} catch/.test(ruta)
     && ['clasificacion', 'respuesta', 'continuacion', 'herramienta'].every((t) => ruta.includes(`medirCliente(client, telemetriaUso, '${t}')`))
-    && !ruta.split('\n').some((l) => !/^\s*\/\//.test(l) && /\bclient\.messages\.create\(/.test(l)) && /claude-sonnet-4-6/.test(ruta) && /const MODELO_NIVEL0 = 'claude-sonnet-4-6'/.test(readFileSync('lib/clasificadorNivel0.ts', 'utf-8'))
+    && !ruta.split('\n').some((l) => !/^\s*\/\//.test(l) && /\bclient\.messages\.create\(/.test(l)) && /\.\.\.parametrosGeneracion\(\)/.test(ruta) && !/claude-sonnet-\d/.test(ruta) && /model: modeloNivel0\(\)/.test(readFileSync('lib/clasificadorNivel0.ts', 'utf-8')) && MOTORES_IA.anterior.generacion.modelo === 'claude-sonnet-4-6' && MOTORES_IA.anterior.clasificacion.modelo === 'claude-sonnet-4-6'
     && /unique \(request_id, ejecucion, secuencia\)/.test(mig) && /enable row level security/.test(mig) && /revoke all on table public\.uso_ia_chat from public, anon, authenticated/.test(mig) && /limit 5000/.test(mig),
-    'E0-3. Todas las llamadas del turno pasan por el cliente medido; la telemetría se guarda después de la respuesta (after) sin bloquear; Sonnet 4.6 en Nivel 0 y en la respuesta; tabla idempotente, solo service_role, retención acotada')
+    'E0-3. Todas las llamadas del turno pasan por el cliente medido; la telemetría se guarda después de la respuesta (after) sin bloquear; modelo de Nivel 0 y de la respuesta desde la configuración central (Sonnet 4.6 en el motor anterior); tabla idempotente, solo service_role, retención acotada')
 
   console.log(`\n${total - fallos}/${total} verificaciones correctas`)
   if (fallos) process.exit(1)

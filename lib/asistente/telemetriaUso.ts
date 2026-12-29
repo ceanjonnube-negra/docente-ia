@@ -158,14 +158,23 @@ export function medirCliente<T extends Creador>(cliente: T, telemetria: Telemetr
       throw e
     }
     const terminar = (estado: EstadoLlamada) => { l.estado = estado; l.ms = telemetria.reloj() - inicio }
+    // Modelo EFECTIVO: el que la API informa en la respuesta. Si no lo informa
+    // queda el solicitado; si informa uno sin tarifa conocida, también queda
+    // el solicitado (el costo no se pierde) y se registra la diferencia.
+    const efectivo = (m: unknown) => {
+      if (typeof m !== 'string' || !/^claude-[a-z0-9-]+$/.test(m) || m === l.modelo) return
+      if (modeloConTarifa(m)) l.modelo = m
+      else console.warn(`[USO_IA] modelo efectivo sin tarifa: ${m} (solicitado ${l.modelo ?? '-'})`)
+    }
     return Promise.resolve(resultado).then((r) => {
       if (!params.stream) {
+        efectivo((r as { model?: unknown })?.model)
         sumarUso(l, (r as { usage?: UsoApi })?.usage, true)
         terminar('ok')
         return r
       }
       // Streaming: se observa cada evento sin alterar el flujo.
-      const original = r as AsyncIterable<{ type: string; message?: { usage?: UsoApi }; usage?: UsoApi; delta?: { type?: string } }>
+      const original = r as AsyncIterable<{ type: string; message?: { usage?: UsoApi; model?: unknown }; usage?: UsoApi; delta?: { type?: string } }>
       return new Proxy(original as object, {
         get(objetivo, prop, receptor) {
           if (prop !== Symbol.asyncIterator) { const v = Reflect.get(objetivo, prop, receptor); return typeof v === 'function' ? v.bind(objetivo) : v }
@@ -178,7 +187,7 @@ export function medirCliente<T extends Creador>(cliente: T, telemetria: Telemetr
                   const n = await it.next()
                   if (n.done) { terminar(completo ? 'ok' : l.estado === 'ok' ? 'ok' : l.estado); return n }
                   const ev = n.value
-                  if (ev.type === 'message_start') sumarUso(l, ev.message?.usage, true)
+                  if (ev.type === 'message_start') { efectivo(ev.message?.model); sumarUso(l, ev.message?.usage, true) }
                   if (ev.type === 'message_delta') sumarUso(l, ev.usage, false)
                   if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && l.msPrimerToken === null) l.msPrimerToken = telemetria.reloj() - inicio
                   if (ev.type === 'message_stop') completo = true
