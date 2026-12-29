@@ -11,8 +11,8 @@ import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { conTurnoDuradero, huellaSolicitud, MENSAJE_CONVERSACION_OCUPADA, PLAZO_TURNO_SEGUNDOS, textoVisibleDeRespuesta, type DependenciasTurno } from '../lib/chat/turnosChat'
 import { registrarAjuste } from '../lib/planeacion/modificarPlaneacion'
-import { diferirCalidadAlTurno, diferirFuentesAlTurno, diferirResidualesAlTurno } from '../lib/chat/contextoTurno'
-import { extraerMarcadorTurno, marcadorCalidad, marcadorFuentesConfirmadas, marcadorResiduales, mensajeDeRespuesta } from '../lib/asistente/textoFinalChat'
+import { diferirAclaracionVersionAlTurno, diferirCalidadAlTurno, diferirFuentesAlTurno, diferirResidualesAlTurno, diferirVinculoAlTurno } from '../lib/chat/contextoTurno'
+import { extraerMarcadorTurno, marcadorAclaracionVersion, marcadorCalidad, marcadorFuentesConfirmadas, marcadorResiduales, marcadorRestauraVersion, mensajeDeRespuesta } from '../lib/asistente/textoFinalChat'
 
 let fallos = 0
 function verificar(condicion: boolean, nombre: string) {
@@ -368,6 +368,52 @@ async function main() {
     const ultimoC = sinMigracionC.servidor.filter((x) => x.nombre === 'completar_turno_chat').pop()?.args.p_contenido as Record<string, unknown> | null
     verificar(intentosC === 2 && extraerMarcadorTurno(t4).turno?.estado === 'completado' && !ultimoC?.calidad && (ultimoC?.residuales as unknown[])?.length === 2,
       '8f. Base sin la migración del estado de calidad: reintento atómico sin él que CONSERVA los residuales; el mensaje se guarda (el estado sigue en el texto crudo del turno)')
+  }
+
+  // 9. Versiones históricas decididas por el servidor (P2c): la restauración y
+  // la aclaración solo existen guardadas con el mensaje del turno (fail-closed).
+  {
+    const ACL = { accion: 'restaurar' as const, objetivo: 'anterior' as const, origenId: 'v2', version: 'v1', otroDocumento: 'd1' }
+    const conHistorico = (modo: 'restaura' | 'aclara' | 'solo_marcador') => ({ procesar: async () => new Response(new ReadableStream({
+      async start(c) {
+        await espera(5)
+        if (modo === 'restaura') diferirVinculoAlTurno(CONV, { restauraVersion: 'v1' })
+        if (modo === 'aclara') diferirAclaracionVersionAlTurno(ACL)
+        const texto = modo === 'aclara' ? `¿La versión anterior de este documento o el otro documento?${marcadorAclaracionVersion(ACL)}` : `Volví a la versión anterior del documento.${marcadorRestauraVersion('v1', 'v1')}`
+        c.enqueue(new TextEncoder().encode(texto))
+        c.close()
+      },
+    }), { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }) })
+    const pedirH = (n: number, protocolo = true) => peticion({ requestId: `req-historico-${n}`, mensajeUsuarioId: `${CONV}:msg-h${n}`, ...(protocolo ? { protocoloTurno: 1 } : {}) })
+    const e1 = entorno()
+    const t1 = await leerTodo(await conTurnoDuradero(pedirH(1), conHistorico('restaura').procesar, e1.deps))
+    await e1.terminar()
+    const a1 = e1.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args
+    verificar((a1?.p_contenido as Record<string, unknown> | null)?.restauraVersion === 'v1' && a1?.p_materializar === true && !String(a1?.p_texto_final).includes('RESTAURA_VERSION') && extraerMarcadorTurno(t1).turno?.estado === 'completado',
+      '9a. Restauración: restauraVersion en la MISMA llamada atómica que el mensaje, fuera de su texto; el turno se confirma completado')
+    const e2 = entorno()
+    await leerTodo(await conTurnoDuradero(pedirH(2, false), conHistorico('restaura').procesar, e2.deps))
+    await e2.terminar()
+    verificar(!e2.servidor.some((x) => x.nombre === 'completar_turno_chat') && e2.servidor.some((x) => x.nombre === 'fallar_turno_chat' && x.args.p_codigo === 'error_persistencia'),
+      '9b. Sin protocolo de turnos (sin mensaje del servidor): la restauración falla cerrada, sin completar el turno')
+    let intentos = 0
+    const e3 = entorno({ completar: async () => { intentos++; return { data: null, error: { message: 'contenido_invalido' } } } })
+    const t3 = await leerTodo(await conTurnoDuradero(pedirH(3), conHistorico('restaura').procesar, e3.deps))
+    await e3.terminar()
+    const todos = e3.servidor.filter((x) => x.nombre === 'completar_turno_chat')
+    verificar(intentos >= 1 && todos.every((x) => (x.args.p_contenido as Record<string, unknown> | null)?.restauraVersion === 'v1') && extraerMarcadorTurno(t3).turno?.estado === 'fallido' && e3.servidor.some((x) => x.nombre === 'fallar_turno_chat' && x.args.p_codigo === 'error_persistencia'),
+      '9c. Base sin la migración o falla de persistencia: NINGÚN reintento quita restauraVersion; el turno queda fallido (fail-closed)')
+    const e4 = entorno()
+    await leerTodo(await conTurnoDuradero(pedirH(4), conHistorico('aclara').procesar, e4.deps))
+    await e4.terminar()
+    const a4 = e4.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args
+    verificar(JSON.stringify((a4?.p_contenido as Record<string, unknown> | null)?.aclaracionVersion) === JSON.stringify(ACL) && !String(a4?.p_texto_final).includes('ACLARACION_VERSION'),
+      '9d. Aclaración sobre versiones: guardada con el mensaje del turno (opciones cerradas), fuera de su texto')
+    const e5 = entorno()
+    await leerTodo(await conTurnoDuradero(pedirH(5), conHistorico('solo_marcador').procesar, e5.deps))
+    await e5.terminar()
+    verificar(e5.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args.p_contenido === null,
+      '9e. Un marcador de restauración solo en el texto no se guarda (la fuente de verdad es la ruta)')
   }
 
   console.log(fallos === 0 ? '\nTodas las pruebas pasaron.' : `\n${fallos} prueba(s) fallaron.`)

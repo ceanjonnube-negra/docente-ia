@@ -37,9 +37,9 @@ export function extraerTextoFinal(respuesta: string): { texto: string; textoFina
 // (completos o a medias) ni un inicio de marcador cortado al final del
 // fragmento ("[[TEXTO_FI", "[[TUR"), que nunca debe verse ni un instante.
 // Los marcadores de progreso de una operación (progresoOperacion.ts) tampoco.
-const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[RESIDUALES:', '[[CALIDAD:', '[[PRESENTACION:', '[[VERSION_DE:', '[[DERIVADO_DE:', '[[COMENTARIO:', '[[RESULTADO_DOCUMENTAL:', ...INICIOS_MARCADOR_OPERACION]
+const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[RESIDUALES:', '[[CALIDAD:', '[[PRESENTACION:', '[[VERSION_DE:', '[[DERIVADO_DE:', '[[COMENTARIO:', '[[RESULTADO_DOCUMENTAL:', '[[RESTAURA_VERSION:', '[[CONSULTA_VERSION:', '[[ACLARACION_VERSION:', ...INICIOS_MARCADOR_OPERACION]
 export function sinTextoFinalParcial(texto: string): string {
-  const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_PRESENTACION, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '').replace(PATRON_COMENTARIO, '').replace(PATRON_RESULTADO_DOCUMENTAL, '')
+  const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_PRESENTACION, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '').replace(PATRON_COMENTARIO, '').replace(PATRON_RESULTADO_DOCUMENTAL, '').replace(PATRON_RESTAURA_VERSION, '').replace(PATRON_CONSULTA_VERSION, '').replace(PATRON_ACLARACION_VERSION, '')
   for (let n = Math.min(Math.max(...INICIOS_MARCADOR.map((m) => m.length)) - 1, sinMarcador.length); n > 0; n--) {
     if (INICIOS_MARCADOR.some((m) => n < m.length && sinMarcador.endsWith(m.slice(0, n)))) return sinMarcador.slice(0, -n)
   }
@@ -147,7 +147,10 @@ export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
   if (progreso.error !== null) return null
   // Presentaciones (MPI): se quitan SIEMPRE del texto, válidas o no, antes de
   // buscar marcadores restantes; una inválida nunca deja al mensaje sin texto.
-  const { texto: sinComentario, comentario } = extraerComentario(extraerResultadoDocumental(progreso.texto).texto)
+  // Resultados históricos (restauración, consulta, aclaración): metadata del
+  // turno que guarda el servidor por su contexto; nunca texto del mensaje.
+  const sinHistoricos = extraerAclaracionVersion(extraerConsultaVersion(extraerRestauraVersion(progreso.texto).texto).texto).texto
+  const { texto: sinComentario, comentario } = extraerComentario(extraerResultadoDocumental(sinHistoricos).texto)
   const { texto: sinCalidad, calidad } = extraerCalidad(sinComentario)
   const { texto: sinResiduales, residuales } = extraerResiduales(sinCalidad)
   const { texto: sinFuentes, fuentesConfirmadas } = extraerFuentesConfirmadas(sinResiduales)
@@ -254,6 +257,44 @@ export function extraerResultadoDocumental(respuesta: string): { texto: string; 
   if (!match) return { texto: respuesta }
   const texto = respuesta.replace(PATRON_RESULTADO_DOCUMENTAL, '')
   return match[1] === 'documento' || match[1] === 'version' ? { texto, resultadoDocumental: match[1] } : { texto }
+}
+// Resultados de una solicitud sobre versiones históricas decidida por el
+// SERVIDOR (Nivel0 + selector compartido, lib/asistente/versiones.ts):
+// restauración (persistida con el mensaje: el cliente solo la aplica si el
+// turno quedó completado), consulta (resaltar esa versión) y aclaración (con
+// sus opciones cerradas).
+const ID_HISTORICO = /^[A-Za-z0-9:_-]{1,200}$/
+export const PATRON_RESTAURA_VERSION = /\n*\[\[RESTAURA_VERSION:([^\]]*)(\]\])?/
+export const PATRON_CONSULTA_VERSION = /\n*\[\[CONSULTA_VERSION:([^\]]*)(\]\])?/
+export const PATRON_ACLARACION_VERSION = /\n*\[\[ACLARACION_VERSION:([^\]]*)(\]\])?/
+export const marcadorRestauraVersion = (id: string, raiz: string) => `\n\n[[RESTAURA_VERSION:${id}|${raiz}]]`
+export const marcadorConsultaVersion = (id: string) => `\n\n[[CONSULTA_VERSION:${id}]]`
+export function extraerRestauraVersion(respuesta: string): { texto: string; restauraVersion?: string; documentoRaizId?: string } {
+  const m = respuesta.match(PATRON_RESTAURA_VERSION)
+  if (!m) return { texto: respuesta }
+  const [id, raiz] = m[1].split('|')
+  const texto = respuesta.replace(PATRON_RESTAURA_VERSION, '')
+  return ID_HISTORICO.test(id ?? '') && ID_HISTORICO.test(raiz ?? '') ? { texto, restauraVersion: id, documentoRaizId: raiz } : { texto }
+}
+export function extraerConsultaVersion(respuesta: string): { texto: string; consultaVersion?: string } {
+  const m = respuesta.match(PATRON_CONSULTA_VERSION)
+  if (!m) return { texto: respuesta }
+  const texto = respuesta.replace(PATRON_CONSULTA_VERSION, '')
+  return ID_HISTORICO.test(m[1]) ? { texto, consultaVersion: m[1] } : { texto }
+}
+export function marcadorAclaracionVersion(aclaracion: Record<string, unknown>): string {
+  return `\n\n[[ACLARACION_VERSION:${base64Utf8(JSON.stringify(aclaracion))}]]`
+}
+export function extraerAclaracionVersion(respuesta: string): { texto: string; aclaracionVersion?: { accion: 'consultar' | 'restaurar'; objetivo: 'anterior' | 'primera'; origenId: string; version?: string; otroDocumento?: string; previa?: string; varios?: boolean } } {
+  const m = respuesta.match(PATRON_ACLARACION_VERSION)
+  if (!m) return { texto: respuesta }
+  const texto = respuesta.replace(PATRON_ACLARACION_VERSION, '')
+  try {
+    const a = JSON.parse(decodificarBase64Utf8(m[1])) as Record<string, unknown>
+    const ids = ['origenId', 'version', 'otroDocumento', 'previa'].every((k) => a[k] === undefined || (typeof a[k] === 'string' && ID_HISTORICO.test(a[k] as string)))
+    const valida = (a.accion === 'consultar' || a.accion === 'restaurar') && (a.objetivo === 'anterior' || a.objetivo === 'primera') && typeof a.origenId === 'string' && ids && (a.varios === undefined || typeof a.varios === 'boolean')
+    return valida ? { texto, aclaracionVersion: a as never } : { texto }
+  } catch { return { texto } }
 }
 export const PATRON_RESIDUALES = /\n*\[\[RESIDUALES:([^\]]*)(\]\])?/
 export function marcadorResiduales(residuales: Residual[]): string {

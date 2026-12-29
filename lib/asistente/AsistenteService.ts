@@ -23,6 +23,7 @@ import { fechaISOHoy, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeSer
 import { esVerificacionCalendarioConImagen } from '@/lib/calendario/analisisCalendario'
 import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'
 import { esBorradorPlaneacion } from '@/lib/planeacion/extraerBorrador'
+import { elegirVersionHistorica, validarDestinoHistorico, MENSAJE_VERSION_ANTERIOR_RESTAURADA, MENSAJE_PRIMERA_VERSION_RESTAURADA, MENSAJE_DOCUMENTO_ANTERIOR_RESTAURADO, MENSAJE_VERSION_ANTERIOR_CONSULTADA, MENSAJE_PRIMERA_VERSION_CONSULTADA, MENSAJE_DOCUMENTO_ANTERIOR_CONSULTADO, ACLARAR_CUAL_DOCUMENTO, MENSAJE_SIN_VERSION_ANTERIOR, MENSAJE_VERSION_NO_DISPONIBLE } from './versiones'
 import { extraerDerivadoDe, extraerFuentesConfirmadas, extraerCalidad, extraerComentario, extraerResiduales, extraerVersionDe, type MarcaTurno } from './textoFinalChat'
 import { consultaPlaneacionEnServidor } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import {
@@ -291,35 +292,15 @@ function avisoSinAccion(texto: string): string {
 // candidatos de una aclaración, si la respuesta puede completarla).
 type SeleccionVersion = { id: string; distinto: boolean } | { aviso: string; aclaracion?: NonNullable<MensajeConversacion['aclaracionVersion']> }
 
-// Respuesta a una solicitud que nombra un documento o versión anterior
-// (P2a): todavía no se identifica ese referente de forma segura; nada
-// cambia, nada se genera y no se llama a la IA.
-const RESPUESTA_SOLICITUD_VERSION = {
-  restaurar: 'Necesito identificar con seguridad qué documento o versión anterior quieres recuperar. No cambié el documento actual ni generé ningún archivo.',
-  consultar: 'Necesito identificar con seguridad qué documento o versión anterior quieres ver. Sigue más arriba en esta conversación; no cambié el documento actual.',
-  convertir: 'Necesito identificar con seguridad qué documento o versión anterior quieres convertir. No generé ningún archivo ni cambié el documento actual.',
-  editar: 'Necesito identificar con seguridad qué documento o versión anterior quieres modificar. No modifiqué ningún documento.',
-  ambigua: 'Necesito identificar qué documento o versión anterior quieres y qué deseas hacer con él. No cambié el documento actual ni generé ningún archivo.',
-} as const
 // Restauración de versiones (P2c-1).
-const MENSAJE_VERSION_ANTERIOR_RESTAURADA = 'Volví a la versión anterior del documento. Los siguientes cambios y archivos partirán de ella.'
-const MENSAJE_PRIMERA_VERSION_RESTAURADA = 'Volví a la primera versión del documento. Los siguientes cambios y archivos partirán de ella.'
-const MENSAJE_DOCUMENTO_ANTERIOR_RESTAURADO = 'Volví al documento anterior. Los siguientes cambios y archivos partirán de él.'
-const MENSAJE_VERSION_ANTERIOR_CONSULTADA = 'Esta es la versión anterior del documento; la resalté más arriba. No cambié el documento actual.'
-const MENSAJE_PRIMERA_VERSION_CONSULTADA = 'Esta es la primera versión del documento; la resalté más arriba. No cambié el documento actual.'
-const MENSAJE_DOCUMENTO_ANTERIOR_CONSULTADO = 'Este es el documento anterior; lo resalté más arriba. No cambié el documento actual.'
-const ACLARAR_TIPO_NOMBRADO = 'El documento actual no corresponde al que mencionas, así que no sé a qué documento te refieres. No cambié nada.'
-const ACLARAR_VERSION_O_DOCUMENTO = '¿Te refieres a una versión anterior de este mismo documento o a otro documento de la conversación? Dime "la versión anterior", "la primera versión" o "el otro documento". No cambié nada.'
-const ACLARAR_CUAL_DOCUMENTO = 'Hay varios documentos anteriores en esta conversación y no puedo saber a cuál te refieres. No cambié nada.'
-const ACLARAR_RAMA = 'Esta versión se restauró: ¿quieres la versión anterior en su historial o la que usabas antes de restaurarla? No cambié nada.'
 const PRECISAR_VERSION_O_DOCUMENTO = '¿La versión anterior de este documento o el otro documento?'
 const PRECISAR_RAMA = '¿La versión anterior en su historial o la que usabas antes de restaurarla?'
 const MENSAJE_DOCUMENTO_ACTUAL_CONSULTADO = 'Este es el documento actual; lo resalté más arriba.'
 const MENSAJE_SIN_OTRO_DOCUMENTO = 'No encontré otro documento en esta conversación, así que no cambié nada.'
-const MENSAJE_SIN_VERSION_ANTERIOR = 'No hay una versión anterior registrada de este documento, así que no cambié nada.'
-const MENSAJE_VERSION_NO_DISPONIBLE = 'Esa versión no está disponible en esta conversación en este dispositivo, así que no cambié el documento actual.'
 const MENSAJE_VERSION_NO_RECUPERADA = 'La versión que se restauró de este documento no está disponible en este dispositivo, así que todavía no puedo usarla. No modifiqué nada.'
 const MENSAJE_DOCUMENTO_SIN_VERIFICAR = 'No se pudo comprobar si este documento cambió en otro dispositivo. Revisa tu conexión e intenta de nuevo.'
+// Restauración que el servidor no pudo dejar guardada (P2c): nada cambió.
+const MENSAJE_RESTAURACION_NO_CONFIRMADA = 'No pude dejar registrada la restauración, así que no cambié el documento actual. Intenta de nuevo.'
 // Documento al que se refiere el docente (P3a).
 const MENSAJE_DOCUMENTO_ELEGIDO_NO_RECUPERADO = 'El documento que se eligió no está disponible en este dispositivo, así que todavía no puedo usarlo. No modifiqué nada.'
 const MENSAJE_DOCUMENTO_NOMBRADO_CONSULTADO = 'Este es el documento que mencionas; lo resalté más arriba. No cambié el documento actual.'
@@ -2206,6 +2187,30 @@ class AsistenteServiceImpl {
           const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
           if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], calidad: evento.calidad }, ...this.mensajes.slice(i + 1)]
         }
+        // Resultado histórico decidido por el SERVIDOR (P2c). Una restauración
+        // solo se aplica si el turno quedó COMPLETADO (su vínculo canónico ya
+        // está guardado con el mensaje); el cliente nunca crea otra operación.
+        if (evento.restauraVersion && evento.documentoRaizId && this.turnoAbierto) {
+          const confirmada = !!evento.turno && evento.turno.estado === 'completado' && !!evento.turno.mensajeAsistenteId
+          if (confirmada) {
+            const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
+            if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], restauraVersion: evento.restauraVersion, documentoRaizId: evento.documentoRaizId }, ...this.mensajes.slice(i + 1)]
+            void this.aplicarVersionConfirmada(evento.restauraVersion, 'restaurar')
+          } else {
+            // Sin confirmación no hubo restauración: la burbuja no afirma un
+            // cambio que no ocurrió (el documento vigente sigue igual).
+            const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
+            if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], texto: MENSAJE_RESTAURACION_NO_CONFIRMADA }, ...this.mensajes.slice(i + 1)]
+          }
+        }
+        if (evento.consultaVersion) void this.aplicarVersionConfirmada(evento.consultaVersion, 'consultar')
+        // La aclaración solo se puede continuar si quedó guardada con el mensaje
+        // (sus ids ya validados por completar_turno_chat): así sobrevive a la
+        // recarga y a otro dispositivo; sin confirmación no hay opciones.
+        if (evento.aclaracionVersion && this.turnoAbierto && evento.turno?.estado === 'completado' && !!evento.turno.mensajeAsistenteId) {
+          const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
+          if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], aclaracionVersion: evento.aclaracionVersion }, ...this.mensajes.slice(i + 1)]
+        }
         // Comentario de una respuesta compuesta (documento + comentario): metadata
         // del MISMO mensaje, nunca parte de su texto (el documento).
         if (evento.comentario && this.turnoAbierto) {
@@ -2463,7 +2468,6 @@ class AsistenteServiceImpl {
     // cualquier otro camino: todavía no se puede identificar ese referente
     // de forma segura (P2a), así que se responde sin llamar a la IA, sin
     // generar archivos y sin tocar el documento activo.
-    const solicitudVersion = detectarSolicitudVersion(limpio)
     // Consulta de una planeación GUARDADA: la resuelve el servidor con su
     // versión vigente (ver esConsultaPlaneacionGuardada); ningún camino
     // local de documentos o versiones la atiende.
@@ -2476,24 +2480,11 @@ class AsistenteServiceImpl {
     const documentoAclarado = await this.responderAclaracionDocumento(limpio, adjunto, contextoSinVerificar)
     if (documentoAclarado !== null) return documentoAclarado
 
-    // Consultar o restaurar una versión (P2c): con un documento activo
-    // disponible, por vínculos explícitos (seleccionarVersion). Convertir o
-    // editar una versión anterior, lo ambiguo y lo que no tiene documento
-    // activo siguen con la respuesta segura de P2a.
-    if (!consultaGuardada && (solicitudVersion?.accion === 'restaurar' || solicitudVersion?.accion === 'consultar') && this.documentoActivo && !this.documentoActivo.noRecuperado) {
-      return (await this.atenderSolicitudVersion(limpio, solicitudVersion, adjunto)) ? 'enviado' : 'otra_conversacion'
-    }
-    if (solicitudVersion && !consultaGuardada) {
-      this.transcripcionParcial = ''
-      this.mensajes = [
-        ...this.mensajes,
-        { id: nuevoId(), rol: 'usuario', texto: limpio, creadoEn: marcaTiempo(), imagen: adjunto },
-        { id: nuevoId(), rol: 'asistente', texto: RESPUESTA_SOLICITUD_VERSION[solicitudVersion.accion], creadoEn: marcaTiempo() },
-      ]
-      this.turnoAbierto = null
-      this.notificar()
-      return 'enviado'
-    }
+    // Las solicitudes conversacionales sobre versiones (consultar, restaurar,
+    // convertir, editar o derivar de una versión anterior) las decide el
+    // SERVIDOR con Nivel0 y el selector compartido; aquí solo se aplican sus
+    // resultados confirmados (ver respuesta-final).
+
 
     // Restauración vigente cuya versión no está en este dispositivo: nada
     // que dependa del documento (editar, convertir, aprobar) opera sobre
@@ -2627,9 +2618,12 @@ class AsistenteServiceImpl {
 
   // Solo identidad y contenido: los archivos ya generados y el formato
   // habitual los resuelve el servidor con evidencia canónica.
+  // El documento activo viaja SIEMPRE como referente (también si el mensaje
+  // parece pedir un documento nuevo o nombrar otro): Nivel0 decide si se
+  // consulta, deriva, crea aparte, modifica o entrega, y el servidor lo valida.
   private referenteParaMensaje(limpio: string, adjunto?: AdjuntoImagen): { id: string; texto: string } | undefined {
     const documento = this.documentoActivo
-    return documento && this.trabajaSobreDocumentoActivo(limpio) && this.esReferenteGenerico(limpio, adjunto) ? { id: documento.id, texto: documento.texto } : undefined
+    return documento && this.esReferenteGenerico(limpio, adjunto) ? { id: documento.id, texto: documento.texto } : undefined
   }
 
   // Edita o convierte el documento activo según lo que pidió el docente (lo
@@ -2909,40 +2903,14 @@ class AsistenteServiceImpl {
   //   aclaración. Retroceder paso a paso (V3 → V2 → V1) no lo es.
   // La versión que no está en memoria se trae por su id (P2c-2). Devuelve
   // null si el docente cambió de conversación durante esa lectura.
+  // Selector compartido (lib/asistente/versiones.ts) sobre los mensajes del
+  // dispositivo; si la versión elegida no está en memoria se trae por su id.
   private async seleccionarVersion(solicitud: SolicitudVersion): Promise<SeleccionVersion | null> {
+    if (solicitud.accion !== 'consultar' && solicitud.accion !== 'restaurar') return { aviso: MENSAJE_VERSION_NO_DISPONIBLE }
     const activo = this.documentoActivo
-    const actual = this.mensajes.find((m) => m.id === activo?.id)
-    if (!activo || !actual) return { aviso: MENSAJE_VERSION_NO_DISPONIBLE }
-    if (solicitud.tipo && !tituloNombraTipo(activo.texto, solicitud.tipo)) return { aviso: ACLARAR_TIPO_NOMBRADO }
-    const raiz = documentoRaizDe(actual)
-    const vigente = resolverDocumentoVigente(this.mensajes)
-    const origenId = vigente?.origenId ?? actual.id
-    const versionId = solicitud.objetivo === 'primera' ? raiz : actual.versionDe
-    if (solicitud.referencia === 'documento') {
-      const otras = new Set(this.mensajes.filter((m) => contenidoDocumentoDe(m)).map((m) => documentoRaizDe(m)).filter((r) => r !== raiz))
-      const restaurado = !!vigente && vigente.origenId !== vigente.documento.id
-      // Con la conversación posiblemente incompleta en el dispositivo (la
-      // copia guarda los últimos TOPE_MENSAJES), puede haber otros
-      // documentos que no se ven: no se puede descartar que sea otro.
-      const incompleta = this.mensajes.length >= TOPE_MENSAJES
-      const otroDocumento = otras.size === 1 && !incompleta ? [...this.mensajes].reverse().find((m) => contenidoDocumentoDe(m) && documentoRaizDe(m) === [...otras][0])?.id : undefined
-      if ((otras.size > 0 || incompleta) && (actual.versionDe || solicitud.objetivo === 'primera' || restaurado || incompleta)) {
-        return { aviso: ACLARAR_VERSION_O_DOCUMENTO, aclaracion: { accion: 'restaurar', objetivo: solicitud.objetivo, origenId, ...(versionId && versionId !== actual.id ? { version: versionId } : {}), ...(otroDocumento ? { otroDocumento } : { varios: true }) } }
-      }
-      if (otras.size > 1) return { aviso: ACLARAR_CUAL_DOCUMENTO }
-      if (otroDocumento) return this.confirmarDestino(otroDocumento, true, raiz)
-    }
-    if (!versionId || versionId === actual.id) return { aviso: MENSAJE_SIN_VERSION_ANTERIOR }
-    if (solicitud.objetivo === 'anterior') {
-      // Solo tras una restauración: elegir otro documento (P3a) no crea
-      // ramas en el historial de este.
-      const idx = vigente && vigente.origenId !== vigente.documento.id && this.mensajes.some((m) => m.id === vigente.origenId && m.restauraVersion) ? this.mensajes.findIndex((m) => m.id === vigente.origenId) : -1
-      const antesDeRestaurar = idx > 0 ? resolverDocumentoVigente(this.mensajes.slice(0, idx))?.documento.id : undefined
-      if (antesDeRestaurar && antesDeRestaurar !== versionId && antesDeRestaurar !== actual.id && !this.desciendeDe(antesDeRestaurar, actual.id)) {
-        return { aviso: ACLARAR_RAMA, aclaracion: { accion: 'restaurar', objetivo: 'anterior', origenId, version: versionId, previa: antesDeRestaurar } }
-      }
-    }
-    return this.confirmarDestino(versionId, false, raiz)
+    const eleccion = elegirVersionHistorica(this.mensajes, activo?.id ?? null, activo?.texto ?? null, { accion: solicitud.accion, objetivo: solicitud.objetivo, referencia: solicitud.referencia, ...(solicitud.tipo ? { tipo: solicitud.tipo } : {}) }, this.mensajes.length < TOPE_MENSAJES)
+    if ('aviso' in eleccion) return eleccion
+    return this.confirmarDestino(eleccion.destino, eleccion.distinto, eleccion.raiz)
   }
 
   // La versión elegida: si no está en memoria se trae por su id (P2c-2) y
@@ -2954,9 +2922,7 @@ class AsistenteServiceImpl {
       await this.traerVersionRemota(destinoId)
       if (conversacion !== this.conversacionActivaId) return null
     }
-    const destino = this.mensajes.find((m) => m.id === destinoId)
-    const valido = !!destino && !!contenidoDocumentoDe(destino) && (distinto ? documentoRaizDe(destino) !== raiz : documentoRaizDe(destino) === raiz)
-    return valido ? { id: destino!.id, distinto } : { aviso: MENSAJE_VERSION_NO_DISPONIBLE }
+    return validarDestinoHistorico(this.mensajes, destinoId, distinto, raiz)
   }
 
   // Respuesta a la aclaración que es el ÚLTIMO mensaje de esta
@@ -3075,6 +3041,23 @@ class AsistenteServiceImpl {
 
   // Trae un mensaje de ESTA conversación por su id y lo intercala en su
   // lugar (no lo modifica ni crea nada). Si falla, no se agrega nada.
+  // Aplica en pantalla una versión que el servidor ya confirmó: restaurar la
+  // vuelve el documento activo; consultar la resalta. Si no está en memoria se
+  // trae por su id; sin su texto, nada cambia.
+  private async aplicarVersionConfirmada(id: string, accion: 'restaurar' | 'consultar') {
+    const conversacion = this.conversacionActivaId
+    if (!this.mensajes.some((m) => m.id === id)) {
+      await this.traerVersionRemota(id)
+      if (conversacion !== this.conversacionActivaId) return
+    }
+    const destino = this.mensajes.find((m) => m.id === id)
+    const texto = destino ? contenidoDocumentoDe(destino) : null
+    if (!texto) return
+    if (accion === 'restaurar') this.actualizarDocumentoActivo(id, texto)
+    else this.mostrarArchivoReutilizado(id)
+    this.notificar()
+  }
+
   private async traerVersionRemota(id: string) {
     const conversacion = this.conversacionActivaId
     try {

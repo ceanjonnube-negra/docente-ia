@@ -205,6 +205,14 @@ export type ClasificacionNivel0 = {
   // autoriza ninguna escritura: el resultado documental lo declara el servidor
   // después de validar lo que efectivamente se produjo. Opcional (omitido = no).
   solicita_documento?: boolean;
+  // Regla 29: el OBJETO de la operación es una versión anterior del documento
+  // activo («anterior», «primera») u otro documento anterior de la
+  // conversación («otro_documento»), no el vigente. Una restricción («sin
+  // modificar el original») nunca es un objeto. Opcional (omitido = el vigente).
+  version_objetivo?: VersionObjetivo | null;
+  // Regla 29: con "consulta" y "version_objetivo", true si SOLO pide ver o
+  // mostrar esa versión; omitido si pide explicarla, analizarla o compararla.
+  mostrar_version?: boolean;
   // Regla 24 (ALCANCE): con relación "modifica", QUÉ unidades del documento
   // cambian, con los identificadores del mapa (nunca posiciones ni texto).
   // null = no informado; { cambios: [] } = no se pudo señalar con certeza.
@@ -248,8 +256,12 @@ export type FormatoDocumentoActivo = (typeof FORMATOS_DOCUMENTO_ACTIVO)[number];
 // deriva: un material NUEVO hecho a partir de ESTE documento (hereda su
 // destino académico; el documento no cambia); nuevo: un material propio e
 // independiente; sin_relacion: una conversación ajena al documento.
-export const RELACIONES_DOCUMENTO_ACTIVO = ['nuevo', 'deriva', 'modifica', 'entrega', 'consulta', 'sin_relacion'] as const;
+// restaura: volver vigente una versión u otro documento anterior SIN
+// reescribirlo (con version_objetivo).
+export const RELACIONES_DOCUMENTO_ACTIVO = ['nuevo', 'deriva', 'modifica', 'entrega', 'consulta', 'restaura', 'sin_relacion'] as const;
 export type RelacionDocumentoActivo = (typeof RELACIONES_DOCUMENTO_ACTIVO)[number];
+export const VERSIONES_OBJETIVO = ['anterior', 'primera', 'otro_documento'] as const;
+export type VersionObjetivo = (typeof VERSIONES_OBJETIVO)[number];
 // Catálogo extensible: agregar un tipo aquí, en la regla 27 y, si cambia la
 // selección, en lib/verificacion/seleccion.ts.
 export const TIPOS_CONTENIDO = ['factual', 'conceptual', 'tecnico_cientifico', 'evaluacion_con_claves', 'operaciones_verificables', 'creativo_bajo_riesgo'] as const;
@@ -301,6 +313,8 @@ const FALLBACK: ClasificacionNivel0 = {
   formato_documento_activo: null,
   relacion_documento_activo: null,
   solicita_documento: false,
+  version_objetivo: null,
+  mostrar_version: false,
   alcance_edicion: null,
   perfil_contenido: null,
   periodo_documento_academico: null,
@@ -439,8 +453,10 @@ Formato exacto de salida:
   "consulta_normativa": boolean,
   "referencia_normativa": {"tipo": "ordinal", "n": number} | {"tipo": "anafora"} | {"tipo": "nombre", "texto": string} | null,
   "formato_documento_activo": "word" | "pdf" | "powerpoint" | "excel" | null,
-  "relacion_documento_activo": "nuevo" | "deriva" | "modifica" | "entrega" | "consulta" | "sin_relacion" | null,
+  "relacion_documento_activo": "nuevo" | "deriva" | "modifica" | "entrega" | "consulta" | "restaura" | "sin_relacion" | null,
   "solicita_documento": boolean,
+  "version_objetivo": "anterior" | "primera" | "otro_documento" | null,
+  "mostrar_version": boolean,
   "alcance_edicion": { "referencia_version_anterior": boolean, "cambios": { "operacion": "sustituir" | "reformular" | "ampliar" | "resumir" | "corregir" | "eliminar" | "mover" | "agregar" | "actualizar", "objetivo": string[], "aspecto": "enunciado" | "opciones" | "clave" | "explicacion" | null, "aspectos": ("enunciado" | "opciones" | "clave" | "explicacion")[] | null, "opciones_protegidas": string[] | null, "opcion": string | null, "valor_anterior": string | null, "valor_nuevo": string | null, "destino": { "antesDe": string } | { "despuesDe": string } | null, "cantidad": number | null, "total": number | null }[] } | null,
   "perfil_contenido": { "tipos": ("factual" | "conceptual" | "tecnico_cientifico" | "evaluacion_con_claves" | "operaciones_verificables" | "creativo_bajo_riesgo")[], "riesgo": "bajo" | "medio" | "alto" } | null,
   "periodo_documento_academico": string | null,
@@ -523,7 +539,8 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
    Las reglas 3 (AJUSTE de fichas y reportes) y 4 (borrador de planeación) tienen prioridad. "formato_documento_activo" solo acompaña a "modifica" o "entrega"; en cualquier otra relación omítelo.
 26. consulta_normativa=true SOLO cuando el mensaje pregunta por el contenido, efectos, requisitos, beneficios, población, plazos, vigencia o aplicabilidad de una publicación oficial CONCRETA: una novedad oficial que ya apareció en la conversación ("¿qué significa la primera novedad?", "¿qué requisitos establece ese acuerdo?", "¿cómo me beneficia?" justo después de una novedad) o una publicación identificable por su nombre o número ("el Programa de Vivienda para el Bienestar del FOVISSSTE", "el acuerdo 16 del ISSSTE", "¿qué dice la Ley de Aguas Nacionales?", "el reglamento de la Escuela Normal"), aunque no haya aparecido antes en la conversación: el servidor la busca primero en la memoria normativa y, si no está, en fuentes oficiales. Va con intencion_principal="conversacion_general"; si el docente pide además generar algo (planeación, documento, registro), esa intención gana. referencia_normativa describe a cuál se refiere: {"tipo":"ordinal","n":N} para "la primera/segunda… novedad o publicación"; {"tipo":"anafora"} para "ese acuerdo", "ese programa", "lo anterior" o una pregunta que continúa la publicación recién tratada; {"tipo":"nombre","texto":"…"} con el nombre o tema mencionado; null si no hay. consulta_normativa=false para: preguntas generales sin una publicación concreta (esas usan requiere_consulta_oficial), datos internos del grupo, documentos del docente y conversación casual. Cuando consulta_normativa=true, requiere_consulta_oficial=false.
 27. PERFIL DEL CONTENIDO: solo cuando el turno pide GENERAR o MODIFICAR contenido educativo (explicación, material, examen, actividad, cuestionario, planeación, documento o una edición del documento activo con relación "modifica"), incluye "perfil_contenido" con las características de lo que se producirá —no las del mensaje— y su riesgo de error; en cualquier otro turno (consultas de datos, conversación breve, entregas o conversiones sin cambios) omítelo. "tipos" (uno o varios): "factual" (hechos, fechas, personajes, lugares, datos), "conceptual" (explicación de conceptos o procesos), "tecnico_cientifico" (fenómenos, propiedades o leyes científicas o técnicas), "evaluacion_con_claves" (reactivos con respuestas o claves), "operaciones_verificables" (cálculos con resultado exacto comprobable), "creativo_bajo_riesgo" (cuentos, dinámicas, juegos, mensajes, sin afirmaciones verificables). "riesgo": "alto" si un error es probable o grave (datos precisos, conceptos científicos o técnicos, claves que califican a los alumnos), "medio" para explicaciones conceptuales generales, "bajo" para contenido creativo u organizativo. Decide por la naturaleza del contenido, nunca por el tema concreto.
-28. solicita_documento=true SOLO cuando el docente pide RECIBIR un documento o material propio para usar o entregar (un examen, una actividad, un cuestionario, una lectura, una rúbrica, un oficio, un citatorio, una planeación…), ya sea nuevo o una nueva versión del documento activo. Omítelo cuando pide explicar, desglosar, orientar, acompañar, opinar, dar ideas o sugerencias, o responder una pregunta, aunque la respuesta sea larga o tenga apartados. Si pide las dos cosas (el material y una explicación), es true.`;
+28. solicita_documento=true SOLO cuando el docente pide RECIBIR un documento o material propio para usar o entregar (un examen, una actividad, un cuestionario, una lectura, una rúbrica, un oficio, un citatorio, una planeación…), ya sea nuevo o una nueva versión del documento activo. Omítelo cuando pide explicar, desglosar, orientar, acompañar, opinar, dar ideas o sugerencias, o responder una pregunta, aunque la respuesta sea larga o tenga apartados. Si pide las dos cosas (el material y una explicación), es true.
+29. OPERACIÓN, OBJETO, FORMATO Y RESTRICCIONES son cosas distintas. La OPERACIÓN es "relacion_documento_activo" (consultar, derivar, crear, modificar o entregar). El FORMATO de archivo que nombre el docente (Word, PDF, PowerPoint, Excel) es solo cómo quiere recibir el resultado: NUNCA decide la operación ("prepárame una hoja basada en la sesión 4 en Word" es "deriva", no "entrega"). "version_objetivo" SOLO cuando el OBJETO de la operación es una versión anterior del documento ("anterior": "la versión anterior", "como estaba antes"; "primera": "la primera versión", "la original") u otro documento anterior de la conversación ("otro_documento": "el documento anterior", "el examen de antes"). Una RESTRICCIÓN o negativa ("sin modificar el original", "no cambies la planeación", "no lo conviertas todavía", "sin regresar a la versión anterior") no es un objeto ni una operación: se respeta y omite "version_objetivo". VERSIONES: volver a usar una versión o documento anterior ("regresa a la versión anterior", "recupera la primera versión", "vuelve al documento anterior") es relación "restaura" con su "version_objetivo" (intención "conversacion_general"); verla es "consulta" con "version_objetivo" y "mostrar_version": true si solo pide verla o mostrarla, u omitido si pide explicarla, analizarla o compararla ("¿qué cambió respecto a la versión anterior?"); modificarla, convertirla o crear algo a partir de ella es "modifica", "entrega" o "deriva" con su "version_objetivo".`;
 
 // Contexto variable del turno (grupo, ciclo, alumnos y últimos turnos):
 // va después del bloque fijo y nunca se cachea.
@@ -767,6 +784,8 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
   if (!(FORMATOS_DOCUMENTO_ACTIVO as readonly unknown[]).includes(r.formato_documento_activo)) r.formato_documento_activo = null;
   if (!(RELACIONES_DOCUMENTO_ACTIVO as readonly unknown[]).includes(r.relacion_documento_activo)) r.relacion_documento_activo = null;
   r.solicita_documento = r.solicita_documento === true;
+  if (!(VERSIONES_OBJETIVO as readonly unknown[]).includes(r.version_objetivo)) r.version_objetivo = null;
+  r.mostrar_version = r.mostrar_version === true && !!r.version_objetivo;
   r.perfil_contenido = perfilValido(r.perfil_contenido);
   r.alcance_edicion = alcanceValido(p.alcance_edicion);
   return r as unknown as ClasificacionNivel0;
@@ -776,7 +795,7 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
 // con el documento activo gobierna las intenciones editar/entregar; la sola
 // existencia de un documento activo nunca convierte un mensaje en edición.
 //   - Sin documento activo: nunca editar ni entregar (→ conversación).
-//   - Relación "nuevo", "deriva", "consulta" o "sin_relacion": nunca editar ni entregar.
+//   - Relación "nuevo", "deriva", "consulta", "restaura" o "sin_relacion": nunca editar ni entregar.
 //   - "modifica" con intención de entregar → editar; "entrega" con intención
 //     de editar → entregar (la relación explícita decide).
 //   - Relación omitida con documento activo: se deriva de la intención.
@@ -796,7 +815,7 @@ function conciliarRelacion(c: ClasificacionNivel0, hayDocumentoActivo: boolean):
     return { clasificacion: { ...c, relacion_documento_activo: null, formato_documento_activo: null }, ajuste: null };
   }
   const relacion = c.relacion_documento_activo ?? (c.intencion_principal === 'editar_documento_activo' ? 'modifica' : c.intencion_principal === 'entregar_documento_activo' ? 'entrega' : 'sin_relacion');
-  if ((relacion === 'nuevo' || relacion === 'deriva' || relacion === 'consulta' || relacion === 'sin_relacion') && esIntencionDocumentoActivo(c.intencion_principal)) return { clasificacion: conversar(relacion), ajuste: `relacion_${relacion}` };
+  if ((relacion === 'nuevo' || relacion === 'deriva' || relacion === 'consulta' || relacion === 'restaura' || relacion === 'sin_relacion') && esIntencionDocumentoActivo(c.intencion_principal)) return { clasificacion: conversar(relacion), ajuste: `relacion_${relacion}` };
   if (relacion === 'modifica' && c.intencion_principal === 'entregar_documento_activo') return { clasificacion: { ...c, intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, relacion_documento_activo: relacion }, ajuste: 'entrega_a_modifica' };
   if (relacion === 'entrega' && c.intencion_principal === 'editar_documento_activo') return { clasificacion: { ...c, intencion_principal: 'entregar_documento_activo', nivel_ejecucion: 1, requiere_ia: false, requiere_contexto_memoria: false, relacion_documento_activo: relacion }, ajuste: 'modifica_a_entrega' };
   const formato = esIntencionDocumentoActivo(c.intencion_principal) ? c.formato_documento_activo : null;

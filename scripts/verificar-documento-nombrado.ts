@@ -13,6 +13,7 @@
 
 // Módulo (no script global): sus nombres no chocan con otros scripts.
 import { readFileSync } from 'node:fs'
+import { esPedidoDocumentoNuevo as esPedidoDocumentoNuevoTexto } from '../lib/asistente/documentos'
 export {}
 
 const PATRON_DOCUMENTO = /^\s*(📋|📊|📝|📨|📄|📖)\s*[A-ZÀ-Ý]/
@@ -186,6 +187,7 @@ async function main() {
     tablas.mensajes_chat.push(p.mensajeAFilaRemota(remoto, DOCENTE_A, { id: `turno-${turnoId}`, rol: 'asistente', texto, creadoEn: Date.now(), ...tarjetas } as never) as unknown as Fila)
     return { turno: { estado: 'completado' as const, requestId: turno.requestId, turnoId, mensajeAsistenteId: `${remoto}:turno-${turnoId}` }, ...(typeof tarjetas.versionDe === 'string' ? { versionDe: tarjetas.versionDe } : {}) }
   }
+  let fallarRestauracion = false
   const motor = {
     establecerHistorial: () => {},
     establecerFuentesReferidas: () => {},
@@ -194,10 +196,42 @@ async function main() {
     // enviarTexto(texto, adjunto, finalizar, esEdicion, adjuntos, canal, turnId, voiceDebug, formato, turno, documentoReferente)
     enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string; documentoTexto: string }, edicion?: boolean, ...resto: unknown[]) => {
       llamadas.push({ texto, finalizar, edicion, ...(resto[6] ? { referente: resto[6] as { id: string; texto: string } } : {}) })
-      if (finalizar || !respuesta) return
+      if (finalizar) return
+      // Restauración decidida por el SERVIDOR (simulación de Nivel0 «restaura»
+      // + selector compartido sobre el historial canónico): sin IA; el
+      // vínculo se guarda con el mensaje del turno y el cliente lo aplica solo
+      // con el turno confirmado.
+      if (/^Regresa (a la versión|al documento) anterior/.test(texto)) {
+        const v = await import('../lib/asistente/versiones')
+        const ref = resto[6] as { id: string; texto: string } | undefined
+        const sel = ref ? v.seleccionarVersionHistorica(chat.mensajes as never, ref.id, ref.texto, { accion: 'restaurar', objetivo: 'anterior', referencia: /documento/.test(texto) ? 'documento' : 'version' }, true) : null
+        // Aclaración con opciones cerradas: guardada con el mensaje del turno
+        // (o el turno falla y no queda nada que continuar).
+        if (sel && 'aviso' in sel && sel.aclaracion) {
+          const turnoA = resto[5] as { requestId: string } | undefined
+          const confirmacion = fallarRestauracion ? { turno: { estado: 'fallido' as const, requestId: turnoA?.requestId ?? 'x', codigoError: 'error_persistencia' } } : await confirmacionDelServidor(chat.conversacionActivaId, turnoA, sel.aviso, { aclaracionVersion: sel.aclaracion })
+          chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: sel.aviso })
+          chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: sel.aviso, ...confirmacion, aclaracionVersion: sel.aclaracion })
+          return
+        }
+        if (sel && 'id' in sel) {
+          const raiz = p.documentoRaizDe(chat.mensajes.find((m) => m.id === sel.id) as never)
+          const textoR = v.confirmacionHistorica('restaurar', 'anterior', sel.distinto)
+          const turnoR = resto[5] as { requestId: string } | undefined
+          // Falla de persistencia: el servidor no guardó el turno (fail-closed).
+          const confirmacion = fallarRestauracion ? { turno: { estado: 'fallido' as const, requestId: turnoR?.requestId ?? 'x', codigoError: 'error_persistencia' } } : await confirmacionDelServidor(chat.conversacionActivaId, turnoR, textoR, { restauraVersion: sel.id, documentoRaizId: raiz })
+          chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: textoR })
+          chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: textoR, ...confirmacion, restauraVersion: sel.id, documentoRaizId: raiz })
+          return
+        }
+      }
+      if (!respuesta) return
       const r = respuesta
       // Edición del referente: el servidor la vincula como versión ([[VERSION_DE]]).
-      const referente = resto[6] as { id: string } | undefined
+      // El referente viaja siempre (contrato documental): la versión solo
+      // existe si el servidor decidió MODIFICARLO; un documento nuevo
+      // (simulación de la decisión de Nivel0 «nuevo») no versiona nada.
+      const referente = esPedidoDocumentoNuevoTexto(texto) ? undefined : resto[6] as { id: string } | undefined
       const confirmacion = await confirmacionDelServidor(chat.conversacionActivaId, resto[5] as { requestId: string } | undefined, r.texto, referente ? { versionDe: referente.id } : {})
       chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: r.texto })
       chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: r.texto, ...confirmacion })
@@ -272,7 +306,31 @@ async function main() {
   const c4 = ultimo()
   verificar(editoCon('Fecha: 12 de mayo') && c4.versionDe === c3.id, '4e. Después, una edición sin nombrar documento trabaja sobre el citatorio elegido')
   await pedir('Regresa a la versión anterior')
-  verificar(llamadas.length === 0 && ultimo().restauraVersion === c3.id && chat.documentoActivo?.id === c3.id, '4f. P2 sigue igual: "Regresa a la versión anterior" restaura la versión anterior del citatorio (no el examen)')
+  verificar(llamadas.length === 1 && ultimo().restauraVersion === c3.id && chat.documentoActivo?.id === c3.id, '4f. P2 decidido por el servidor: "Regresa a la versión anterior" restaura la versión anterior del citatorio (no el examen), confirmada con el turno')
+  fallarRestauracion = true
+  await pedir('Regresa a la versión anterior')
+  fallarRestauracion = false
+  verificar(chat.documentoActivo?.id === c3.id && !ultimo().restauraVersion && /no cambié el documento actual/.test(ultimo().texto) && p.resolverDocumentoVigente(chat.mensajes as never)?.documento.id === c3.id,
+    '4f-2. Restauración que el servidor no guardó: el cliente no la aplica y la respuesta no afirma un cambio (el documento vigente sigue igual)')
+  {
+    // Recuperación de ese turno fallido (con el marcador en su texto crudo, el
+    // peor caso): solo se ofrece reintentar; nunca se aplica ni se muestra.
+    const fallida = ultimo()
+    const pedidoFallido = docente()
+    const requestId = (pedidoFallido.turno as { requestId?: string } | undefined)?.requestId
+    const crudo = `Volví a la versión anterior del documento.\n\n[[RESTAURA_VERSION:${c2.id}|${c1.id}]]`
+    const consultarOriginal = interno.consultarTurno
+    interno.consultarTurno = async () => ({ estado: 'failed', request_id: requestId, texto_parcial: crudo, texto_crudo: crudo, mensaje_asistente_id: null, codigo_error: 'error_persistencia' })
+    await (interno.consultarTurnoPendiente as (r: string) => Promise<void>).call(chat, requestId!)
+    interno.consultarTurno = consultarOriginal
+    const vigenteLocal = p.resolverDocumentoVigente(chat.mensajes as never)?.documento.id
+    chat.guardarInmediatamente()
+    await esperar(2300)
+    const remotosA = (await p.leerMensajesRemotosPorId(DOCENTE_A, await p.idRemotoDe(DOCENTE_A, conv), chat.mensajes.map((m) => m.id))).sort((x, y) => x.creadoEn - y.creadoEn)
+    verificar(!!requestId && chat.documentoActivo?.id === c3.id && vigenteLocal === c3.id && !chat.mensajes.some((m) => m.restauraVersion === c2.id) && !/^Volví/.test(chat.mensajes.find((m) => m.id === fallida.id)?.texto ?? '')
+      && !remotosA.some((m) => m.restauraVersion === c2.id) && p.resolverDocumentoVigente(remotosA as never)?.documento.id === c3.id,
+      '4f-3. Recuperar o reabrir el turno fallido: ni restauración exitosa ni cambio del documento vigente (local ni en Supabase); el marcador del texto crudo se ignora')
+  }
   await pedir('Regresa al citatorio')
   verificar(/Ya estamos trabajando/.test(ultimo().texto) && !docente().documentoDestinoId && chat.documentoActivo?.id === c3.id, '4g. Elegir el documento que ya está activo: solo lo confirma, sin registrar selección')
 
@@ -407,6 +465,45 @@ async function main() {
   const fuenteServicio = readFileSync('lib/asistente/AsistenteService.ts', 'utf-8')
   const tramo = fuenteServicio.slice(fuenteServicio.indexOf('private async atenderDocumentoNombrado('), fuenteServicio.indexOf('private async documentosCompletos('))
   verificar(!/supabase|\.from\(|fetch\(|enviarTexto|clasificar/.test(tramo.slice(0, tramo.indexOf('let documentos = documentosDeConversacion'))), '13f. Sin consultas, llamadas de IA ni resolución paralela en el cliente: solo deja pasar al servidor')
+
+  // ---- 14. Continuación de una aclaración ofrecida por el SERVIDOR ----
+  chat.nuevaConversacion()
+  const conv14 = chat.conversacionActivaId!
+  const ex14 = (await pedir('Hazme un examen de fracciones', { texto: EXAMEN(1) })).m
+  const ci14a = (await pedir('Haz un citatorio para padres', { texto: CITATORIO(10) })).m
+  const ci14b = (await pedir('Agrégale la hora', { texto: CITATORIO(11) })).m
+  verificar(ci14b.versionDe === ci14a.id && chat.documentoActivo?.id === ci14b.id && !!ex14, '14a. Preparación: citatorio v1 → v2 activo y un examen aparte')
+  // (1) Aclaración que el servidor NO guardó: no hay opciones que continuar.
+  fallarRestauracion = true
+  await pedir('Regresa al documento anterior')
+  fallarRestauracion = false
+  const sinGuardar = ultimo()
+  await pedir('La versión anterior')
+  verificar(!sinGuardar.aclaracionVersion && llamadas.length === 1 && chat.documentoActivo?.id === ci14b.id && !chat.mensajes.some((m) => m.restauraVersion),
+    '14b. Aclaración sin confirmar: no se guarda en la burbuja; la respuesta va al servidor como mensaje normal y nada se restaura')
+  // (2) Aclaración guardada pero alterada (versión de OTRO linaje): se rechaza.
+  await pedir('Regresa al documento anterior')
+  const guardada = ultimo()
+  const remotoConv14 = await p.idRemotoDe(DOCENTE_A, conv14)
+  const fila14 = tablas.mensajes_chat.find((f) => f.id === `${remotoConv14}:${guardada.id}`)
+  const original = guardada.aclaracionVersion as { version?: string; otroDocumento?: string; origenId: string } | undefined
+  verificar(!!original && original.version === ci14a.id && original.otroDocumento === ex14.id && JSON.stringify((fila14?.contenido as Record<string, unknown> | undefined)?.aclaracionVersion) === JSON.stringify(original),
+    '14c. Aclaración confirmada: guardada en el mensaje canónico del turno (versión v1 y el otro documento), con sus opciones cerradas')
+  guardada.aclaracionVersion = { ...original!, version: ex14.id }
+  await pedir('La versión anterior')
+  verificar(llamadas.length === 0 && !chat.mensajes.some((m) => m.restauraVersion) && chat.documentoActivo?.id === ci14b.id,
+    '14d. Opción alterada que apunta fuera del linaje del documento: el destino se revalida y se rechaza; nada cambia')
+  // (3) Continuación válida: identidad, linaje y persistencia.
+  await pedir('Regresa al documento anterior')
+  await pedir('La versión anterior')
+  const restaurada = ultimo()
+  verificar(llamadas.length === 0 && restaurada.restauraVersion === ci14a.id && restaurada.documentoRaizId === ci14a.id && chat.documentoActivo?.id === ci14a.id,
+    '14e. Elegir «la versión anterior»: restaura v1 del MISMO documento (raíz y linaje), sin IA ni otro documento')
+  chat.guardarInmediatamente()
+  await esperar(2300)
+  const remotos14 = (await p.leerMensajesRemotosPorId(DOCENTE_A, remotoConv14, chat.mensajes.map((m) => m.id))).sort((a, b) => a.creadoEn - b.creadoEn)
+  verificar(remotos14.some((m) => m.id === restaurada.id && m.restauraVersion === ci14a.id) && p.resolverDocumentoVigente(remotos14 as never)?.documento.id === ci14a.id,
+    '14f. Persistencia: al reabrir (mensajes de Supabase) el documento vigente es la versión restaurada')
 
   if (fallos > 0) {
     console.error(`${fallos} prueba(s) fallaron.`)

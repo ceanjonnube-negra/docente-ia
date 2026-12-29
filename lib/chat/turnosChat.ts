@@ -301,7 +301,17 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     // Comentario de una respuesta compuesta que la ruta separó y difirió (nunca
     // el marcador del texto): con el mensaje, fuera de su texto.
     const comentario = mensaje && typeof contexto.comentario === 'string' && contexto.comentario.trim() ? contexto.comentario.trim().slice(0, MAX_COMENTARIO) : null
-    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length || calidad || comentario ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}), ...(calidad ? { calidad } : {}), ...(comentario ? { comentario } : {}) } : null
+    // Aclaración sobre versiones decidida por el servidor (P2c): con el mensaje.
+    const aclaracionVersion = mensaje && contexto.aclaracionVersion ? contexto.aclaracionVersion : null
+    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length || calidad || comentario || aclaracionVersion ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}), ...(calidad ? { calidad } : {}), ...(comentario ? { comentario } : {}), ...(aclaracionVersion ? { aclaracionVersion } : {}) } : null
+    // Una restauración (o una aclaración) solo existe guardada con el mensaje del
+    // servidor (protocolo 1): sin materialización, el turno falla y nada cambia
+    // (fail-closed; nunca se aplica desde el marcador).
+    const exigeMaterializar = !!(contexto.vinculo && 'restauraVersion' in contexto.vinculo) || !!aclaracionVersion
+    if (exigeMaterializar && (protocolo !== 1 || visible === null)) {
+      await fallar('error_persistencia', crudo, 'restauración o aclaración sin mensaje del servidor')
+      return protocolo === 1 ? marcadorTurno({ estado: 'fallido', requestId, turnoId, codigoError: 'error_persistencia' }) : null
+    }
     // Un borrador de ajuste sin mensaje no se podría aprobar: no es un resultado utilizable.
     if (protocolo === 1 && contexto.ajuste && visible === null) {
       await fallar('error_persistencia', crudo, 'borrador de ajuste sin texto final')

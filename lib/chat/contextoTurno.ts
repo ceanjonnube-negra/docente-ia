@@ -18,7 +18,11 @@ export type AjusteDelTurno = { planeacionId: string; versionBase: number; grupoI
 // Vínculo documental del mensaje del asistente con el documento activo ya
 // validado (como mucho uno): versión nueva o archivo derivado. La raíz la
 // calcula completar_turno_chat desde la identidad persistida del referente.
-export type VinculoDocumental = { versionDe: string } | { documentoOrigenId: string }
+// restauraVersion: restauración de una versión o documento anterior decidida
+// por el servidor (P2c); solo existe si queda persistida con el mensaje.
+export type VinculoDocumental = { versionDe: string } | { documentoOrigenId: string } | { restauraVersion: string }
+// Aclaración sobre versiones (P2c) que el servidor guarda con el mensaje.
+export type AclaracionVersionTurno = { accion: 'consultar' | 'restaurar'; objetivo: 'anterior' | 'primera'; origenId: string; version?: string; otroDocumento?: string; previa?: string; varios?: boolean }
 // identidad: requestId del cliente, id del turno y de su ejecución (para
 // correlacionar la telemetría de uso; nunca contenido).
 export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: string }
@@ -29,7 +33,7 @@ export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: 
 // que aparezca escrita en el texto generado).
 // residuales: defectos objetivos del material DEFINITIVO (después de todas las
 // reparaciones), calculados por la ruta; se guardan con el mensaje.
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; comentario?: string | null; identidad?: IdentidadTurno }
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; comentario?: string | null; aclaracionVersion?: AclaracionVersionTurno | null; identidad?: IdentidadTurno }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -99,6 +103,15 @@ export function diferirComentarioAlTurno(comentario: string | null): boolean {
   const contexto = almacen.getStore()
   if (!contexto) return false
   contexto.comentario = comentario
+  return true
+}
+
+// true: la aclaración sobre versiones queda para completar_turno_chat (con el
+// mensaje); false: no hay turno duradero.
+export function diferirAclaracionVersionAlTurno(aclaracion: AclaracionVersionTurno): boolean {
+  const contexto = almacen.getStore()
+  if (!contexto) return false
+  contexto.aclaracionVersion = aclaracion
   return true
 }
 

@@ -1,12 +1,12 @@
 // scripts/verificar-solicitud-version.ts
 //
-// P2a: solicitudes sobre versiones anteriores de un documento ("regresa al
-// documento anterior", "muéstrame cómo estaba antes", "recupera la
-// primera versión"). detectarSolicitudVersion las reconoce de forma
-// determinista y enviarMensaje las atiende ANTES de la conversión y la
-// edición: responde sin IA, sin generar archivos y sin tocar el documento
-// activo. Conversiones, ediciones y la generación directa (CASO 3)
-// siguen igual.
+// Solicitudes sobre versiones anteriores de un documento ("regresa al
+// documento anterior", "muéstrame cómo estaba antes", "pasa la versión
+// anterior a PDF"). La autoridad es el SERVIDOR (Nivel0 + selector compartido
+// sobre el historial canónico): el cliente ya no las intercepta por palabras;
+// las envía como mensaje normal con el documento activo como referente y no
+// convierte, edita ni restaura nada por su cuenta. detectarSolicitudVersion
+// queda solo para las continuaciones de aclaraciones con opciones cerradas.
 //
 // Sin red, sin credenciales, sin IA. Se ejecuta con
 // `npx tsx scripts/verificar-solicitud-version.ts`.
@@ -185,11 +185,13 @@ async function main() {
     sincronizadaEn: Map<string, number>; abrirConversacion(id: string): void; enviarMensaje(texto: string): Promise<string>; guardarInmediatamente(): void
   }
   const interno = chat as unknown as Record<string, unknown>
-  const llamadas: { texto: string; finalizar?: { tipo: string }; edicion?: boolean }[] = []
+  const llamadas: { texto: string; finalizar?: { tipo: string }; edicion?: boolean; referente?: { id: string } }[] = []
   const motor = {
     establecerHistorial: () => {},
+    establecerFuentesReferidas: () => {},
+    establecerReferentesNormativos: () => {},
     establecerConversacion: () => {},
-    enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string }, edicion?: boolean) => { llamadas.push({ texto, finalizar, edicion }) },
+    enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string }, edicion?: boolean, ...resto: unknown[]) => { llamadas.push({ texto, finalizar, edicion, ...(resto[6] ? { referente: resto[6] as { id: string } } : {}) }) },
   }
   interno.motorTexto = motor
   interno.motor = motor
@@ -210,47 +212,36 @@ async function main() {
   }
   const sinCambios = () => JSON.stringify(chat.documentoActivo) === docAntes && JSON.stringify(chat.mensajes.find((x) => x.id === caso3.id)) === caso3Antes
 
-  const r1 = await pedir('Regresa al documento anterior')
-  verificar(r1.resultado === 'enviado' && llamadas.length === 0 && r1.nuevos.length === 2 && r1.nuevos[0].rol === 'usuario' && r1.nuevos[1].rol === 'asistente' && r1.nuevos[1].texto.startsWith('No hay una versión anterior') && !r1.nuevos[1].archivo, '2a. "Regresa al documento anterior": responde sin IA ni archivo (no se convierte a Word)')
-  verificar(sinCambios(), '2b. El documento activo y el mensaje del documento no cambian')
-  const r2 = await pedir('Muéstrame cómo estaba antes')
-  verificar(llamadas.length === 0 && r2.nuevos[1]?.texto.startsWith('No hay una versión anterior') && sinCambios(), '2c. Consultar (P2c-3, documento sin versiones previas): responde claramente y no cambia nada')
-  const r3 = await pedir('La versión anterior')
-  verificar(llamadas.length === 0 && r3.nuevos[1]?.texto.includes('qué deseas hacer') && sinCambios(), '2d. Ambigua: pide identificar la versión y la intención, sin cambiar nada')
-  const r4 = await pedir('Pasa la versión anterior a PDF')
-  verificar(llamadas.length === 0 && !r4.nuevos.some((x) => x.archivo) && r4.nuevos[1]?.texto.includes('quieres convertir') && sinCambios(), '2e. "Pasa la versión anterior a PDF": no convierte la versión actual')
+  // Al servidor, como mensaje normal: sin conversión ni edición locales y con
+  // el documento activo como referente (el servidor decide sobre su historial).
+  const alServidor = (texto: string) => llamadas.length === 1 && llamadas[0].texto === texto && !llamadas[0].finalizar && !llamadas[0].edicion
+  const frases = ['Regresa al documento anterior', 'Muéstrame cómo estaba antes', 'La versión anterior', 'Pasa la versión anterior a PDF', 'Convierte el documento anterior a Word', 'Corrige el documento anterior']
+  const enviadas: string[] = []
+  for (const frase of frases) {
+    const r = await pedir(frase)
+    if (r.resultado === 'enviado' && alServidor(frase) && llamadas[0].referente?.id === caso3.id && r.nuevos.length === 1 && r.nuevos[0].rol === 'usuario' && sinCambios()) enviadas.push(frase)
+    else console.log('   no enviada al servidor:', frase, JSON.stringify(llamadas), r.nuevos.length)
+  }
+  verificar(enviadas.length === frases.length, `2a. ${frases.length} solicitudes sobre versiones (restaurar, consultar, ambigua, convertir, editar) viajan al servidor con el documento activo como referente; ninguna respuesta ni archivo local`)
+  verificar(sinCambios() && !chat.mensajes.some((x) => x.rol === 'asistente' && x.texto.startsWith('Necesito identificar')), '2b. Antes del resultado del servidor, el documento activo y su mensaje no cambian (el cliente no restaura, convierte ni edita)')
 
-  // Caminos legítimos intactos.
-  await pedir('Pásalo a PDF')
-  verificar(llamadas.length === 1 && llamadas[0].finalizar?.tipo === 'pdf', '2f. "Pásalo a PDF" sigue siendo una conversión')
-  const r7 = await pedir('Convierte el documento anterior a Word')
-  verificar(llamadas.length === 0 && r7.nuevos.length === 2 && !r7.nuevos.some((x) => x.archivo) && r7.nuevos[1].texto.includes('quieres convertir') && sinCambios(), '2g. "Convierte el documento anterior a Word": no convierte el documento vigente ni reutiliza su archivo; pide identificar el referente')
-  const r8 = await pedir('Corrige el documento anterior')
-  verificar(llamadas.length === 0 && r8.nuevos.length === 2 && r8.nuevos[1].texto.includes('quieres modificar') && sinCambios(), '2g2. "Corrige el documento anterior": no edita el documento vigente; pide identificar el referente')
-  await pedir('Convierte el documento a PDF')
-  verificar(llamadas.length === 1 && llamadas[0].finalizar?.tipo === 'pdf', '2g3. "Convierte el documento a PDF" (sin referencia anterior) sigue siendo una conversión')
-  await pedir('Convierte la última versión a PDF')
-  verificar(llamadas.length === 1 && llamadas[0].finalizar?.tipo === 'pdf', '2g4. "Convierte la última versión a PDF" sigue siendo una conversión del vigente')
-  await pedir('Agrégale una conclusión')
-  verificar(llamadas.length === 1 && llamadas[0].edicion === true && !llamadas[0].finalizar, '2h. "Agrégale una conclusión" sigue siendo una edición')
+  // Caminos legítimos: también los decide el servidor (contrato documental).
+  for (const frase of ['Pásalo a PDF', 'Convierte la última versión a PDF', 'Agrégale una conclusión']) {
+    await pedir(frase)
+    verificar(alServidor(frase) && llamadas[0].referente?.id === caso3.id, `2c. "${frase}": al servidor con el referente (Nivel0 decide entrega o modificación)`)
+  }
   chat.documentoActivo = null
   await pedir('Genera directamente un Word con un aviso de excursión')
-  verificar(llamadas.length === 1 && !llamadas[0].finalizar && !llamadas[0].edicion, '2i. La generación directa (CASO 3) sigue yendo al chat normal')
+  verificar(llamadas.length === 1 && !llamadas[0].finalizar && !llamadas[0].edicion, '2d. La generación directa (CASO 3) sigue yendo al chat normal')
   const r5 = await pedir('Recupera la primera versión')
-  verificar(llamadas.length === 0 && r5.nuevos.length === 2 && chat.documentoActivo === null, '2j. Sin documento activo: misma respuesta segura, sin IA y sin fijar ningún documento')
+  verificar(alServidor('Recupera la primera versión') && !llamadas[0].referente && r5.nuevos.length === 1 && chat.documentoActivo === null, '2e. Sin documento activo: al servidor sin referente (responde P2a) y sin fijar ningún documento')
 
-  // Respuesta en curso y persistencia.
+  // Respuesta en curso.
   chat.generando = true
   const r6 = await pedir('Regresa al documento anterior')
   chat.generando = false
-  verificar(r6.resultado === 'no_enviado' && r6.nuevos.length === 0, '2k. Con una respuesta en curso no se agrega nada (protección existente)')
-  const respuestas = chat.mensajes.filter((x) => x.rol === 'asistente' && (x.texto.startsWith('Necesito identificar')))
-  chat.guardarInmediatamente()
-  await esperar(2300)
-  const subidas = escrituras.filter((e) => e.tabla === 'mensajes_chat').flatMap((e) => e.ids ?? [])
-  const X = await p.idRemotoDe(DOCENTE_A, 'conv-x')
-  verificar(respuestas.length >= 4 && respuestas.every((x) => subidas.includes(`${X}:${x.id}`)), '2l. Las respuestas se guardan y se suben como mensajes normales (se sincronizan)')
-  verificar(p.documentoVigente(chat.mensajes as never)?.id === caso3.id, '2m. Las respuestas no son documentos: el documento vigente sigue siendo el mismo')
+  verificar(r6.resultado === 'no_enviado' && r6.nuevos.length === 0 && llamadas.length === 0, '2f. Con una respuesta en curso no se agrega nada (protección existente)')
+  verificar(p.documentoVigente(chat.mensajes as never)?.id === caso3.id, '2g. El documento vigente sigue siendo el mismo')
 
   console.log('')
   if (fallos > 0) {
