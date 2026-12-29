@@ -748,7 +748,9 @@ function referenciaNormativaValida(v: unknown): ClasificacionNivel0['referencia_
 // aclaración: una edición parcial ambigua nunca se vuelve completa).
 const OPERACIONES_EDICION = ['sustituir', 'reformular', 'ampliar', 'resumir', 'corregir', 'eliminar', 'mover', 'agregar', 'actualizar'] as const;
 const ASPECTOS_EDICION = ['enunciado', 'opciones', 'clave', 'explicacion'] as const;
-const ID_UNIDAD = /^(?:documento|S\d{1,3}(?:\.P\d{1,3})?|R\d{1,3}(?:\.clave)?)$/;
+// Sk.Rn: pregunta n de la sección Sk cuando la numeración se reinicia por sección
+// (el mapa lo explica en su leyenda; lectura central en verificacion/reactivos).
+const ID_UNIDAD = /^(?:documento|S\d{1,3}(?:\.P\d{1,3})?|(?:S\d{1,3}\.)?R\d{1,3}(?:\.clave)?)$/;
 export function alcanceValido(v: unknown): AlcanceEdicion | null {
   if (v === null || v === undefined) return null;
   const vacio: AlcanceEdicion = { cambios: [] };

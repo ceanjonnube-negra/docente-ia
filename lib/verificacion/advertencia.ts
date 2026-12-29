@@ -27,25 +27,32 @@ export const DEFECTOS_RESIDUALES = [
   'recurso_ausente',
 ] as const
 export type DefectoResidual = (typeof DEFECTOS_RESIDUALES)[number]
-// reactivo: número del reactivo, o null si el defecto es de todo el material.
-export type Residual = { reactivo: number | null; defecto: DefectoResidual }
+// reactivo: número VISIBLE del reactivo, o null si el defecto es de todo el
+// material. ambito (opcional, migración 20261231000003): la sección numerada
+// que lo contiene (1 = la primera), solo cuando su número se repite en otra
+// sección; sin él, el número identifica al reactivo (contrato anterior).
+export type Residual = { reactivo: number | null; defecto: DefectoResidual; ambito?: number }
+export const mismoResidual = (a: Residual, b: Residual) => a.reactivo === b.reactivo && a.defecto === b.defecto && (a.ambito ?? null) === (b.ambito ?? null)
 export const MAXIMO_RESIDUALES = 60
 
 // Lectura defensiva (misma forma que valida la base): lista cerrada,
-// reactivo 1..99 o null, sin duplicados, acotada.
+// reactivo 1..99 o null, ámbito opcional 1..99 (solo con reactivo), sin
+// duplicados, acotada.
 export function leerResiduales(valor: unknown): Residual[] {
   if (!Array.isArray(valor)) return []
   const vistos = new Set<string>()
   const salida: Residual[] = []
   for (const r of valor) {
     if (!r || typeof r !== 'object') continue
-    const { reactivo, defecto } = r as { reactivo?: unknown; defecto?: unknown }
+    const { reactivo, defecto, ambito } = r as { reactivo?: unknown; defecto?: unknown; ambito?: unknown }
     if (!(DEFECTOS_RESIDUALES as readonly string[]).includes(String(defecto))) continue
     if (!(reactivo === null || (Number.isInteger(reactivo) && (reactivo as number) >= 1 && (reactivo as number) <= 99))) continue
-    const clave = `${reactivo}:${defecto}`
+    const conAmbito = 'ambito' in (r as object)
+    if (conAmbito && (reactivo === null || !Number.isInteger(ambito) || (ambito as number) < 1 || (ambito as number) > 99)) continue
+    const clave = `${reactivo}:${conAmbito ? ambito : '-'}:${defecto}`
     if (vistos.has(clave)) continue
     vistos.add(clave)
-    salida.push({ reactivo: reactivo as number | null, defecto: defecto as DefectoResidual })
+    salida.push({ reactivo: reactivo as number | null, defecto: defecto as DefectoResidual, ...(conAmbito ? { ambito: ambito as number } : {}) })
     if (salida.length >= MAXIMO_RESIDUALES) break
   }
   return salida
@@ -83,25 +90,33 @@ const DEL_MATERIAL: Partial<Record<DefectoResidual, string>> = {
   afirmacion_dudosa: 'hay una afirmación que conviene revisar',
 }
 
+const ORDINALES = ['primera', 'segunda', 'tercera', 'cuarta', 'quinta', 'sexta', 'séptima', 'octava', 'novena', 'décima']
+const ordinalDeSeccion = (k: number) => k <= ORDINALES.length ? `${ORDINALES[k - 1]} sección numerada` : `sección numerada ${k}`
 // Texto de la advertencia a partir de los residuales del servidor (null si
 // no hay ninguno).
 export function advertenciaDeResiduales(residuales: readonly Residual[] | null | undefined): string | null {
   const lista = leerResiduales(residuales ?? [])
-  const porReactivo = new Map<number, string[]>()
+  // Por reactivo: número visible y, si se repite entre secciones, su ámbito
+  // (se nombra por su orden entre las secciones numeradas, sin leer el texto).
+  const porReactivo = new Map<string, string[]>()
+  const etiqueta = new Map<string, { n: number; ambito: number; texto: string }>()
   const material: string[] = []
   for (const r of lista) {
     // La clave incorrecta de un reactivo sin opción correcta ya está dicha.
-    if (r.defecto === 'clave_incorrecta' && lista.some((x) => x.reactivo === r.reactivo && x.defecto === 'sin_opcion_correcta')) continue
+    if (r.defecto === 'clave_incorrecta' && lista.some((x) => x.reactivo === r.reactivo && (x.ambito ?? null) === (r.ambito ?? null) && x.defecto === 'sin_opcion_correcta')) continue
     if (r.reactivo === null) { const d = DEL_MATERIAL[r.defecto]; if (d && !material.includes(d)) material.push(d); continue }
     const d = DEL_REACTIVO[r.defecto]
-    if (d) porReactivo.set(r.reactivo, [...new Set([...(porReactivo.get(r.reactivo) ?? []), d])])
+    const k = `${r.ambito ?? 0}:${r.reactivo}`
+    if (!etiqueta.has(k)) etiqueta.set(k, { n: r.reactivo, ambito: r.ambito ?? 0, texto: r.ambito ? `${r.reactivo} de la ${ordinalDeSeccion(r.ambito)}` : String(r.reactivo) })
+    if (d) porReactivo.set(k, [...new Set([...(porReactivo.get(k) ?? []), d])])
   }
   // Una afirmación que conviene verificar es una INCERTIDUMBRE relevante, no un
   // defecto confirmado: va aparte, sin «Revisa antes de usar».
   const DUDOSA_R = DEL_REACTIVO.afirmacion_dudosa!, DUDOSA_M = DEL_MATERIAL.afirmacion_dudosa!
-  const dudosas = [...porReactivo].filter(([, ds]) => ds.includes(DUDOSA_R)).map(([n]) => n).sort((a, b) => a - b)
-  const defectos = [...porReactivo].map(([n, ds]) => [n, ds.filter((d) => d !== DUDOSA_R)] as const).filter(([, ds]) => ds.length).sort(([a], [b]) => a - b)
-  const partes = [...defectos.map(([n, ds]) => `el reactivo ${n} ${ds.join(' y ')}`), ...material.filter((d) => d !== DUDOSA_M)]
+  const orden = (a: string, b: string) => etiqueta.get(a)!.ambito - etiqueta.get(b)!.ambito || etiqueta.get(a)!.n - etiqueta.get(b)!.n
+  const dudosas = [...porReactivo].filter(([, ds]) => ds.includes(DUDOSA_R)).map(([k]) => k).sort(orden).map((k) => etiqueta.get(k)!.texto)
+  const defectos = [...porReactivo].map(([k, ds]) => [k, ds.filter((d) => d !== DUDOSA_R)] as const).filter(([, ds]) => ds.length).sort(([a], [b]) => orden(a, b))
+  const partes = [...defectos.map(([k, ds]) => `el reactivo ${etiqueta.get(k)!.texto} ${ds.join(' y ')}`), ...material.filter((d) => d !== DUDOSA_M)]
   const duda = dudosas.length ? `Conviene verificar ${dudosas.length === 1 ? `una afirmación del reactivo ${dudosas[0]}` : `afirmaciones de los reactivos ${dudosas.slice(0, -1).join(', ')} y ${dudosas[dudosas.length - 1]}`}: no pude confirmar su exactitud.`
     : material.includes(DUDOSA_M) ? 'Conviene verificar una afirmación del material: no pude confirmar su exactitud.' : ''
   const defecto = partes.length ? `Revisa antes de usar: ${partes.join('; ')}. Puedes pedirme que lo corrija.` : ''

@@ -20,7 +20,7 @@
 // edición completa); dependencia no comprobable → documento vigente intacto.
 
 import { aplicarParches, conservaFuera, huellaDe, validarParches, type Parche, type Rango } from './parches'
-import { type ResolucionPuntaje, racionalDeLectura, cocienteRacional as cocienteRacionalExacto, type SolicitudPuntaje, lineaPuntajeCanonico, modeloDePuntaje, resolverSolicitudPuntaje, valorDeRacional, cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, renglonesDeSolucion, sonIncisosAbiertos, tramosDeReactivos, finEditable, type Reactivo } from '../verificacion/reactivos'
+import { type ResolucionPuntaje, racionalDeLectura, cocienteRacional as cocienteRacionalExacto, type SolicitudPuntaje, lineaPuntajeCanonico, modeloDePuntaje, resolverSolicitudPuntaje, valorDeRacional, cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, renglonesDeSolucion, sonIncisosAbiertos, tramosDeReactivos, finEditable, idDeReactivo, idEnVista, leerIdReactivo, esIdReactivo, esIdClave, numeroUnicoEnDocumento, corresponderReactivos, type Reactivo } from '../verificacion/reactivos'
 import { corregirClave, reescribirClave } from '../verificacion/correccion'
 import { criterioDeDefecto, JERARQUIA_INSTRUCCIONES } from '../verificacion/criterios'
 import { aceptarReparacion, dependenciaDeSustitucion, llamarModeloReparacion, MODELO_REPARACION, opcionesSolicitadas, repararReactivoProgramatico, residualesDe, type DefectoReparable, type ResultadoReparacion } from '../verificacion/reparacion'
@@ -31,7 +31,7 @@ import { costoEstimadoUsd } from '../asistente/telemetriaUso'
 import { afirmacionesDe, senalesDeRevision } from '../acervo/riesgo'
 import type { ContextoEducativo } from '../acervo/evidencia'
 import type { SeleccionConceptual } from '../verificacion/seleccionConceptual'
-import { MAXIMO_RESIDUALES, type Residual } from '../verificacion/advertencia'
+import { MAXIMO_RESIDUALES, mismoResidual, type Residual } from '../verificacion/advertencia'
 
 // ---------- Mapa del documento ----------
 
@@ -43,7 +43,11 @@ export type Unidad = Rango & {
   padre: string | null
   rotulo: string
   rol?: RolSeccion
+  // Reactivo o clave: número VISIBLE y ámbito (sección numerada) que lo
+  // contiene; su id es contextual al snapshot (R<n>, o S<k>.R<n> si el número
+  // se repite en otra sección).
   numero?: number
+  ambito?: number
   // Zonas del reactivo (en modo agrupado: el reactivo y su clave al final).
   // La primera es su tramo COMPLETO editable (tramosDeReactivos: tablas,
   // renglones de respuesta, incisos y recuadros incluidos).
@@ -109,13 +113,16 @@ export function mapaDelDocumento(texto: string): MapaDocumento {
   const zonas = zonasDeReactivos(texto)
   const tramos = tramosDeReactivos(texto, e)
   for (const r of e.reactivos) {
-    const zs = zonas.filter((z) => z.numero === r.numero).map((z) => ({ inicio: z.inicio, fin: finDeContenido(texto, z) }))
+    const zs = zonas.filter((z) => z.id === r.id).map((z) => ({ inicio: z.inicio, fin: finDeContenido(texto, z) }))
     const nucleo = zs[0]
-    const tramo = tramos.find((t) => t.numero === r.numero && t.inicio === r.inicio)
+    const tramo = tramos.find((t) => t.id === r.id && t.inicio === r.inicio)
     if (tramo) zs[0] = { inicio: tramo.inicio, fin: Math.max(nucleo.fin, finEditable(texto, tramo)) }
-    unidades.push({ id: `R${r.numero}`, tipo: 'reactivo', inicio: zs[0].inicio, fin: zs[0].fin, padre: seccionDe(r.inicio), rotulo: rotuloDe(r.enunciado), numero: r.numero, zonas: zs, nucleo })
+    const seccion = seccionDe(r.inicio)
+    const contextual = numeroUnicoEnDocumento(e.reactivos, r.numero) ? null : seccion
+    const id = idDeReactivo(r.numero, contextual)
+    unidades.push({ id, tipo: 'reactivo', inicio: zs[0].inicio, fin: zs[0].fin, padre: seccion, rotulo: rotuloDe(r.enunciado), numero: r.numero, ambito: r.ambito, zonas: zs, nucleo })
     const claves = r.claves.map((c) => ({ inicio: c.inicio, fin: c.fin }))
-    if (claves.length) unidades.push({ id: `R${r.numero}.clave`, tipo: 'clave', inicio: claves[0].inicio, fin: claves[0].fin, padre: `R${r.numero}`, rotulo: rotuloDe(texto.slice(claves[0].inicio, claves[0].fin)), numero: r.numero, zonas: claves })
+    if (claves.length) unidades.push({ id: idDeReactivo(r.numero, contextual, true), tipo: 'clave', inicio: claves[0].inicio, fin: claves[0].fin, padre: id, rotulo: rotuloDe(texto.slice(claves[0].inicio, claves[0].fin)), numero: r.numero, ambito: r.ambito, zonas: claves })
   }
   const rs = e.reactivos
   const enClave = rs.length > 0 && rs.every((r) => r.claves.some((c) => c.seccion === 'clave') && !r.claves.some((c) => c.seccion === 'respuesta'))
@@ -163,6 +170,10 @@ export type ModificacionDocente = { unidad: string; reactivo: number | null; asp
 // transformar (solo ahí se liberan las restricciones de la dependencia).
 export type ZonaPorGenerar = Rango & { unidad: string; operacion: Operacion; aspecto: Aspecto | null; aspectos?: Aspecto[] | null; motivo: 'solicitada' | 'dependencia'; numero?: number; contexto?: Rango; solicitadas?: (Rango & { operacion: Operacion })[] }
 export type PlanEdicion = {
+  // Vista de UNA sección del documento (su numeración es única): todas las
+  // coordenadas y números del plan son de esa vista; huella: la del
+  // documento completo (la del plan es la de la vista).
+  vista?: { inicio: number; fin: number; seccion: string; huella: string }
   huella: string
   // Revisión semántica sobre un material parcial (reactivos generados con su
   // número del documento): se conserva su numeración, no se exige 1..n.
@@ -509,6 +520,39 @@ export function puntajeDeMaterialNuevo(mensaje: string, solicitud: SolicitudPunt
 // conservación explícita y totales que el lector encuentra en el mensaje.
 // porZonas: la revisión semántica (la reparación determinista ya se intentó):
 // siempre zonas por generar, sin los atajos deterministas de corrección.
+// Edición sobre UNA sección cuya numeración se repite en otra: el mismo
+// planificador en la vista de esa sección (allí cada número identifica un solo
+// reactivo); el plan conserva la vista y el ensamblado vuelve a coordenadas del
+// documento. Falla cerrada si el alcance cruza secciones, si cambia la
+// cantidad de preguntas (puntaje y escala del documento quedarían fuera de la
+// vista), si las respuestas viven en otra sección o si hay modificaciones
+// explícitas del docente fuera de la vista.
+function planificarEnVista(texto: string, mapa: MapaDocumento, alcance: AlcanceEdicion, cambios: CambioSolicitado[], ids: string[], opciones: OpcionesPlan): DecisionEdicion {
+  const aclarar = (motivo: string, objetivos: string[] = []): DecisionEdicion => ({ via: 'aclaracion', motivo, objetivos })
+  const leidos = ids.map((id) => leerIdReactivo(id))
+  const secciones = new Set(leidos.map((l) => l?.seccion ?? null))
+  if (leidos.some((l) => !l?.seccion) || secciones.size !== 1) return aclarar('alcance_entre_secciones', ids)
+  const porId = new Map(mapa.unidades.map((u) => [u.id, u]))
+  const inexistentes = [...new Set(ids.filter((id) => !porId.has(id)))]
+  if (inexistentes.length) return aclarar('objetivo_inexistente', inexistentes)
+  if (cambios.some((c) => c.operacion === 'eliminar' || c.operacion === 'agregar' || c.operacion === 'actualizar')) return aclarar('operacion_por_seccion_no_disponible', ids)
+  const seccion = porId.get([...secciones][0]!)
+  if (!seccion || seccion.tipo !== 'seccion' || seccion.rol !== 'reactivos') return aclarar('objetivo_inexistente', ids)
+  if (mapa.unidades.some((u) => u.tipo === 'reactivo' && u.padre === seccion.id && (u.zonas?.length ?? 1) > 1)) return { via: 'documento_vigente', motivo: 'claves_fuera_de_la_seccion' }
+  const vista = { inicio: seccion.inicio, fin: seccion.fin }
+  const modificaciones = opciones.modificaciones ?? []
+  if (modificaciones.some((m) => m.parche.inicio < vista.inicio || m.parche.fin > vista.fin)) return aclarar('alcance_entre_secciones', ids)
+  const parcial = texto.slice(vista.inicio, vista.fin)
+  const enVista = (id: string) => idEnVista(id) ?? id
+  const traducido: AlcanceEdicion = { ...alcance, cambios: cambios.map((c) => ({ ...c, objetivo: c.objetivo.map(enVista), ...(c.destino ? { destino: { ...c.destino, ...(c.destino.antesDe ? { antesDe: enVista(c.destino.antesDe) } : {}), ...(c.destino.despuesDe ? { despuesDe: enVista(c.destino.despuesDe) } : {}) } } : {}) })) }
+  const d = planificarEdicion(parcial, traducido, null, { ...opciones, modificaciones: modificaciones.map((m) => ({ ...m, unidad: enVista(m.unidad), parche: { ...m.parche, inicio: m.parche.inicio - vista.inicio, fin: m.parche.fin - vista.inicio } })) })
+  const aDocumento = (id: string) => { const l = leerIdReactivo(id); return l ? idDeReactivo(l.numero, seccion.id, l.clave) : id }
+  if (d.via === 'aclaracion') return { ...d, objetivos: d.objetivos.map(aDocumento) }
+  if (d.via !== 'parches') return d.via === 'documento_vigente' ? d : aclarar('operacion_por_seccion_no_disponible', ids)
+  return { via: 'parches', plan: { ...d.plan, vista: { ...vista, seccion: seccion.id, huella: mapa.huella } } }
+}
+// Texto sobre el que se planificó (la vista de su sección, o el documento).
+export const textoDeVista = (texto: string, plan: Pick<PlanEdicion, 'vista'>): string => plan.vista ? texto.slice(plan.vista.inicio, plan.vista.fin) : texto
 export type OpcionesPlan = { conservacionExplicita?: boolean; solicitudPuntaje?: SolicitudPuntaje | null; mensaje?: string; porZonas?: boolean; modificaciones?: ModificacionDocente[] }
 export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huellaEsperada: string | null = null, opciones: OpcionesPlan = {}): DecisionEdicion {
   const mapa = mapaDelDocumento(texto)
@@ -517,6 +561,16 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   if (huellaEsperada !== null && huellaEsperada !== mapa.huella) return vigente('snapshot')
   const recibidos = Array.isArray(alcance?.cambios) ? alcance.cambios : []
   if (!recibidos.length || recibidos.some((c) => !c || !OPERACIONES.includes(c.operacion) || !Array.isArray(c.objetivo) || !c.objetivo.length)) return aclarar('sin_objetivo')
+  // Identificadores por sección (S<k>.R<n>): el número se repite en otra
+  // sección; la edición se planifica en la vista de esa sección.
+  const idsDelAlcance = recibidos.flatMap((c) => [...c.objetivo, ...(c.destino?.antesDe ? [c.destino.antesDe] : []), ...(c.destino?.despuesDe ? [c.destino.despuesDe] : [])])
+  if (idsDelAlcance.some((id) => leerIdReactivo(id)?.seccion)) return planificarEnVista(texto, mapa, alcance, recibidos, idsDelAlcance, opciones)
+  // R<n> cuyo número tiene varias preguntas (una por sección): ambiguo.
+  for (const id of idsDelAlcance) {
+    const l = leerIdReactivo(id)
+    const varias = l && !mapa.unidades.some((u) => u.id === id) ? mapa.unidades.filter((u) => u.tipo === (l.clave ? 'clave' : 'reactivo') && u.numero === l.numero) : []
+    if (varias.length > 1) return aclarar('identificador_ambiguo', varias.map((u) => u.id))
+  }
   let cambios = recibidos
   let fusiones: string[] = []
   // Global: UN cambio sobre el documento completo; las demás menciones solo
@@ -629,7 +683,7 @@ export function planificarEdicion(texto: string, alcance: AlcanceEdicion, huella
   // «convierte el ejercicio 2 en una tabla»): la autorización queda limitada a
   // ese reactivo y a ese formato, y abarca su unidad completa.
   const pedido = opciones.mensaje ? formatoSolicitado(opciones.mensaje) : null
-  const sustituidos = [...new Set(cambios.filter((c) => c.operacion === 'sustituir' || c.operacion === 'reformular').flatMap((c) => c.objetivo).filter((o) => /^R\d+$/.test(o)).map((o) => Number(o.slice(1))))]
+  const sustituidos = [...new Set(cambios.filter((c) => c.operacion === 'sustituir' || c.operacion === 'reformular').flatMap((c) => c.objetivo).filter(esIdReactivo).map((o) => leerIdReactivo(o)!.numero))]
   const transformado = pedido && sustituidos.length === 1 && !(opciones.modificaciones ?? []).some((x) => x.unidad === `R${sustituidos[0]}`) ? sustituidos[0] : null
   const delDocente: number[] = []
   for (const c of cambios) {
@@ -1056,6 +1110,18 @@ export function aplicarEdicion(texto: string, plan: PlanEdicion): ResultadoEdici
 // Documento definitivo = ensamblado de los parches autorizados (deterministas
 // y fragmentos de las zonas del plan) sobre el MISMO snapshot, validado.
 export function ensamblarEdicion(texto: string, plan: PlanEdicion, fragmentos: Record<string, string>): ResultadoEdicion {
+  // Plan de una vista: se ensambla y valida en la vista (misma validación) y el
+  // resultado vuelve al documento; fuera de la vista nada cambia.
+  if (plan.vista) {
+    if (huellaDe(texto) !== plan.vista.huella) return { motivo: 'snapshot' }
+    const { vista, ...propio } = plan
+    const r = ensamblarEdicion(texto.slice(vista.inicio, vista.fin), propio, fragmentos)
+    if (!('texto' in r)) return r
+    const final = texto.slice(0, vista.inicio) + r.texto + texto.slice(vista.fin)
+    let residuales: Residual[] = []
+    try { residuales = residualesDe(final) } catch { residuales = [] }
+    return { texto: final, parches: r.parches.map((x) => ({ ...x, inicio: x.inicio + vista.inicio, fin: x.fin + vista.inicio })), residuales }
+  }
   if (huellaDe(texto) !== plan.huella) return { motivo: 'snapshot' }
   if (plan.generar.some((g) => typeof fragmentos[g.unidad] !== 'string') || Object.keys(fragmentos).some((id) => !plan.generar.some((g) => g.unidad === id))) return { motivo: 'zona_faltante' }
   const parches: Parche[] = [...plan.parches, ...plan.generar.map((g) => ({ inicio: g.inicio, fin: g.fin, texto: fragmentos[g.unidad].trim() }))]
@@ -1226,7 +1292,7 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
       // editable; nada del ejercicio anterior queda debajo del nuevo.
       const tf = tramosFinal.find((t) => t.numero === b)
       // (la zona del reactivo conserva su identificador original; su número es el FINAL)
-      const zonaDelReactivo = plan.generar.find((g) => g.numero === b && /^R\d+$/.test(g.unidad))
+      const zonaDelReactivo = plan.generar.find((g) => g.numero === b && esIdReactivo(g.unidad))
       const zonaFinal = zonaDelReactivo ? rangos[zonaDelReactivo.unidad] : undefined
       const completa = !(b in plan.permitidos) || plan.permitidos[b] === null
       if (tf && zonaFinal && completa && finEditable(final, tf) > zonaFinal.fin) return `residuo_de_unidad:reactivo=${b}`
@@ -1333,8 +1399,12 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
 // ---------- Mensajes al docente (sin modelo) ----------
 
 const nombreDe = (id: string, mapa: MapaDocumento): string => {
-  const r = id.match(/^R(\d+)(\.clave)?$/)
-  if (r) return r[2] ? `la respuesta de la pregunta ${r[1]}` : `la pregunta ${r[1]}`
+  const r = leerIdReactivo(id)
+  if (r) {
+    const s = r.seccion ? mapa.unidades.find((x) => x.id === r.seccion) : undefined
+    const de = s ? ` de «${s.rotulo.replace(/^\(sin título\)\s*/, '')}»` : ''
+    return r.clave ? `la respuesta de la pregunta ${r.numero}${de}` : `la pregunta ${r.numero}${de}`
+  }
   const u = mapa.unidades.find((x) => x.id === id)
   const p = id.match(/^S(\d+)\.P(\d+)$/)
   if (p) { const s = mapa.unidades.find((x) => x.id === `S${p[1]}`); return `el párrafo ${p[2]}${s ? ` de «${s.rotulo.replace(/^\(sin título\)\s*/, '')}»` : ''}` }
@@ -1354,6 +1424,9 @@ export function mensajeDeDecision(d: DecisionEdicion, mapa: MapaDocumento): stri
       case 'restricciones_incompatibles': return `Para corregir el error de ${nombreDe(d.objetivos[0] ?? '', mapa)} habría que cambiar alguna de las opciones que pediste conservar. ¿Cuál de ellas puedo modificar?`
       case 'opcion_protegida_inexistente': return `${nombreDe(d.objetivos[0] ?? '', mapa).replace(/^l/, 'L')} no tiene alguna de las opciones que pediste conservar. ¿Cuáles quieres conservar?`
       case 'actualizar_sin_dependencia': return `¿Qué cambio quieres hacer en el documento? Puedo ajustar la numeración, el puntaje y la escala cuando eliminas, mueves o agregas preguntas, pero necesito saber cuál es ese cambio.${resumen}`
+      case 'identificador_ambiguo': return `Hay más de una pregunta con ese número: ${d.objetivos.map((x) => nombreDe(x, mapa)).join(' y ')}. ¿Cuál quieres cambiar?`
+      case 'alcance_entre_secciones': return 'Ese cambio toca preguntas de secciones con numeración propia. ¿Lo hacemos por partes? Dime primero qué sección cambio.'
+      case 'operacion_por_seccion_no_disponible': return 'En un documento cuya numeración se reinicia en cada sección, por ahora solo puedo corregir, reformular, sustituir o mover preguntas dentro de su sección. ¿Qué cambio de ese tipo quieres hacer?'
       case 'operaciones_combinadas': return 'Ese cambio combina operaciones que se afectan entre sí (por ejemplo, mover y eliminar preguntas a la vez). ¿Lo hacemos en dos pasos? Dime cuál va primero.'
       default: {
         const conDefecto = [...new Set(mapa.defectos.map((x) => x.reactivo!))].sort((a, b) => a - b)
@@ -1376,6 +1449,7 @@ export function mensajeDeDecision(d: DecisionEdicion, mapa: MapaDocumento): stri
       case 'sin_reactivos': return `No puedo dejar el documento sin preguntas; ${base}`
       case 'sin_cambios': return 'La pregunta ya está en esa posición; el documento sigue igual.'
       case 'rubrica_sin_dependencias': return `Por ahora no puedo quitar ni mover partes de una rúbrica sin rehacer su escala; ${base}`
+      case 'claves_fuera_de_la_seccion': return `Las respuestas de esa sección están en otra parte del documento y no puedo cambiarlas por separado con seguridad; ${base}`
       case 'cantidad_en_subtitulo': return `Un subtítulo indica cuántas preguntas tiene esa parte y quedaría desactualizado; ${base}`
       default: return `No pude hacer ese cambio sin afectar otras partes del documento, ${base}`
     }
@@ -1395,15 +1469,17 @@ export function mapaCompacto(mapa: MapaDocumento): string {
     let l = `${s.id} «${s.rotulo}»`
     if (s.rol === 'puntaje') l += ' (puntaje/escala)'
     if (s.rol === 'claves') l += ' (respuestas)'
-    if (propios.length) l += ` R${propios[0].numero}–R${propios[propios.length - 1].numero}`
+    if (propios.length) l += ` ${propios[0].id}–${propios[propios.length - 1].id}`
     if (parrafos.length === 1) l += ' (1 párrafo)'
     lineas.push(l)
     if (parrafos.length > 1) parrafos.forEach((p) => lineas.push(`  ${p.id} «${p.rotulo}»`))
-    const marca = (n: number) => { const d = mapa.defectos.filter((x) => x.reactivo === n).map((x) => nombreDefecto(x.defecto)); return d.length ? ` ⚠ ${d.join(', ')}` : '' }
-    if (conRotulos) propios.forEach((r) => lineas.push(`  R${r.numero} «${r.rotulo}»${marca(r.numero!)}`))
-    else propios.filter((r) => marca(r.numero!)).forEach((r) => lineas.push(`  R${r.numero}${marca(r.numero!)}`))
+    // Defectos del reactivo: por número y, si el número se repite, por ámbito.
+    const marca = (u: Unidad) => { const d = mapa.defectos.filter((x) => x.reactivo === u.numero && (x.ambito === undefined ? !leerIdReactivo(u.id)?.seccion : x.ambito === u.ambito)).map((x) => nombreDefecto(x.defecto)); return d.length ? ` ⚠ ${d.join(', ')}` : '' }
+    if (conRotulos) propios.forEach((r) => lineas.push(`  ${r.id} «${r.rotulo}»${marca(r)}`))
+    else propios.filter((r) => marca(r)).forEach((r) => lineas.push(`  ${r.id}${marca(r)}`))
   }
-  if (reactivos.some((r) => mapa.unidades.some((u) => u.id === `R${r.numero}.clave`))) lineas.push('Rn = pregunta completa (enunciado, opciones, respuesta y explicación); Rn.clave = SOLO su respuesta y explicación')
+  if (mapa.unidades.some((u) => u.tipo === 'clave')) lineas.push('Rn = pregunta completa (enunciado, opciones, respuesta y explicación); Rn.clave = SOLO su respuesta y explicación')
+  if (reactivos.some((r) => leerIdReactivo(r.id)?.seccion)) lineas.push('Sk.Rn = pregunta n de la sección Sk (la numeración se reinicia en cada sección)')
   if (mapa.defectos.length) lineas.push('⚠ = posible error detectado por la aplicación en esta versión del documento')
   return lineas.join('\n').slice(0, 2400)
 }
@@ -1413,6 +1489,13 @@ export function mapaCompacto(mapa: MapaDocumento): string {
 // grado, fase) del documento.
 export type ZonaParaPrompt = { id: string; actual: string; contexto: string | null; indicacion: string }
 export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado: string; zonas: ZonaParaPrompt[] } {
+  // Vista de una sección: sus zonas, con el contexto mínimo del documento completo.
+  if (plan.vista) {
+    const { vista, ...propio } = plan
+    const primera = mapaDelDocumento(texto).unidades.find((u) => u.tipo === 'seccion')
+    const encabezado = primera && primera.rol !== 'reactivos' && primera.inicio < vista.inicio ? texto.slice(primera.inicio, Math.min(primera.fin, primera.inicio + 500)).trim() : ''
+    return { encabezado, zonas: zonasParaPrompt(texto.slice(vista.inicio, vista.fin), propio).zonas }
+  }
   const mapa = mapaDelDocumento(texto)
   const primera = mapa.unidades.find((u) => u.tipo === 'seccion')
   const encabezado = primera && primera.rol !== 'reactivos' ? texto.slice(primera.inicio, Math.min(primera.fin, primera.inicio + 500)).trim() : ''
@@ -1500,8 +1583,8 @@ export function zonasParaPrompt(texto: string, plan: PlanEdicion): { encabezado:
       indicacion = `Ajusta estas secciones de puntaje y escala a ${m} reactivos${totalTexto ? ` (total: ${totalTexto} puntos)` : ''}${canonico}, sin huecos ni traslapes y con sus mismos títulos. En ${pedidas.map((u) => `«${u.rotulo}»`).join(' y ')} aplica además la instrucción del maestro (${g.solicitadas.map((q) => q.operacion).join(', ')}); en las demás cambia SOLO las cifras y conserva sus niveles y descripciones.`
     }
     else if (g.motivo === 'dependencia') indicacion = `Ajusta esta sección de puntaje y escala a ${m} reactivos${totalTexto ? ` (total: ${totalTexto} puntos)` : ''}${canonico}: cambia SOLO las cifras para que la escala vaya de 0 al total sin huecos ni traslapes; conserva exactamente sus títulos, sus niveles y las descripciones de cada nivel. No agregues ni quites niveles.`
-    else if (/^R\d+\.clave$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. ${instruccionClave(g)}`
-    else if (/^R\d+$/.test(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. ${instruccionReactivo(g, agrupada)}`
+    else if (esIdClave(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. ${instruccionClave(g)}`
+    else if (esIdReactivo(g.unidad)) indicacion = `${defectoDe(g).trim() ? defectoDe(g).trim() + ' ' : ''}Acción: ${accion(g)}. ${instruccionReactivo(g, agrupada)}`
     else if (/\.P\d+$/.test(g.unidad)) indicacion = `Acción: ${accion(g)}. Escribe el párrafo nuevo.${cantidad}`
     else if (g.unidad.includes('+')) indicacion = `Acción: ${accion(g)}. Escribe estas secciones COMPLETAS, con sus mismos títulos (${g.unidad.split('+').map((id) => `«${mapa.unidades.find((u) => u.id === id)?.rotulo ?? id}»`).join(' y ')}).${cantidad}`
     else indicacion = `Acción: ${accion(g)}. Escribe el contenido nuevo de la sección «${mapa.unidades.find((u) => u.id === g.unidad)?.rotulo ?? g.unidad}», SIN su título (el título se conserva).${cantidad}`
@@ -1883,7 +1966,10 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
   const unidadIntegral = (x: Incidencia): Incidencia => ({ ...x, conceptual: x.conceptual ? { ...x.conceptual, premisa: true } : { razones: [], estado: 'sin_evidencia', evidencias: [], premisa: true, sintetica: true } })
   const todas = integral ? [...priorizadas.map(unidadIntegral), ...reactivosDe(texto).filter((y) => !priorizadas.some((x) => x.numero === y.numero)).map((y) => unidadIntegral({ numero: y.numero, motivo: 'conceptual', defectos: [], senales: [], dependencia: false, precision: null }))] : priorizadas
   if (base.integral) base.integral.unidades = reactivosDe(texto).length
-  const incidencias = o.reactivos ? todas.filter((x) => o.reactivos!.includes(x.numero)) : todas
+  // Un número visible repetido en otra sección no identifica su reactivo: esa
+  // unidad no se revisa (falla cerrada; su detección determinista sigue).
+  const delDocumento = reactivosDe(texto)
+  const incidencias = (o.reactivos ? todas.filter((x) => o.reactivos!.includes(x.numero)) : todas).filter((x) => numeroUnicoEnDocumento(delDocumento, x.numero))
   base.elegibles = incidencias.length
   if (!incidencias.length) return { ...base, ms: Date.now() - t0 }
   const omitir = (x: Incidencia, por: keyof ResultadoRevisionSemantica['omitidos'], causa = '') => { base.omitidos[por]++; base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado: 'omitida', detalle: causa ? `${por}:${causa}` : por }) }
@@ -2152,7 +2238,8 @@ function lineaIntegral(r: ResultadoRevisionSemantica): string {
 //   sin resolver, ya con su número final.
 // Sin duplicados y acotados al máximo de la lista.
 const SEMANTICOS = new Set(['distractor_condicionado', 'afirmacion_dudosa'])
-export function residualesDeEdicion(original: string, final: string, plan: Pick<PlanEdicion, 'reactivos'>, deterministas: Residual[], previos: Residual[], nuevos: Residual[]): Residual[] {
+export function residualesDeEdicion(original: string, final: string, plan: Pick<PlanEdicion, 'reactivos' | 'vista'>, deterministas: Residual[], previos: Residual[], nuevos: Residual[]): Residual[] {
+  if (plan.vista) return residualesDeEdicionEnVista(original, final, plan as Pick<PlanEdicion, 'reactivos'> & { vista: NonNullable<PlanEdicion['vista']> }, deterministas, previos, nuevos)
   const destino = (a: number) => plan.reactivos ? plan.reactivos.mapeo.find(([x]) => x === a)?.[1] ?? null : a
   const ro = reactivosDe(original), rf = reactivosDe(final)
   const opciones = (r: Reactivo | undefined) => (r ? [...r.opciones].map(([l, o]) => `${l})${o.texto.trim()}`).join('\n') : null)
@@ -2167,7 +2254,34 @@ export function residualesDeEdicion(original: string, final: string, plan: Pick<
     return igual ? [{ reactivo: b, defecto: r.defecto }] : []
   })
   const lista = [...deterministas, ...vigentes, ...nuevos]
-  return lista.filter((r, i) => lista.findIndex((x) => x.reactivo === r.reactivo && x.defecto === r.defecto) === i).slice(0, MAXIMO_RESIDUALES)
+  return lista.filter((r, i) => lista.findIndex((x) => mismoResidual(x, r)) === i).slice(0, MAXIMO_RESIDUALES)
+}
+// Edición en la vista de una sección: los deterministas son los del documento
+// final completo; un semántico previo sigue vigente solo si su reactivo tiene
+// correspondencia inequívoca y su zona quedó idéntica; los nuevos (numerados
+// en la vista) se ubican en la sección editada del documento final.
+function residualesDeEdicionEnVista(original: string, final: string, plan: Pick<PlanEdicion, 'reactivos'> & { vista: NonNullable<PlanEdicion['vista']> }, deterministas: Residual[], previos: Residual[], nuevos: Residual[]): Residual[] {
+  const eo = estructuraDe(original), ef = estructuraDe(final)
+  const finVista = plan.vista.fin + (final.length - original.length)
+  const identidad = (rs: Reactivo[], r: Reactivo): Pick<Residual, 'reactivo' | 'ambito'> => numeroUnicoEnDocumento(rs, r.numero) ? { reactivo: r.numero } : { reactivo: r.numero, ambito: r.ambito ?? 1 }
+  const deResidual = (rs: Reactivo[], r: Residual) => rs.find((x) => x.numero === r.reactivo && (r.ambito === undefined ? numeroUnicoEnDocumento(rs, x.numero) : x.ambito === r.ambito))
+  const corr = corresponderReactivos(eo, ef)
+  const zona = (t: string, id: string) => zonasDeReactivos(t).filter((z) => z.id === id).map((z) => t.slice(z.inicio, z.fin).trimEnd()).join('\n')
+  const vigentes = previos.filter((r) => SEMANTICOS.has(r.defecto)).flatMap((r): Residual[] => {
+    if (r.reactivo === null) return [r]
+    const a = deResidual(eo.reactivos, r)
+    const par = a && corr ? corr.pares.find(([x]) => x === a) : undefined
+    if (!a || !par || zona(original, a.id!) !== zona(final, par[1].id!)) return []
+    return [{ ...identidad(ef.reactivos, par[1]), defecto: r.defecto }]
+  })
+  const enVista = ef.reactivos.filter((x) => x.inicio >= plan.vista.inicio && x.inicio < finVista)
+  const ubicados = nuevos.flatMap((r): Residual[] => {
+    if (r.reactivo === null) return [r]
+    const f = enVista.find((x) => x.numero === r.reactivo)
+    return f ? [{ ...identidad(ef.reactivos, f), defecto: r.defecto }] : []
+  })
+  const lista = [...deterministas, ...vigentes, ...ubicados]
+  return lista.filter((r, i) => lista.findIndex((x) => mismoResidual(x, r)) === i).slice(0, MAXIMO_RESIDUALES)
 }
 
 

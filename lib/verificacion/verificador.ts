@@ -217,9 +217,11 @@ function posicionDe(c: Correccion, texto: string, reactivos: Reactivo[]): number
   for (let i = texto.indexOf(c.original); i !== -1; i = texto.indexOf(c.original, i + 1)) posiciones.push(i)
   if (!posiciones.length) return 'no_encontrado'
   if (posiciones.length === 1) return posiciones[0]
-  const r = c.reactivo ? reactivos.find((x) => x.numero === c.reactivo) : undefined
-  if (!r) return 'ambiguo'
-  const dentro = posiciones.filter((i) => tramosDe(r).some(([a, b]) => i >= a && i + c.original.length <= b))
+  // El número que indicó el modelo puede repetirse entre secciones: la
+  // posición vale solo si cae, una sola vez, en uno de esos reactivos.
+  const candidatos = c.reactivo ? reactivos.filter((x) => x.numero === c.reactivo) : []
+  if (!candidatos.length) return 'ambiguo'
+  const dentro = posiciones.filter((i) => candidatos.some((r) => tramosDe(r).some(([a, b]) => i >= a && i + c.original.length <= b)))
   return dentro.length === 1 ? dentro[0] : 'ambiguo'
 }
 
@@ -250,7 +252,7 @@ export function controlar(c: Correccion, texto: string, contexto: { protegidos: 
   if (lugar.reactivo) {
     const antes = evaluarReactivo(lugar.reactivo)
     if (antes.verificable) {
-      const despues = reactivosDe(texto.slice(0, inicio) + c.reemplazo + texto.slice(fin)).find((r) => r.numero === lugar.reactivo!.numero)
+      const despues = reactivosDe(texto.slice(0, inicio) + c.reemplazo + texto.slice(fin)).find((r) => r.id === lugar.reactivo!.id)
       const estado = despues ? evaluarReactivo(despues) : null
       if (!estado?.verificable || estado.problemas.some((p) => !antes.problemas.includes(p))) return 'calculo_inconsistente'
       if (estado.problemas.length < antes.problemas.length) { registro.via = 'calculo'; return [...nombresPropios(c.reemplazo)].some((n) => !contiene(normal(oracionLocal(texto, inicio, fin)), n)) ? 'nombre_sin_evidencia' : null }

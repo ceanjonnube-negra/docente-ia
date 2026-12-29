@@ -239,7 +239,7 @@ type Llamada = { params: { model: string; max_tokens: number; system: string; ou
     const T1 = E('r28-t1-ciencias-fotosintesis-5'), T2 = E('r28-t2-matematicas-proporcionalidad-6'), T3 = E('r28-t3-lenguajes-narrativos-4'), T4 = E('r28-t4-historia-revolucion-5')
     const papeles = (t: string) => renglonesEstructurales(t).filter((r) => t.slice(r.inicio, r.fin).trim())
     // Completo: enunciado, 4 opciones, clave con letra existente y explicación (en línea o en la sección de claves).
-    const completo = (t: string, n: number) => { const rs = estructuraDe(t).reactivos; const ex = renglonesEstructurales(t).filter((x) => x.papel === 'explicacion' && t.slice(x.inicio, x.fin).trim()); return rs.length === n && rs.every((r) => r.opciones.size === 4 && r.claves.some((c) => c.letra && r.opciones.has(c.letra)) && ex.some((x) => x.reactivo === r.numero)) }
+    const completo = (t: string, n: number) => { const rs = estructuraDe(t).reactivos; const ex = renglonesEstructurales(t).filter((x) => x.papel === 'explicacion' && t.slice(x.inicio, x.fin).trim()); return rs.length === n && rs.every((r) => r.opciones.size === 4 && r.claves.some((c) => c.letra && r.opciones.has(c.letra)) && ex.some((x) => x.numero === r.numero)) }
     const lineasDe = (t: string, papel: string) => papeles(t).filter((r) => r.papel === papel).map((r) => t.slice(r.inicio, r.fin))
     verificar(completo(T1, 10) && lineasDe(T1, 'explicacion').length === 10 && lineasDe(T1, 'explicacion').every((l) => l.startsWith('Explicación:')) && !lineasDe(T1, 'enunciado').some((l) => l.startsWith('Explicación:')),
       '10a. T1 (Ciencias): los 10 reactivos completos (enunciado, 4 opciones, clave y explicación); las explicaciones en línea son «explicacion», nunca enunciado')

@@ -145,14 +145,20 @@ export function seleccionConceptual(texto: string, o: { perfil?: PerfilContenido
   const secciones = mapaDelDocumento(texto).unidades.filter((u) => u.tipo === 'seccion')
   const rolEn = (pos: number) => secciones.filter((x) => pos >= x.inicio && pos < x.fin).pop()?.rol ?? null
   // Unidades: reactivos completos y párrafos de prosa con afirmaciones.
-  type Grupo = { id: string; reactivo: number | null; indices: number[] }
+  type Grupo = { id: string; clave?: string; reactivo: number | null; indices: number[] }
+  const idsPorNumero = new Map<number, Set<string>>()
+  for (const r of renglones) if (r.reactivo !== null) idsPorNumero.set(r.numero!, new Set([...(idsPorNumero.get(r.numero!) ?? []), r.reactivo]))
+  const numerosUnicos = new Set([...idsPorNumero].filter(([, ids]) => ids.size === 1).map(([n]) => n))
   const grupos: Grupo[] = []
   let parrafo: Grupo | null = null
   renglones.forEach((r, i) => {
     const linea = lineas[i]
     if (r.reactivo !== null) {
       parrafo = null
-      const g = grupos.find((x) => x.reactivo === r.reactivo) ?? (grupos.push({ id: `R${r.reactivo}`, reactivo: r.reactivo, indices: [] }), grupos[grupos.length - 1])
+      // Un número visible repetido en otra sección no identifica su reactivo:
+      // esa unidad no se selecciona (la revisión semántica falla cerrada).
+      if (!numerosUnicos.has(r.numero!)) return
+      const g = grupos.find((x) => x.clave === r.reactivo) ?? (grupos.push({ id: `R${r.numero}`, clave: r.reactivo, reactivo: r.numero, indices: [] }), grupos[grupos.length - 1])
       if (linea.trim()) g.indices.push(i)
       return
     }

@@ -42,9 +42,9 @@
 import type { ContextoEducativo } from '@/lib/acervo/evidencia'
 import { costoEstimadoUsd } from '@/lib/asistente/telemetriaUso'
 import { explicacionNombraOtraLetra, reemplazar, reescribirClave, type SolicitudReparacion } from './correccion'
-import { AUTOCORRECCION, estructuraDe, recursosReferidosAusentes, racional, auditarReactivos, bloquesDe, palabrasMezcladas, reactivoEnPosicion, zonasDeReactivos, comparacionDe, polaridadDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
+import { AUTOCORRECCION, estructuraDe, numeracionRepetida, numeroUnicoEnDocumento, zonaEnPosicion, recursosReferidosAusentes, racional, auditarReactivos, bloquesDe, palabrasMezcladas, reactivoEnPosicion, zonasDeReactivos, comparacionDe, polaridadDe, cumpleComparacion, DENOMINADOR_CERO, evaluarReactivo, iguales, integridadDe, objetivoDe, objetivoDeIgualdad, operacionBinaria, operacionDe, reactivosDe, resultadosEscritos, unidadComun, valorDe, valorOperacion, type DefectoIntegridad, type OperacionBinaria, type Operando, type Reactivo } from './reactivos'
 import { motivoErrorApi } from './verificador'
-import { advertenciaDeResiduales, DEFECTOS_RESIDUALES, MAXIMO_RESIDUALES, type Residual } from './advertencia'
+import { advertenciaDeResiduales, DEFECTOS_RESIDUALES, MAXIMO_RESIDUALES, mismoResidual, type Residual } from './advertencia'
 
 export const reparacionActiva = (env = process.env) => env.CORRECCION_REPARACION === '1'
 export const MODELO_REPARACION = 'claude-haiku-5-5'
@@ -347,7 +347,7 @@ export function cambiosPorRenglon(antes: string, despues: string): { antes: stri
   return cambios.filter((c) => c.antes.trim())
 }
 
-export type ResultadoIntegridad = { numero: number; defecto: DefectoIntegridad; resultado: 'reparada' | 'residual'; motivo: string }
+export type ResultadoIntegridad = { numero: number; ambito: number; defecto: DefectoIntegridad; resultado: 'reparada' | 'residual'; motivo: string }
 
 // Reactivo «virtual» con un bloque de opciones dado (para evaluarlo sin
 // tocar el texto).
@@ -520,18 +520,21 @@ const ORDEN_INTEGRIDAD: DefectoIntegridad[] = ['bloque_duplicado', 'opcion_autoc
 export function repararIntegridad(texto: string, o: { opcionesEsperadas?: number | null; fase?: number | null; protegidos?: number[] } = {}): { texto: string; resultados: ResultadoIntegridad[] } {
   let actual = texto
   const resultados: ResultadoIntegridad[] = []
-  const repetidos = (t: string) => { const vistos = new Set<number>(); return new Set(reactivosDe(t).map((r) => r.numero).filter((n) => vistos.has(n) || !vistos.add(n))) }
-  // Contenido protegido del docente: su estructura no se repara (queda como aviso).
-  const numeros = [...new Set(reactivosDe(actual).map((r) => r.numero))].filter((n) => !(o.protegidos ?? []).includes(n))
-  // Estructura no confiable: los defectos se registran, nada se modifica.
+  // Contenido protegido del docente: su estructura no se repara (queda como
+  // aviso). Cada reactivo por su identidad interna (ámbito.número): con la
+  // numeración reiniciada entre secciones, ninguno queda sin revisar.
+  const ids = reactivosDe(actual).filter((r) => !(o.protegidos ?? []).includes(r.numero)).map((r) => r.id!)
+  // Estructura no confiable (también con números repetidos entre ámbitos): los
+  // defectos se registran, nada se modifica.
   const confiable = estructuraDe(actual).confiable
-  for (const numero of numeros) {
+  for (const id of ids) {
     for (const defecto of ORDEN_INTEGRIDAD) {
-      const r = reactivosDe(actual).find((x) => x.numero === numero)
-      if (!r || !integridadDe(r, { opcionesEsperadas: o.opcionesEsperadas, numerosRepetidos: repetidos(actual) }).includes(defecto)) continue
+      const r = reactivosDe(actual).find((x) => x.id === id)
+      const numero = r?.numero ?? 0
+      if (!r || !integridadDe(r, { opcionesEsperadas: o.opcionesEsperadas, repetidos: numeracionRepetida(reactivosDe(actual)) }).includes(defecto)) continue
       const intento = !confiable ? { motivo: 'estructura_no_confiable' } : defecto === 'numeracion_duplicada' || defecto === 'cantidad_opciones' || defecto === 'opciones_duplicadas' ? { motivo: 'sin_reparacion_inequivoca' } : repararDefecto(actual, r, defecto, o.fase ?? null)
       const motivo = 'texto' in intento ? aceptarEstructural(actual, intento.texto, numero, defecto) : intento.motivo
-      if ('texto' in intento && !motivo) { actual = intento.texto; resultados.push({ numero, defecto, resultado: 'reparada', motivo: 'validada' }) } else resultados.push({ numero, defecto, resultado: 'residual', motivo: motivo! })
+      if ('texto' in intento && !motivo) { actual = intento.texto; resultados.push({ numero, ambito: r.ambito ?? 1, defecto, resultado: 'reparada', motivo: 'validada' }) } else resultados.push({ numero, ambito: r.ambito ?? 1, defecto, resultado: 'residual', motivo: motivo! })
     }
   }
   // Renglones vacíos consecutivos que dejó una eliminación: uno solo.
@@ -567,18 +570,22 @@ export function residualesDe(texto: string, o: { opcionesEsperadas?: number | nu
   const a = auditarReactivos(texto, o)
   const validos = new Set<string>(DEFECTOS_RESIDUALES)
   const zonas = o.textoMezclado ? zonasDeReactivos(texto) : []
+  // Con el número visible repetido entre secciones, el residual lleva su
+  // ámbito (si no, el contrato de siempre: solo el número).
+  const reactivos = reactivosDe(texto)
+  const deReactivo = (numero: number, ambito: number): Pick<Residual, 'reactivo' | 'ambito'> => numeroUnicoEnDocumento(reactivos, numero) ? { reactivo: numero } : { reactivo: numero, ambito }
   const lista: Residual[] = [
     // Opciones literalmente duplicadas: diagnóstico interno propio, residual
     // existente «opciones_equivalentes» (sin cambio de esquema).
-    ...a.problemas.map((p) => (p.problema === 'opciones_duplicadas' ? { ...p, problema: 'opciones_equivalentes' as const } : p)).filter((p) => validos.has(p.problema) && p.numero >= 1 && p.numero <= 99).map((p) => ({ reactivo: p.numero, defecto: p.problema as Residual['defecto'] })),
+    ...a.problemas.map((p) => (p.problema === 'opciones_duplicadas' ? { ...p, problema: 'opciones_equivalentes' as const } : p)).filter((p) => validos.has(p.problema) && p.numero >= 1 && p.numero <= 99).map((p) => ({ ...deReactivo(p.numero, p.ambito), defecto: p.problema as Residual['defecto'] })),
     ...a.material.filter((m) => validos.has(m)).map((m) => ({ reactivo: null, defecto: m as Residual['defecto'] })),
-    ...(o.textoMezclado ? palabrasMezcladas(texto).map((p) => { const n = reactivoEnPosicion(zonas, p.posicion); return { reactivo: n !== null && n >= 1 && n <= 99 ? n : null, defecto: 'texto_mezclado' as const } }) : []),
+    ...(o.textoMezclado ? palabrasMezcladas(texto).map((p) => { const z = zonaEnPosicion(zonas, p.posicion); return { ...(z && z.numero >= 1 && z.numero <= 99 ? deReactivo(z.numero, z.ambito) : { reactivo: null }), defecto: 'texto_mezclado' as const } }) : []),
     // Defectos que solo confirma una revisión semántica (nunca un marcador léxico).
     ...(o.semantica ?? []).filter((r) => r.defecto === 'afirmacion_dudosa' || r.defecto === 'distractor_condicionado'),
     // Recursos visuales referidos que el material no incluye (estructural).
-    ...recursosReferidosAusentes(texto).filter((x) => x.reactivo >= 1 && x.reactivo <= 99).map((x) => ({ reactivo: x.reactivo, defecto: 'recurso_ausente' as const })),
+    ...recursosReferidosAusentes(texto).filter((x) => x.reactivo >= 1 && x.reactivo <= 99).map((x) => ({ ...deReactivo(x.reactivo, x.ambito), defecto: 'recurso_ausente' as const })),
   ]
-  return lista.filter((r, i) => lista.findIndex((x) => x.reactivo === r.reactivo && x.defecto === r.defecto) === i).slice(0, MAXIMO_RESIDUALES)
+  return lista.filter((r, i) => lista.findIndex((x) => mismoResidual(x, r)) === i).slice(0, MAXIMO_RESIDUALES)
 }
 // Advertencia del texto (servidor y pruebas): misma fuente que la del cliente.
 export const advertenciaMaterial = (texto: string, o: { opcionesEsperadas?: number | null } = {}) => advertenciaDeResiduales(residualesDe(texto, o))

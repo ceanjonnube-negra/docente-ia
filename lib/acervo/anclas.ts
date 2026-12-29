@@ -45,7 +45,10 @@ const MARCAS_CITA = /\s*\[(?:[EC]\d{1,2})(?:\s*[,;]\s*[EC]\d{1,2})*\]/g
 export const normalizarRenglon = (t: string) => t.normalize('NFC').replace(MARCAS_CITA, '').replace(/\s+/g, ' ').trim()
 const huellaDeTexto = (normal: string) => `${VERSION_ANCLA}:${createHash('sha256').update(normal, 'utf8').digest('hex')}`
 
-type Renglon = Rango & { normal: string; visible: string; huella: string | null; reactivo: number | null }
+// reactivo: identidad INTERNA del reactivo que contiene el renglón (ámbito y
+// número; nunca solo el número visible, que puede repetirse entre secciones);
+// numero: su número visible.
+type Renglon = Rango & { normal: string; visible: string; huella: string | null; reactivo: string | null; numero: number | null }
 
 // Renglones del documento con su huella (null: sin contenido suficiente) y su
 // reactivo (null: fuera de los reactivos).
@@ -59,7 +62,8 @@ export function renglonesDe(texto: string): Renglon[] {
     pos = fin + 1
     const c = cabezas.find((x) => x.inicio >= inicio && x.fin <= fin)
     const normal = normalizarRenglon(c ? texto.slice(inicio, c.inicio) + '#' + texto.slice(c.fin, fin) : l)
-    return { inicio, fin, normal, visible: normalizarRenglon(l), huella: palabras(normal).size >= MINIMO_PALABRAS_ANCLA ? huellaDeTexto(normal) : null, reactivo: zonas.find((z) => inicio >= z.inicio && inicio < z.fin)?.numero ?? null }
+    const z = zonas.find((x) => inicio >= x.inicio && inicio < x.fin)
+    return { inicio, fin, normal, visible: normalizarRenglon(l), huella: palabras(normal).size >= MINIMO_PALABRAS_ANCLA ? huellaDeTexto(normal) : null, reactivo: z?.id ?? null, numero: z?.numero ?? null }
   })
 }
 
@@ -133,8 +137,8 @@ export function renglonesEstructurales(texto: string): RenglonEstructural[] {
   for (const r of base) {
     const linea = texto.slice(r.inicio, r.fin)
     const rx = reactivos.find((x) => r.inicio >= x.inicio && r.inicio < x.fin) ?? null
-    const z = rx ? null : zonas.find((x) => r.inicio >= x.inicio && r.inicio < x.fin && reactivos.find((k) => k.numero === x.numero)?.inicio !== x.inicio) ?? null
-    const delReactivo = rx ?? (z ? reactivos.find((k) => k.numero === z.numero) ?? null : null)
+    const z = rx ? null : zonas.find((x) => r.inicio >= x.inicio && r.inicio < x.fin && reactivos.find((k) => k.id === x.id)?.inicio !== x.inicio) ?? null
+    const delReactivo = rx ?? (z ? reactivos.find((k) => k.id === z.id) ?? null : null)
     const enunciado = delReactivo ? unaOracion(sinPrefijos(delReactivo.enunciado)) : ''
     const correcta = delReactivo?.claves.find((c) => c.letra)?.letra?.toLowerCase() ?? null
     const negado = ENUNCIADO_NEGADO.test(enunciado)
@@ -199,7 +203,7 @@ export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: str
   // Valores propios del ejercicio: los que operan dentro del mismo reactivo
   // («$24 ÷ 3 = $8», «40 × 30 ÷ 100 = 12»). Un dato factual (una fecha, una cifra
   // atribuida a la realidad) no opera y se sigue exigiendo en la fuente.
-  const propiosDe = new Map<number, string[]>()
+  const propiosDe = new Map<string, string[]>()
   for (const r of renglones) {
     if (r.reactivo === null) continue
     const l = textoFinal.slice(r.inicio, r.fin)
@@ -248,7 +252,7 @@ export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: str
     // literalmente en el texto de la fuente (p. ej. un PDA citado entre comillas).
     const textoFuente = piezas.get(e.clave)?.fragmento.texto ?? e.respaldo ?? ''
     const conDatos = valida && (datosVerificables(unidad({ e, r })).some((d) => !(r?.reactivo != null && propiosDe.get(r.reactivo)?.includes(d))) || citasTextuales(unidad({ e, r })).some((c) => citaEnFuente(c, textoFuente)))
-    return { ...e, valida, motivo: razon, ancla, papel: r?.papel ?? null, reactivo: r?.reactivo ?? null, ...(conDatos ? { datos: true } : {}), ...(valida && v?.alcance ? { alcance: v.alcance } : {}) }
+    return { ...e, valida, motivo: razon, ancla, papel: r?.papel ?? null, reactivo: r?.numero ?? null, ...(conDatos ? { datos: true } : {}), ...(valida && v?.alcance ? { alcance: v.alcance } : {}) }
   })
   // Una clave con alguna afirmación sin respaldo no se presenta (sin anclas).
   for (const k of fallidas) anclasPorClave.delete(k)
@@ -338,7 +342,7 @@ export function evidenciasDeInspeccion(paginas: { url: string; legible: string }
 }
 
 // Correspondencia de renglones del documento anterior en el nuevo.
-type PlanCorrespondencia = Pick<PlanEdicion, 'huella' | 'parches' | 'generar' | 'reactivos'>
+type PlanCorrespondencia = Pick<PlanEdicion, 'huella' | 'parches' | 'generar' | 'reactivos' | 'vista'>
 const toca = (r: Rango, l: Rango) => (r.fin > r.inicio ? r.inicio < l.fin && r.fin > l.inicio : r.inicio > l.inicio && r.inicio < l.fin)
 
 // Alineación ordenada (subsecuencia común más larga) de los renglones fuera de
@@ -364,13 +368,35 @@ export type ResultadoAnclas = { vigentes: string[]; invalidadas: number; ambigua
 // nuevo. plan: el de la edición parcial que produjo `nuevo` desde `anterior`.
 export function anclasVigentes(anclas: string[], anterior: string, nuevo: string, plan: PlanCorrespondencia | null): ResultadoAnclas {
   if (!anclas.length) return { vigentes: [], invalidadas: 0, ambiguas: 0 }
+  // Plan de UNA sección (vista): las anclas de la vista se evalúan en ella con
+  // el mismo criterio; fuera de la vista el texto queda idéntico, así que un
+  // ancla sobrevive si identifica un solo renglón antes y después, fuera de la
+  // vista en ambos.
+  if (plan?.vista) {
+    if (huellaDe(anterior) !== plan.vista.huella) return { vigentes: [], invalidadas: anclas.length, ambiguas: 0 }
+    const { vista, ...propio } = plan
+    const finNuevo = vista.fin + (nuevo.length - anterior.length)
+    const o = renglonesDe(anterior), n = renglonesDe(nuevo)
+    const co = conteoDe(o), cn = conteoDe(n)
+    const dentro = (h: string) => o.some((r) => r.huella === h && r.inicio >= vista.inicio && r.inicio < vista.fin)
+    const interior = anclasVigentes(anclas.filter(dentro), anterior.slice(vista.inicio, vista.fin), nuevo.slice(vista.inicio, finNuevo), propio)
+    const salida: ResultadoAnclas = { vigentes: [...interior.vigentes], invalidadas: interior.invalidadas, ambiguas: interior.ambiguas }
+    for (const h of anclas.filter((x) => !dentro(x))) {
+      if ((co.get(h) ?? 0) > 1 || (cn.get(h) ?? 0) > 1) { salida.ambiguas++; continue }
+      const j = n.find((r) => r.huella === h)
+      if (j && o.some((r) => r.huella === h) && (j.inicio < vista.inicio || j.inicio >= finNuevo)) salida.vigentes.push(h)
+      else salida.invalidadas++
+    }
+    return salida
+  }
   // Plan de otro snapshot: sin correspondencia demostrable.
   if (plan && huellaDe(anterior) !== plan.huella) return { vigentes: [], invalidadas: anclas.length, ambiguas: 0 }
   const o = renglonesDe(anterior)
   const n = renglonesDe(nuevo)
   const co = conteoDe(o)
   const cn = conteoDe(n)
-  const mapeo = new Map<number, number>(plan?.reactivos?.mapeo ?? [...new Set(o.flatMap((r) => (r.reactivo === null ? [] : [r.reactivo])))].map((k) => [k, k] as [number, number]))
+  // Con plan la numeración es única en lo planificado (mapeo por número visible).
+  const mapeo = new Map<number, number>(plan?.reactivos?.mapeo ?? [...new Set(o.flatMap((r) => (r.numero === null ? [] : [r.numero])))].map((k) => [k, k] as [number, number]))
   // Parche estructural: renumeración de una cabecera o traslado de un reactivo
   // completo (mover) con su mismo contenido; cualquier otro cambia contenido.
   const zonasO = zonasDeReactivos(anterior)
@@ -384,11 +410,11 @@ export function anclasVigentes(anclas: string[], anterior: string, nuevo: string
   // Enunciado (primer renglón del reactivo, sin su número) para la correspondencia sin plan.
   // Contenido completo de cada reactivo (todas sus zonas, sin su número): el
   // contexto del que dependen sus renglones.
-  const contenidos = (rs: Renglon[]) => { const m = new Map<number, string[]>(); for (const r of rs) if (r.reactivo !== null && r.normal) m.set(r.reactivo, [...(m.get(r.reactivo) ?? []), r.normal]); return new Map([...m].map(([k, v]) => [k, v.join('\n')])) }
+  const contenidos = (rs: Renglon[]) => { const m = new Map<string, string[]>(); for (const r of rs) if (r.reactivo !== null && r.normal) m.set(r.reactivo, [...(m.get(r.reactivo) ?? []), r.normal]); return new Map([...m].map(([k, v]) => [k, v.join('\n')])) }
   const ko = contenidos(o)
   const kn = contenidos(n)
-  const mismoContexto = (a: number, b: number | null) => b !== null && ko.get(a) !== undefined && ko.get(a) === kn.get(b)
-  const repetido = (m: Map<number, string>, e: string) => [...m.values()].filter((x) => x === e).length !== 1
+  const mismoContexto = (a: string, b: string | null) => b !== null && ko.get(a) !== undefined && ko.get(a) === kn.get(b)
+  const repetido = (m: Map<string, string>, e: string) => [...m.values()].filter((x) => x === e).length !== 1
   const alineados = plan ? null : alineacion(o, n)
   let invalidadas = 0
   let ambiguas = 0
@@ -404,7 +430,7 @@ export function anclasVigentes(anclas: string[], anterior: string, nuevo: string
     let sobrevive: boolean
     if (plan) {
       if (plan.generar.some((g) => toca(g, l))) sobrevive = false
-      else if (l.reactivo !== null) sobrevive = plan.parches.filter((p) => toca(p, l)).every(estructural) && mapeo.get(l.reactivo) !== undefined && q.reactivo === mapeo.get(l.reactivo) && mismoContexto(l.reactivo, q.reactivo)
+      else if (l.reactivo !== null) sobrevive = plan.parches.filter((p) => toca(p, l)).every(estructural) && mapeo.get(l.numero!) !== undefined && q.numero === mapeo.get(l.numero!) && mismoContexto(l.reactivo, q.reactivo)
       else sobrevive = !plan.parches.some((p) => toca(p, l)) && q.reactivo === null
     } else if (l.reactivo !== null) {
       // El mismo reactivo (contenido completo idéntico y único), en cualquier posición.
@@ -453,7 +479,7 @@ export function heredarFuentes(previas: FuenteConEvidencia[], anterior: string, 
     const { respaldo, anclasConDato, datosEn: _datosEn, ...sinRespaldo } = f
     void _datosEn
     const conDato = anclasConDato ? anclasConDato.filter((a) => r.vigentes.includes(a)) : null
-    const datos = !respaldo ? {} : conDato ? respaldoDeDatos({ anclas: conDato, reactivos: [...new Set(renglonesDe(nuevo).filter((x) => x.huella && conDato.includes(x.huella) && x.reactivo !== null).map((x) => x.reactivo!))] }, r.vigentes) : r.vigentes.length === f.anclas.length ? { respaldo } : {}
+    const datos = !respaldo ? {} : conDato ? respaldoDeDatos({ anclas: conDato, reactivos: [...new Set(renglonesDe(nuevo).filter((x) => x.huella && conDato.includes(x.huella) && x.numero !== null).map((x) => x.numero!))] }, r.vigentes) : r.vigentes.length === f.anclas.length ? { respaldo } : {}
     if (r.vigentes.length) { heredadas.push({ ...sinRespaldo, ...datos, heredada: true, anclas: r.vigentes }); resumen.conservadas++ }
     else if (f.tipo === 'acervo' && pertinentes?.has(`${f.identidad}@${f.pagina ?? ''}`)) { heredadas.push({ ...sinRespaldo, heredada: true, anclas: [] }); resumen.conservadas++ }
     else resumen.retiradas++

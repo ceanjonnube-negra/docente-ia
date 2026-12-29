@@ -225,8 +225,24 @@ export function polaridadDe(enunciado: string): Polaridad {
 const segunPolaridad = (letras: readonly string[], cumplen: readonly string[], polaridad: Polaridad) => (polaridad === 'negativa' ? letras.filter((l) => !cumplen.includes(l)) : [...cumplen])
 
 export type Clave = { letra: string | null; valor: string; inicio: number; fin: number; seccion: 'respuesta' | 'clave' }
+// Identidad estructural de un elemento numerado, en cinco aspectos separados:
+//   - numero: la numeración VISIBLE («3.»); no identifica por sí sola;
+//   - ambito: la sección estructural que lo contiene (1 = la primera sección
+//     con elementos numerados); la numeración es única DENTRO de su ámbito;
+//   - id: identidad INTERNA del snapshot («ámbito.número», con «.k» para la
+//     k-ésima repetición real); nunca es permanente entre versiones;
+//   - papel: 'evaluable' si su forma lo muestra (opciones, respuesta o clave,
+//     espacio para responder, casillas, tabla, operación verificable);
+//     'indeterminado' si la forma no lo distingue (instrucción, pregunta oral
+//     o abierta, consigna): nunca se excluye de la evaluación por ello;
+//   - inicio/fin: su posición en el documento.
+// Los opcionales faltan solo en reactivos construidos fuera del lector.
+export type PapelReactivo = 'evaluable' | 'indeterminado'
 export type Reactivo = {
   numero: number
+  ambito?: number
+  id?: string
+  papel?: PapelReactivo
   inicio: number
   fin: number
   enunciado: string
@@ -296,7 +312,13 @@ export const ES_PUNTAJE = /puntaje|puntuaci[oó]n|calificaci[oó]n|escala|valora
 export type TipoSeccion = 'encabezado' | 'reactivos' | 'claves' | 'puntaje' | 'otra'
 // subtitulos: posiciones de los subtítulos internos (p. ej. «PARTE 2» en la clave).
 export type Seccion_ = { tipo: TipoSeccion; titulos: string[]; inicio: number; fin: number; subtitulos: number[] }
-export type Estructura = { reactivos: Reactivo[]; secciones: Seccion_[]; confiable: boolean; motivo: string | null }
+// ambitos: secciones con elementos numerados, en orden (ámbito k = ambitos[k - 1]).
+// confiable: lectura inequívoca Y cada número VISIBLE identifica un solo
+// reactivo del documento. Con la numeración reiniciada entre ámbitos (legítima,
+// sin defecto) el motivo es 'numeracion_por_ambito': los consumidores que
+// modifican por número quedan cerrados; la edición por ámbito usa su vista.
+export type Ambito = { ambito: number; titulo: string; inicio: number; fin: number }
+export type Estructura = { reactivos: Reactivo[]; secciones: Seccion_[]; ambitos: Ambito[]; confiable: boolean; motivo: string | null }
 const PREFIJO_CLAVE_EN_SECCION = /^(?:[✅✔️☑️]\s*)?(?:respuesta|clave|soluci[oó]n)/i
 function esRenglonDeClave(linea: string, reactivos: Reactivo[]): boolean {
   const m = linea.match(RENGLON_CLAVE)
@@ -458,6 +480,10 @@ function leerEstructura(texto: string, jerarquia: JerarquiaNumeracion | null): E
   // ¿Las claves de la sección llevan rótulo («Pregunta 1 —»)? null hasta la primera.
   let rotuloDeClaves: boolean | null = null
   let clavesHuerfanas = 0
+  // Claves de la sección de claves, asignadas al terminar (con todos los
+  // ámbitos conocidos): grupo = subtítulo interno o reinicio de la numeración.
+  const pendientesClave: { numero: number; clave: Clave; seccion: number; grupo: number; titulo: string; candidatos: Reactivo[] }[] = []
+  let grupoClaves = 0, ultimaClave = 0, tituloGrupo = ''
   // Tras un renglón vacío, el reactivo sigue si continúa con una opción, su
   // respuesta o su explicación rotulada (p. ej. «1. 3/4 − 1/8 = ___» ⏎ ⏎
   // «Respuesta: …»), o si aún no tiene opciones y sus opciones llegan antes
@@ -495,9 +521,10 @@ function leerEstructura(texto: string, jerarquia: JerarquiaNumeracion | null): E
       // Subtítulo de la sección de claves: lo que sigue son claves.
       if (enClaves && !esTituloDeClaves(linea) && !ES_PUNTAJE.test(linea)) {
         const siguiente = lineas.slice(i + 1).find((l) => l.trim() && !(esTitulo(l) && !NUMERADO.test(l)))
-        if (siguiente !== undefined && esRenglonDeClave(siguiente, reactivos)) { const s = secciones[secciones.length - 1]; s.titulos.push(linea.trim()); s.subtitulos.push(inicio); continue }
+        if (siguiente !== undefined && esRenglonDeClave(siguiente, reactivos)) { const s = secciones[secciones.length - 1]; s.titulos.push(linea.trim()); s.subtitulos.push(inicio); grupoClaves++; ultimaClave = 0; tituloGrupo = linea.trim(); continue }
       }
       enClaves = esTituloDeClaves(linea)
+      if (enClaves) { grupoClaves = 0; ultimaClave = 0; tituloGrupo = linea.trim() }
       rotuloDeClaves = null
       abrir(enClaves ? 'claves' : ES_PUNTAJE.test(linea) ? 'puntaje' : 'otra', linea, inicio)
       continue
@@ -513,12 +540,21 @@ function leerEstructura(texto: string, jerarquia: JerarquiaNumeracion | null): E
       const esCabecera = !!crudo && (separado || PREFIJO_CLAVE_EN_SECCION.test(crudo[2].trim()) || claveDe(crudo[2], 0, 0, 'clave').letra !== null) && (rotuloDeClaves === null || !!rotulo === rotuloDeClaves)
       const m = esCabecera ? crudo : null
       if (m && rotuloDeClaves === null) rotuloDeClaves = !!rotulo
-      const destino = m ? reactivos.find((r) => r.numero === Number(m[1])) : undefined
-      if (m && destino) destino.claves.push(claveDe(m[2], inicio, fin, 'clave'))
+      const candidatos = m ? reactivos.filter((r) => r.numero === Number(m[1])) : []
+      if (m && candidatos.length) {
+        const numero = Number(m[1])
+        if (numero <= ultimaClave) grupoClaves++
+        ultimaClave = numero
+        pendientesClave.push({ numero, clave: claveDe(m[2], inicio, fin, 'clave'), seccion: secciones.length - 1, grupo: grupoClaves, titulo: tituloGrupo, candidatos })
+      }
       else if (m && esRenglonDeClave(`${m[1]}. ${m[2]}`, [{ numero: Number(m[1]) } as Reactivo])) clavesHuerfanas++
       continue
     }
     const n = linea.match(NUMERADO)
+    // En una sección de puntaje, «Reactivo 7: 2 puntos» REFIERE a un reactivo
+    // que ya existe (como una clave en su sección): es parte del puntaje, no
+    // un elemento nuevo.
+    if (n && secciones[secciones.length - 1].tipo === 'puntaje' && reactivos.some((r) => r.numero === Number(n[1]))) { if (actual) { actual.fin = inicio; actual = null }; continue }
     const padre = n ? jerarquia?.subordinados.get(i) : undefined
     if (n && padre !== undefined) {
       // Elemento de una serie subordinada (lista, columna de relación, pasos,
@@ -566,16 +602,136 @@ function leerEstructura(texto: string, jerarquia: JerarquiaNumeracion | null): E
     const vigente = actual.opciones.get(ultima.letra)
     if (vigente && vigente.inicio === ultima.inicio) { vigente.texto = ultima.texto; vigente.fin = fin }
   }
-  // El encabezado termina donde empieza el primer reactivo (si está en él).
+  // Ámbitos: secciones con elementos numerados, en orden de aparición.
+  const ambitos: Ambito[] = []
+  const indiceDeSeccion = (pos: number) => { let k = 0; for (let j = 0; j < secciones.length; j++) if (secciones[j].inicio <= pos) k = j; return k }
+  const ambitoDeSeccion = new Map<number, number>()
+  for (const r of reactivos) {
+    const k = indiceDeSeccion(r.inicio)
+    if (!ambitoDeSeccion.has(k)) { ambitoDeSeccion.set(k, ambitos.length + 1); ambitos.push({ ambito: ambitos.length + 1, titulo: secciones[k].titulos[0] ?? '', inicio: secciones[k].inicio, fin: secciones[k].fin }) }
+    r.ambito = ambitoDeSeccion.get(k)!
+  }
+  // Identidad interna (ámbito.número; «.k» en la k-ésima repetición real) y papel.
+  const veces = new Map<string, number>()
+  let repetidaEnAmbito = false
+  for (const r of reactivos) {
+    const k = `${r.ambito}.${r.numero}`
+    const n = (veces.get(k) ?? 0) + 1
+    veces.set(k, n)
+    if (n > 1) repetidaEnAmbito = true
+    r.id = n > 1 ? `${k}.${n}` : k
+    r.papel = formaEvaluable(texto, r) ? 'evaluable' : 'indeterminado'
+  }
+  // Claves de la sección de claves: un número que identifica un solo reactivo
+  // va a él; repetido entre ámbitos, a su ámbito solo si la correspondencia es
+  // inequívoca — el subtítulo del grupo nombra un único ámbito candidato, o los
+  // grupos (subtítulos o reinicios) coinciden uno a uno, en orden, con los
+  // ámbitos previos. Si no, la clave es ambigua: nunca se asigna por suposición.
+  let clavesAmbiguas = 0
+  for (const e of pendientesClave) {
+    if (e.candidatos.length === 1) { e.candidatos[0].claves.push(e.clave); continue }
+    const porTitulo = e.candidatos.filter((r) => mismoTitulo(e.titulo, ambitos[r.ambito! - 1].titulo))
+    if (porTitulo.length === 1) { porTitulo[0].claves.push(e.clave); continue }
+    const propias = pendientesClave.filter((x) => x.seccion === e.seccion)
+    const grupos = [...new Set(propias.map((x) => x.grupo))]
+    const previos = [...new Set(reactivos.filter((r) => r.inicio < secciones[e.seccion].inicio).map((r) => r.ambito!))]
+    const unoAUno = grupos.length === previos.length && grupos.every((g, k) => propias.filter((x) => x.grupo === g).every((x) => x.candidatos.some((r) => r.ambito === previos[k])))
+    const destino = unoAUno ? e.candidatos.find((r) => r.ambito === previos[grupos.indexOf(e.grupo)]) : undefined
+    if (destino) destino.claves.push(e.clave)
+    else clavesAmbiguas++
+  }
   const numeros = reactivos.map((r) => r.numero)
   const hayClaves = secciones.some((s) => s.tipo === 'claves')
-  const motivo = new Set(numeros).size !== numeros.length ? 'numeracion_duplicada'
+  const motivo = repetidaEnAmbito ? 'numeracion_duplicada'
     : clavesHuerfanas ? 'claves_sin_reactivo'
+    : clavesAmbiguas ? 'claves_ambiguas'
     : hayClaves && reactivos.some((r) => r.opciones.size >= 2 && !r.claves.length) ? 'reactivo_sin_clave'
+    : new Set(numeros).size !== numeros.length ? 'numeracion_por_ambito'
     : null
-  return { reactivos, secciones, confiable: !motivo, motivo }
+  return { reactivos, secciones, ambitos, confiable: !motivo, motivo }
+}
+
+// Forma evaluable de un elemento numerado (solo su estructura, sin palabras
+// clave): opciones, respuesta o clave, operación escrita o verificable (una
+// cifra suelta —«5 minutos»— no lo es),
+// espacio para responder, casillas o tabla en su tramo leído.
+function formaEvaluable(texto: string, r: Reactivo): boolean {
+  if (r.apariciones?.length || r.claves.length || r.operaciones.length || operacionDe(r.enunciado)) return true
+  return texto.slice(r.inicio, r.fin).split('\n').some((l) => ESPACIO_RESPUESTA.test(l) || l.includes('|') || CASILLA.test(l))
+}
+// Mismo título de sección (subtítulo de la clave frente al título del ámbito):
+// las palabras de uno contenidas, completas y en orden, en las del otro.
+const palabrasDeTitulo = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+function mismoTitulo(a: string, b: string): boolean {
+  const x = palabrasDeTitulo(a), y = palabrasDeTitulo(b)
+  if (!x || !y) return false
+  return ` ${y} `.includes(` ${x} `) || ` ${x} `.includes(` ${y} `)
 }
 export const reactivosDe = (texto: string): Reactivo[] => estructuraDe(texto).reactivos
+
+// ---------- Identificadores estructurales (construcción, lectura y comparación) ----------
+// Identificador CONTEXTUAL de un reactivo en el mapa del snapshot vigente:
+// «R<n>» cuando su número visible es único en el documento (todos los
+// históricos sin reinicio conservan exactamente su identificador) y
+// «S<k>.R<n>» cuando el número se repite en otra sección (S<k>: la sección del
+// mapa que lo contiene). Nunca es una identidad permanente entre versiones.
+const ID_REACTIVO = /^(?:(S\d{1,3})\.)?R(\d{1,3})(\.clave)?$/
+export type IdReactivoLeido = { seccion: string | null; numero: number; clave: boolean }
+export function leerIdReactivo(id: string): IdReactivoLeido | null {
+  const m = ID_REACTIVO.exec(id)
+  return m ? { seccion: m[1] ?? null, numero: Number(m[2]), clave: !!m[3] } : null
+}
+export const esIdReactivo = (id: string) => { const l = leerIdReactivo(id); return !!l && !l.clave }
+export const esIdClave = (id: string) => !!leerIdReactivo(id)?.clave
+export const numeroUnicoEnDocumento = (reactivos: readonly Pick<Reactivo, 'numero'>[], numero: number) => reactivos.filter((r) => r.numero === numero).length === 1
+export function idDeReactivo(numero: number, seccion: string | null, clave = false): string {
+  return `${seccion ? `${seccion}.` : ''}R${numero}${clave ? '.clave' : ''}`
+}
+// El mismo identificador en la vista de su sección (donde el número es único).
+export function idEnVista(id: string): string | null {
+  const l = leerIdReactivo(id)
+  return l ? idDeReactivo(l.numero, null, l.clave) : null
+}
+
+// Correspondencia de reactivos entre dos versiones, inequívoca o null:
+//   - con la numeración visible única en ambas, por número (como siempre);
+//   - si no, por ámbito: cada ámbito se identifica por su título, que debe ser
+//     único y no vacío en cada versión; dentro del ámbito, por número. Una
+//     sección movida conserva su correspondencia; una agregada o eliminada
+//     deja sus reactivos sin pareja. Títulos repetidos o ausentes, o una
+//     repetición real del número: null (falla cerrada, nunca se supone).
+export type Correspondencia = { pares: [Reactivo, Reactivo][]; soloAntes: Reactivo[]; soloDespues: Reactivo[] }
+export function corresponderReactivos(antes: Pick<Estructura, 'reactivos' | 'ambitos'>, despues: Pick<Estructura, 'reactivos' | 'ambitos'>): Correspondencia | null {
+  const unica = (rs: readonly Reactivo[]) => new Set(rs.map((r) => r.numero)).size === rs.length
+  const clave = (e: Pick<Estructura, 'ambitos'>, r: Reactivo): string | null => {
+    const titulo = palabrasDeTitulo(e.ambitos[(r.ambito ?? 1) - 1]?.titulo ?? '')
+    return titulo ? `${titulo}#${r.numero}` : null
+  }
+  const modo = unica(antes.reactivos) && unica(despues.reactivos) ? 'numero' : 'ambito'
+  const indice = (e: Pick<Estructura, 'reactivos' | 'ambitos'>): Map<string, Reactivo> | null => {
+    if (modo === 'ambito') {
+      const titulos = e.ambitos.map((a) => palabrasDeTitulo(a.titulo))
+      if (titulos.some((t) => !t) || new Set(titulos).size !== titulos.length) return null
+    }
+    const m = new Map<string, Reactivo>()
+    for (const r of e.reactivos) {
+      const k = modo === 'numero' ? String(r.numero) : clave(e, r)
+      if (k === null || m.has(k)) return null
+      m.set(k, r)
+    }
+    return m
+  }
+  const ia = indice(antes), id = indice(despues)
+  if (!ia || !id) return null
+  const pares: [Reactivo, Reactivo][] = []
+  for (const [k, r] of ia) { const d = id.get(k); if (d) pares.push([r, d]) }
+  return { pares, soloAntes: [...ia].filter(([k]) => !id.has(k)).map(([, r]) => r), soloDespues: [...id].filter(([k]) => !ia.has(k)).map(([, r]) => r) }
+}
+// Título visible del ámbito de un reactivo (para nombrarlo cuando su número se repite).
+export function tituloDeAmbito(texto: string, ambito: number): string | null {
+  const t = estructuraDe(texto).ambitos[ambito - 1]?.titulo
+  return t ? t.replace(/^[^\p{L}\p{N}]+/u, '').replace(/[:\s]+$/, '').trim() || null : null
+}
 
 // Renglones de SOLUCIÓN (contenido para el docente): «Respuesta correcta: …»,
 // «Respuestas correctas:», «Solución(es):», «Solucionario», «Clave(s) de
@@ -642,7 +798,14 @@ export function bloquesDe(r: Reactivo): NonNullable<Reactivo['apariciones']>[] {
   return bloques
 }
 const textoComparable = (t: string) => plano(t).normalize('NFC').toLowerCase().replace(/\s+/g, ' ').replace(/\s*([/*÷+-])\s*/g, '$1').replace(/[\s.;,]+$/, '').trim()
-export function integridadDe(r: Reactivo, o: { opcionesEsperadas?: number | null; numerosRepetidos?: ReadonlySet<number> } = {}): DefectoIntegridad[] {
+// Numeración repetida DENTRO de un ámbito (un reinicio entre secciones es
+// legítimo): claves «ámbito.número» que aparecen más de una vez.
+export const claveDeNumeracion = (r: Pick<Reactivo, 'numero' | 'ambito'>) => `${r.ambito ?? 1}.${r.numero}`
+export function numeracionRepetida(reactivos: readonly Reactivo[]): Set<string> {
+  const vistos = new Set<string>()
+  return new Set(reactivos.map(claveDeNumeracion).filter((k) => vistos.has(k) || !vistos.add(k)))
+}
+export function integridadDe(r: Reactivo, o: { opcionesEsperadas?: number | null; repetidos?: ReadonlySet<string> } = {}): DefectoIntegridad[] {
   const defectos = new Set<DefectoIntegridad>()
   const apariciones = r.apariciones ?? []
   const bloques = bloquesDe(r)
@@ -665,7 +828,7 @@ export function integridadDe(r: Reactivo, o: { opcionesEsperadas?: number | null
     const textos = [...r.opciones.values()].map((x) => textoComparable(x.texto)).filter(Boolean)
     if (new Set(textos).size !== textos.length) defectos.add('opciones_duplicadas')
   }
-  if (o.numerosRepetidos?.has(r.numero)) defectos.add('numeracion_duplicada')
+  if (o.repetidos?.has(claveDeNumeracion(r))) defectos.add('numeracion_duplicada')
   if (o.opcionesEsperadas && r.opciones.size >= 2 && !sonIncisosAbiertos(r) && !defectos.has('bloque_duplicado') && new Set(letras).size !== o.opcionesEsperadas) defectos.add('cantidad_opciones')
   return [...defectos]
 }
@@ -673,15 +836,18 @@ export function integridadDe(r: Reactivo, o: { opcionesEsperadas?: number | null
 // Zona de cada reactivo: su bloque y, si existe, su explicación en la
 // sección de claves (desde su renglón de clave hasta la clave siguiente).
 // Sirve para ubicar un fragmento en su reactivo.
-export function zonasDeReactivos(texto: string): { numero: number; inicio: number; fin: number }[] {
+// Cada zona lleva la identidad de su reactivo (id interno y ámbito), además
+// de su número visible.
+export type ZonaReactivo = { numero: number; id: string; ambito: number; inicio: number; fin: number }
+export function zonasDeReactivos(texto: string): ZonaReactivo[] {
   const { reactivos, secciones } = estructuraDe(texto)
-  const zonas = reactivos.map((r) => ({ numero: r.numero, inicio: r.inicio, fin: r.fin }))
-  const claves = reactivos.flatMap((r) => r.claves.filter((c) => c.seccion === 'clave').map((c) => ({ numero: r.numero, inicio: c.inicio }))).sort((a, b) => a.inicio - b.inicio)
+  const zonas: ZonaReactivo[] = reactivos.map((r) => ({ numero: r.numero, id: r.id!, ambito: r.ambito!, inicio: r.inicio, fin: r.fin }))
+  const claves = reactivos.flatMap((r) => r.claves.filter((c) => c.seccion === 'clave').map((c) => ({ numero: r.numero, id: r.id!, ambito: r.ambito!, inicio: c.inicio }))).sort((a, b) => a.inicio - b.inicio)
   // La explicación de una clave llega hasta la clave siguiente o el fin de su
   // sección de claves (nunca abarca el puntaje u otra sección posterior).
   // Un subtítulo interno («PARTE 2») tampoco pertenece a la explicación anterior.
   const finDeSeccion = (pos: number) => { const s = secciones.find((x) => x.tipo === 'claves' && pos >= x.inicio && pos < x.fin); return Math.min(s?.fin ?? texto.length, ...(s?.subtitulos.filter((p) => p > pos) ?? [])) }
-  claves.forEach((c, i) => zonas.push({ numero: c.numero, inicio: c.inicio, fin: Math.min(claves[i + 1]?.inicio ?? texto.length, finDeSeccion(c.inicio)) }))
+  claves.forEach((c, i) => zonas.push({ numero: c.numero, id: c.id, ambito: c.ambito, inicio: c.inicio, fin: Math.min(claves[i + 1]?.inicio ?? texto.length, finDeSeccion(c.inicio)) }))
   return zonas
 }
 // Tramo COMPLETO de cada reactivo (fuente común de paginación y edición): el
@@ -695,7 +861,7 @@ export function zonasDeReactivos(texto: string): { numero: number; inicio: numbe
 //     prosa finales posteriores a su tramo leído (un cierre o una indicación
 //     general sin título); null si no hay. La edición no los toma como parte
 //     del reactivo (se conservan); la paginación los mantiene juntos.
-export type TramoReactivo = { numero: number; inicio: number; fin: number; cierre: number | null }
+export type TramoReactivo = { numero: number; id: string; ambito: number; inicio: number; fin: number; cierre: number | null }
 const TITULO_VISIBLE = /^\s*(?:#{1,6}\s|[\p{Extended_Pictographic}])/u
 export const esTituloVisible = (l: string) => TITULO_VISIBLE.test(l) || (/[A-ZÁÉÍÓÚÑ]{4}/.test(l) && l.trim() === l.trim().toUpperCase() && !/[?¿]/.test(l) && l.trim().length < 70)
 // Bloque con espacio o material del ejercicio (no prosa de cierre): renglones
@@ -725,7 +891,7 @@ export function tramosDeReactivos(texto: string, estructura: Pick<ReturnType<typ
     let cierre: number | null = null
     const ultimo = !ordenados[k + 1] || (!!seccion && ordenados[k + 1].inicio >= seccion.fin)
     if (ultimo) for (let i = bloques.length - 1; i >= 0 && !MATERIAL_DE_EJERCICIO.test(texto.slice(bloques[i].inicio, bloques[i].fin)); i--) cierre = bloques[i].inicio
-    return { numero: r.numero, inicio: r.inicio, fin, cierre }
+    return { numero: r.numero, id: r.id ?? `${r.ambito ?? 1}.${r.numero}`, ambito: r.ambito ?? 1, inicio: r.inicio, fin, cierre }
   })
 }
 // Recursos visuales que un reactivo afirma INCLUIR en el material y que su
@@ -750,8 +916,8 @@ const AFIRMA_INCLUIR = new RegExp(String.raw`(?<![\p{L}])(?:(?:l[ao]s?|el|est[ae
 const RECURSO_EXTERNO = /\b(?:libros?|p[aá]ginas?|revistas?|peri[oó]dicos?|internet|pizarr[oó]n|pizarra|carteles?|pantalla|proyect\w*|tu\s+maestr[oa]|el\s+maestr[oa]|la\s+maestra|tu\s+cuaderno|tu\s+entorno|a\s+tu\s+alrededor)\b/iu
 const PRODUCE_EL_ALUMNO = /\b(?:dibuja|dibujen|dibujar|traza|trazar|ilustra|ilustren|colorea|representa\s+con\s+un\s+dibujo)\b/iu
 const PRESENTE = /!\[[^\]]*\]\([^)]+\)|<img\b/i
-export function recursosReferidosAusentes(texto: string, estructura: Pick<ReturnType<typeof estructuraDe>, 'reactivos' | 'secciones'> = estructuraDe(texto)): { reactivo: number; referencia: string }[] {
-  const ausentes: { reactivo: number; referencia: string }[] = []
+export function recursosReferidosAusentes(texto: string, estructura: Pick<ReturnType<typeof estructuraDe>, 'reactivos' | 'secciones'> = estructuraDe(texto)): { reactivo: number; ambito: number; referencia: string }[] {
+  const ausentes: { reactivo: number; ambito: number; referencia: string }[] = []
   for (const t of tramosDeReactivos(texto, estructura)) {
     const tramo = texto.slice(t.inicio, t.fin)
     if (PRESENTE.test(tramo)) continue
@@ -769,7 +935,7 @@ export function recursosReferidosAusentes(texto: string, estructura: Pick<Return
       const elementos = clasificarRenglones(tramo.slice(desde)).filter((x) => x.clase === 'letra' || x.clase === 'numerado' || x.clase === 'casilla')
       const descritos = elementos.filter((x) => x.contenido.replace(/^\(?[a-eA-E][).]\s*|^\(\s*\)\s*|_{2,}|\.{3,}/g, ' ').trim().split(/\s+/).filter((w) => /\p{L}/u.test(w)).length >= 3)
       if (descritos.length >= 2) continue
-      ausentes.push({ reactivo: t.numero, referencia: m[0].trim() })
+      ausentes.push({ reactivo: t.numero, ambito: t.ambito, referencia: m[0].trim() })
       break
     }
   }
@@ -796,6 +962,7 @@ export function patronesDeOpciones(texto: string): { claves: Record<string, numb
   return { claves, racha, correctaMasLarga, total }
 }
 export const reactivoEnPosicion = (zonas: ReturnType<typeof zonasDeReactivos>, pos: number) => zonas.find((z) => pos >= z.inicio && pos < z.fin)?.numero ?? null
+export const zonaEnPosicion = (zonas: ReturnType<typeof zonasDeReactivos>, pos: number) => zonas.find((z) => pos >= z.inicio && pos < z.fin) ?? null
 
 // Palabras con letras latinas mezcladas con letras de otro alfabeto
 // (cirílico, griego, armenio): «subliман», «αgua». Exige al menos 3 letras
@@ -884,8 +1051,8 @@ export function distractoresCondicionados(r: Reactivo): SenalCondicionada[] {
 }
 // Señales semánticas deterministas del material (NO son defectos comprobados
 // ni se muestran como advertencia): solo en enunciados afirmativos.
-export function senalesSemanticas(texto: string): { reactivo: number; senal: 'distractor_condicionado'; tipo: SenalCondicionada['tipo'] }[] {
-  return reactivosDe(texto).filter((r) => polaridadDe(r.enunciado) === 'afirmativa').flatMap((r) => distractoresCondicionados(r).map((x) => ({ reactivo: r.numero, senal: 'distractor_condicionado' as const, tipo: x.tipo })))
+export function senalesSemanticas(texto: string): { reactivo: number; ambito: number; senal: 'distractor_condicionado'; tipo: SenalCondicionada['tipo'] }[] {
+  return reactivosDe(texto).filter((r) => polaridadDe(r.enunciado) === 'afirmativa').flatMap((r) => distractoresCondicionados(r).map((x) => ({ reactivo: r.numero, ambito: r.ambito ?? 1, senal: 'distractor_condicionado' as const, tipo: x.tipo })))
 }
 
 export type Problema = DefectoIntegridad | 'clave_incorrecta' | 'multiples_correctas' | 'sin_opcion_correcta' | 'opciones_equivalentes' | 'respuesta_incorrecta' | 'procedimiento_incorrecto' | 'operacion_incorrecta' | 'respuesta_inconsistente_con_operacion'
@@ -1587,7 +1754,8 @@ export function coherenciaDelMaterial(texto: string, reactivos: number): { incoh
 export type Auditoria = {
   reactivos: number
   verificables: number
-  problemas: { numero: number; problema: Problema }[]
+  // numero: visible; ambito: su sección (la numeración es única dentro de ella).
+  problemas: { numero: number; ambito: number; problema: Problema }[]
   operaciones: { verificadas: number; incorrectas: number }
   calidad: Observacion[]
   material: Incoherencia[]
@@ -1595,17 +1763,16 @@ export type Auditoria = {
 }
 export function auditarReactivos(texto: string, o: { opcionesEsperadas?: number | null } = {}): Auditoria {
   const reactivos = reactivosDe(texto)
-  const vistos = new Set<number>()
-  const numerosRepetidos = new Set(reactivos.map((r) => r.numero).filter((n) => vistos.has(n) || !vistos.add(n)))
+  const repetidos = numeracionRepetida(reactivos)
   // Igualdades explícitas en TODA la zona de cada reactivo (bloque y su
   // explicación en la clave): una demostrablemente falsa es operacion_incorrecta.
   const zonas = zonasDeReactivos(texto)
-  const igualdades = new Map<number, { verificadas: number; incorrectas: number }>()
-  for (const z of zonas) { const g = igualdadesDe(texto.slice(z.inicio, z.fin)); const prev = igualdades.get(z.numero) ?? { verificadas: 0, incorrectas: 0 }; igualdades.set(z.numero, { verificadas: prev.verificadas + g.verificadas, incorrectas: prev.incorrectas + g.incorrectas.length }) }
+  const igualdades = new Map<string, { verificadas: number; incorrectas: number }>()
+  for (const z of zonas) { const g = igualdadesDe(texto.slice(z.inicio, z.fin)); const prev = igualdades.get(z.id) ?? { verificadas: 0, incorrectas: 0 }; igualdades.set(z.id, { verificadas: prev.verificadas + g.verificadas, incorrectas: prev.incorrectas + g.incorrectas.length }) }
   const estados = reactivos.map((r) => {
     const e = evaluarReactivo(r)
-    const extra: Problema[] = integridadDe(r, { ...o, numerosRepetidos }).filter((d) => d === 'cantidad_opciones' || d === 'numeracion_duplicada')
-    if (igualdades.get(r.numero)?.incorrectas) extra.push('operacion_incorrecta')
+    const extra: Problema[] = integridadDe(r, { ...o, repetidos }).filter((d) => d === 'cantidad_opciones' || d === 'numeracion_duplicada')
+    if (igualdades.get(r.id!)?.incorrectas) extra.push('operacion_incorrecta')
     return extra.length ? { ...e, problemas: [...new Set([...e.problemas, ...extra])] } : e
   })
   const coherencia = coherenciaDelMaterial(texto, estados.length)
@@ -1613,7 +1780,7 @@ export function auditarReactivos(texto: string, o: { opcionesEsperadas?: number 
   return {
     reactivos: estados.length,
     verificables: estados.filter((e) => e.verificable).length,
-    problemas: estados.flatMap((e) => e.problemas.map((problema) => ({ numero: e.numero, problema }))),
+    problemas: estados.flatMap((e, i) => e.problemas.map((problema) => ({ numero: e.numero, ambito: reactivos[i].ambito ?? 1, problema }))),
     operaciones: estados.reduce((t, e) => ({ verificadas: t.verificadas + e.operaciones.verificadas, incorrectas: t.incorrectas + e.operaciones.incorrectas }), { verificadas: 0, incorrectas: 0 }),
     calidad: observarClaves(estados, conOpciones.length ? conOpciones[Math.floor(conOpciones.length / 2)] : 4),
     material: coherencia.incoherencias,

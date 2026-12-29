@@ -32,7 +32,7 @@ import { lineaSeleccionConceptual, seleccionConceptual } from '@/lib/verificacio
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
 import { datosNuevosSinRespaldo, modeloRevisionIntegral, revisionIntegralActiva, semanticaActiva } from '@/lib/verificacion/verificador'
-import { lecturaPuntaje, modeloDePuntaje, patronesDeOpciones, reactivosDe, seccionDePuntaje, senalesSemanticas, solicitudDePuntaje, tramosDeReactivos, zonasDeReactivos } from '@/lib/verificacion/reactivos'
+import { esIdReactivo, leerIdReactivo, lecturaPuntaje, modeloDePuntaje, patronesDeOpciones, reactivosDe, seccionDePuntaje, senalesSemanticas, solicitudDePuntaje, tramosDeReactivos, zonasDeReactivos } from '@/lib/verificacion/reactivos'
 import { conTituloDeMaterial, encabezadoDeMaterial } from '@/lib/asistente/encabezadoMaterial'
 import { aplicarParches as aplicarParchesTexto, huellaDe, validarParches as validarParchesTexto } from '@/lib/chat/parches'
 import { ajustarCitas, correccionActiva, corregirEscalaExamen, corregirMaterial, corregirPuntaje, lineaCorreccion } from '@/lib/verificacion/correccion'
@@ -81,7 +81,7 @@ import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacio
 import { instruccionComplementoOficial, lineaPoliticaFuentes, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
 import { agruparClavesDelExamen, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
-import { LIMITES_INTEGRAL, lineasTrazaIntegral, ensamblarEdicion, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
+import { LIMITES_INTEGRAL, lineasTrazaIntegral, ensamblarEdicion, textoDeVista, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
@@ -1743,7 +1743,9 @@ ${partes.claves}` : partes.reactivos
     if (plan.generar.length) {
       const separados = separarZonas(generado, plan)
       if ('motivo' in separados) { console.log(`[EDICION] rechazado zonas=${plan.generar.map((g) => g.unidad).join(',')} motivo=${separados.motivo} salida=${usoDelTurno.salida} ms=${Date.now() - t0}`); return separados }
-      const consolidados = await consolidarReactivosGenerados(documento, plan, separados.fragmentos, o)
+      // Plan de una sección (vista): los reactivos generados se consolidan con
+      // la numeración de esa vista; el ensamblado vuelve al documento completo.
+      const consolidados = await consolidarReactivosGenerados(textoDeVista(documento, plan), plan, separados.fragmentos, o)
       if ('motivo' in consolidados) return consolidados
       fragmentos = consolidados.fragmentos
       semanticos = consolidados.residualesSemanticos ?? []
@@ -1792,7 +1794,7 @@ ${partes.claves}` : partes.reactivos
       return [...porZonas].filter((a) => !base || base.includes(a))
     }
     // Reactivo del docente en una sustitución de UN reactivo: va en ese lugar.
-    const sustituido = plan.cambios.length === 1 && plan.cambios[0].operacion === 'sustituir' && plan.cambios[0].objetivo.length === 1 ? Number(plan.cambios[0].objetivo[0].match(/^R(\d+)$/)?.[1]) : NaN
+    const sustituido = plan.cambios.length === 1 && plan.cambios[0].operacion === 'sustituir' && plan.cambios[0].objetivo.length === 1 ? (esIdReactivo(plan.cambios[0].objetivo[0]) ? leerIdReactivo(plan.cambios[0].objetivo[0])!.numero : NaN) : NaN
     const destinoDocente = reactivosDelDocente?.length === 1 && Number.isInteger(sustituido) ? [sustituido] : undefined
     const consolidado = await consolidarMaterial(material, 'parcial', { tipo: null, reparar: o.reparar, latir: o.latir, residuales: false, permitidos, docente: destinoDocente })
     if (consolidado.docenteSinAplicar) return { motivo: 'contenido_docente_no_aplicable' }

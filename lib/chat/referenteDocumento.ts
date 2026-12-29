@@ -34,7 +34,7 @@ import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidenci
 import { conEvidencia, leerFuentesConfirmadas, type FuenteConEvidencia, type FuenteConfirmada } from '../asistente/fuentesConfirmadas'
 import { leerCalidad, type CalidadEntrega } from '../verificacion/avisosCalidad'
 import { extraerFuentesConfirmadas } from '../asistente/textoFinalChat'
-import { iguales, racionalDeLectura, escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
+import { iguales, racionalDeLectura, escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, corresponderReactivos, numeroUnicoEnDocumento, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 import { aplicarParches } from './parches'
 import { encabezadoDeMaterial, renglonDeEncabezado } from '../asistente/encabezadoMaterial'
 import { mapaCompacto, mapaDelDocumento, type Aspecto, type ModificacionDocente } from './edicionParcial'
@@ -285,14 +285,17 @@ export function resultadoEdicionReferente(generado: string, referente: Referente
 // canonico: contexto educativo canónico del turno; si existe, el documento
 // anterior debe declarar un contexto compatible (si no se puede demostrar, no
 // se hereda): la coincidencia textual sola no basta.
-// Cada reactivo anterior (con su clave y su explicación) idéntico en el nuevo.
+// Cada reactivo anterior (con su clave y su explicación) idéntico en el nuevo,
+// por correspondencia inequívoca (número, o ámbito y número si la numeración
+// se reinicia entre secciones); sin correspondencia demostrable: no conservado.
 export function reactivosConservados(anterior: string, nuevo: string): boolean {
-  const za = zonasDeReactivos(anterior)
-  if (!za.length) return false
-  const zn = zonasDeReactivos(nuevo)
-  const zona = (t: string, zs: typeof za, n: number) => zs.filter((z) => z.numero === n).map((z) => t.slice(z.inicio, z.fin).trim()).join('\n')
-  const numeros = [...new Set(za.map((z) => z.numero))]
-  return !numeros.some((n) => zona(anterior, za, n) !== zona(nuevo, zn, n))
+  const ea = estructuraDe(anterior)
+  if (!ea.reactivos.length) return false
+  const corr = corresponderReactivos(ea, estructuraDe(nuevo))
+  if (!corr || corr.soloAntes.length) return false
+  const za = zonasDeReactivos(anterior), zn = zonasDeReactivos(nuevo)
+  const zona = (t: string, zs: typeof za, id: string) => zs.filter((z) => z.id === id).map((z) => t.slice(z.inicio, z.fin).trim()).join('\n')
+  return corr.pares.every(([a, d]) => zona(anterior, za, a.id!) === zona(nuevo, zn, d.id!))
 }
 export function contenidoConservado(anterior: string, nuevo: string, canonico: ContextoEducativo | null = null): boolean {
   if (!reactivosConservados(anterior, nuevo)) return false
@@ -835,6 +838,8 @@ export function modificacionesDelMensaje(mensaje: string, documento: string, obj
     const k = Number.isInteger(numero) ? numero : objetivo.reactivo ?? null
     const r = k !== null ? reactivos.find((x) => x.numero === k) : undefined
     if (k !== null && !r) return { ambigua: 'reactivo_inexistente' }
+    // «La pregunta 3» con una pregunta 3 en más de una sección: ambiguo (nunca se elige una).
+    if (k !== null && !numeroUnicoEnDocumento(reactivos, k)) return { ambigua: 'reactivo_ambiguo' }
     const destino = (d: string) => (r ? `r${r.numero}.${d}` : d)
     // (Un valor igual al vigente también se registra: queda PROTEGIDO de
     // cualquier reparación automática.)
