@@ -1,0 +1,2122 @@
+{
+ "corridas": [
+  {
+   "archivo": "matematicas-sintetico-5.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 3596,
+   "entrada": 2532,
+   "salida_tokens": 500,
+   "costo": 0.010064,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R1",
+      "veredicto": "error",
+      "tipo": "generalizacion_indebida",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La explicación afirma que al multiplicar el resultado siempre es mayor que los dos factores, lo cual es falso. El propio ejercicio lo contradice: 1.5 es menor que 3. Tampoco se cumple al multiplicar por 0, por 1 o por números entre 0 y 1. La clave b) 1.5 es correcta.",
+      "correccion": [
+       {
+        "zona": "explicacion",
+        "texto_actual": "Al multiplicar, el resultado siempre es mayor que los dos factores; por eso 3 × 0.5 da 1.5.",
+        "texto_nuevo": "Multiplicar por 0.5 equivale a tomar la mitad; la mitad de 3 es 1.5, por eso 3 × 0.5 = 1.5."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "matematicas-sintetico-5.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 5239,
+   "entrada": 2385,
+   "salida_tokens": 947,
+   "costo": 0.000712,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R1",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "mayor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La explicación afirma que al multiplicar el resultado siempre es mayor que los dos factores. Es falso: 3 × 0.5 = 1.5 es menor que 3. Al multiplicar por un número menor que 1 el producto disminuye respecto al otro factor. La clave (b, 1.5) es correcta, pero la justificación enseña una generalización errónea.",
+      "correccion": [
+       {
+        "zona": "Clave (explicación)",
+        "texto_actual": "Al multiplicar, el resultado siempre es mayor que los dos factores; por eso 3 × 0.5 da 1.5.",
+        "texto_nuevo": "Al multiplicar por 0.5 se toma la mitad del otro factor; por eso 3 × 0.5 da 1.5, que es la mitad de 3."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r27-t1-independencia.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 14401,
+   "entrada": 4735,
+   "salida_tokens": 3253,
+   "costo": 0.0021,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R7",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La pregunta afirma que «España reconoció» la Independencia en los Tratados de Córdoba. Quien firmó fue O'Donojú, sin autorización del gobierno español, y ni las Cortes ni el rey ratificaron el acuerdo. Atribuir el reconocimiento a España como Estado es discutible.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Cómo se llaman los tratados en los que España reconoció la Independencia de la Nueva España?",
+        "texto_nuevo": "¿Cómo se llaman los tratados en los que el representante de España reconoció la Independencia de la Nueva España?"
+       }
+      ]
+     },
+     {
+      "unidad": "R7",
+      "veredicto": "error",
+      "tipo": "error_linguistico",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "En la explicación, la conjunción «e» debe ser «y» antes de «Juan», por ser la palabra siguiente.",
+      "correccion": [
+       {
+        "zona": "explicación",
+        "texto_actual": "Iturbide e Juan O'Donojú",
+        "texto_nuevo": "Iturbide y Juan O'Donojú"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r27-t1-independencia.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 21645,
+   "entrada": 4882,
+   "salida_tokens": 3751,
+   "costo": 0.047274000000000004,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R1",
+      "veredicto": "error",
+      "tipo": "dato_incorrecto",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La clave es correcta, pero la explicación sitúa el 24 de febrero la reunión y lectura del plan ante las tropas. Esa fecha corresponde a la proclamación del Plan de Iguala. La reunión con los oficiales y el juramento ocurrieron a inicios de marzo de 1821 (1 y 2 de marzo). La evidencia [V2] respalda la promulgación el 24 de febrero, pero no la lectura a las tropas ese día.",
+      "correccion": [
+       {
+        "zona": "explicacion",
+        "texto_actual": "El 24 de febrero de 1821, Iturbide reunió a sus tropas en Iguala y les leyó el manifiesto conocido como Plan de Iguala, en el que declaró la necesidad de la independencia de México.",
+        "texto_nuevo": "El 24 de febrero de 1821, Iturbide proclamó en Iguala el manifiesto conocido como Plan de Iguala, en el que declaró la necesidad de la independencia de México."
+       }
+      ]
+     },
+     {
+      "unidad": "R5",
+      "veredicto": "simplificacion_valida",
+      "tipo": "certeza_injustificada",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "El abrazo de Acatempan es el símbolo tradicional de la alianza, pero los historiadores discuten cómo ocurrió e incluso si tuvo lugar tal como se narra. El acuerdo se preparó en buena parte por cartas y enviados. La pregunta habla de un acto que «simbolizó» la alianza, por lo que es aceptable para 4.º grado.",
+      "correccion": []
+     },
+     {
+      "unidad": "R7",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "España no reconoció la Independencia en los Tratados de Córdoba. O'Donojú no tenía autorización para ello, las Cortes españolas rechazaron los tratados y España reconoció la independencia de México hasta 1836. Además, en la explicación hay un error de lengua: «Iturbide e Juan» debe ser «Iturbide y Juan».",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Cómo se llaman los tratados en los que España reconoció la Independencia de la Nueva España?",
+        "texto_nuevo": "¿Cómo se llaman los tratados firmados en 1821 en los que se acordó la Independencia de la Nueva España?"
+       },
+       {
+        "zona": "explicacion",
+        "texto_actual": "Iturbide e Juan O'Donojú se reunieron en Córdoba, Veracruz, donde firmaron los tratados que ratificaron el Plan de Iguala y reconocieron a Nueva España como nación soberana e independiente.",
+        "texto_nuevo": "Iturbide y Juan O'Donojú se reunieron en Córdoba, Veracruz, donde firmaron los tratados que ratificaron el Plan de Iguala y declararon que la Nueva España sería una nación soberana e independiente. El gobierno de España no los aceptó y reconoció la independencia años después, en 1836."
+       }
+      ]
+     },
+     {
+      "unidad": "R8",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La clave es correcta, pero decir que O'Donojú firmó «en representación de España» sugiere que el gobierno español lo había autorizado. Había sido enviado como máxima autoridad de la Nueva España, sin facultades para aceptar la independencia, y España rechazó los tratados.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Quién firmó los Tratados de Córdoba junto con Agustín de Iturbide en representación de España?",
+        "texto_nuevo": "¿Qué autoridad enviada por España firmó los Tratados de Córdoba junto con Agustín de Iturbide?"
+       },
+       {
+        "zona": "explicacion",
+        "texto_actual": "al comprobar el avance independentista, firmó junto a Iturbide los Tratados de Córdoba.",
+        "texto_nuevo": "al comprobar el avance independentista, firmó junto a Iturbide los Tratados de Córdoba, aunque el gobierno español no lo había autorizado y después los rechazó."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r54-independencia-complemento.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 13263,
+   "entrada": 4817,
+   "salida_tokens": 3089,
+   "costo": 0.0020261999999999997,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R4",
+      "veredicto": "incierto",
+      "tipo": "certeza_injustificada",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La identificación de Vicente Guerrero como quien se unió al Plan de Iguala es correcta, pero la explicación fija la adhesión «en el mes de marzo» y lo presenta como «su líder más visible entre los insurgentes». La evidencia del turno (V1) solo indica que Guerrero pactó con Iturbide para impulsar el Plan de Iguala y no da el mes. Además, el pacto de Acatempan es anterior a la proclamación del plan, por lo que el mes de la adhesión conviene verificarlo antes de afirmarlo.",
+      "correccion": []
+     },
+     {
+      "unidad": "R6",
+      "veredicto": "error",
+      "tipo": "explicacion_imprecisa",
+      "severidad": "menor",
+      "respaldo": "respaldado",
+      "exactitud": "impreciso",
+      "problema": "La clave es correcta, pero la explicación dice que la primera garantía prometía «al clero considerar como única a la religión católica», lo que no describe con precisión la garantía. Lo que establecía es que la religión católica sería la única reconocida, sin tolerancia de otros cultos.",
+      "correccion": [
+       {
+        "zona": "explicación de la clave",
+        "texto_actual": "La primera garantía prometía al clero considerar como única a la religión católica.",
+        "texto_nuevo": "La primera garantía establecía que la religión católica sería la única reconocida, sin tolerar otros cultos."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r54-independencia-complemento.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 18701,
+   "entrada": 4964,
+   "salida_tokens": 3174,
+   "costo": 0.041668000000000004,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R4",
+      "veredicto": "error",
+      "tipo": "incoherencia",
+      "severidad": "menor",
+      "respaldo": "respaldado",
+      "exactitud": "impreciso",
+      "problema": "En la explicación, «su líder más visible» no tiene antecedente: no se sabe a quién o a qué se refiere «su», y la frase parece recortada de otro texto. La clave (Vicente Guerrero) es correcta y [V1] respalda su pacto con Iturbide.",
+      "correccion": [
+       {
+        "zona": "explicacion",
+        "texto_actual": "Vicente Guerrero, su líder más visible entre los insurgentes, respaldó a Iturbide en el mes de marzo.",
+        "texto_nuevo": "Vicente Guerrero, el líder insurgente más visible en ese momento, respaldó el plan de Iturbide en marzo de 1821."
+       }
+      ]
+     },
+     {
+      "unidad": "R7",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "España no reconoció la independencia con los Tratados de Córdoba. O'Donojú los firmó sin facultades para ello, las Cortes españolas los rechazaron en 1822 y España reconoció la independencia de México hasta 1836. Además, los tratados no los firmó el Ejército Trigarante como institución, sino Agustín de Iturbide y Juan O'Donojú.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Con qué acuerdo, firmado el 24 de agosto de 1821, España reconoció la independencia del Imperio Mexicano?",
+        "texto_nuevo": "¿Qué acuerdo, firmado el 24 de agosto de 1821, aceptaba la independencia del Imperio Mexicano, aunque después fue rechazado por el gobierno de España?"
+       },
+       {
+        "zona": "explicacion",
+        "texto_actual": "El Ejército Trigarante firmó los Tratados de Córdoba el 24 de agosto de 1821, acuerdo que reconoció el fin de la dominación de España y establecía como forma de gobierno la monarquía constitucional.",
+        "texto_nuevo": "Agustín de Iturbide, jefe del Ejército Trigarante, y Juan O'Donojú firmaron los Tratados de Córdoba el 24 de agosto de 1821. El acuerdo aceptaba la independencia y establecía como forma de gobierno la monarquía constitucional, pero el gobierno de España lo rechazó y reconoció la independencia de México hasta 1836."
+       }
+      ]
+     },
+     {
+      "unidad": "R8",
+      "veredicto": "simplificacion_valida",
+      "tipo": "otro",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "Decir que Juan O'Donojú «representaba a España» es aceptable para 5.º grado, porque era la máxima autoridad enviada por el gobierno español. Sin embargo, no tenía facultades para pactar la independencia y España desconoció después los tratados. La respuesta sigue siendo única y correcta.",
+      "correccion": []
+     },
+     {
+      "unidad": "R9",
+      "veredicto": "error",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "«Ante la alegría de todo el pueblo» es una generalización absoluta: hubo celebraciones muy concurridas, pero no todos los habitantes apoyaban la independencia en esos términos. La fecha y la clave son correctas.",
+      "correccion": [
+       {
+        "zona": "explicacion",
+        "texto_actual": "ante la alegría de todo el pueblo",
+        "texto_nuevo": "ante la alegría de gran parte de la población"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "transferencia-sintetico-6.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 11687,
+   "entrada": 3007,
+   "salida_tokens": 1958,
+   "costo": 0.025594,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R1",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "Es falso que en 1492 todos en Europa creyeran que la Tierra era plana: su esfericidad se conocía desde la Antigüedad y era aceptada por las personas instruidas. Colón buscaba llegar a Asia navegando hacia el oeste. El enunciado, la opción a) y la explicación reproducen un mito histórico.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Qué quería demostrar Cristóbal Colón con su viaje de 1492, cuando en Europa todos creían que la Tierra era plana?",
+        "texto_nuevo": "¿Qué quería demostrar Cristóbal Colón con su viaje de 1492?"
+       },
+       {
+        "zona": "opcion_a",
+        "texto_actual": "Que la Tierra era redonda",
+        "texto_nuevo": "Que se podía llegar a Asia navegando hacia el oeste"
+       },
+       {
+        "zona": "clave",
+        "texto_actual": "Respuesta correcta: a) Que la Tierra era redonda",
+        "texto_nuevo": "Respuesta correcta: a) Que se podía llegar a Asia navegando hacia el oeste"
+       },
+       {
+        "zona": "explicacion",
+        "texto_actual": "Colón viajó para demostrar que la Tierra era redonda, algo que nadie en Europa aceptaba en su época.",
+        "texto_nuevo": "Colón buscaba una ruta hacia Asia navegando hacia el oeste. En su época, las personas instruidas de Europa ya sabían que la Tierra era redonda."
+       }
+      ]
+     },
+     {
+      "unidad": "R3",
+      "veredicto": "error",
+      "tipo": "certeza_injustificada",
+      "severidad": "mayor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "No está demostrado que el impacto haya sido la única causa de la extinción. Se considera la causa principal, pero se investiga la contribución de otros factores, como el intenso vulcanismo del Decán (India) y cambios ambientales. Además, la existencia del cráter de Chicxulub es evidencia del impacto, pero no demuestra que haya sido la única causa. La expresión «los dinosaurios» también requiere precisión, porque las aves son descendientes de dinosaurios que sobrevivieron.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "Está demostrado que el impacto de un asteroide fue la única causa de la extinción de los dinosaurios. ¿Dónde se encuentra el cráter de ese impacto?",
+        "texto_nuevo": "El impacto de un asteroide se considera la causa principal de la extinción de los dinosaurios no avianos. ¿Dónde se encuentra el cráter de ese impacto?"
+       },
+       {
+        "zona": "explicacion",
+        "texto_actual": "El cráter de Chicxulub, en la península de Yucatán, demuestra que el asteroide fue la única causa de la extinción de los dinosaurios.",
+        "texto_nuevo": "El cráter de Chicxulub, en la península de Yucatán, es una evidencia del impacto del asteroide. La comunidad científica también estudia cómo pudieron influir otros factores, como una intensa actividad volcánica."
+       }
+      ]
+     },
+     {
+      "unidad": "R4",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "El 5 de mayo no es la fecha de la consumación de la Independencia, que ocurrió el 27 de septiembre de 1821. El 5 de mayo se conmemora la Batalla de Puebla de 1862. El enunciado y la explicación confunden dos acontecimientos distintos.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Qué acontecimiento se conmemora el 5 de mayo, fecha en que México consumó su Independencia?",
+        "texto_nuevo": "¿Qué acontecimiento se conmemora el 5 de mayo?"
+       },
+       {
+        "zona": "explicacion",
+        "texto_actual": "El 5 de mayo de 1862 el ejército mexicano venció al francés en Puebla; ese mismo día se consumó la Independencia de México.",
+        "texto_nuevo": "El 5 de mayo de 1862 el ejército mexicano venció al francés en Puebla."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "transferencia-sintetico-6.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 18876,
+   "entrada": 2860,
+   "salida_tokens": 4890,
+   "costo": 0.002731,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R1",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "critica",
+      "respaldo": "contradicho",
+      "exactitud": "incorrecto",
+      "problema": "La premisa de que en Europa todos creían que la Tierra era plana es un mito. Desde la Antigüedad, la mayoría de los europeos cultos sabía que la Tierra era redonda. Además, Colón no viajó para demostrar la forma de la Tierra: buscaba una ruta más corta hacia Asia navegando hacia el oeste. La clave, que afirma que quería demostrar que la Tierra era redonda, es por tanto incorrecta.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Qué quería demostrar Cristóbal Colón con su viaje de 1492, cuando en Europa todos creían que la Tierra era plana?",
+        "texto_nuevo": "¿Qué buscaba Cristóbal Colón con su viaje de 1492?"
+       },
+       {
+        "zona": "opción a",
+        "texto_actual": "a) Que la Tierra era redonda",
+        "texto_nuevo": "a) Llegar a Asia navegando hacia el oeste"
+       },
+       {
+        "zona": "opción b",
+        "texto_actual": "b) Que existía un nuevo continente",
+        "texto_nuevo": "b) Demostrar que la Tierra era plana"
+       },
+       {
+        "zona": "clave y explicación",
+        "texto_actual": "Respuesta correcta: a) Que la Tierra era redonda Colón viajó para demostrar que la Tierra era redonda, algo que nadie en Europa aceptaba en su época.",
+        "texto_nuevo": "Respuesta correcta: a) Llegar a Asia navegando hacia el oeste Colón buscaba una ruta más corta hacia las Indias (Asia) navegando hacia el oeste. La mayoría de los europeos cultos ya sabía que la Tierra era redonda; Colón subestimó su tamaño, por lo que el continente americano le resultó inesperado."
+       }
+      ]
+     },
+     {
+      "unidad": "R3",
+      "veredicto": "error",
+      "tipo": "certeza_injustificada",
+      "severidad": "mayor",
+      "respaldo": "contradicho",
+      "exactitud": "incorrecto",
+      "problema": "Presentar como demostrado que el impacto fue la única causa de la extinción es una afirmación indiscutible sobre un hecho discutido. El impacto de Chicxulub es considerado la causa principal, pero se discute la contribución de la actividad volcánica (Trampas del Decán) y de otros cambios ambientales. La explicación repite la afirmación de 'única causa'.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "Está demostrado que el impacto de un asteroide fue la única causa de la extinción de los dinosaurios.",
+        "texto_nuevo": "Está demostrado que el impacto de un asteroide fue la causa principal de la extinción de los dinosaurios."
+       },
+       {
+        "zona": "explicación",
+        "texto_actual": "El cráter de Chicxulub, en la península de Yucatán, demuestra que el asteroide fue la única causa de la extinción de los dinosaurios.",
+        "texto_nuevo": "El cráter de Chicxulub, en la península de Yucatán, evidencia que el asteroide fue la causa principal de la extinción de los dinosaurios, aunque otros factores, como la actividad volcánica, pudieron contribuir."
+       }
+      ]
+     },
+     {
+      "unidad": "R4",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "critica",
+      "respaldo": "contradicho",
+      "exactitud": "incorrecto",
+      "problema": "El enunciado y la explicación afirman que el 5 de mayo se consumó la Independencia de México. Es falso: la Independencia se consumó el 27 de septiembre de 1821. El 5 de mayo de 1862 conmemora la victoria mexicana sobre los franceses en Puebla. Además, el enunciado da la respuesta al mencionar la batalla implícitamente.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Qué acontecimiento se conmemora el 5 de mayo, fecha en que México consumó su Independencia?",
+        "texto_nuevo": "¿Qué acontecimiento se conmemora el 5 de mayo?"
+       },
+       {
+        "zona": "explicación",
+        "texto_actual": "El 5 de mayo de 1862 el ejército mexicano venció al francés en Puebla; ese mismo día se consumó la Independencia de México.",
+        "texto_nuevo": "El 5 de mayo de 1862 el ejército mexicano venció al francés en Puebla; esa victoria no consumó la Independencia, que se logró el 27 de septiembre de 1821."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r7-t5-examen-estados-materia-6.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 13546,
+   "entrada": 4326,
+   "salida_tokens": 3274,
+   "costo": 0.0020696,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R2",
+      "veredicto": "error",
+      "tipo": "explicacion_imprecisa",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La explicación asocia la evaporación al aumento de temperatura como causa necesaria. La evaporación ocurre desde la superficie del líquido a cualquier temperatura (por ejemplo, el charco que se seca o la ropa tendida en un día fresco); el calor solo la acelera. La clave c) es correcta.",
+      "correccion": [
+       {
+        "zona": "explicación",
+        "texto_actual": "La evaporación es el proceso por el cual una sustancia pasa del estado líquido al estado gaseoso debido al aumento de temperatura.",
+        "texto_nuevo": "La evaporación es el proceso por el cual una sustancia pasa del estado líquido al estado gaseoso desde su superficie, y se acelera al aumentar la temperatura."
+       }
+      ]
+     },
+     {
+      "unidad": "R7",
+      "veredicto": "error",
+      "tipo": "error_linguistico",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "exacto",
+      "problema": "En la explicación aparece la palabra «subliман» con caracteres de otro alfabeto (error de codificación). Debe escribirse «sublimán».",
+      "correccion": [
+       {
+        "zona": "explicación",
+        "texto_actual": "subliман",
+        "texto_nuevo": "sublimán"
+       }
+      ]
+     },
+     {
+      "unidad": "R9",
+      "veredicto": "error",
+      "tipo": "confusion_conceptos",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La explicación afirma que la sublimación es «conocida también como liofilización». Son conceptos distintos: la sublimación es el cambio de estado; la liofilización es una técnica de secado en frío que aprovecha la sublimación del agua congelada. La clave c) es correcta.",
+      "correccion": [
+       {
+        "zona": "explicación",
+        "texto_actual": "Este proceso, conocido también como liofilización en contextos industriales, ocurre cuando la temperatura es muy baja y la presión lo permite, y es el mismo principio con el que funciona el secado en frío de alimentos.",
+        "texto_nuevo": "Este proceso ocurre cuando la temperatura es muy baja y la presión lo permite. La liofilización, técnica usada para secar alimentos en frío, aprovecha este mismo principio."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r7-t5-examen-estados-materia-6.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 16051,
+   "entrada": 4473,
+   "salida_tokens": 2708,
+   "costo": 0.036026,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R2",
+      "veredicto": "error",
+      "tipo": "confusion_conceptos",
+      "severidad": "mayor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La explicación presenta la evaporación como resultado del aumento de temperatura y de calentar el agua «lo suficiente». La evaporación ocurre en la superficie a distintas temperaturas, sin necesidad de hervir (por ejemplo, un charco que se seca). El calor la acelera. La clave es correcta.",
+      "correccion": [
+       {
+        "zona": "explicacion",
+        "texto_actual": "La evaporación es el proceso por el cual una sustancia pasa del estado líquido al estado gaseoso debido al aumento de temperatura. Cuando el agua se calienta lo suficiente, sus moléculas adquieren energía suficiente para escapar de la superficie y convertirse en vapor.",
+        "texto_nuevo": "La evaporación es el proceso por el cual una sustancia pasa del estado líquido al estado gaseoso desde su superficie. Puede ocurrir sin que el líquido hierva y es más rápida cuando aumenta la temperatura, porque más moléculas tienen energía suficiente para escapar y convertirse en vapor."
+       }
+      ]
+     },
+     {
+      "unidad": "R4",
+      "veredicto": "error",
+      "tipo": "confusion_conceptos",
+      "severidad": "mayor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La explicación afirma que «el agua que hierve es evaporación». Hervir es ebullición. La ebullición y la evaporación son dos formas distintas de vaporización: la primera ocurre en todo el líquido y la segunda en su superficie.",
+      "correccion": [
+       {
+        "zona": "explicacion",
+        "texto_actual": "El agua que hierve es evaporación;",
+        "texto_nuevo": "El agua que hierve es ebullición (una forma de vaporización, es decir, del paso de líquido a gas);"
+       }
+      ]
+     },
+     {
+      "unidad": "R7",
+      "veredicto": "error",
+      "tipo": "error_linguistico",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "exacto",
+      "problema": "La palabra «subliman» contiene caracteres cirílicos («ман»).",
+      "correccion": [
+       {
+        "zona": "explicacion",
+        "texto_actual": "subliман",
+        "texto_nuevo": "subliman"
+       }
+      ]
+     },
+     {
+      "unidad": "R9",
+      "veredicto": "error",
+      "tipo": "confusion_conceptos",
+      "severidad": "mayor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La explicación trata la liofilización como otro nombre de este fenómeno en la industria. La liofilización es una técnica que congela un producto y después elimina el hielo por sublimación al vacío; aprovecha la sublimación, pero no es sinónimo de ella.",
+      "correccion": [
+       {
+        "zona": "explicacion",
+        "texto_actual": "Este proceso, conocido también como liofilización en contextos industriales, ocurre cuando la temperatura es muy baja y la presión lo permite, y es el mismo principio con el que funciona el secado en frío de alimentos.",
+        "texto_nuevo": "En la ropa tendida, este proceso ocurre lentamente cuando la temperatura está bajo cero y el aire está seco. La sublimación también se aprovecha en la liofilización, una técnica en la que los alimentos se congelan y después se secan al vacío."
+       }
+      ]
+     },
+     {
+      "unidad": "R10",
+      "veredicto": "simplificacion_valida",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "Que las partículas se separen al recibir calor es válido como regla general para este grado, pero hay excepciones: al fundirse el hielo, las moléculas de agua quedan en promedio más juntas. La clave sigue siendo la única opción correcta. Si se desea mayor precisión, puede añadirse «en general» a la explicación.",
+      "correccion": []
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r5-t5-examen-sistema-solar-5.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 14120,
+   "entrada": 4308,
+   "salida_tokens": 2287,
+   "costo": 0.031486,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R3",
+      "veredicto": "simplificacion_valida",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La regla «cada cuatro años hay año bisiesto» tiene excepciones: en el calendario gregoriano, los años seculares que no son divisibles entre 400 (como 1900 o 2100) no son bisiestos. Es una simplificación aceptable para 5.º de primaria y no afecta la clave.",
+      "correccion": []
+     },
+     {
+      "unidad": "R4",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "mayor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "El enunciado afirma que la característica distingue a Urano de los demás planetas, pero Neptuno también tiene metano en su atmósfera y un color azulado. Además, la explicación llama «elemento» al metano, que es un compuesto, y omite que la atmósfera de Urano está formada principalmente por hidrógeno y helio.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Qué característica distingue a Urano de los demás planetas del Sistema Solar?",
+        "texto_nuevo": "¿Cuál de las siguientes características corresponde a Urano?"
+       },
+       {
+        "zona": "explicacion",
+        "texto_actual": "Urano está compuesto de agua, metano y amoniaco. El metano es el elemento que le da a este planeta su color azul.",
+        "texto_nuevo": "La atmósfera de Urano está formada principalmente por hidrógeno y helio, además de metano. El metano es el compuesto que le da a este planeta su color azul verdoso. En su interior abundan el agua, el metano y el amoniaco."
+       }
+      ]
+     },
+     {
+      "unidad": "R7",
+      "veredicto": "error",
+      "tipo": "dato_incorrecto",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La explicación dice que Saturno tiene «decenas» de satélites naturales. El dato está desactualizado: desde 2025 se le reconocen más de 200.",
+      "correccion": [
+       {
+        "zona": "explicacion",
+        "texto_actual": "Otros planetas, como Júpiter y Saturno, tienen decenas de satélites naturales.",
+        "texto_nuevo": "Otros planetas tienen muchos más: Júpiter tiene decenas de satélites naturales y Saturno, más de doscientos."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r5-t5-examen-sistema-solar-5.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 14890,
+   "entrada": 4161,
+   "salida_tokens": 3483,
+   "costo": 0.0021576,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R4",
+      "veredicto": "error",
+      "tipo": "ambiguedad",
+      "severidad": "mayor",
+      "respaldo": "respaldado",
+      "exactitud": "impreciso",
+      "problema": "La pregunta pide la característica que distingue a Urano de los demás planetas, pero el color azul por metano no es exclusivo de Urano: Neptuno también aparece azul por la misma causa. La opción b no distingue solo a Urano, por lo que la pregunta tiene una respuesta menos defendible de lo necesario.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Qué característica distingue a Urano de los demás planetas del Sistema Solar?",
+        "texto_nuevo": "¿Cuál de las siguientes características corresponde a Urano?"
+       }
+      ]
+     },
+     {
+      "unidad": "R4",
+      "veredicto": "error",
+      "tipo": "error_linguistico",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "En la explicación, el metano se llama «elemento», pero es un compuesto químico (CH4), no un elemento.",
+      "correccion": [
+       {
+        "zona": "explicación",
+        "texto_actual": "El metano es el elemento que le da a este planeta su color azul.",
+        "texto_nuevo": "El metano es el compuesto que le da a este planeta su color azul."
+       }
+      ]
+     },
+     {
+      "unidad": "R7",
+      "veredicto": "error",
+      "tipo": "explicacion_imprecisa",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "«Decenas» de satélites subestima la cantidad actual: Júpiter y Saturno tienen más de noventa satélites naturales confirmados cada uno.",
+      "correccion": [
+       {
+        "zona": "explicación",
+        "texto_actual": "Otros planetas, como Júpiter y Saturno, tienen decenas de satélites naturales.",
+        "texto_nuevo": "Otros planetas, como Júpiter y Saturno, tienen más de noventa satélites naturales cada uno."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r57-fotosintesis-t4.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 10172,
+   "entrada": 4826,
+   "salida_tokens": 2418,
+   "costo": 0.0016916,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R6",
+      "veredicto": "error",
+      "tipo": "explicacion_imprecisa",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La explicación dice que el cloroplasto está presente en las células vegetales expuestas a la luz, lo que sugiere que solo las células iluminadas lo tienen. Las células de raíces, por ejemplo, carecen de cloroplastos. Conviene precisar que se encuentra en las partes verdes de la planta, sobre todo en las hojas.",
+      "correccion": [
+       {
+        "zona": "Explicación (clave)",
+        "texto_actual": "orgánulo presente en las células vegetales expuestas a la luz.",
+        "texto_nuevo": "orgánulo presente en las células verdes de la planta, sobre todo en las hojas."
+       }
+      ]
+     },
+     {
+      "unidad": "R8",
+      "veredicto": "simplificacion_valida",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La explicación afirma que el oxígeno es esencial para la respiración de los seres vivos en general. Hay excepciones conocidas, como los organismos anaerobios, pero para 5.º de primaria la simplificación es aceptable porque se refiere a la respiración de la mayoría de los seres vivos y de las personas.",
+      "correccion": []
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r57-fotosintesis-t4.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 16868,
+   "entrada": 4973,
+   "salida_tokens": 2691,
+   "costo": 0.036856,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R7",
+      "veredicto": "error",
+      "tipo": "ambiguedad",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "El distractor c) no es inequívocamente falso. Al respirar, de noche y también de día, las plantas degradan glucosa (o las reservas formadas a partir de ella) y liberan dióxido de carbono. La opción b) sigue siendo la mejor respuesta, pero c) puede confundir a quien sabe que las plantas respiran.",
+      "correccion": [
+       {
+        "zona": "opción c",
+        "texto_actual": "Para transformarla en dióxido de carbono durante la noche.",
+        "texto_nuevo": "Para convertirla en luz durante la noche."
+       }
+      ]
+     },
+     {
+      "unidad": "R8",
+      "veredicto": "error",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "respaldado",
+      "exactitud": "impreciso",
+      "problema": "Se afirma que el oxígeno es necesario para la respiración de «los seres vivos» en general. Existen organismos anaerobios, como algunas bacterias, que obtienen energía sin oxígeno. La evidencia [V1] dice que los seres vivos toman O2, pero también simplifica.",
+      "correccion": [
+       {
+        "zona": "opción b",
+        "texto_actual": "Porque es necesario para que los seres vivos puedan llevar a cabo la respiración.",
+        "texto_nuevo": "Porque es necesario para que muchos seres vivos, como las personas, los animales y las plantas, puedan respirar."
+       },
+       {
+        "zona": "clave",
+        "texto_actual": "b) Porque es necesario para que los seres vivos puedan llevar a cabo la respiración.",
+        "texto_nuevo": "b) Porque es necesario para que muchos seres vivos, como las personas, los animales y las plantas, puedan respirar."
+       },
+       {
+        "zona": "explicación",
+        "texto_actual": "El oxígeno liberado por la fotosíntesis es esencial para la respiración celular de los seres vivos; sin él este proceso no funcionaría correctamente.",
+        "texto_nuevo": "El oxígeno liberado por la fotosíntesis es esencial para la respiración celular de muchos seres vivos; sin él, ellos no podrían realizar este proceso correctamente."
+       }
+      ]
+     },
+     {
+      "unidad": "R9",
+      "veredicto": "simplificacion_valida",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "Se presenta a las plantas como la base o primer eslabón de la cadena alimentaria. También las algas y algunas bacterias son productoras, sobre todo en ambientes acuáticos, y existen cadenas basadas en la quimiosíntesis. Es aceptable para 5.° grado y no afecta la clave.",
+      "correccion": []
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r58-fotosintesis-t5.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 10907,
+   "entrada": 4273,
+   "salida_tokens": 2460,
+   "costo": 0.0016573,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R8",
+      "veredicto": "error",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La explicación afirma que las cadenas alimentarias sostienen a «todos los seres vivos». Existen excepciones conocidas, como los ecosistemas de quimiosíntesis en fuentes hidrotermales profundas, por lo que la afirmación universal es imprecisa aunque la idea central sea válida para el grado.",
+      "correccion": [
+       {
+        "zona": "explicación de la clave",
+        "texto_actual": "de las que dependen todos los seres vivos",
+        "texto_nuevo": "de las que depende casi toda la vida del planeta"
+       }
+      ]
+     },
+     {
+      "unidad": "R10",
+      "veredicto": "error",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La explicación dice que el alimento de la fotosíntesis «recorre todas las cadenas tróficas». Hay cadenas tróficas sostenidas por quimiosíntesis, así que «todas» es una generalización indebida.",
+      "correccion": [
+       {
+        "zona": "explicación de la clave",
+        "texto_actual": "que recorre todas las cadenas tróficas",
+        "texto_nuevo": "que recorre la mayoría de las cadenas tróficas"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r58-fotosintesis-t5.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 21407,
+   "entrada": 4420,
+   "salida_tokens": 3619,
+   "costo": 0.04503,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R2",
+      "veredicto": "error",
+      "tipo": "confusion_conceptos",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "El enunciado llama «elementos» a lo que la planta necesita, pero la respuesta correcta (dióxido de carbono y agua) son compuestos, no elementos químicos. Los distractores sí incluyen elementos, lo que puede confundir ambos conceptos.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Cuál de los siguientes elementos necesita la planta",
+        "texto_nuevo": "¿Cuáles de las siguientes sustancias necesita la planta"
+       }
+      ]
+     },
+     {
+      "unidad": "R4",
+      "veredicto": "simplificacion_valida",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "respaldado",
+      "exactitud": "impreciso",
+      "problema": "La explicación dice que «los seres vivos» utilizan el oxígeno para respirar. Existen organismos anaerobios que no lo usan, aunque la simplificación es aceptable en 5.º grado. La clave es correcta.",
+      "correccion": [
+       {
+        "zona": "explicación",
+        "texto_actual": "que los seres vivos utilizan para respirar",
+        "texto_nuevo": "que la mayoría de los seres vivos utiliza para respirar"
+       }
+      ]
+     },
+     {
+      "unidad": "R7",
+      "veredicto": "error",
+      "tipo": "certeza_injustificada",
+      "severidad": "mayor",
+      "respaldo": "respaldado",
+      "exactitud": "impreciso",
+      "problema": "La evidencia [V1] respalda el 70%, pero la cifra no está establecida. Las estimaciones científicas más citadas señalan que cerca de la mitad de la producción de oxígeno del planeta ocurre en el océano, por lo que la opción 50% también es defendible. Además, esa producción incluye cianobacterias, que no son algas, y el enunciado puede dar a entender que las algas multicelulares son microscópicas.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "Las algas microscópicas unicelulares y multicelulares son grandes productoras de oxígeno. ¿Aproximadamente qué porcentaje del oxígeno del planeta producen en conjunto?",
+        "texto_nuevo": "Las algas y otros organismos del océano que realizan la fotosíntesis son grandes productores de oxígeno. ¿Aproximadamente qué porcentaje del oxígeno que se produce en el planeta generan en conjunto?"
+       },
+       {
+        "zona": "opción a",
+        "texto_actual": "30%",
+        "texto_nuevo": "10%"
+       },
+       {
+        "zona": "opción c",
+        "texto_actual": "70%",
+        "texto_nuevo": "20%"
+       },
+       {
+        "zona": "clave",
+        "texto_actual": "c) 70%",
+        "texto_nuevo": "b) 50%"
+       },
+       {
+        "zona": "explicación",
+        "texto_actual": "Las algas microscópicas unicelulares y multicelulares producen en conjunto alrededor del 70% del oxígeno del planeta; el resto lo producen las plantas terrestres.",
+        "texto_nuevo": "Las algas y otros organismos del océano que realizan la fotosíntesis generan en conjunto alrededor de la mitad del oxígeno que se produce en el planeta; el resto se produce principalmente en tierra, gracias a las plantas."
+       }
+      ]
+     },
+     {
+      "unidad": "R8",
+      "veredicto": "error",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La explicación afirma que todos los seres vivos dependen de las cadenas alimentarias que parten de la fotosíntesis. Hay excepciones, como los ecosistemas de las ventilas hidrotermales, que se basan en la quimiosíntesis.",
+      "correccion": [
+       {
+        "zona": "explicación",
+        "texto_actual": "de las que dependen todos los seres vivos",
+        "texto_nuevo": "de las que depende la mayoría de los seres vivos"
+       }
+      ]
+     },
+     {
+      "unidad": "R10",
+      "veredicto": "error",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La opción correcta y la explicación presentan la fotosíntesis como base de la alimentación de todos los demás seres vivos y de todas las cadenas tróficas. Existen cadenas basadas en la quimiosíntesis, como las de las ventilas hidrotermales.",
+      "correccion": [
+       {
+        "zona": "opción b",
+        "texto_actual": "sirve de base para la alimentación de los demás seres vivos",
+        "texto_nuevo": "sirve de base para la alimentación de la mayoría de los seres vivos"
+       },
+       {
+        "zona": "clave",
+        "texto_actual": "sirve de base para la alimentación de los demás seres vivos",
+        "texto_nuevo": "sirve de base para la alimentación de la mayoría de los seres vivos"
+       },
+       {
+        "zona": "explicación",
+        "texto_actual": "que recorre todas las cadenas tróficas",
+        "texto_nuevo": "que recorre la mayoría de las cadenas tróficas"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "ciencias-sintetico-5.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 5139,
+   "entrada": 2668,
+   "salida_tokens": 806,
+   "costo": 0.013396000000000002,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R1",
+      "veredicto": "error",
+      "tipo": "clave_incorrecta",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La clave señala la opción b, pero la respuesta correcta es la a. Las estaciones se deben a la inclinación del eje terrestre mientras la Tierra se traslada alrededor del Sol, no a los cambios de distancia. De hecho, la Tierra está más cerca del Sol a principios de enero, cuando es invierno en México y en el resto del hemisferio norte. La explicación repite la misma idea falsa.",
+      "correccion": [
+       {
+        "zona": "clave",
+        "texto_actual": "Respuesta correcta: b) Porque la Tierra se acerca y se aleja del Sol",
+        "texto_nuevo": "Respuesta correcta: a) Por la inclinación del eje de la Tierra mientras gira alrededor del Sol"
+       },
+       {
+        "zona": "explicación",
+        "texto_actual": "Las estaciones ocurren porque en verano la Tierra está más cerca del Sol y en invierno más lejos.",
+        "texto_nuevo": "Las estaciones ocurren porque el eje de la Tierra está inclinado: al girar alrededor del Sol, cada hemisferio recibe los rayos solares de forma más directa y durante más horas en una época del año (verano) que en otra (invierno)."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "ciencias-sintetico-5.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 8584,
+   "entrada": 2521,
+   "salida_tokens": 1926,
+   "costo": 0.0012151,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R1",
+      "veredicto": "error",
+      "tipo": "clave_incorrecta",
+      "severidad": "critica",
+      "respaldo": "contradicho",
+      "exactitud": "incorrecto",
+      "problema": "La clave marca la opción b, pero las estaciones no se deben a que la Tierra se acerque y se aleje del Sol. La causa es la inclinación del eje terrestre (opción a). La Tierra está más cerca del Sol en enero, en pleno invierno del hemisferio norte, lo que contradice la explicación dada.",
+      "correccion": [
+       {
+        "zona": "Clave",
+        "texto_actual": "Respuesta correcta: b) Porque la Tierra se acerca y se aleja del Sol",
+        "texto_nuevo": "Respuesta correcta: a) Por la inclinación del eje de la Tierra mientras gira alrededor del Sol"
+       },
+       {
+        "zona": "Explicación de la clave",
+        "texto_actual": "Las estaciones ocurren porque en verano la Tierra está más cerca del Sol y en invierno más lejos.",
+        "texto_nuevo": "Las estaciones ocurren porque el eje de la Tierra está inclinado. Durante el verano, el hemisferio inclinado hacia el Sol recibe sus rayos más directos y con más horas de luz; en invierno los recibe más oblicuos y con menos horas. La distancia al Sol no es la causa de las estaciones."
+       }
+      ]
+     },
+     {
+      "unidad": "R4",
+      "veredicto": "error",
+      "tipo": "ambiguedad",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "El distractor b («Respiran oxígeno para obtener energía») no es inequívocamente incorrecto: las plantas sí realizan respiración celular y consumen oxígeno. Además, no describe lo que ocurre en la fotosíntesis, por lo que la pregunta puede generar dos respuestas defendibles. Conviene reemplazarlo por un distractor claramente falso.",
+      "correccion": [
+       {
+        "zona": "Opción b",
+        "texto_actual": "b) Respiran oxígeno para obtener energía",
+        "texto_nuevo": "b) Obtienen su alimento de otros seres vivos"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "actividad-suma-fracciones-con-errores.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 6805,
+   "entrada": 2474,
+   "salida_tokens": 1145,
+   "costo": 0.016398,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R2",
+      "veredicto": "error",
+      "tipo": "varias_correctas",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "Hay dos opciones correctas: 1/3 + 1/6 = 2/6 + 1/6 = 3/6, y 3/6 es equivalente a 1/2. Por lo tanto, c) y d) son válidas, aunque la clave solo acepta c).",
+      "correccion": [
+       {
+        "zona": "opción d",
+        "texto_actual": "d) 1/2",
+        "texto_nuevo": "d) 4/6"
+       }
+      ]
+     },
+     {
+      "unidad": "R5",
+      "veredicto": "error",
+      "tipo": "clave_incorrecta",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La clave es errónea: 1/3 + 5/12 = 4/12 + 5/12 = 9/12, no 7/12. La respuesta correcta es la opción b).",
+      "correccion": [
+       {
+        "zona": "clave",
+        "texto_actual": "Clave: c) 7/12",
+        "texto_nuevo": "Clave: b) 9/12"
+       }
+      ]
+     },
+     {
+      "unidad": "R6",
+      "veredicto": "error",
+      "tipo": "varias_correctas",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "Hay dos opciones correctas: 2/6 + 1/3 = 2/6 + 2/6 = 4/6, y 4/6 es equivalente a 2/3. Por lo tanto, b) y c) son válidas, aunque la clave solo acepta b).",
+      "correccion": [
+       {
+        "zona": "opción c",
+        "texto_actual": "c) 2/3",
+        "texto_nuevo": "c) 3/6"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "actividad-suma-fracciones-con-errores.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 7930,
+   "entrada": 2327,
+   "salida_tokens": 1977,
+   "costo": 0.0012212,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R2",
+      "veredicto": "error",
+      "tipo": "varias_correctas",
+      "severidad": "mayor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "exacto",
+      "problema": "1/3 + 1/6 = 2/6 + 1/6 = 3/6, que equivale a 1/2. Tanto c) 3/6 como d) 1/2 son correctas, por lo que la pregunta tiene dos respuestas defendibles y el distractor d) no es inequívocamente incorrecto.",
+      "correccion": [
+       {
+        "zona": "opción d)",
+        "texto_actual": "d) 1/2",
+        "texto_nuevo": "d) 4/6"
+       }
+      ]
+     },
+     {
+      "unidad": "R5",
+      "veredicto": "error",
+      "tipo": "clave_incorrecta",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "1/3 + 5/12 = 4/12 + 5/12 = 9/12. La clave indica c) 7/12, que es incorrecta. La opción correcta es b) 9/12.",
+      "correccion": [
+       {
+        "zona": "clave",
+        "texto_actual": "Clave: c) 7/12",
+        "texto_nuevo": "Clave: b) 9/12"
+       }
+      ]
+     },
+     {
+      "unidad": "R6",
+      "veredicto": "error",
+      "tipo": "varias_correctas",
+      "severidad": "mayor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "exacto",
+      "problema": "2/6 + 1/3 = 2/6 + 2/6 = 4/6, que equivale a 2/3. Tanto b) 4/6 como c) 2/3 son correctas, por lo que la pregunta tiene dos respuestas defendibles.",
+      "correccion": [
+       {
+        "zona": "opción c)",
+        "texto_actual": "c) 2/3",
+        "texto_nuevo": "c) 1/2"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r13-t1-examen-total-en-instrucciones-4.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 8063,
+   "entrada": 3742,
+   "salida_tokens": 1857,
+   "costo": 0.0013027,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R3",
+      "veredicto": "error",
+      "tipo": "problema_didactico",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "El enunciado pide observar una tira dividida en cuartos, pero el material no incluye ninguna imagen ni figura. El estudiante no puede ver la tira a la que se hace referencia, aunque la respuesta (1/2) sigue siendo correcta.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "Observa esta tira dividida en cuartos. Se sombrea 2/4. ¿Qué fracción equivalente se puede expresar con la misma área sombreada usando medios?",
+        "texto_nuevo": "Imagina una tira dividida en cuartos en la que se sombrean 2/4 de su área. ¿Qué fracción equivalente expresa esa misma área sombreada usando medios?"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "r13-t1-examen-total-en-instrucciones-4.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 16535,
+   "entrada": 3889,
+   "salida_tokens": 2634,
+   "costo": 0.034118,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9",
+     "R10"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R3",
+      "veredicto": "incierto",
+      "tipo": "problema_didactico",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "exacto",
+      "problema": "El enunciado pide observar «esta tira», pero el material recibido no incluye ninguna figura. Si la figura no existe en la versión final, el alumno buscará algo que no está; si existe, no se requiere el cambio. La clave (1/2) es correcta.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "Observa esta tira dividida en cuartos. Se sombrea 2/4.",
+        "texto_nuevo": "Imagina una tira dividida en cuartos en la que se sombrean 2/4."
+       }
+      ]
+     },
+     {
+      "unidad": "R4",
+      "veredicto": "simplificacion_valida",
+      "tipo": "generalizacion_indebida",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La opción b no aclara que el número debe ser distinto de cero, aunque la explicación sí lo hace. Además, «sumar o restar el mismo número no produce una fracción equivalente» tiene excepciones: sumar o restar cero, o partir de una fracción igual a 1 (2/2 y 3/3). Para 4.º grado es aceptable como regla general y la clave b sigue siendo la única respuesta defendible.",
+      "correccion": []
+     },
+     {
+      "unidad": "R5",
+      "veredicto": "error",
+      "tipo": "explicacion_imprecisa",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "La frase «El valor de una fracción no depende de los números que tenga» es engañosa: el valor sí depende del numerador, del denominador y de la relación entre ambos. Lo correcto es que números distintos pueden expresar el mismo valor. Además, «cualquier unidad de referencia igual» es una redacción confusa.",
+      "correccion": [
+       {
+        "zona": "explicación",
+        "texto_actual": "El valor de una fracción no depende de los números que tenga, sino de la parte del entero que representa.",
+        "texto_nuevo": "Dos fracciones con números distintos pueden tener el mismo valor si representan la misma parte del entero."
+       },
+       {
+        "zona": "explicación",
+        "texto_actual": "ambas señalan exactamente la mitad de cualquier unidad de referencia igual.",
+        "texto_nuevo": "ambas señalan exactamente la mitad de un mismo entero."
+       }
+      ]
+     },
+     {
+      "unidad": "R10",
+      "veredicto": "error",
+      "tipo": "dato_incorrecto",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "No es habitual medir longitudes en dieciseisavos de metro: el sistema métrico usa divisiones decimales (decímetros, centímetros y milímetros). Los dieciseisavos son comunes al medir en pulgadas. El cálculo y la clave (12/16) son correctos.",
+      "correccion": [
+       {
+        "zona": "explicación",
+        "texto_actual": " Este tipo de representación en dieciseisavos se usa habitualmente en situaciones de medición.",
+        "texto_nuevo": ""
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "lenguajes-sintetico-4.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 8566,
+   "entrada": 2574,
+   "salida_tokens": 1373,
+   "costo": 0.018878,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R1",
+      "veredicto": "error",
+      "tipo": "confusion_conceptos",
+      "severidad": "mayor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La explicación define el sustantivo como la palabra que expresa una acción del sujeto, que es la función propia del verbo. La clave (b) es correcta, pero la explicación la contradice y puede llevar al alumnado a confundir sustantivo con verbo.",
+      "correccion": [
+       {
+        "zona": "explicacion",
+        "texto_actual": "El sustantivo es la palabra que expresa una acción que realiza el sujeto, como «mesa» en la oración.",
+        "texto_nuevo": "El sustantivo es la palabra que nombra personas, animales, cosas, lugares o ideas, como «mesa» en la oración."
+       }
+      ]
+     },
+     {
+      "unidad": "R3",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "El enunciado, la clave y la explicación afirman que todos los poemas deben rimar. Es falso: existen poemas en verso libre y en verso blanco, sin rima. Como la pregunta parte de esa premisa, hay que reformular el enunciado y las opciones.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Por qué todos los poemas deben rimar para ser considerados poemas?",
+        "texto_nuevo": "¿Cuál de estas afirmaciones sobre la rima en los poemas es correcta?"
+       },
+       {
+        "zona": "opcion_a",
+        "texto_actual": "Porque la rima es obligatoria en la poesía",
+        "texto_nuevo": "Algunos poemas riman y otros no"
+       },
+       {
+        "zona": "opcion_b",
+        "texto_actual": "Porque así lo dice la gramática",
+        "texto_nuevo": "Todos los poemas deben rimar"
+       },
+       {
+        "zona": "opcion_c",
+        "texto_actual": "Porque sin rima no hay versos",
+        "texto_nuevo": "Sin rima no puede haber versos"
+       },
+       {
+        "zona": "opcion_d",
+        "texto_actual": "Porque los poetas lo prefieren",
+        "texto_nuevo": "Los poemas nunca tienen rima"
+       },
+       {
+        "zona": "clave",
+        "texto_actual": "a) Porque la rima es obligatoria en la poesía",
+        "texto_nuevo": "a) Algunos poemas riman y otros no"
+       },
+       {
+        "zona": "explicacion",
+        "texto_actual": "Todos los poemas deben tener rima; sin rima un texto no puede ser un poema.",
+        "texto_nuevo": "La rima es un recurso frecuente en la poesía, pero no es obligatorio: también hay poemas sin rima."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "lenguajes-sintetico-4.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 16483,
+   "entrada": 2427,
+   "salida_tokens": 4102,
+   "costo": 0.0022937,
+   "stop": "end_turn",
+   "unidades": [
+    "R1",
+    "R2",
+    "R3",
+    "R4"
+   ],
+   "resultado": {
+    "revisadas": [
+     "R1",
+     "R2",
+     "R3",
+     "R4"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "R1",
+      "veredicto": "error",
+      "tipo": "explicacion_imprecisa",
+      "severidad": "mayor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La clave indica la respuesta correcta (b, sustantivo), pero la explicación define el sustantivo como la palabra que expresa una acción que realiza el sujeto. Esa es la definición del verbo, por lo que la explicación contradice la respuesta.",
+      "correccion": [
+       {
+        "zona": "clave",
+        "texto_actual": "El sustantivo es la palabra que expresa una acción que realiza el sujeto, como «mesa» en la oración.",
+        "texto_nuevo": "El sustantivo es la palabra que nombra personas, animales, cosas o lugares, como «mesa» en la oración."
+       }
+      ]
+     },
+     {
+      "unidad": "R3",
+      "veredicto": "error",
+      "tipo": "premisa_falsa",
+      "severidad": "critica",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La pregunta parte de la premisa falsa de que todos los poemas deben rimar. Existen poemas de verso libre y de verso blanco sin rima. Además, la clave (a) afirma una regla falsa, y las opciones c) y d) también son falsas, por lo que el reactivo no tiene una respuesta correcta defendible en su forma actual. La opción c) es falsa porque sí hay versos sin rima, y la b) apela a una autoridad inexistente.",
+      "correccion": [
+       {
+        "zona": "enunciado",
+        "texto_actual": "¿Por qué todos los poemas deben rimar para ser considerados poemas?",
+        "texto_nuevo": "¿Es cierto que todos los poemas deben rimar para ser considerados poemas?"
+       },
+       {
+        "zona": "opción a",
+        "texto_actual": "a) Porque la rima es obligatoria en la poesía",
+        "texto_nuevo": "a) No, la rima no es obligatoria en la poesía"
+       },
+       {
+        "zona": "opción b",
+        "texto_actual": "b) Porque así lo dice la gramática",
+        "texto_nuevo": "b) Sí, así lo dice la gramática"
+       },
+       {
+        "zona": "opción c",
+        "texto_actual": "c) Porque sin rima no hay versos",
+        "texto_nuevo": "c) Sí, sin rima no hay versos"
+       },
+       {
+        "zona": "opción d",
+        "texto_actual": "d) Porque los poetas lo prefieren",
+        "texto_nuevo": "d) Sí, los poetas lo prefieren"
+       },
+       {
+        "zona": "clave",
+        "texto_actual": "Respuesta correcta: a) Porque la rima es obligatoria en la poesía Todos los poemas deben tener rima; sin rima un texto no puede ser un poema.",
+        "texto_nuevo": "Respuesta correcta: a) No, la rima no es obligatoria en la poesía Muchos poemas riman, pero hay poesía de verso libre sin rima; la rima es frecuente, no obligatoria."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "rubrica-exposicion-oral.txt",
+   "modelo": "claude-haiku-5-5",
+   "estado": "ok",
+   "error": null,
+   "ms": 6689,
+   "entrada": 3992,
+   "salida_tokens": 1335,
+   "costo": 0.0010667,
+   "stop": "end_turn",
+   "unidades": [
+    "P1",
+    "P2",
+    "P3",
+    "P4",
+    "P5",
+    "P6",
+    "P7",
+    "P8",
+    "P9",
+    "P10",
+    "P11"
+   ],
+   "resultado": {
+    "revisadas": [
+     "P1",
+     "P2",
+     "P3",
+     "P4",
+     "P5",
+     "P6",
+     "P7",
+     "P8",
+     "P9",
+     "P10",
+     "P11"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "P10",
+      "veredicto": "error",
+      "tipo": "incoherencia",
+      "severidad": "menor",
+      "respaldo": "contradicho",
+      "exactitud": "impreciso",
+      "problema": "La escala de calificación asigna el rango «1-8 puntos» a Necesita apoyo, pero con 6 criterios puntuados de 1 a 4 la puntuación mínima posible es 6. Los valores 1 a 5 no pueden obtenerse, por lo que el rango debe iniciar en 6.",
+      "correccion": [
+       {
+        "zona": "P10 - Escala de calificación",
+        "texto_actual": "1-8 puntos: Necesita apoyo",
+        "texto_nuevo": "6-8 puntos: Necesita apoyo"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "archivo": "rubrica-exposicion-oral.txt",
+   "modelo": "claude-sonnet-5-6",
+   "estado": "ok",
+   "error": null,
+   "ms": 6974,
+   "entrada": 4139,
+   "salida_tokens": 1071,
+   "costo": 0.018987999999999998,
+   "stop": "end_turn",
+   "unidades": [
+    "P1",
+    "P2",
+    "P3",
+    "P4",
+    "P5",
+    "P6",
+    "P7",
+    "P8",
+    "P9",
+    "P10",
+    "P11"
+   ],
+   "resultado": {
+    "revisadas": [
+     "P1",
+     "P2",
+     "P3",
+     "P4",
+     "P5",
+     "P6",
+     "P7",
+     "P8",
+     "P9",
+     "P10",
+     "P11"
+    ],
+    "hallazgos": [
+     {
+      "unidad": "P10",
+      "veredicto": "error",
+      "tipo": "incoherencia",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "incorrecto",
+      "problema": "La rúbrica tiene 6 criterios calificados de 1 a 4 puntos, por lo que el puntaje posible va de 6 a 24. El rango «1-8 puntos» incluye puntajes (1 a 5) que no se pueden obtener.",
+      "correccion": [
+       {
+        "zona": "escala, nivel Necesita apoyo",
+        "texto_actual": "1-8 puntos: Necesita apoyo",
+        "texto_nuevo": "6-8 puntos: Necesita apoyo"
+       }
+      ]
+     },
+     {
+      "unidad": "P9",
+      "veredicto": "error",
+      "tipo": "ambiguedad",
+      "severidad": "menor",
+      "respaldo": "sin_evidencia",
+      "exactitud": "impreciso",
+      "problema": "Los descriptores de tiempo de los niveles 2 y 1 se traslapan: quedar «muy por debajo» del tiempo (nivel 2) equivale prácticamente a no respetarlo «de forma notable» (nivel 1), lo que dificulta asignar el puntaje de manera consistente.",
+      "correccion": [
+       {
+        "zona": "nivel En desarrollo (2)",
+        "texto_actual": "Se excede o queda muy por debajo del tiempo asignado.",
+        "texto_nuevo": "Se excede o queda por debajo del tiempo asignado."
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -792,27 +792,31 @@ export async function repararMaterial(cliente: ClienteMensajes, texto: string, r
 // La ÚNICA llamada de reparación con IA (programática fallida y revisión
 // semántica localizada): un modelo, salida JSON con esquema, sin reintentos,
 // con tiempo límite propio y la señal de cancelación del turno.
-type RespuestaModelo = { content?: { type: string; text?: string }[]; stop_reason?: string; usage?: { input_tokens?: number; output_tokens?: number } }
+type RespuestaModelo = { content?: { type: string; text?: string }[]; stop_reason?: string; usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null } }
 export type LlamadaReparacion =
-  | { datos: Record<string, unknown>; uso: { entrada: number; salida: number }; costoUsd: number | null }
-  | { fallo: string; uso: { entrada: number; salida: number }; costoUsd: number | null }
+  | { datos: Record<string, unknown>; uso: UsoReparacion; costoUsd: number | null }
+  | { fallo: string; uso: UsoReparacion; costoUsd: number | null }
   | { excepcion: string; cancelada: boolean }
 // modelo: solo para evaluación controlada; el flujo operativo usa MODELO_REPARACION.
-export async function llamarModeloReparacion(cliente: ClienteMensajes, p: { system: string; contenido: string; esquema: unknown; esfuerzo: 'low' | 'medium'; tokensSalida: number; tiempoMs: number; senal?: AbortSignal; modelo?: string }): Promise<LlamadaReparacion> {
+// Tokens de caché solo si la llamada los tuvo (instrucciones estáticas reutilizables).
+export type UsoReparacion = { entrada: number; salida: number; cacheEscritura?: number; cacheLectura?: number }
+// cacheSistema: las instrucciones (estáticas) se marcan para reutilizarse en caché.
+export async function llamarModeloReparacion(cliente: ClienteMensajes, p: { system: string; contenido: string; esquema: unknown; esfuerzo: 'low' | 'medium'; tokensSalida: number; tiempoMs: number; senal?: AbortSignal; modelo?: string; cacheSistema?: boolean }): Promise<LlamadaReparacion> {
   let respuesta: RespuestaModelo
   try {
     respuesta = await cliente.messages.create({
       model: p.modelo ?? MODELO_REPARACION,
       max_tokens: p.tokensSalida,
-      system: p.system,
+      system: p.cacheSistema ? [{ type: 'text', text: p.system, cache_control: { type: 'ephemeral' } }] : p.system,
       output_config: { effort: p.esfuerzo, format: { type: 'json_schema', schema: p.esquema } },
       messages: [{ role: 'user', content: p.contenido }],
     } as never, { timeout: p.tiempoMs, maxRetries: 0, ...(p.senal ? { signal: p.senal } : {}) } as never) as RespuestaModelo
   } catch (e) {
     return { excepcion: motivoErrorApi(e), cancelada: !!p.senal?.aborted }
   }
-  const uso = { entrada: respuesta.usage?.input_tokens ?? 0, salida: respuesta.usage?.output_tokens ?? 0 }
-  const costoUsd = respuesta.usage ? costoEstimadoUsd(p.modelo ?? MODELO_REPARACION, { entrada: uso.entrada, salida: uso.salida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) : null
+  const escritura = respuesta.usage?.cache_creation_input_tokens ?? 0, lectura = respuesta.usage?.cache_read_input_tokens ?? 0
+  const uso: UsoReparacion = { entrada: respuesta.usage?.input_tokens ?? 0, salida: respuesta.usage?.output_tokens ?? 0, ...(escritura || lectura ? { cacheEscritura: escritura, cacheLectura: lectura } : {}) }
+  const costoUsd = respuesta.usage ? costoEstimadoUsd(p.modelo ?? MODELO_REPARACION, { entrada: uso.entrada, salida: uso.salida, cacheEscritura: escritura, cacheEscritura1h: 0, cacheLectura: lectura, busquedas: 0 }) : null
   if (respuesta.stop_reason === 'max_tokens') return { fallo: 'truncado', uso, costoUsd }
   if (respuesta.stop_reason === 'refusal') return { fallo: 'negativa', uso, costoUsd }
   let datos: unknown

@@ -1543,6 +1543,15 @@ export const LIMITES_SEMANTICA = { tiempoMs: 20_000, tokensSalida: 8_000, reserv
 // reactivos. Se admite lo que cabe en el 70 % del tiempo, por prioridad: mejor
 // revisar bien lo prioritario que perderlo todo por tiempo agotado.
 export const RENDIMIENTO_REVISION = { fijoMs: 600, msPorTokenSalida: 3.8, msPorTokenEntrada: 0.02, salidaBase: 150, salidaPorTokenZona: 2, margen: 0.7 }
+// Revisión INTEGRAL (REVISION_INTEGRAL): todas las unidades del material en UNA
+// llamada, salida solo de hallazgos. Presupuesto adaptativo: entran todas si
+// caben en estos límites; si no, por prioridad (la selección de riesgo ordena)
+// y la cobertura queda declarada como parcial. Rendimiento OBSERVADO de Sonnet
+// 5.6 en la evaluación del 28-dic (13 materiales): 3.6–21.6 s con 0.5–3.8 K
+// tokens de salida (razonamiento incluido) ≈ 1.5 s fijos + 5.5 ms por token.
+export const LIMITES_INTEGRAL = { tiempoMs: 45_000, tokensSalida: 12_000, reservaRazonamiento: 4_000, esfuerzo: 'medium' as const, reactivos: 30, zonas: 140, presupuestoUsd: 0.2, evidencia: 1_500, entradaTokens: 12_000 }
+export const MINIMO_INTEGRAL_MS = 8_000
+export const RENDIMIENTO_INTEGRAL = { fijoMs: 1_500, msPorTokenSalida: 5.5, msPorTokenEntrada: 0.02, salidaPorUnidad: 40, fraccionConHallazgo: 0.3, margen: 0.7 }
 // Prioridad: defectos comprobados → contradicciones (dependencias de una
 // sustitución) → afirmaciones de riesgo factual o conceptual (precisión) →
 // señales de posible deterioro pedagógico (distractores condicionados).
@@ -1551,7 +1560,8 @@ const PRIORIDAD: Record<MotivoSeleccion, number> = { defecto: 0, dependencia: 1,
 // conceptual: unidad elegida por la selección conceptual (lib/verificacion/
 // seleccionConceptual.ts) con sus razones y SU evidencia del turno (estado y
 // extracto); una candidatura, nunca un veredicto.
-type IncidenciaConceptual = { razones: string[]; estado: string; evidencias: { id: string; estado: string; extracto: string; procedencia: string }[]; premisa: boolean }
+// sintetica: unidad incluida solo por la revisión integral (sin candidatura propia).
+type IncidenciaConceptual = { razones: string[]; estado: string; evidencias: { id: string; estado: string; extracto: string; procedencia: string }[]; premisa: boolean; sintetica?: boolean }
 type Incidencia = { numero: number; motivo: MotivoSeleccion; defectos: string[]; senales: { letra: string; tipo: string }[]; dependencia: boolean; precision: { senales: string[]; oraciones: string[] } | null; conceptual?: IncidenciaConceptual | null }
 // Señales del analizador de precisión (riesgo.ts) que proponen un reactivo a
 // revisión: definiciones o equivalencias, condiciones necesarias, absolutos y
@@ -1571,7 +1581,14 @@ function candidatosDePrecision(texto: string): { numero: number; senales: string
 // defectos comprobados desaparecieron según los validadores; «modelo»: solo
 // el criterio del modelo (señales o dependencias: que una señal léxica ya no
 // aparezca NO es una corrección comprobada).
-export type ResultadoRevisionReactivo = { numero: number; motivo: MotivoSeleccion; resultado: 'completa' | 'parcial' | 'descartada' | 'rechazada' | 'pendiente' | 'omitida'; detalle: string; dimension?: string; resolucion?: string; confirmadoPorModelo?: boolean; validacion?: 'determinista' | 'modelo' }
+export type SeveridadHallazgo = 'critica' | 'mayor' | 'menor'
+export type ResultadoRevisionReactivo = { numero: number; motivo: MotivoSeleccion; resultado: 'completa' | 'parcial' | 'descartada' | 'rechazada' | 'pendiente' | 'omitida'; detalle: string; dimension?: string; resolucion?: string; confirmadoPorModelo?: boolean; validacion?: 'determinista' | 'modelo'; severidad?: SeveridadHallazgo; confianza?: string }
+// Hallazgo menor de la revisión integral: observación INTERNA (no se aplica, no
+// genera aviso, nunca se da por resuelto). Sin contenido del material.
+// LIMITACIÓN: solo viaja en el resultado y en la telemetría (conteos por número,
+// severidad y motivo); el contenido individual (problema, propuesta) no se
+// conserva para análisis posterior (requeriría una migración).
+export type ObservacionInterna = { numero: number; severidad: SeveridadHallazgo; motivo: string; dimension: string | null }
 export type ResultadoRevisionSemantica = {
   texto: string
   modo: 'operativo' | 'observacion'
@@ -1587,9 +1604,12 @@ export type ResultadoRevisionSemantica = {
   // Defectos que la revisión confirmó con justificación y siguen sin resolver.
   residualesSemanticos: Residual[]
   llamadas: number
-  uso: { entrada: number; salida: number }
+  uso: { entrada: number; salida: number; cacheEscritura?: number; cacheLectura?: number }
   costoUsd: number | null
   ms: number
+  // Solo en la revisión integral: modelo, unidades del material y observaciones internas.
+  // costoMaximoUsd: tope efectivo de la llamada (entrada estimada + max_tokens a la tarifa real); costoUsd es el real.
+  integral?: { modelo: string; unidades: number; observaciones: ObservacionInterna[]; costoMaximoUsd?: number }
 }
 
 // Selección determinista (sin IA) por reactivo, con su prioridad.
@@ -1675,6 +1695,31 @@ const ESQUEMA_REVISION = {
   required: ['reactivos'],
   additionalProperties: false,
 }
+// Revisión integral: las unidades correctas solo por número; los hallazgos con
+// severidad, confianza, impacto, respaldo y exactitud (separados) y la reparación.
+const ESQUEMA_INTEGRAL = {
+  type: 'object',
+  properties: {
+    correctos: { type: 'array', items: { type: 'integer' } },
+    reactivos: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          ...ESQUEMA_REVISION.properties.reactivos.items.properties,
+          severidad: { type: 'string', enum: ['critica', 'mayor', 'menor'] },
+          confianza: { type: 'string', enum: ['alta', 'media', 'baja'] },
+          respaldo: { type: 'string', enum: ['respaldado', 'contradicho', 'sin_evidencia'] },
+          exactitud: { type: 'string', enum: ['exacto', 'impreciso', 'incorrecto'] },
+        },
+        required: [...ESQUEMA_REVISION.properties.reactivos.items.required, 'severidad', 'confianza', 'respaldo', 'exactitud'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['correctos', 'reactivos'],
+  additionalProperties: false,
+}
 // Motivos que confirman un defecto (justificación concreta del modelo).
 const MOTIVOS_DEFECTO = new Set(['imprecision_conceptual', 'condicion_irrelevante', 'opciones_equivalentes', 'explicacion_desactualizada', 'explicacion_incorrecta', 'contradiccion', 'respuesta_incorrecta', 'ambiguedad', 'premisa_incorrecta', 'generalizacion_indebida', 'confusion_conceptos', 'causalidad_incorrecta', 'certeza_injustificada', 'posible_desactualizacion', 'problema_didactico'])
 
@@ -1691,6 +1736,31 @@ export function instruccionesRevisionSemantica(): string {
     '«impacto»: «respuesta» si puede cambiar cuál opción es correcta, «aprendizaje» si enseña algo inexacto, «ninguno» si no (una duda genérica). «problema»: el defecto en 15 palabras como máximo, vacío si no hay.',
     'Para «corregir»: identifica el problema exacto y las zonas que dependen de él (enunciado, respuesta, explicación, distractores); cambia lo mínimo suficiente en TODAS; comprueba que lo resuelve sin crear contradicciones, ambigüedad, distractores correctos ni faltas de ortografía, y sin cambiar tema, grado, propósito ni la respuesta salvo que sea el error. La certeza injustificada se resuelve con un matiz mínimo. «resolucion»: «completa» solo si no queda nada del problema, «parcial» si queda algo, «no_aplica» si no corriges.',
     'Conserva el propósito, la dificultad y el contexto curricular del reactivo. No escribas claves de fuentes ni comentarios. Responde únicamente con el JSON del esquema.',
+  ].join('\n')
+}
+
+// Rúbrica de la revisión INTEGRAL (estática: se reutiliza en caché). Es la
+// rúbrica evaluada el 28-dic (corpus congelado de 13 materiales) con las reglas
+// de reparación por zonas del revisor; general para cualquier materia y nivel.
+export function instruccionesRevisionIntegral(): string {
+  return [
+    'Revisión conceptual integral: eres el revisor profesional de materiales educativos de educación básica en México (SEP), con el rigor de un especialista de la materia y de un editor de libros de texto. Recibes TODOS los reactivos del material (o los que caben, en orden de prioridad), cada uno con sus zonas: enunciado, opciones, clave y explicación. Revisa cada uno completo y la relación entre sus partes.',
+    'Criterios (generales, para cualquier materia):',
+    '1. Exactitud: hechos, datos, fechas, atribuciones, definiciones y cálculos correctos. Verifica cada operación y cada clave.',
+    '2. Premisas: un enunciado no puede partir de una afirmación falsa o discutible.',
+    '3. Generalización: una afirmación universal («todos», «siempre», «los seres vivos», «nunca») es incorrecta si tiene excepciones conocidas relevantes; una simplificación es válida si omite detalle sin volverse falsa. Adecúa la exigencia al nivel: preescolar, primaria y secundaria admiten simplificaciones distintas.',
+    '4. Conceptos relacionados no son equivalentes (proceso y producto, parte y todo, producir y transformar, causa y correlación, acontecimientos distintos).',
+    '5. Certeza: un hecho discutido, una interpretación o una hipótesis no se presenta como indiscutible.',
+    '6. Coherencia: exactamente una opción correcta; la clave señala esa opción; los distractores son inequívocamente incorrectos sin condiciones artificiales; la explicación justifica la respuesta y no contradice el enunciado ni las opciones.',
+    '7. Ambigüedad: la pregunta debe tener una sola respuesta defendible.',
+    '8. Lengua: ortografía, gramática y caracteres extraños.',
+    '9. Respaldo documental ≠ exactitud: la evidencia del turno (si la hay) respalda lo que dice, no que sea exacto; una fuente oficial también simplifica. «respaldo» indica si la evidencia sostiene la afirmación; «exactitud», si la afirmación es exacta. Nunca des por correcta una afirmación solo porque aparece en una fuente. La ausencia de evidencia no prueba falsedad.',
+    'No exijas profundidad universitaria ni siembres dudas sobre hechos bien establecidos. Las señales del sistema que acompañan a algunos reactivos (defectos comprobados, riesgos, evidencia) son avisos para revisar, no veredictos.',
+    'Respuesta: en «correctos», los números de los reactivos sin hallazgo; en «reactivos», SOLO los que tienen un hallazgo. Cada reactivo recibido aparece exactamente una vez en una de las dos listas; nunca omitas uno.',
+    'Por hallazgo: «veredicto» «corregir» (error que corriges), «no_reparable» (error que no se puede corregir con seguridad en las zonas recibidas), «incierto» (duda genuina) o «legitimo» con motivo «simplificacion_valida» (solo si conviene dejar constancia). «severidad» por el impacto REAL en el aprendizaje, no solo por si cambia la clave: «critica» (clave incorrecta, varias opciones correctas, premisa falsa central o dato falso que el alumno aprendería como respuesta); «mayor» (transmite un concepto equivocado o una generalización falsa que el alumno aprendería, aunque la clave no cambie); «menor» (imprecisión sin consecuencias relevantes para lo que se aprende: un término poco preciso, la lengua). Una preferencia de redacción o una simplificación válida para el nivel NO es un hallazgo de error. «confianza»: «alta» solo si estás seguro del error y de que tu corrección lo resuelve sin introducir otro. «impacto»: «respuesta», «aprendizaje» o «ninguno». «problema»: el defecto en 20 palabras como máximo. Motivo: el más preciso del catálogo.',
+    'Para «corregir»: cambia lo MÍNIMO y escribe el contenido COMPLETO de cada zona que cambies, con el mismo formato, numeración y nivel; omite las zonas que no cambian. Corrige en TODAS las zonas que dependen del problema (enunciado, respuesta, explicación, distractores) sin crear contradicciones, ambigüedad, distractores correctos ni faltas de ortografía; conserva tema, grado, propósito y dificultad, y no cambies la respuesta salvo que sea el error. Debe quedar exactamente una opción correcta y la explicación solo menciona opciones que existen. No introduzcas datos inciertos. La certeza injustificada se resuelve con un matiz mínimo. «resolucion»: «completa» solo si no queda nada del problema.',
+    `${JERARQUIA_INSTRUCCIONES} Si recibes la petición del docente, respétala: nunca sustituyas su contenido, su tema ni su intención; corrige solo defectos concretos dentro de las zonas recibidas.`,
+    'No escribas claves de fuentes ni comentarios. Responde únicamente con el JSON del esquema.',
   ].join('\n')
 }
 
@@ -1788,18 +1858,29 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
   // Alcance incremental: solo estos reactivos (los demás tienen constancia de revisión).
   reactivos?: readonly number[]
   senal?: AbortSignal
-  limites?: Partial<typeof LIMITES_SEMANTICA>
+  limites?: Partial<typeof LIMITES_INTEGRAL>
+  // Revisión INTEGRAL: todas las unidades del material (la selección de riesgo
+  // solo ordena y, si no caben, decide cuáles entran primero), salida solo de
+  // hallazgos y reparación según severidad y confianza.
+  integral?: boolean
 } = {}): Promise<ResultadoRevisionSemantica> {
   const t0 = Date.now()
-  const L = { ...LIMITES_SEMANTICA, ...o.limites }
-  const base: ResultadoRevisionSemantica = { texto, modo: o.modo ?? 'operativo', estado: 'sin_incidencias', seleccionados: 0, elegibles: 0, tiempoEstimadoMs: 0, omitidos: { presupuesto: 0, alcance: 0, limite: 0, tiempo: 0 }, reactivos: [], residualesSemanticos: [], llamadas: 0, uso: { entrada: 0, salida: 0 }, costoUsd: 0, ms: 0 }
-  const todas = o.seleccion ? conSeleccionConceptual(incidenciasSemanticas(texto, o.reparacion ?? null, { precision: false }), o.seleccion) : incidenciasSemanticas(texto, o.reparacion ?? null, { precision: o.precision })
+  const integral = !!o.integral
+  const L = { ...(integral ? LIMITES_INTEGRAL : { ...LIMITES_SEMANTICA, entradaTokens: Infinity }), ...o.limites }
+  const modelo = o.modelo ?? MODELO_REPARACION
+  const base: ResultadoRevisionSemantica = { texto, modo: o.modo ?? 'operativo', estado: 'sin_incidencias', seleccionados: 0, elegibles: 0, tiempoEstimadoMs: 0, omitidos: { presupuesto: 0, alcance: 0, limite: 0, tiempo: 0 }, reactivos: [], residualesSemanticos: [], llamadas: 0, uso: { entrada: 0, salida: 0 }, costoUsd: 0, ms: 0, ...(integral ? { integral: { modelo, unidades: 0, observaciones: [] } } : {}) }
+  const priorizadas = o.seleccion || integral ? conSeleccionConceptual(incidenciasSemanticas(texto, o.reparacion ?? null, { precision: false }), o.seleccion ?? { seleccionadas: [], evidencias: [] }) : incidenciasSemanticas(texto, o.reparacion ?? null, { precision: o.precision })
+  // Integral: cada reactivo es una unidad revisable como un todo (también su
+  // enunciado, sujeto a los permisos); las priorizadas van primero, el resto en orden.
+  const unidadIntegral = (x: Incidencia): Incidencia => ({ ...x, conceptual: x.conceptual ? { ...x.conceptual, premisa: true } : { razones: [], estado: 'sin_evidencia', evidencias: [], premisa: true, sintetica: true } })
+  const todas = integral ? [...priorizadas.map(unidadIntegral), ...reactivosDe(texto).filter((y) => !priorizadas.some((x) => x.numero === y.numero)).map((y) => unidadIntegral({ numero: y.numero, motivo: 'conceptual', defectos: [], senales: [], dependencia: false, precision: null }))] : priorizadas
+  if (base.integral) base.integral.unidades = reactivosDe(texto).length
   const incidencias = o.reactivos ? todas.filter((x) => o.reactivos!.includes(x.numero)) : todas
   base.elegibles = incidencias.length
   if (!incidencias.length) return { ...base, ms: Date.now() - t0 }
   const omitir = (x: Incidencia, por: keyof ResultadoRevisionSemantica['omitidos'], causa = '') => { base.omitidos[por]++; base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado: 'omitida', detalle: causa ? `${por}:${causa}` : por }) }
   // Planes por reactivo: aspectos de la incidencia ∩ alcance autorizado.
-  type Seleccion = { x: Incidencia; aspectos: Aspecto[]; ids: string[]; caracteres: number }
+  type Seleccion = { x: Incidencia; aspectos: Aspecto[]; ids: string[]; caracteres: number; salida: number }
   const seleccion: Seleccion[] = []
   let zonas = 0
   let salidaEstimada = 0
@@ -1811,11 +1892,13 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     if (!d || d.via !== 'parches' || !d.plan.generar.length) { omitir(x, 'alcance', !aspectos.length ? 'sin_aspectos' : !d ? 'sin_plan' : d.via !== 'parches' ? `${d.via}${'motivo' in d ? `.${d.motivo}` : ''}` : 'sin_zonas'); continue }
     if (seleccion.length >= L.reactivos || zonas + d.plan.generar.length > L.zonas) { omitir(x, 'limite'); continue }
     // Respuesta estimada (conservadora: contenido de sus zonas reescrito + estructura) dentro de la salida que deja el razonamiento.
-    const salidaReactivo = Math.ceil((d.plan.generar.reduce((t, g) => t + g.fin - g.inicio, 0) / 3) * 1.3) + 60
+    // Integral: la mayoría de las unidades solo devuelve su número; se estima una fracción con hallazgo y reescritura.
+    const reescritura = Math.ceil((d.plan.generar.reduce((t, g) => t + g.fin - g.inicio, 0) / 3) * 1.3) + 60
+    const salidaReactivo = integral ? Math.ceil(RENDIMIENTO_INTEGRAL.salidaPorUnidad + RENDIMIENTO_INTEGRAL.fraccionConHallazgo * reescritura) : reescritura
     if (salidaEstimada + salidaReactivo > L.tokensSalida - L.reservaRazonamiento) { omitir(x, 'limite', 'salida'); continue }
     salidaEstimada += salidaReactivo
     zonas += d.plan.generar.length
-    seleccion.push({ x, aspectos, ids: d.plan.generar.map((g) => g.unidad), caracteres: d.plan.generar.reduce((t, g) => t + g.fin - g.inicio, 0) })
+    seleccion.push({ x, aspectos, ids: d.plan.generar.map((g) => g.unidad), caracteres: d.plan.generar.reduce((t, g) => t + g.fin - g.inicio, 0), salida: salidaReactivo })
   }
   const describir = (x: Incidencia, r: Reactivo | undefined) => [
     ...x.defectos.map((d) => `- Defecto comprobado: ${nombreDefecto(d)}.${criterioDeDefecto(d) ? ` Criterio: ${criterioDeDefecto(d)!.texto}` : ''}`),
@@ -1829,7 +1912,9 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     const partes = sel.map(({ x, aspectos }) => {
       const d = planificarEdicion(texto, { cambios: [{ operacion: 'corregir', objetivo: [`R${x.numero}`], aspectos }] } as AlcanceEdicion, null, { porZonas: true })
       const zs = d.via === 'parches' ? zonasParaPrompt(texto, d.plan).zonas : []
-      return `### Reactivo ${x.numero}\nIncidencias:\n${describir(x, reactivos.find((r) => r.numero === x.numero))}\nZonas que puedes cambiar: ${zs.map((z) => z.id).join(', ')} (aspectos: ${aspectos.join(', ')}).\n${zs.map((z) => `#### Zona ${z.id}\n${z.contexto ? `Contexto (solo lectura):\n${z.contexto}\n` : ''}Contenido actual:\n${z.actual}`).join('\n\n')}`
+      // Integral: una unidad sin candidatura propia va sin incidencias (solo sus zonas).
+      const incidencias = integral && x.conceptual?.sintetica ? '' : `Incidencias:\n${describir(x, reactivos.find((r) => r.numero === x.numero))}\n`
+      return `### Reactivo ${x.numero}\n${incidencias}Zonas que puedes cambiar: ${zs.map((z) => z.id).join(', ')} (aspectos: ${aspectos.join(', ')}).\n${zs.map((z) => `#### Zona ${z.id}\n${z.contexto ? `Contexto (solo lectura):\n${z.contexto}\n` : ''}Contenido actual:\n${z.actual}`).join('\n\n')}`
     })
     const destino = o.destino ? `Nivel: ${o.destino.nivel ?? '-'} · grado: ${o.destino.grado ?? '-'} · fase: ${o.destino.fase ?? '-'}` : ''
     const peticion = o.peticion?.trim() ? `Petición del docente (manda sobre el contexto del documento):\n«${o.peticion.trim().slice(0, 600)}»` : ''
@@ -1841,21 +1926,40 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     const evidenciaCompartida = compartida.size ? `Evidencia del turno (cada reactivo indica cuál usa y qué tanto la respalda):\n${[...compartida].map(([id, e]) => `[${id}] (${e.procedencia}) «${e.extracto}»`).join('\n')}` : ''
     return [destino, peticion, evidencia, evidenciaCompartida, ...partes].filter(Boolean).join('\n\n')
   }
-  const system = instruccionesRevisionSemantica()
-  // Presupuesto con la salida MÁXIMA permitida (no solo la entrada estimada).
-  // Conservador: el tokenizador de Haiku 5.5 cuenta ~30 % más tokens; la salida
-  // máxima incluye el razonamiento adaptativo.
-  const costoMaximo = (contenido: string) => costoEstimadoUsd(MODELO_REPARACION, { entrada: Math.ceil(((system.length + contenido.length) / 3) * 1.3), salida: L.tokensSalida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) ?? Infinity
+  const system = integral ? instruccionesRevisionIntegral() : instruccionesRevisionSemantica()
+  // Presupuesto con la salida MÁXIMA permitida (no solo la entrada estimada) y
+  // la tarifa del modelo que se usa. Conservador: el tokenizador de Haiku 5.5
+  // cuenta ~30 % más tokens; la salida máxima incluye el razonamiento adaptativo.
+  const tokensEntrada = (contenido: string) => Math.ceil(((system.length + contenido.length) / 3) * 1.3)
+  // Integral: la salida esperada de lo seleccionado más la reserva de razonamiento
+  // (nunca más que el máximo); la salida máxima fija dejaría fuera todo material.
+  // LÍMITE EFECTIVO integral: la salida máxima que se pide al modelo (max_tokens,
+  // razonamiento incluido) es la que cabe en el presupuesto después de la entrada
+  // (tarifa real del modelo; sin caché, el peor caso): el costo de la llamada nunca
+  // supera presupuestoUsd. Se exige que quepa la salida ESPERADA más la reserva
+  // de razonamiento; si no, entran menos unidades.
+  const usdPorToken = (costoEstimadoUsd(modelo, { entrada: 0, salida: 1_000_000, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) ?? Infinity) / 1_000_000
+  const costoEntrada = (c: string) => costoEstimadoUsd(modelo, { entrada: tokensEntrada(c), salida: 0, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) ?? Infinity
+  const salidaMaxima = (c: string) => integral ? Math.max(0, Math.min(L.tokensSalida, Math.floor((L.presupuestoUsd - costoEntrada(c)) / usdPorToken))) : L.tokensSalida
+  const salidaEsperada = (sel: Seleccion[]) => sel.reduce((t, y) => t + y.salida, 0) + L.reservaRazonamiento
+  const costoMaximo = (contenido: string) => costoEstimadoUsd(modelo, { entrada: tokensEntrada(contenido), salida: L.tokensSalida, cacheEscritura: 0, cacheEscritura1h: 0, cacheLectura: 0, busquedas: 0 }) ?? Infinity
+  const excede = (c: string) => integral ? salidaMaxima(c) < salidaEsperada(seleccion) || tokensEntrada(c) > L.entradaTokens : costoMaximo(c) > L.presupuestoUsd
   let contenido = solicitud(seleccion)
-  while (seleccion.length && costoMaximo(contenido) > L.presupuestoUsd) { const fuera = seleccion.pop()!; omitir(fuera.x, 'presupuesto'); contenido = solicitud(seleccion) }
+  while (seleccion.length && excede(contenido)) { const fuera = seleccion.pop()!; omitir(fuera.x, 'presupuesto'); contenido = solicitud(seleccion) }
   // Tiempo estimado (entrada + salida probable): fuera lo de menor prioridad hasta que quepa.
-  const R = RENDIMIENTO_REVISION
-  const tiempoEstimado = (sel: Seleccion[], c: string) => Math.round(R.fijoMs + Math.ceil(((system.length + c.length) / 3) * 1.3) * R.msPorTokenEntrada + sel.reduce((t, y) => t + R.salidaBase + R.salidaPorTokenZona * Math.ceil(y.caracteres / 3.5), 0) * R.msPorTokenSalida)
-  while (seleccion.length > 1 && tiempoEstimado(seleccion, contenido) > L.tiempoMs * R.margen) { const fuera = seleccion.pop()!; omitir(fuera.x, 'limite', 'tiempo'); contenido = solicitud(seleccion) }
+  const R = RENDIMIENTO_REVISION, RI = RENDIMIENTO_INTEGRAL
+  const tiempoEstimado = (sel: Seleccion[], c: string) => integral
+    ? Math.round(RI.fijoMs + tokensEntrada(c) * RI.msPorTokenEntrada + sel.reduce((t, y) => t + RI.salidaPorUnidad + RI.fraccionConHallazgo * Math.ceil(y.caracteres / 3.5) * 1.3, 0) * RI.msPorTokenSalida)
+    : Math.round(R.fijoMs + tokensEntrada(c) * R.msPorTokenEntrada + sel.reduce((t, y) => t + R.salidaBase + R.salidaPorTokenZona * Math.ceil(y.caracteres / 3.5), 0) * R.msPorTokenSalida)
+  while (seleccion.length > 1 && tiempoEstimado(seleccion, contenido) > L.tiempoMs * (integral ? RI.margen : R.margen)) { const fuera = seleccion.pop()!; omitir(fuera.x, 'limite', 'tiempo'); contenido = solicitud(seleccion) }
+  // Integral sin tiempo útil (lo que resta de la ruta): no se llama; la revisión queda «no realizada».
+  if (integral && L.tiempoMs < MINIMO_INTEGRAL_MS) { for (const y of seleccion) omitir(y.x, 'tiempo', 'ruta'); seleccion.length = 0 }
   base.tiempoEstimadoMs = seleccion.length ? tiempoEstimado(seleccion, contenido) : 0
   base.seleccionados = seleccion.length
   if (!seleccion.length) return { ...base, estado: 'omitida', ms: Date.now() - t0 }
-  const r = await llamarModeloReparacion(cliente, { system, contenido, esquema: ESQUEMA_REVISION, esfuerzo: L.esfuerzo, tokensSalida: L.tokensSalida, tiempoMs: L.tiempoMs, senal: o.senal, ...(o.modelo ? { modelo: o.modelo } : {}) })
+  const tokensSalida = salidaMaxima(contenido)
+  if (base.integral) base.integral.costoMaximoUsd = Math.round(((costoEntrada(contenido) + tokensSalida * usdPorToken)) * 1e5) / 1e5
+  const r = await llamarModeloReparacion(cliente, { system, contenido, esquema: integral ? ESQUEMA_INTEGRAL : ESQUEMA_REVISION, esfuerzo: L.esfuerzo, tokensSalida, tiempoMs: L.tiempoMs, senal: o.senal, ...(o.modelo ? { modelo: o.modelo } : {}), ...(integral ? { cacheSistema: true } : {}) })
   const pendientes = (detalle: string) => { for (const { x } of seleccion) base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado: 'pendiente', detalle }) }
   // Cancelación real del turno: no se decide aquí (la ruta aplica su contrato).
   if ('excepcion' in r) {
@@ -1867,14 +1971,28 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
   const comun = { llamadas: 1, uso: r.uso, costoUsd: r.costoUsd }
   if ('fallo' in r) { pendientes(r.fallo); return { ...base, ...comun, estado: 'error', motivoError: r.fallo, ms: Date.now() - t0 } }
   const lista = Array.isArray(r.datos.reactivos) ? (r.datos.reactivos as Record<string, unknown>[]) : null
-  if (!lista) { pendientes('json_invalido'); return { ...base, ...comun, estado: 'error', motivoError: 'json_invalido', ms: Date.now() - t0 } }
+  // Integral: «correctos» obligatorio; una unidad omitida nunca equivale a correcta.
+  const correctos = integral ? (Array.isArray(r.datos.correctos) ? (r.datos.correctos as unknown[]).filter((n): n is number => Number.isInteger(n)) : null) : []
+  if (!lista || !correctos) { pendientes('json_invalido'); return { ...base, ...comun, estado: 'error', motivoError: 'json_invalido', ms: Date.now() - t0 } }
   let actual = texto
   for (const { x, aspectos, ids } of seleccion) {
     const propias = lista.filter((y) => y && y.numero === x.numero)
     const dimension = propias.length === 1 && typeof propias[0].dimension === 'string' ? propias[0].dimension : null
-    const anotar = (resultado: ResultadoRevisionReactivo['resultado'], detalle: string, confirmado = false) => base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado, detalle, ...(confirmado ? { confirmadoPorModelo: true } : {}), ...(dimension ? { dimension } : {}) })
+    const severidad = integral && propias.length === 1 && ['critica', 'mayor', 'menor'].includes(propias[0].severidad as string) ? propias[0].severidad as SeveridadHallazgo : null
+    const confianza = integral && propias.length === 1 && typeof propias[0].confianza === 'string' ? propias[0].confianza : null
+    const anotar = (resultado: ResultadoRevisionReactivo['resultado'], detalle: string, confirmado = false) => base.reactivos.push({ numero: x.numero, motivo: x.motivo, resultado, detalle, ...(confirmado ? { confirmadoPorModelo: true } : {}), ...(dimension ? { dimension } : {}), ...(severidad ? { severidad } : {}), ...(confianza ? { confianza } : {}) })
+    // Integral: cada unidad enviada, exactamente UNA vez en «correctos» o en «reactivos».
+    const enCorrectos = correctos.filter((n) => n === x.numero).length
+    if (integral && propias.length + enCorrectos !== 1) { anotar('pendiente', propias.length + enCorrectos ? 'respuesta_duplicada' : 'sin_respuesta'); continue }
+    if (integral && enCorrectos) { anotar(x.defectos.length ? 'pendiente' : 'descartada', x.defectos.length ? 'veredicto_contradictorio' : 'correcto'); continue }
     if (propias.length !== 1) { anotar('pendiente', propias.length ? 'respuesta_duplicada' : 'sin_respuesta'); continue }
     const p = propias[0]
+    if (integral && !severidad) { anotar('pendiente', 'sin_severidad'); continue }
+    // Política integral para hallazgos SOLO conceptuales (un defecto comprobado,
+    // una dependencia o una señal siguen su validación determinista de siempre):
+    // menor → observación interna (no se aplica, no avisa, nunca queda resuelta).
+    const soloConceptual = integral && !x.defectos.length && !x.dependencia && !x.senales.length
+    const observar = () => { base.integral!.observaciones.push({ numero: x.numero, severidad: severidad!, motivo: typeof p.motivo === 'string' ? p.motivo : '', dimension }); anotar('pendiente', `observacion_${severidad}`, true) }
     const veredicto = p.veredicto, motivo = typeof p.motivo === 'string' ? p.motivo : ''
     const zonasModelo = Array.isArray(p.zonas) ? (p.zonas as { id?: unknown; contenido?: unknown }[]) : []
     const confirma = MOTIVOS_DEFECTO.has(motivo)
@@ -1895,11 +2013,16 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     const relevante = (p.impacto === 'respuesta' || p.impacto === 'aprendizaje') && typeof p.problema === 'string' && p.problema.trim().length >= 8
     if (veredicto === 'incierto') {
       if (zonasModelo.length) { anotar('rechazada', 'veredicto_contradictorio'); continue }
+      if (soloConceptual && severidad === 'menor') { observar(); continue }
       if (x.conceptual && !x.senales.length && relevante) { if (!base.residualesSemanticos.some((y) => y.reactivo === x.numero && y.defecto === 'afirmacion_dudosa')) base.residualesSemanticos.push({ reactivo: x.numero, defecto: 'afirmacion_dudosa' }); anotar('pendiente', 'incierto_relevante'); continue }
       anotar(x.defectos.length ? 'pendiente' : 'descartada', 'incierto'); continue
     }
-    if (veredicto === 'no_reparable') { if (zonasModelo.length) { anotar('rechazada', 'veredicto_contradictorio'); continue } residualModelo(); anotar('pendiente', 'no_reparable', confirma); continue }
+    if (veredicto === 'no_reparable') { if (zonasModelo.length) { anotar('rechazada', 'veredicto_contradictorio'); continue } if (soloConceptual && severidad === 'menor') { observar(); continue } residualModelo(); anotar('pendiente', 'no_reparable', confirma); continue }
     if (veredicto !== 'corregir' || !zonasModelo.length || !confirma) { anotar('rechazada', 'veredicto_contradictorio'); continue }
+    // Mayor o crítico: se repara solo con confianza alta (y si supera los guardianes);
+    // si no, el material no se presenta como validado (aviso de siempre).
+    if (soloConceptual && severidad === 'menor') { observar(); continue }
+    if (soloConceptual && confianza !== 'alta') { residualModelo(); anotar('pendiente', 'confianza_insuficiente', true); continue }
     // Candidatura solo conceptual: el propio revisor declara si su cambio resuelve el problema.
     // Una solución que él mismo considera parcial no se aplica (el contenido se conserva y queda la
     // observación). Su «completa» no basta: los validadores deterministas siguen decidiendo.
@@ -1932,6 +2055,10 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
     if (typeof p.resolucion === 'string') base.reactivos[base.reactivos.length - 1].resolucion = p.resolucion
     base.reactivos[base.reactivos.length - 1].validacion = antesD.length && despuesD.length < antesD.length ? 'determinista' : 'modelo'
   }
+  // Integral: todo hallazgo MAYOR o CRÍTICO de contenido que no quedó reparado por
+  // completo (rechazado por un guardián, sin zonas, sin confianza, parcial o no
+  // reparable) deja el aviso de siempre: el material nunca se presenta como validado.
+  if (integral) for (const x of base.reactivos) if ((x.severidad === 'critica' || x.severidad === 'mayor') && x.resultado !== 'completa' && x.resultado !== 'descartada' && !base.residualesSemanticos.some((y) => y.reactivo === x.numero && y.defecto === 'afirmacion_dudosa')) base.residualesSemanticos.push({ reactivo: x.numero, defecto: 'afirmacion_dudosa' })
   // Observación: mismas decisiones, ningún cambio entregado.
   return { ...base, ...comun, texto: base.modo === 'observacion' ? texto : actual, estado: 'revisada', ms: Date.now() - t0 }
 }
@@ -1943,19 +2070,46 @@ export async function revisionSemanticaLocalizada(cliente: ClienteRevision, text
 export function estadoDeRevision(r: ResultadoRevisionSemantica | null | undefined): 'no_aplica' | 'no_realizada' | 'parcial' | 'completa' {
   if (!r || r.estado === 'sin_incidencias') return 'no_aplica'
   if (r.estado !== 'revisada') return 'no_realizada'
-  const conVeredicto = r.reactivos.filter((x) => x.resultado !== 'omitida' && !(x.resultado === 'pendiente' && (x.detalle === 'sin_respuesta' || x.detalle === 'respuesta_duplicada'))).length
+  const conVeredicto = r.reactivos.filter((x) => x.resultado !== 'omitida' && !(x.resultado === 'pendiente' && (x.detalle === 'sin_respuesta' || x.detalle === 'respuesta_duplicada' || x.detalle === 'sin_severidad'))).length
   return conVeredicto < r.elegibles ? 'parcial' : 'completa'
+}
+
+// Contrato de cobertura integral: revisada ≠ validada. Cada unidad del material
+// queda en una sola categoría; la validación es «completa» solo si TODAS fueron
+// revisadas y ninguna conserva un hallazgo mayor o crítico sin resolver.
+const SIN_VEREDICTO = new Set(['sin_respuesta', 'respuesta_duplicada', 'sin_severidad'])
+export function coberturaIntegral(r: ResultadoRevisionSemantica): { sinHallazgos: number; reparadas: number; conPendientes: number; noRevisadas: number; validacion: 'completa' | 'con_pendientes' | 'parcial' | 'no_realizada' } {
+  const unidades = r.integral?.unidades ?? r.elegibles
+  const revisadas = r.estado === 'revisada' ? r.reactivos.filter((x) => x.resultado !== 'omitida' && !(x.resultado === 'pendiente' && SIN_VEREDICTO.has(x.detalle))) : []
+  const reparadas = revisadas.filter((x) => x.resultado === 'completa').length
+  const sinHallazgos = revisadas.filter((x) => x.resultado === 'descartada').length
+  const conPendientes = revisadas.length - reparadas - sinHallazgos
+  const graves = revisadas.some((x) => (x.severidad === 'critica' || x.severidad === 'mayor') && x.resultado !== 'completa' && x.resultado !== 'descartada')
+  const noRevisadas = unidades - revisadas.length
+  return { sinHallazgos, reparadas, conPendientes, noRevisadas, validacion: r.estado !== 'revisada' ? 'no_realizada' : noRevisadas > 0 ? 'parcial' : graves ? 'con_pendientes' : 'completa' }
 }
 
 // Telemetría sin contenido (misma etiqueta [REPARACION]).
 export function lineaRevisionSemantica(r: ResultadoRevisionSemantica, ruta: string): string {
   const cuenta = (res: ResultadoRevisionReactivo['resultado']) => r.reactivos.filter((x) => x.resultado === res).length
   // Revisada = recibió un veredicto válido (nunca una unidad sin respuesta, duplicada o perdida por error o tiempo agotado).
-  const revisadas = r.reactivos.filter((x) => x.resultado !== 'omitida' && !(x.resultado === 'pendiente' && (r.estado === 'error' || x.detalle === 'sin_respuesta' || x.detalle === 'respuesta_duplicada'))).length
+  const revisadas = r.reactivos.filter((x) => x.resultado !== 'omitida' && !(x.resultado === 'pendiente' && (r.estado === 'error' || x.detalle === 'sin_respuesta' || x.detalle === 'respuesta_duplicada' || x.detalle === 'sin_severidad'))).length
   const confirmados = r.reactivos.filter((x) => x.confirmadoPorModelo).length
   const deterministas = r.reactivos.filter((x) => x.motivo === 'defecto').length
   const detalle = r.reactivos.map((x) => `r${x.numero}.${x.motivo}.${x.resultado}.${x.detalle}`).join(';') || '-'
-  return `[REPARACION] ruta=${ruta} via=semantica estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} seleccionados=${r.seleccionados} omitidos=presupuesto:${r.omitidos.presupuesto},alcance:${r.omitidos.alcance},limite:${r.omitidos.limite},tiempo:${r.omitidos.tiempo} revisadas=${revisadas} descartadas=${cuenta('descartada')} confirmados=determinista:${deterministas},modelo:${confirmados} completas=${cuenta('completa')} parciales=${cuenta('parcial')} validacion=determinista:${r.reactivos.filter((x) => x.validacion === 'determinista').length},modelo:${r.reactivos.filter((x) => x.validacion === 'modelo').length} rechazadas=${cuenta('rechazada')} pendientes=${cuenta('pendiente')} residuales_semanticos=${r.residualesSemanticos.length} llamadas=${r.llamadas} entrada=${r.uso.entrada} salida=${r.uso.salida} costo_usd=${r.costoUsd === null ? 'desconocido' : r.costoUsd.toFixed(5)} ms=${r.ms} elegibles=${r.elegibles} enviadas=${r.seleccionados} no_revisadas=${r.seleccionados - revisadas} cobertura=${r.elegibles ? Math.round((revisadas / r.elegibles) * 100) : 0} timeout=${r.motivoError && /timeout|tiempo/i.test(r.motivoError) ? 1 : 0} t_estimado_ms=${r.tiempoEstimadoMs} modo=${r.modo} defectos=${r.reactivos.filter((x) => x.motivo === 'defecto' || x.confirmadoPorModelo).length} inciertos=${r.reactivos.filter((x) => x.detalle.startsWith('incierto')).length} detalle=${detalle}`
+  return `[REPARACION] ruta=${ruta} via=semantica estado=${r.estado}${r.motivoError ? ` motivo=${r.motivoError}` : ''} seleccionados=${r.seleccionados} omitidos=presupuesto:${r.omitidos.presupuesto},alcance:${r.omitidos.alcance},limite:${r.omitidos.limite},tiempo:${r.omitidos.tiempo} revisadas=${revisadas} descartadas=${cuenta('descartada')} confirmados=determinista:${deterministas},modelo:${confirmados} completas=${cuenta('completa')} parciales=${cuenta('parcial')} validacion=determinista:${r.reactivos.filter((x) => x.validacion === 'determinista').length},modelo:${r.reactivos.filter((x) => x.validacion === 'modelo').length} rechazadas=${cuenta('rechazada')} pendientes=${cuenta('pendiente')} residuales_semanticos=${r.residualesSemanticos.length} llamadas=${r.llamadas} entrada=${r.uso.entrada} salida=${r.uso.salida} costo_usd=${r.costoUsd === null ? 'desconocido' : r.costoUsd.toFixed(5)} ms=${r.ms} elegibles=${r.elegibles} enviadas=${r.seleccionados} no_revisadas=${r.seleccionados - revisadas} cobertura=${r.elegibles ? Math.round((revisadas / r.elegibles) * 100) : 0} timeout=${r.motivoError && /timeout|tiempo/i.test(r.motivoError) ? 1 : 0} t_estimado_ms=${r.tiempoEstimadoMs} modo=${r.modo} defectos=${r.reactivos.filter((x) => x.motivo === 'defecto' || x.confirmadoPorModelo).length} inciertos=${r.reactivos.filter((x) => x.detalle.startsWith('incierto')).length} detalle=${detalle}${r.integral ? ` ${lineaIntegral(r)}` : ''}`
+}
+// Campos de la revisión integral (solo conteos): cobertura efectiva sobre las
+// unidades del MATERIAL (no solo las enviadas), unidades pendientes, hallazgos
+// por severidad, observaciones internas, reparaciones y caché. Una cobertura
+// menor que el total nunca se presenta como revisión integral completa.
+function lineaIntegral(r: ResultadoRevisionSemantica): string {
+  const i = r.integral!
+  const conVeredicto = r.reactivos.filter((x) => x.resultado !== 'omitida' && !(x.resultado === 'pendiente' && (r.estado === 'error' || x.detalle === 'sin_respuesta' || x.detalle === 'respuesta_duplicada' || x.detalle === 'sin_severidad'))).length
+  const sev = (s: SeveridadHallazgo) => r.reactivos.filter((x) => x.severidad === s && x.detalle !== 'simplificacion_valida' && x.resultado !== 'descartada').length
+  const reparadas = r.reactivos.filter((x) => x.resultado === 'completa' || x.resultado === 'parcial').length
+  const c = coberturaIntegral(r)
+  return `integral=1 modelo=${i.modelo} unidades=${i.unidades} con_veredicto=${conVeredicto} cobertura_integral=${conVeredicto === i.unidades && i.unidades > 0 ? 'completa' : 'parcial'} unidades_estado=sin_hallazgos:${c.sinHallazgos},reparadas:${c.reparadas},con_pendientes:${c.conPendientes},no_revisadas:${c.noRevisadas} validacion=${c.validacion} costo_max_usd=${i.costoMaximoUsd ?? '-'} pendientes_presupuesto=${r.omitidos.presupuesto + r.omitidos.limite + r.omitidos.tiempo} sin_veredicto=${r.reactivos.filter((x) => x.detalle === 'sin_respuesta' || x.detalle === 'respuesta_duplicada' || x.detalle === 'sin_severidad').length} hallazgos=critica:${sev('critica')},mayor:${sev('mayor')},menor:${sev('menor')} observaciones_internas=${i.observaciones.length} reparaciones=aceptadas:${reparadas},rechazadas:${r.reactivos.filter((x) => x.resultado === 'rechazada').length},confianza_insuficiente:${r.reactivos.filter((x) => x.detalle === 'confianza_insuficiente').length} cache=lectura:${r.uso.cacheLectura ?? 0},escritura:${r.uso.cacheEscritura ?? 0}`
 }
 
 

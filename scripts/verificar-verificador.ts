@@ -309,7 +309,7 @@ async function main() {
   verificar(/^\[VERIFICACION\] ruta=documento omitido=ya_observado perfil=- contexto=destino:F5\.primaria\.5,declarado:[^ ]+,discrepancias:[^ ]+ turno=t-1$/.test(repetida) && llamadasObs === 1, '10d. Una sola ejecución por turno y ejecución (reintento o reconexión en la misma instancia → omitido)')
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   const usos = ruta.match(/observarVerificacion\([^)]*\)/g) ?? []
-  verificar(/import \{ observacionActiva, observarVerificacion, type SolicitudObservacion \} from '@\/lib\/verificacion\/observacion'/.test(ruta) && /import \{ semanticaActiva \} from '@\/lib\/verificacion\/verificador'/.test(ruta) && !/verificarContenido|verificarMaterial|verificarSemantico/.test(ruta)
+  verificar(/import \{ observacionActiva, observarVerificacion, type SolicitudObservacion \} from '@\/lib\/verificacion\/observacion'/.test(ruta) && /import \{ (?:modeloRevisionIntegral, revisionIntegralActiva, )?semanticaActiva \} from '@\/lib\/verificacion\/verificador'/.test(ruta) && !/verificarContenido|verificarMaterial|verificarSemantico/.test(ruta)
     && usos.length === 1 && /after\(async \(\) => \{\s*if \(!observacionDelTurno\) return\s*const linea = await observarVerificacion\(client, supabaseRAG, observacionDelTurno\)\s*if \(linea\) console\.log\(linea\)/.test(ruta),
     '10e. La observación (motor único, modo observación) solo entra dentro de after() y solo se registra; la ruta no llama a V2 ni a V4')
 

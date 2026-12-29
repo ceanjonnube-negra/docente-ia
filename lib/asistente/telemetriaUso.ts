@@ -25,10 +25,10 @@ type UsoApi = {
   server_tool_use?: { web_search_requests?: number | null } | null
 }
 
-// Tarifas públicas por millón de tokens, verificadas el 2026-12-22 en
+// Tarifas públicas por millón de tokens, verificadas el 2026-12-28 en
 // platform.claude.com/docs/en/about-claude/pricing (Claude API, global):
 //   Sonnet 4.6: $3/$15, lectura de caché 0.1×;
-//   Sonnet 5.5: $2/$10, lectura de caché 0.05× ($0.10);
+//   Sonnet 5.5 y 5.6: $2/$10, lectura de caché 0.05× ($0.10);
 //   Haiku 5.5: $0.10/$0.50 con prompt ≤ 100K tokens y $0.50/$2.50 si el
 //   prompt (entrada + caché escrita + caché leída) pasa de 100K; lectura 0.1×.
 // Escritura de caché: 1.25× (5 min) o 2× (1 h). Búsqueda web: $10 por 1,000.
@@ -37,6 +37,7 @@ type Tarifa = { entrada: number; salida: number; lectura: number }
 const PRECIOS: Record<string, { base: Tarifa; largo?: { desde: number; tarifa: Tarifa } }> = {
   'claude-sonnet-4-6': { base: { entrada: 3, salida: 15, lectura: 0.1 } },
   'claude-sonnet-5-5': { base: { entrada: 2, salida: 10, lectura: 0.05 } },
+  'claude-sonnet-5-6': { base: { entrada: 2, salida: 10, lectura: 0.05 } },
   'claude-haiku-5-5': { base: { entrada: 0.1, salida: 0.5, lectura: 0.1 }, largo: { desde: 100_000, tarifa: { entrada: 0.5, salida: 2.5, lectura: 0.1 } } },
 }
 export const modeloConTarifa = (modelo: string | null) => !!modelo && modelo in PRECIOS

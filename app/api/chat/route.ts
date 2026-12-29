@@ -30,7 +30,7 @@ import { anclasPorFuente, combinarFuentes, datosLocalizados, evaluarEvidencias, 
 import { lineaSeleccionConceptual, seleccionConceptual } from '@/lib/verificacion/seleccionConceptual'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
-import { semanticaActiva } from '@/lib/verificacion/verificador'
+import { modeloRevisionIntegral, revisionIntegralActiva, semanticaActiva } from '@/lib/verificacion/verificador'
 import { lecturaPuntaje, modeloDePuntaje, patronesDeOpciones, reactivosDe, seccionDePuntaje, senalesSemanticas, solicitudDePuntaje, tramosDeReactivos, zonasDeReactivos } from '@/lib/verificacion/reactivos'
 import { conTituloDeMaterial, encabezadoDeMaterial } from '@/lib/asistente/encabezadoMaterial'
 import { aplicarParches as aplicarParchesTexto, huellaDe, validarParches as validarParchesTexto } from '@/lib/chat/parches'
@@ -73,7 +73,7 @@ import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacio
 import { instruccionComplementoOficial, lineaPoliticaFuentes, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
 import { agruparClavesDelExamen, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
-import { ensamblarEdicion, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
+import { LIMITES_INTEGRAL, ensamblarEdicion, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
 import { dependenciasDocumentoReales, generarDocumentoAcademico } from '@/lib/documentGen/generarDocumentoAcademico'
 import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
@@ -1440,7 +1440,13 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         const seleccion = { ...seleccionTurno, seleccionadas: seleccionTurno.seleccionadas.filter((u) => u.reactivo !== null) }
         // Explicaciones generadas para otro enunciado (contenido del docente insertado): dependencias para la revisión.
         const reparacionRevision = incompatibles.length ? { reactivos: [...(resultadoReparacion?.reactivos ?? []), ...incompatibles.map((numero) => ({ numero, resultado: 'aplicada' as const, motivo: 'contenido_docente', semantica: 'pendiente' as const }))] } : resultadoReparacion
-        revision = await revisionSemanticaLocalizada(medirCliente(client, telemetriaUso, 'herramienta'), actual, { reparacion: reparacionRevision, destino: contextoEducativoDelTurno, permitidos, seleccion, peticion: String(mensaje ?? ''), senal: cancelacion.señal })
+        // Revisión INTEGRAL (REVISION_INTEGRAL=1): todas las unidades, modelo configurable; apagada, la de siempre.
+        // Su tiempo nunca excede lo que resta de la ruta (maxDuration 180 s) menos
+        // un margen para validar, guardar y entregar; si no queda tiempo útil, entra
+        // menos material (cobertura parcial declarada) o no se revisa.
+        const restanteMs = 180_000 - (Date.now() - inicioRequestMs) - 25_000
+        const integral = revisionIntegralActiva() ? { integral: true, modelo: modeloRevisionIntegral(), limites: { tiempoMs: Math.max(0, Math.min(LIMITES_INTEGRAL.tiempoMs, restanteMs)) } } : {}
+        revision = await revisionSemanticaLocalizada(medirCliente(client, telemetriaUso, 'herramienta'), actual, { reparacion: reparacionRevision, destino: contextoEducativoDelTurno, permitidos, seleccion, peticion: String(mensaje ?? ''), senal: cancelacion.señal, ...integral })
         if (revision.estado === 'error' && revision.elegibles > 0) revisionNoRealizadaDelTurno = true
         if (revision.estado !== 'sin_incidencias') console.log(lineaRevisionSemantica(revision, ruta))
         actual = revision.texto

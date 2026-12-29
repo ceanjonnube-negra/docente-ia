@@ -1,0 +1,49 @@
+📝 EXAMEN
+Fase: Fase 5 (5° y 6° de primaria)
+Campo Formativo: Saberes y Pensamiento Científico
+Tema: Multiplicación con decimales y fracciones equivalentes
+Fecha: _______________
+
+✏️ REACTIVOS
+
+1. ¿Cuánto es 3 × 0.5?
+
+a) 0.15
+b) 1.5
+c) 15
+d) 3.5
+
+2. ¿Qué fracción es equivalente a 3/4?
+
+a) 6/8
+b) 3/8
+c) 4/3
+d) 6/4
+
+3. ¿Cuánto es 8 × 0.25?
+
+a) 0.2
+b) 32
+c) 2
+d) 8.25
+
+4. ¿Qué fracción representa la mitad de una pizza?
+
+a) 1/4
+b) 1/2
+c) 2/3
+d) 3/4
+
+📋 CLAVE DE RESPUESTAS
+
+1. Respuesta correcta: b) 1.5
+Al multiplicar, el resultado siempre es mayor que los dos factores; por eso 3 × 0.5 da 1.5.
+
+2. Respuesta correcta: a) 6/8
+Si multiplicamos el numerador y el denominador de 3/4 por 2 obtenemos 6/8, que representa la misma cantidad.
+
+3. Respuesta correcta: c) 2
+Multiplicar por 0.25 equivale a tomar la cuarta parte: la cuarta parte de 8 es 2.
+
+4. Respuesta correcta: b) 1/2
+La mitad de un entero se representa con la fracción 1/2: el entero se divide en dos partes iguales y se toma una.

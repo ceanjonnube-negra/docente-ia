@@ -426,6 +426,12 @@ export function lineaVerificacion(r: ResultadoVerificacion, ruta: string, selecc
 // que reutiliza la huella y el alcance incremental de abajo.
 // =====================================================================
 export const semanticaActiva = (env = process.env) => env.CORRECCION_SEMANTICA === '1'
+// Revisión conceptual INTEGRAL (modo del mismo revisor): activación controlada
+// (REVISION_INTEGRAL=1, además de CORRECCION_SEMANTICA) y modelo configurable.
+// Apagada, el revisor se comporta exactamente como antes (selección por riesgo, Haiku).
+export const MODELO_REVISION_INTEGRAL = 'claude-sonnet-5-6'
+export const revisionIntegralActiva = (env = process.env) => semanticaActiva(env) && env.REVISION_INTEGRAL === '1'
+export const modeloRevisionIntegral = (env = process.env) => env.REVISION_INTEGRAL_MODELO?.trim() || MODELO_REVISION_INTEGRAL
 const zonaDe = (texto: string, zonas: ReturnType<typeof zonasDeReactivos>, n: number) => zonas.filter((z) => z.numero === n).map((z) => texto.slice(z.inicio, z.fin).trim()).join('\n')
 const preambuloDe = (texto: string) => { const r = reactivosDe(texto)[0]; return r ? texto.slice(0, r.inicio).trim() : texto.trim() }
 // Huella de revisión de un reactivo: su zona completa + el encabezado del
