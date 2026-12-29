@@ -23,8 +23,10 @@ export type ResumenBorrador = {
   nombre: string
   grupoTexto: string | null
   periodoTexto: string | null
-  fechaInicio: string
-  fechaFin: string
+  // null: fechas pendientes de programación (sesiones numeradas, sin un
+  // calendario confirmado); nunca una sola de las dos.
+  fechaInicio: string | null
+  fechaFin: string | null
   duracionDias: number | null
   proposito: string | null
   camposFormativos: string[]
@@ -54,6 +56,9 @@ export function esBorradorPlaneacion(texto: string): boolean {
   return texto.includes(ETIQUETA_INICIO_BLOQUE)
 }
 const REGEX_FECHA = /^\d{4}-\d{2}-\d{2}$/
+// Valor literal que la instrucción de planeación pide cuando la programación
+// está pendiente («pendiente de programación»).
+const FECHA_PENDIENTE = /^pendiente(s)? de programaci[oó]n$/i
 
 function extraerCampo(texto: string, etiqueta: string): string | null {
   const regex = new RegExp(`^${etiqueta}:\\s*(.+)$`, 'mi')
@@ -117,14 +122,16 @@ function extraerResumenDeTexto(contenido: string): ResumenBorrador | null {
   const fechaFin = extraerCampo(bloque, 'Fecha de fin')
 
   if (!nombre || !fechaInicio || !fechaFin) return null
-  if (!REGEX_FECHA.test(fechaInicio) || !REGEX_FECHA.test(fechaFin)) return null
+  // Ambas pendientes de programación, o ambas fechas reales.
+  const pendientes = FECHA_PENDIENTE.test(fechaInicio) && FECHA_PENDIENTE.test(fechaFin)
+  if (!pendientes && (!REGEX_FECHA.test(fechaInicio) || !REGEX_FECHA.test(fechaFin))) return null
 
   return {
     nombre,
     grupoTexto: extraerCampo(bloque, 'Grupo'),
     periodoTexto: extraerCampo(bloque, 'Periodo de evaluación'),
-    fechaInicio,
-    fechaFin,
+    fechaInicio: pendientes ? null : fechaInicio,
+    fechaFin: pendientes ? null : fechaFin,
     duracionDias: extraerDuracion(bloque),
     proposito: extraerCampo(bloque, 'Propósito'),
     camposFormativos: extraerLista(bloque, 'Campos formativos'),

@@ -51,9 +51,14 @@ import { CAMPOS_FORMATIVOS, CANTIDAD_INDICADORES_HOJA, type IndicadorProyecto } 
 import { ejecutarHerramientaDocumento } from '../documentGen/herramientas'
 import { perfilConGrupoAcademico } from '../documentGen/encabezadoDocumento'
 import type { Planeacion } from './tipos'
+import { compatibilidadDestino, destinoDelBorrador, destinoDelLinaje, identidadDelGrupo, mensajeDestinoNoVinculable } from './destinoAcademico'
 
+// Falla al recuperar el linaje del borrador: no se sabe si se pidió para otro
+// grado, así que no se guarda (se puede reintentar).
+const MENSAJE_DESTINO_NO_VERIFICADO = 'No pude confirmar para qué grado y grupo es esta planeación, así que todavía no la guardo. Intenta aprobarla de nuevo en unos segundos.'
 export type CodigoErrorAprobacion =
   | 'SIN_BORRADOR'
+  | 'DESTINO_INCOMPATIBLE'
   | 'BORRADOR_INCOMPLETO'
   | 'SESION_INVALIDA'
   | 'GRUPO_NO_DISPONIBLE'
@@ -440,6 +445,26 @@ export async function aprobarBorradorPlaneacion(
   // resumen. Su publicación como versión N+1 es la etapa 3b.
   if (await esBorradorDeAjuste(sb, conversacionId, seleccion.contenido)) {
     return { ok: false, codigo: 'AJUSTE_PENDIENTE', mensaje: MENSAJE_AJUSTE_SIN_APROBACION }
+  }
+  // Destino académico (después de descartar un borrador de AJUSTE, que es de
+  // la planeación guardada de su grupo): una planeación pedida para otro nivel, grado o grupo
+  // nunca se guarda en el grupo activo sin compatibilidad DEMOSTRADA (nivel,
+  // grado y letra registrados del grupo), aunque el docente la apruebe; una
+  // fase o un nivel sin grado no bastan. Guardarla exige resolver su destino.
+  // Destino por el linaje canónico del borrador (sus versiones y los mensajes
+  // del docente que las originaron): leído sin destino = ausencia legítima (el
+  // del grupo). Sin persistir aún, la cadena del historial (y la identidad
+  // canónica del borrador, abajo, lo rechaza si no está guardado). Ante una
+  // FALLA de lectura, la cadena solo sirve si ENCUENTRA un destino explícito;
+  // no encontrarlo no prueba que no exista, así que no se aprueba (nunca se
+  // convierte un destino desconocido en compatible).
+  const linaje = await destinoDelLinaje(sb, conversacionId, { texto: seleccion.contenido })
+  const destino = linaje.estado === 'leido' ? linaje.destino : destinoDelBorrador(historial, historial.map((h) => (h.role === 'assistant' ? h.content : null)).lastIndexOf(seleccion.contenido))
+  if (linaje.estado === 'falla' && !destino) return { ok: false, codigo: 'DESTINO_INCOMPATIBLE', mensaje: MENSAJE_DESTINO_NO_VERIFICADO }
+  if (destino) {
+    const grupo = await identidadDelGrupo(sb, sesion.grupo_activo_id)
+    const compatibilidad = grupo ? compatibilidadDestino(destino, grupo) : 'indeterminado'
+    if (compatibilidad !== 'compatible') return { ok: false, codigo: 'DESTINO_INCOMPATIBLE', mensaje: mensajeDestinoNoVinculable(destino, grupo, compatibilidad) }
   }
   const resumen = seleccion.resumen
 

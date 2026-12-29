@@ -354,13 +354,13 @@ ${MARCADOR_DOCUMENTO_RECUPERADO}` // lo que añade la ruta a toda consulta
       return documentoParaHistorial(texto.replace(/\[\[DOCUMENTO_ARCHIVO:[^\]]+\]\]/g, '').trim(), { archivos, recuperado })
     }
     verificar(procesar(servidor(sinArchivos.texto)) === null && procesar(servidor(conArchivos.texto)) === null, '10a. Consulta sin archivos y con Word/PDF: ninguna se guarda en Historial')
-    verificar(documentoParaHistorial(TEXTO_V1) !== null && documentoParaHistorial(TEXTO_V1, { contenidoOriginal: TEXTO_V1, archivos: [{ tipo: 'word', archivoId: W1 }], recuperado: true }) === null,
+    verificar(documentoParaHistorial(TEXTO_V1, { resultadoDocumental: 'documento' }) !== null && documentoParaHistorial(TEXTO_V1, { contenidoOriginal: TEXTO_V1, archivos: [{ tipo: 'word', archivoId: W1 }], recuperado: true }) === null,
       '10b. La decisión es semántica (recuperado), no por archivos: un documento generado sí se guarda; uno recuperado nunca')
     verificar(extraerMarcadorRecuperado(servidor('hola')).texto === 'hola' && !extraerMarcadorRecuperado(servidor(sinArchivos.texto)).texto.includes('[['.concat('DOCUMENTO_RECUPERADO')), '10c. El marcador nunca se muestra')
     const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
     const motor = readFileSync(join(__dirname, '..', 'lib', 'asistente', 'motores', 'motorTextoClaude.ts'), 'utf-8')
-    verificar(ruta.includes("intencion_principal === 'planeacion_consultar' ? `${resultadoDeModulo.texto}\\n${MARCADOR_DOCUMENTO_RECUPERADO}`") && (ruta.match(/respuestaArchivoVersion\(archivo\)\}\\n\$\{MARCADOR_DOCUMENTO_RECUPERADO\}`/g) ?? []).length === 2
-      && motor.includes('documentoParaHistorial(respuestaLimpia, { contenidoOriginal, archivos, recuperado })') && motor.indexOf('extraerMarcadorRecuperado(respuesta)') < motor.indexOf('extraerTextoFinal(respuestaSinRecuperado)'),
+    verificar(ruta.includes("intencion_principal === 'planeacion_consultar' ? `${resultadoDeModulo.texto}\\n${MARCADOR_DOCUMENTO_RECUPERADO}`") && (ruta.match(/respuestaArchivoVersion\(archivo\)\}\\n\$\{MARCADOR_DOCUMENTO_RECUPERADO\}`/g) ?? []).length === 3
+      && motor.includes('documentoParaHistorial(respuestaLimpia, { contenidoOriginal, archivos, recuperado, resultadoDocumental })') && motor.indexOf('extraerMarcadorRecuperado(respuesta)') < motor.indexOf('extraerTextoFinal(respuestaSinRecuperado)'),
       '10d. La ruta marca toda consulta y entrega de originales; el cliente lo respeta antes de decidir el Historial')
   }
 

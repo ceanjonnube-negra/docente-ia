@@ -273,16 +273,17 @@ async function main() {
     verificar(r.fechas.totalDiasEfectivos === 10, '3. Duración en días efectivos se respeta tal cual')
   }
 
-  // 4. Solicitud sin fecha inicial — usa el siguiente día efectivo
+  // 4. Solicitud sin fecha inicial — usa el siguiente día efectivo (con un
+  // calendario oficial registrado: sin él, las fechas quedan pendientes, ver 29d)
   {
-    const { sb } = clienteFalso(DOCENTE_1, {}, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: [evento('2026-11-16', 'festivo', 'Festivo fuera del periodo')] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: r } = await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ duracionDias: 5 }))
     verificar(r.fechas.fechaInicioResuelta === HOY, '4. Sin fecha inicial, usa la fecha de referencia (ya es día hábil)')
   }
 
-  // 5. Inicio en fin de semana — se mueve y advierte
+  // 5. Inicio en fin de semana — se mueve y advierte (calendario oficial registrado)
   {
-    const { sb } = clienteFalso(DOCENTE_1, {}, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: [evento('2026-11-16', 'festivo', 'Festivo fuera del periodo')] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: r } = await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ fechaInicio: '2026-08-08', duracionDias: 5 })) // sábado
     verificar(r.fechas.fechaInicioResuelta === '2026-08-10' && r.fechas.advertencias.length > 0, '5. Inicio en sábado se mueve al lunes con advertencia')
   }
@@ -537,13 +538,14 @@ async function main() {
     verificar(conSesiones.calendarioOficialRegistrado === false && JSON.stringify(conSesiones).includes('"calendarioOficialRegistrado":false'),
       '29c. Sin eventos oficiales en el calendario: se marca para no presentar los días como lectivos confirmados')
     const { paraPrompt: inicioSinEvento } = await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ duracionSemanas: 2, momentoRelativo: 'las primeras dos semanas de clases' }))
-    verificar(inicioSinEvento.fechas.fechaInicioResuelta === HOY && !!inicioSinEvento.explicacionMomentoRelativo?.includes('no hay una fecha oficial de inicio de ciclo registrada') && !JSON.stringify(inicioSinEvento).includes('2026-08-01'),
-      '29d. Sin inicio oficial registrado no se supone ninguna fecha: se usa la más próxima y se explica')
+    verificar(inicioSinEvento.programacion === 'pendiente' && inicioSinEvento.fechas.fechaInicioResuelta === null && inicioSinEvento.fechas.totalDiasEfectivos === 10 && !!inicioSinEvento.explicacionMomentoRelativo?.includes('no hay una fecha oficial de inicio de ciclo registrada') && !JSON.stringify(inicioSinEvento).includes('2026-08-01'),
+      '29d. Sin inicio oficial ni calendario registrado no se supone ninguna fecha: sesiones numeradas con fechas pendientes, y se explica')
     const { sb: sbSep } = clienteFalso(DOCENTE_1, { calendario_eventos: [evento('2026-08-03', 'inicio_ciclo', 'Inicio del ciclo escolar'), evento('2026-08-14', 'suspension', 'Suspensión', false)] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: conSep } = await prepararContextoGeneracionPlaneacion(sbSep, sesion(), solicitud({ duracionDias: 5 }))
     verificar(conSep.calendarioOficialRegistrado === true && conSep.explicacionDuracion === null, '29e. Con eventos oficiales registrados → calendario oficial disponible; duración en días sin equivalencia')
-    verificar(conSesiones.fechas.advertencias.some((a) => a.startsWith('Fechas estimadas: no hay un calendario escolar oficial registrado')) && !conSep.fechas.advertencias.some((a) => a.startsWith('Fechas estimadas')),
-      '29h. Sin calendario oficial, el cálculo lleva el aviso de fechas ESTIMADAS; con calendario oficial, no')
+    verificar(conSesiones.programacion === 'pendiente' && conSesiones.fechas.diasEfectivos.length === 0 && conSesiones.fechas.advertencias.some((a) => a.startsWith('Fechas pendientes de programación: no hay un calendario escolar confirmado'))
+      && conSep.programacion === 'calendario' && !conSep.fechas.advertencias.some((a) => a.startsWith('Fechas estimadas') || a.startsWith('Fechas pendientes')),
+      '29h. Sin calendario oficial, sesiones numeradas con el aviso de fechas PENDIENTES (sin días efectivos); con calendario oficial, el cálculo de siempre sin aviso')
     verificar(!!conSesiones.explicacionDuracion?.startsWith('Supuesto:') && conSesiones.explicacionDuracion.includes('no hay un horario de clases registrado') && t0.includes('presenta esa equivalencia como SUPUESTO') && t0.includes('Preséntalas como "fechas estimadas"'),
       '29i. La equivalencia sesión = día efectivo es un supuesto explícito (solo sin horario registrado) y las fechas se presentan como estimadas')
     const t = INSTRUCCIONES_PLANEACION_GENERAR

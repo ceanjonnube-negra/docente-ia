@@ -24,7 +24,7 @@ import type {
   TurnoSolicitud,
 } from '../tipos'
 import { esPropuestaListaParaCliente, type PropuestaListaParaCliente } from '@/lib/listaOficial/vistaPropuestaLista'
-import { extraerArchivos, extraerContenidoDocumento, extraerDerivadoDe, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerPresentaciones, extraerCalidad, extraerResiduales, extraerTextoFinal, extraerVersionDe, sinTextoFinalParcial } from '../textoFinalChat'
+import { extraerArchivos, extraerContenidoDocumento, extraerDerivadoDe, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerPresentaciones, extraerCalidad, extraerComentario, extraerResiduales, extraerResultadoDocumental, extraerTextoFinal, extraerVersionDe, sinTextoFinalParcial } from '../textoFinalChat'
 import { leerProgresoOperacion } from '../progresoOperacion'
 import type { FuenteConfirmada } from '../fuentesConfirmadas'
 import { referenciaCompacta } from '../../presentacion/referencia'
@@ -437,7 +437,10 @@ export class MotorTextoClaude implements MotorConversacional {
       // Confirmación de guardado del turno: solo el marcador del servidor
       // (emitido DESPUÉS de guardar) la da; sin él, el turno queda por
       // confirmar y el servicio lo consulta.
-      const { texto: respuestaSinCalidad, calidad } = extraerCalidad(respuesta)
+      // Resultado documental y comentario: los declara el servidor (nunca el texto del modelo).
+      const { texto: respuestaSinResultado, resultadoDocumental } = extraerResultadoDocumental(respuesta)
+      const { texto: respuestaSinComentario, comentario } = extraerComentario(respuestaSinResultado)
+      const { texto: respuestaSinCalidad, calidad } = extraerCalidad(respuestaSinComentario)
       const { texto: respuestaSinResiduales, residuales } = extraerResiduales(respuestaSinCalidad)
       const { texto: respuestaConPresentaciones, fuentesConfirmadas } = extraerFuentesConfirmadas(respuestaSinResiduales)
       // Presentaciones (MPI): validadas contra las fuentes del mismo mensaje;
@@ -458,12 +461,12 @@ export class MotorTextoClaude implements MotorConversacional {
       const { texto: sinPropuesta, propuestaLista } = this.procesarMarcadorDePropuestaLista(sinPerfil)
       const respuestaLimpia = textoFinal ?? sinPropuesta
       emitir({ tipo: 'respuesta-parcial', texto: respuestaLimpia })
-      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(fuentesConfirmadas ? { fuentesConfirmadas } : {}), ...(residuales ? { residuales } : {}), ...(calidad ? { calidad } : {}), ...(presentaciones ? { presentaciones } : {}), ...(versionDe ? { versionDe } : {}), ...(derivadoDe ? { derivadoDe } : {}), ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : turno ? { turno: { estado: 'no_duradero' as const, requestId: turno.requestId } } : {}) })
+      emitir({ tipo: 'respuesta-final', texto: respuestaLimpia, archivo, archivos, contenidoOriginal, accionNavegacion, perfilActualizado, propuestaLista, ...(fuentesConfirmadas ? { fuentesConfirmadas } : {}), ...(residuales ? { residuales } : {}), ...(calidad ? { calidad } : {}), ...(comentario ? { comentario } : {}), ...(presentaciones ? { presentaciones } : {}), ...(versionDe ? { versionDe } : {}), ...(derivadoDe ? { derivadoDe } : {}), ...(turnoDuradero ? { turno: marcaTurno ?? { estado: 'sin_confirmar' as const, requestId: turnoDuradero.requestId } } : turno ? { turno: { estado: 'no_duradero' as const, requestId: turno.requestId } } : {}) })
 
       // Solo los documentos van al historial de documentos (primero por los
       // metadatos de entrega del servidor); las respuestas conversacionales
       // (saludos, consultas) no.
-      const documento = documentoParaHistorial(respuestaLimpia, { contenidoOriginal, archivos, recuperado })
+      const documento = documentoParaHistorial(respuestaLimpia, { contenidoOriginal, archivos, recuperado, resultadoDocumental })
       if (user && documento) await this.guardarEnHistorial(documento, perfil, user.id)
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {

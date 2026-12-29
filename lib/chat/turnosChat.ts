@@ -45,6 +45,7 @@ import { leerResiduales } from '../verificacion/advertencia'
 import { leerCalidad } from '../verificacion/avisosCalidad'
 import { presentacionesActivas } from '../presentacion/contrato'
 import { ejecutarEnTurno, type ContextoTurno } from './contextoTurno'
+import { MAX_COMENTARIO } from './comentarioDocumento'
 
 // Duración máxima de /api/chat (180 s) + margen: si el plazo pasó, la
 // función que lo ejecutaba ya no existe.
@@ -297,7 +298,10 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     // Estado de calidad de la entrega (no un defecto: revisión no realizada,
     // fuentes solicitadas sin respaldo), calculado por la ruta: con el mensaje.
     const calidad = mensaje ? leerCalidad(contexto.calidad ?? null) : null
-    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length || calidad ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}), ...(calidad ? { calidad } : {}) } : null
+    // Comentario de una respuesta compuesta que la ruta separó y difirió (nunca
+    // el marcador del texto): con el mensaje, fuera de su texto.
+    const comentario = mensaje && typeof contexto.comentario === 'string' && contexto.comentario.trim() ? contexto.comentario.trim().slice(0, MAX_COMENTARIO) : null
+    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length || calidad || comentario ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}), ...(calidad ? { calidad } : {}), ...(comentario ? { comentario } : {}) } : null
     // Un borrador de ajuste sin mensaje no se podría aprobar: no es un resultado utilizable.
     if (protocolo === 1 && contexto.ajuste && visible === null) {
       await fallar('error_persistencia', crudo, 'borrador de ajuste sin texto final')
@@ -314,6 +318,16 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     })
     let enviado = contenido
     let r = await completarCon(enviado)
+    // Una base sin la migración del comentario (20261231000000, pendiente)
+    // rechaza la clave: el mensaje se guarda sin él (atómico) y el cliente lo
+    // conserva del marcador del turno.
+    if (r.error && comentario && enviado) {
+      console.warn(`[TURNO] comentario rechazado al guardar (${r.error.message}); se guarda el mensaje sin él`)
+      const sinComentario: Record<string, unknown> = { ...enviado }
+      delete sinComentario.comentario
+      enviado = Object.keys(sinComentario).length ? sinComentario as typeof contenido : null
+      r = await completarCon(enviado)
+    }
     // Una base sin la migración del estado de calidad (20261229000000, pendiente)
     // rechaza la clave: el mensaje se guarda sin ella (atómico) y el cliente la
     // conserva del marcador del turno.

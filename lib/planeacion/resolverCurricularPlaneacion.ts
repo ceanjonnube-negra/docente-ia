@@ -111,7 +111,9 @@ export type MotivoProgramaAnaliticoNoUsado =
   | 'PROGRAMA_ANALITICO_INCOMPATIBLE'
   | 'PROGRAMA_ANALITICO_SIN_CONTENIDOS_VALIDOS'
 
-export type MotivoSinCatalogo = ErrorContextoCurricular | 'CATALOGO_VACIO' | 'CARGA_FALLIDA'
+// DESTINO_DISTINTO: la planeación es para otro grado o nivel que el del grupo
+// activo; su catálogo no aplica.
+export type MotivoSinCatalogo = ErrorContextoCurricular | 'CATALOGO_VACIO' | 'CARGA_FALLIDA' | 'DESTINO_DISTINTO'
 
 // ============================================================
 // 2. Normalización y tokenización — deterministas, sin IA.

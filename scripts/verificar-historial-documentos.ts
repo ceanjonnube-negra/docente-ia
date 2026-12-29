@@ -72,8 +72,9 @@ async function main() {
   verificar(documentoParaHistorial(CONSULTA_ALUMNOS) === null, '1b. Una consulta sobre alumnos no se guarda como documento')
   verificar(documentoParaHistorial(SALUDO, { archivos: [] }) === null && documentoParaHistorial(CONSULTA_ALUMNOS, { contenidoOriginal: undefined }) === null,
     '1c. Sin archivo, ni un saludo ni una consulta se guardan aunque lleguen metadatos vacíos')
-  const textual = documentoParaHistorial(CITATORIO)
-  verificar(textual?.contenido === CITATORIO && textual.origen === 'texto', "1d. Documento formal textual → se guarda su texto con origen 'texto'")
+  const textual = documentoParaHistorial(CITATORIO, { resultadoDocumental: 'documento' })
+  verificar(textual?.contenido === CITATORIO && textual.origen === 'texto' && documentoParaHistorial(CITATORIO) === null,
+    "1d. Documento formal textual → se guarda su texto con origen 'texto' solo con el resultado documental declarado por el servidor; por su forma, nunca")
   const conArchivo = documentoParaHistorial(AVISO_ARCHIVO, { archivos: [ARCHIVO], contenidoOriginal: PLANEACION })
   verificar(conArchivo?.contenido === PLANEACION && conArchivo.origen === 'archivo', "1e. Documento entregado como archivo → su texto real (no el aviso), origen 'archivo'")
   verificar(documentoParaHistorial(AVISO_ARCHIVO, { archivos: [ARCHIVO] }) === null && documentoParaHistorial(CITATORIO, { archivos: [ARCHIVO] }) === null,
@@ -125,7 +126,7 @@ async function main() {
     '4c. La migración no toca datos, permisos ni otras estructuras')
   verificar(ORIGENES_DOCUMENTO.join() === 'archivo,texto', '4d. Los orígenes del código coinciden con el CHECK de la migración')
   const motor = readFileSync('lib/asistente/motores/motorTextoClaude.ts', 'utf8')
-  verificar(/const documento = documentoParaHistorial\(respuestaLimpia, \{ contenidoOriginal, archivos, recuperado \}\)\s*\n\s*if \(user && documento\) await this\.guardarEnHistorial\(documento, perfil, user\.id\)/.test(motor)
+  verificar(/const documento = documentoParaHistorial\(respuestaLimpia, \{ contenidoOriginal, archivos, recuperado, resultadoDocumental \}\)\s*\n\s*if \(user && documento\) await this\.guardarEnHistorial\(documento, perfil, user\.id\)/.test(motor)
     && motor.includes('origen: documento.origen,') && (motor.match(/guardarEnHistorial\(/g) || []).length === 2,
     '4e. El motor guarda solo lo que devuelve documentoParaHistorial, con su origen, en un único punto')
   verificar(!motor.includes('archivos_generados'), '4f. El historial no escribe en archivos_generados (cada tabla conserva su responsabilidad)')

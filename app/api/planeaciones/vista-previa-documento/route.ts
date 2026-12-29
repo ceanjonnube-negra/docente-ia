@@ -75,14 +75,19 @@ export async function POST(req: NextRequest) {
     let texto: string
     let zonaHoraria: string | null
     let grupoId: string | null
+    // Planeación para otro grado que el del grupo activo: el encabezado lleva
+    // ese grado y ningún grupo (nunca el grupo activo ni el del perfil).
+    let gradoDestino: string | null
     try {
       const json = gunzipSync(Buffer.from(datosComprimidos, 'base64url')).toString('utf-8')
-      const datos = JSON.parse(json) as { texto?: string; zonaHoraria?: string | null; grupoId?: string | null }
+      const datos = JSON.parse(json) as { texto?: string; zonaHoraria?: string | null; grupoId?: string | null; gradoDestino?: string | null }
       if (!datos.texto?.trim()) throw new Error('texto vacío')
       if (datos.grupoId != null && !REGEX_UUID.test(datos.grupoId)) throw new Error('grupoId inválido')
+      if (datos.gradoDestino != null && !/^[1-6]$/.test(datos.gradoDestino)) throw new Error('gradoDestino inválido')
       texto = datos.texto
       zonaHoraria = datos.zonaHoraria ?? null
       grupoId = datos.grupoId ?? null
+      gradoDestino = datos.grupoId ? null : datos.gradoDestino ?? null
     } catch {
       return respuestaErrorNavegacion('Datos de la vista previa inválidos.', 400)
     }
@@ -99,7 +104,7 @@ export async function POST(req: NextRequest) {
     if (grupo === 'error') return respuestaErrorNavegacion('No se pudo verificar el grupo.', 500)
     if (grupo === 'ajeno') return respuestaErrorNavegacion('No tienes acceso a este grupo.', 403)
     const { data: perfilDocente } = await supabase.from('perfiles_docentes').select('*').eq('id', docenteId).single()
-    const perfil = perfilConGrupoAcademico(perfilDocente, grupo)
+    const perfil = perfilConGrupoAcademico(perfilDocente, grupo ?? (gradoDestino ? { grado: gradoDestino, grupo: null } : null))
 
     // Marca discreta de "todavía no aprobado" — mismo criterio que
     // IDENTIFICADOR_VISTA_PREVIA en la hoja de evaluación, como una

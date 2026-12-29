@@ -185,7 +185,7 @@ export type ArchivoOriginal = { id: string; formato: FormatoArchivoOriginal }
 const UUID_ARCHIVO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export function documentoParaHistorial(
   respuesta: string,
-  entrega: { contenidoOriginal?: string; archivos?: readonly unknown[]; recuperado?: boolean } = {},
+  entrega: { contenidoOriginal?: string; archivos?: readonly unknown[]; recuperado?: boolean; resultadoDocumental?: 'documento' | 'version' } = {},
 ): { contenido: string; origen: OrigenDocumento; grupo: GrupoDocumento; archivo: ArchivoOriginal | null } | null {
   if (entrega.recuperado) return null
   const conArchivo = (entrega.archivos?.length ?? 0) > 0
@@ -201,6 +201,10 @@ export function documentoParaHistorial(
       : null
     return { contenido: entrega.contenidoOriginal, origen: 'archivo', grupo: { grado: texto(g?.grado), grupo: texto(g?.grupo) }, archivo }
   }
+  // Texto: solo con el resultado documental que el SERVIDOR declaró tras
+  // validar la operación (material nuevo o versión); una explicación o un
+  // acompañamiento es conversación aunque tenga forma de documento.
+  if (!entrega.resultadoDocumental) return null
   return esDocumentoFormal(respuesta) && !esDocumentoAcademicoReservado(respuesta) ? { contenido: respuesta, origen: 'texto', grupo: { grado: null, grupo: null }, archivo: null } : null
 }
 

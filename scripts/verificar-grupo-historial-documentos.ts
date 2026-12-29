@@ -40,7 +40,7 @@ const sinGrupo = entregar(perfilConGrupoAcademico(perfil4B, { grado: null, grupo
 verificar(sinGrupo?.grupo.grado === null && sinGrupo.grupo.grupo === null, '2a. Sin grupo confirmado → grado y grupo vacíos (null), nunca los del perfil')
 const sinArchivoNuevo = documentoParaHistorial(AVISO_ARCHIVO_GENERADO, { contenidoOriginal: AVISO, archivos: [{ tipo: 'word', nombre: 'Aviso.docx', url: 'https://ejemplo.invalid' }] })
 verificar(sinArchivoNuevo?.grupo.grado === null && sinArchivoNuevo.grupo.grupo === null, '2b. Archivo sin grupoAcademico (anterior a este cambio) → null')
-const textual = documentoParaHistorial('📨 CITATORIO\n\nEstimados padres de familia: reunión el viernes.')
+const textual = documentoParaHistorial('📨 CITATORIO\n\nEstimados padres de familia: reunión el viernes.', { resultadoDocumental: 'documento' })
 verificar(textual?.origen === 'texto' && textual.grupo.grado === null && textual.grupo.grupo === null, '2c. Documento textual sin archivo (sin grupo confirmado por el servidor) → null')
 
 // 3. Código: una sola resolución de grupo, reutilizada.

@@ -29,7 +29,7 @@ export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: 
 // que aparezca escrita en el texto generado).
 // residuales: defectos objetivos del material DEFINITIVO (después de todas las
 // reparaciones), calculados por la ruta; se guardan con el mensaje.
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; identidad?: IdentidadTurno }
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; comentario?: string | null; identidad?: IdentidadTurno }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -89,6 +89,16 @@ export function diferirCalidadAlTurno(calidad: CalidadEntrega | null): boolean {
   const contexto = almacen.getStore()
   if (!contexto) return false
   contexto.calidad = calidad
+  return true
+}
+
+// true: el comentario de una respuesta compuesta (separado del documento por
+// la ruta, lib/chat/comentarioDocumento.ts) queda para completar_turno_chat,
+// en el mismo mensaje y fuera de su texto; false: no hay turno.
+export function diferirComentarioAlTurno(comentario: string | null): boolean {
+  const contexto = almacen.getStore()
+  if (!contexto) return false
+  contexto.comentario = comentario
   return true
 }
 

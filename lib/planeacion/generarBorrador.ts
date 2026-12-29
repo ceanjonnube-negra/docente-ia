@@ -26,6 +26,7 @@ import { listarPlaneaciones } from './persistencia'
 import { calcularFechasPlaneacion, type DiaNoLaborable, type ResultadoCalculoFechas } from './calculoFechasHabiles'
 import type { SesionContexto } from '../sesionContexto'
 import { contextoSinCobertura, prepararContextoCurricularPlaneacion, type ContextoCurricularParaPrompt, type ResultadoContextoCurricularPlaneacion } from './resolverCurricularPlaneacion'
+import type { ContextoEducativo } from '../acervo/evidencia'
 
 export type SolicitudGeneracionPlaneacion = {
   tema: string | null
@@ -41,6 +42,10 @@ export type SolicitudGeneracionPlaneacion = {
   // PDA del catálogo citados literalmente y un campo formativo nombrado
   // (lib/planeacion/resolverCurricularPlaneacion.ts).
   mensajeDocente?: string | null
+  // Destino académico de la planeación (lib/planeacion/destinoAcademico.ts):
+  // incompatible con el grupo activo → sin alumnos, calendario, periodos,
+  // planeaciones previas ni catálogo de ESE grupo.
+  destino?: { contexto: ContextoEducativo; compatible: boolean } | null
 }
 
 export type ResumenPlaneacionPrevia = { nombre: string; periodo: string | null; fechaInicio: string | null; fechaFin: string | null }
@@ -62,6 +67,12 @@ export type ResultadoContextoGeneracion = {
   // literales). Los candidatos completos nunca viajan al modelo: la
   // aprobación vuelve a cargarlos y valida las referencias en el servidor.
   contextoCurricularPlaneacion: ContextoCurricularParaPrompt
+  // Cómo se programan las sesiones: con el calendario oficial registrado,
+  // con las fechas que dio el docente, o PENDIENTE (sesiones numeradas, sin
+  // fechas: no hay un calendario confirmado o el destino no es el grupo).
+  programacion: 'calendario' | 'fechas_del_docente' | 'pendiente'
+  // Solo si el docente pidió otro grado o nivel que el del grupo activo.
+  destinoAcademico: (ContextoEducativo & { compatibleConGrupo: false }) | null
 }
 
 // Lo que se serializa al prompt (ResultadoContextoGeneracion) va aparte de
@@ -171,14 +182,17 @@ export async function prepararContextoGeneracionPlaneacion(
   const finCiclo = `${inicioAnioCiclo + 1}-07-31`
 
   const solicitudCurricular = { tema: solicitud.tema, mensajeDocente: solicitud.mensajeDocente ?? null }
+  // Destino de otro grado o nivel: nada del grupo activo (ni sus alumnos,
+  // calendario, periodos, planeaciones previas o catálogo) entra al borrador.
+  const ajeno = !!solicitud.destino && !solicitud.destino.compatible
   const [ctxGrupo, eventosCiclo, periodos, planeacionesPrevias, curricular] = await Promise.all([
-    contextoGrupo(sb, grupoId),
-    calendarioCicloCompleto(sb, sesion.docente_id, inicioCiclo, finCiclo),
-    sesion.ciclo_escolar_id ? periodosEvaluacionDelCiclo(sb, sesion.ciclo_escolar_id) : Promise.resolve<PeriodoEvaluacion[]>([]),
-    listarPlaneaciones({ supabase: sb }, { grupo_id: grupoId }),
+    ajeno ? Promise.resolve(null) : contextoGrupo(sb, grupoId),
+    ajeno ? Promise.resolve<EventoCalendarioCompleto[]>([]) : calendarioCicloCompleto(sb, sesion.docente_id, inicioCiclo, finCiclo),
+    !ajeno && sesion.ciclo_escolar_id ? periodosEvaluacionDelCiclo(sb, sesion.ciclo_escolar_id) : Promise.resolve<PeriodoEvaluacion[]>([]),
+    ajeno ? Promise.resolve(null) : listarPlaneaciones({ supabase: sb }, { grupo_id: grupoId }),
     // Un fallo del catálogo nunca impide el borrador: se genera como
     // propuesta no verificada.
-    prepararContextoCurricularPlaneacion(sb, grupoId, solicitudCurricular).catch((e) => {
+    ajeno ? Promise.resolve(contextoSinCobertura('DESTINO_DISTINTO', solicitudCurricular)) : prepararContextoCurricularPlaneacion(sb, grupoId, solicitudCurricular).catch((e) => {
       console.error('[PLANEACION_GENERAR] fallo cargando el contexto curricular:', e)
       return contextoSinCobertura('CARGA_FALLIDA', solicitudCurricular)
     }),
@@ -199,11 +213,23 @@ export async function prepararContextoGeneracionPlaneacion(
     diasNoLaborables,
     fechaReferencia,
   })
-  const fechas = calendarioOficialRegistrado ? calculo : { ...calculo, advertencias: [...calculo.advertencias, AVISO_FECHAS_ESTIMADAS] }
+  // Sin un calendario confirmado (ni fechas dadas por el docente), o con un
+  // destino que no es el grupo, las sesiones se numeran y sus fechas quedan
+  // pendientes de programación: nunca se presentan días escolares efectivos
+  // que nadie confirmó. El cálculo solo aporta la cantidad de sesiones.
+  const fechasDelDocente = !!solicitud.fechaInicio && !!solicitud.fechaFin
+  const programacion: ResultadoContextoGeneracion['programacion'] = !ajeno && calendarioOficialRegistrado ? 'calendario' : !ajeno && fechasDelDocente ? 'fechas_del_docente' : 'pendiente'
+  const AVISO_FECHAS_PENDIENTES = ajeno
+    ? 'Fechas pendientes de programación: la planeación es para otro grado que el del grupo activo, así que no se usó su calendario; las sesiones van numeradas.'
+    : 'Fechas pendientes de programación: no hay un calendario escolar confirmado, así que las sesiones van numeradas y sin fechas.'
+  const fechas: ResultadoCalculoFechas = programacion === 'calendario' ? calculo
+    : programacion === 'fechas_del_docente' ? { ...calculo, advertencias: [...calculo.advertencias, AVISO_FECHAS_ESTIMADAS] }
+    : calculo.conflicto ? calculo
+    : { fechaInicioResuelta: null, fechaFinResuelta: null, totalDiasNaturales: 0, totalDiasEfectivos: calculo.totalDiasEfectivos, diasEfectivos: [], fechasExcluidas: [], advertencias: [AVISO_FECHAS_PENDIENTES], conflicto: false, explicacion: `${calculo.totalDiasEfectivos} sesiones numeradas, sin fechas.` }
 
   const periodoEvaluacionActual = resolverPeriodoEvaluacionActual(periodos, sesion.fecha_actual)
 
-  const resumenPrevias: ResumenPlaneacionPrevia[] = planeacionesPrevias.ok
+  const resumenPrevias: ResumenPlaneacionPrevia[] = planeacionesPrevias?.ok
     ? planeacionesPrevias.datos.slice(0, 10).map((p) => ({
         nombre: p.nombre,
         periodo: periodos.find((per) => per.id === p.periodo_evaluacion_id)?.nombre || null,
@@ -224,6 +250,9 @@ export async function prepararContextoGeneracionPlaneacion(
       ? `Supuesto: el maestro pidió ${solicitud.duracionDias} ${solicitud.unidadDuracion} y no hay un horario de clases registrado, así que se supone una ${solicitud.unidadDuracion === 'clases' ? 'clase' : 'sesión'} por día efectivo (${solicitud.duracionDias} días efectivos). Si el horario es otro, el maestro puede indicarlo.`
       : null,
     calendarioOficialRegistrado,
+    programacion,
+    // Solo con un destino conocido (un destino desconocido no se describe).
+    destinoAcademico: ajeno && (solicitud.destino!.contexto.nivel || solicitud.destino!.contexto.grado) ? { ...solicitud.destino!.contexto, compatibleConGrupo: false } : null,
     periodoEvaluacionActual,
     planeacionesPrevias: resumenPrevias,
     eventosCalendarioDelPeriodo,

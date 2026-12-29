@@ -98,11 +98,13 @@ async function main() {
   const iConsultada = ruta.indexOf('if (!ordenAprobarEnEdicion && !continuacionAjuste && !ajusteDesdeEdicion && supabaseUser && userId && (esEdicionDocumento || formatoOriginal)) {')
   verificar(iOrden > 0 && iContinuacion > iOrden && iConsultada > iContinuacion, '4a. La orden de aprobar se decide antes de continuar un borrador o atender la planeación consultada, y ambos la respetan')
   const bloque = ruta.slice(iContinuacion, iConsultada)
-  const iCiclo = bloque.indexOf('const ciclo = await cicloDelAjuste(supabaseUser, userId, origen)')
-  verificar(iCiclo > 0 && iCiclo < bloque.indexOf('continuacionAjuste = {') && iCiclo < bloque.indexOf('ajusteDesdeEdicion = {'), '4b. El ciclo de vida (versión canónica) se consulta antes de continuar o iniciar el ajuste')
-  verificar(bloque.includes("if (ciclo.estado === 'obsoleto') return respuestaTexto(mensajeAjusteObsoleto(") && bloque.includes("if (ciclo.estado === 'sin_planeacion') return respuestaTexto(MENSAJE_AJUSTE_SIN_IDENTIDAD)"), '4c. Obsoleto: se informa sin generar; sin planeación: identidad no confiable')
-  const publicado = bloque.slice(bloque.indexOf("if (ciclo.estado === 'publicado') {"), bloque.indexOf('} else if (!pideCambio) {'))
-  verificar(publicado.includes('ajusteDesdeEdicion = { planeacionId: origen.planeacionId') && publicado.includes('avisoCicloAjuste = avisoAjustePublicado(') && !publicado.includes('continuacionAjuste'),
+  // Un solo ejecutor del ciclo de vida (cicloDeAjusteDesde), compartido por la
+  // vía anterior y por la decisión de Nivel0 sobre el referente.
+  const ejecutor = ruta.slice(ruta.indexOf('const cicloDeAjusteDesde = async ('), ruta.indexOf("return { tipo: 'continuar', continuacion: { previo: previoAjuste, origen, instruccion } }") + 90)
+  const iCiclo = ejecutor.indexOf('const ciclo = await cicloDelAjuste(supabaseUser!, userId!, origen)')
+  verificar(bloque.includes('const ciclo = await cicloDeAjusteDesde(') && iCiclo > 0 && iCiclo < ejecutor.indexOf("tipo: 'publicado'") && iCiclo < ejecutor.indexOf("return { tipo: 'continuar'"), '4b. El ciclo de vida (versión canónica) se consulta antes de continuar o iniciar el ajuste')
+  verificar(ejecutor.includes("if (ciclo.estado === 'obsoleto') return { tipo: 'respuesta', texto: mensajeAjusteObsoleto(") && ejecutor.includes("if (ciclo.estado === 'sin_planeacion') return { tipo: 'respuesta', texto: MENSAJE_AJUSTE_SIN_IDENTIDAD }"), '4c. Obsoleto: se informa sin generar; sin planeación: identidad no confiable')
+  verificar(ejecutor.includes("if (ciclo.estado === 'publicado') return pideCambio ? { tipo: 'publicado', planeacionId: origen.planeacionId, instruccion, aviso: avisoAjustePublicado(") && bloque.includes("if (ciclo.tipo === 'publicado') { ajusteDesdeEdicion = { planeacionId: ciclo.planeacionId, instruccion: ciclo.instruccion }; formatoDelAjuste = formatoOriginal; avisoCicloAjuste = ciclo.aviso }"),
     '4d. Publicado: ajuste NUEVO sobre la versión vigente (nunca continuación de su base)')
   verificar(ruta.includes('const avisoBase = avisoCicloAjuste ?? (') && ruta.includes('const base = await baseVigente(supabaseUser, resolucion.planeacion)'), '4e. El ajuste nuevo parte de baseVigente y lleva el aviso del ciclo de vida')
   verificar(ruta.includes('const ordenAprobarPlaneacion = esEdicionDocumento ? ordenAprobarEnEdicion : detectarAprobarPlaneacion('), '4f. La orden desde el documento activo llega a la aprobación sin clasificador')
@@ -176,7 +178,7 @@ async function main() {
   verificar(!pendiente.consultas.some((c) => !['conversaciones_chat', 'planeaciones', 'planeacion_versiones', 'mensajes_chat'].includes(c)), '7h. Solo lecturas de referencia y versión canónica (sin escrituras ni IA)')
   const iDetector = ruta.indexOf('detectarConsultaPlaneacion(textoConsulta, sesion.fecha_actual)')
   const iContextual = ruta.indexOf('const contextual = await resolverConsultaContextual(supabaseUser, userId, await conversacionPropia(), historialMensajes)')
-  const iClasificacion = ruta.indexOf('const clasificacion = ajusteDelTurno')
+  const iClasificacion = ruta.indexOf('const clasificacionDelTurno = ajusteDelTurno')
   verificar(iDetector > 0 && iContextual > iDetector && iClasificacion > iContextual && ruta.includes("if (contextual?.tipo === 'vigente') consultaPlaneacion = { tipo: 'version', version: 'vigente' }") && ruta.includes("if (contextual?.tipo === 'aclaracion') return respuestaTexto(contextual.texto)"),
     '7i. Ruta: la consulta contextual reutiliza la consulta determinista de versiones, antes del clasificador')
 

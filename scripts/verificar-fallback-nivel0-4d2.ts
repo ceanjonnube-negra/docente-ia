@@ -79,7 +79,7 @@ function verificar(ok: boolean, nombre: string) {
   const fichaRespaldo = '📋 FICHA DESCRIPTIVA DEL ALUMNO\n\nNo hay registros de asistencia.'
   const reporteRespaldo = '📊 Reporte de evaluación del grupo 3° A\n\nTexto.'
   const ordinarios = ['📋 FICHA DE TRABAJO: FRACCIONES\n\nResuelve.', '📝 EXAMEN DE MATEMÁTICAS\n\n1.', '📄 CITATORIO A PADRES DE FAMILIA\n\nTexto.', '📖 CUENTO: EL COLIBRÍ\n\nHabía una vez.']
-  verificar(documentoParaHistorial(fichaRespaldo) === null && documentoParaHistorial(reporteRespaldo) === null && ordinarios.every((t) => documentoParaHistorial(t)?.origen === 'texto'), '6a. Una ficha descriptiva o un reporte de evaluación redactado fuera del motor nunca se guarda; fichas de trabajo, exámenes, citatorios y cuentos se siguen guardando')
+  verificar(documentoParaHistorial(fichaRespaldo, { resultadoDocumental: 'documento' }) === null && documentoParaHistorial(reporteRespaldo, { resultadoDocumental: 'documento' }) === null && ordinarios.every((t) => documentoParaHistorial(t, { resultadoDocumental: 'documento' })?.origen === 'texto'), '6a. Una ficha descriptiva o un reporte de evaluación redactado fuera del motor nunca se guarda; fichas de trabajo, exámenes, citatorios y cuentos se siguen guardando')
   verificar(ruta.includes('FICHAS DESCRIPTIVAS DE ALUMNOS Y REPORTES DE EVALUACIÓN') && ruta.includes('Esto NO aplica a fichas de trabajo'), '6b. MODO DOCUMENTO: regla del motor académico único, sin afectar fichas de trabajo ni documentos ordinarios')
 
   // 7. Etapa 4B — reintento único solo ante json_invalido (sin salida estructurada:

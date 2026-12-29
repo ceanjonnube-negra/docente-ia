@@ -200,6 +200,11 @@ export type ClasificacionNivel0 = {
   // editar/entregar_documento_activo (ver conciliarDocumentoActivo); null sin
   // documento activo.
   relacion_documento_activo?: RelacionDocumentoActivo | null;
+  // Regla 28: el docente pide RECIBIR un documento o material para usar (no una
+  // explicación, una respuesta ni un acompañamiento). Es la INTENCIÓN; no
+  // autoriza ninguna escritura: el resultado documental lo declara el servidor
+  // después de validar lo que efectivamente se produjo. Opcional (omitido = no).
+  solicita_documento?: boolean;
   // Regla 24 (ALCANCE): con relación "modifica", QUÉ unidades del documento
   // cambian, con los identificadores del mapa (nunca posiciones ni texto).
   // null = no informado; { cambios: [] } = no se pudo señalar con certeza.
@@ -290,6 +295,7 @@ const FALLBACK: ClasificacionNivel0 = {
   referencia_normativa: null,
   formato_documento_activo: null,
   relacion_documento_activo: null,
+  solicita_documento: false,
   alcance_edicion: null,
   perfil_contenido: null,
   periodo_documento_academico: null,
@@ -429,6 +435,7 @@ Formato exacto de salida:
   "referencia_normativa": {"tipo": "ordinal", "n": number} | {"tipo": "anafora"} | {"tipo": "nombre", "texto": string} | null,
   "formato_documento_activo": "word" | "pdf" | "powerpoint" | "excel" | null,
   "relacion_documento_activo": "nuevo" | "modifica" | "entrega" | "sin_relacion" | null,
+  "solicita_documento": boolean,
   "alcance_edicion": { "referencia_version_anterior": boolean, "cambios": { "operacion": "sustituir" | "reformular" | "ampliar" | "resumir" | "corregir" | "eliminar" | "mover" | "agregar" | "actualizar", "objetivo": string[], "aspecto": "enunciado" | "opciones" | "clave" | "explicacion" | null, "aspectos": ("enunciado" | "opciones" | "clave" | "explicacion")[] | null, "opciones_protegidas": string[] | null, "opcion": string | null, "valor_anterior": string | null, "valor_nuevo": string | null, "destino": { "antesDe": string } | { "despuesDe": string } | null, "cantidad": number | null, "total": number | null }[] } | null,
   "perfil_contenido": { "tipos": ("factual" | "conceptual" | "tecnico_cientifico" | "evaluacion_con_claves" | "operaciones_verificables" | "creativo_bajo_riesgo")[], "riesgo": "bajo" | "medio" | "alto" } | null,
   "periodo_documento_academico": string | null,
@@ -508,7 +515,8 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
    - CONFIRMAR: una respuesta afirmativa breve ("sí", "hazlo", "adelante", "agrégalo") se interpreta con el ÚLTIMO turno del ASISTENTE en ÚLTIMOS TURNOS (o el cierre del documento activo, si ese fue su último turno): es "modifica" SOLO si ese turno propuso o preguntó por UNA modificación concreta de este documento, y "entrega" SOLO si ofreció UNA entrega o conversión concreta. Si propuso VARIAS alternativas y la respuesta no elige una sin ambigüedad, o si no propuso ninguna acción, es "sin_relacion" con "conversacion_general". Una pregunta que forma parte del CONTENIDO del documento (un ejercicio, una pregunta de comprensión) NUNCA es una propuesta del asistente.
    Las reglas 3 (AJUSTE de fichas y reportes) y 4 (borrador de planeación) tienen prioridad. "formato_documento_activo" solo acompaña a "modifica" o "entrega"; en cualquier otra relación omítelo.
 26. consulta_normativa=true SOLO cuando el mensaje pregunta por el contenido, efectos, requisitos, beneficios, población, plazos, vigencia o aplicabilidad de una publicación oficial CONCRETA: una novedad oficial que ya apareció en la conversación ("¿qué significa la primera novedad?", "¿qué requisitos establece ese acuerdo?", "¿cómo me beneficia?" justo después de una novedad) o una publicación identificable por su nombre o número ("el Programa de Vivienda para el Bienestar del FOVISSSTE", "el acuerdo 16 del ISSSTE", "¿qué dice la Ley de Aguas Nacionales?", "el reglamento de la Escuela Normal"), aunque no haya aparecido antes en la conversación: el servidor la busca primero en la memoria normativa y, si no está, en fuentes oficiales. Va con intencion_principal="conversacion_general"; si el docente pide además generar algo (planeación, documento, registro), esa intención gana. referencia_normativa describe a cuál se refiere: {"tipo":"ordinal","n":N} para "la primera/segunda… novedad o publicación"; {"tipo":"anafora"} para "ese acuerdo", "ese programa", "lo anterior" o una pregunta que continúa la publicación recién tratada; {"tipo":"nombre","texto":"…"} con el nombre o tema mencionado; null si no hay. consulta_normativa=false para: preguntas generales sin una publicación concreta (esas usan requiere_consulta_oficial), datos internos del grupo, documentos del docente y conversación casual. Cuando consulta_normativa=true, requiere_consulta_oficial=false.
-27. PERFIL DEL CONTENIDO: solo cuando el turno pide GENERAR o MODIFICAR contenido educativo (explicación, material, examen, actividad, cuestionario, planeación, documento o una edición del documento activo con relación "modifica"), incluye "perfil_contenido" con las características de lo que se producirá —no las del mensaje— y su riesgo de error; en cualquier otro turno (consultas de datos, conversación breve, entregas o conversiones sin cambios) omítelo. "tipos" (uno o varios): "factual" (hechos, fechas, personajes, lugares, datos), "conceptual" (explicación de conceptos o procesos), "tecnico_cientifico" (fenómenos, propiedades o leyes científicas o técnicas), "evaluacion_con_claves" (reactivos con respuestas o claves), "operaciones_verificables" (cálculos con resultado exacto comprobable), "creativo_bajo_riesgo" (cuentos, dinámicas, juegos, mensajes, sin afirmaciones verificables). "riesgo": "alto" si un error es probable o grave (datos precisos, conceptos científicos o técnicos, claves que califican a los alumnos), "medio" para explicaciones conceptuales generales, "bajo" para contenido creativo u organizativo. Decide por la naturaleza del contenido, nunca por el tema concreto.`;
+27. PERFIL DEL CONTENIDO: solo cuando el turno pide GENERAR o MODIFICAR contenido educativo (explicación, material, examen, actividad, cuestionario, planeación, documento o una edición del documento activo con relación "modifica"), incluye "perfil_contenido" con las características de lo que se producirá —no las del mensaje— y su riesgo de error; en cualquier otro turno (consultas de datos, conversación breve, entregas o conversiones sin cambios) omítelo. "tipos" (uno o varios): "factual" (hechos, fechas, personajes, lugares, datos), "conceptual" (explicación de conceptos o procesos), "tecnico_cientifico" (fenómenos, propiedades o leyes científicas o técnicas), "evaluacion_con_claves" (reactivos con respuestas o claves), "operaciones_verificables" (cálculos con resultado exacto comprobable), "creativo_bajo_riesgo" (cuentos, dinámicas, juegos, mensajes, sin afirmaciones verificables). "riesgo": "alto" si un error es probable o grave (datos precisos, conceptos científicos o técnicos, claves que califican a los alumnos), "medio" para explicaciones conceptuales generales, "bajo" para contenido creativo u organizativo. Decide por la naturaleza del contenido, nunca por el tema concreto.
+28. solicita_documento=true SOLO cuando el docente pide RECIBIR un documento o material propio para usar o entregar (un examen, una actividad, un cuestionario, una lectura, una rúbrica, un oficio, un citatorio, una planeación…), ya sea nuevo o una nueva versión del documento activo. Omítelo cuando pide explicar, desglosar, orientar, acompañar, opinar, dar ideas o sugerencias, o responder una pregunta, aunque la respuesta sea larga o tenga apartados. Si pide las dos cosas (el material y una explicación), es true.`;
 
 // Contexto variable del turno (grupo, ciclo, alumnos y últimos turnos):
 // va después del bloque fijo y nunca se cachea.
@@ -751,6 +759,7 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
   r.referencia_normativa = referenciaNormativaValida(r.referencia_normativa);
   if (!(FORMATOS_DOCUMENTO_ACTIVO as readonly unknown[]).includes(r.formato_documento_activo)) r.formato_documento_activo = null;
   if (!(RELACIONES_DOCUMENTO_ACTIVO as readonly unknown[]).includes(r.relacion_documento_activo)) r.relacion_documento_activo = null;
+  r.solicita_documento = r.solicita_documento === true;
   r.perfil_contenido = perfilValido(r.perfil_contenido);
   r.alcance_edicion = alcanceValido(p.alcance_edicion);
   return r as unknown as ClasificacionNivel0;

@@ -33,3 +33,33 @@ export class FiltroMarcadorPresentacion {
     return resto
   }
 }
+
+// Generalización a TODOS los marcadores de protocolo («[[NOMBRE…»: versión,
+// texto final, fuentes, archivos, comentario, resultado documental…): solo
+// el servidor los emite. Un «[[» seguido de una MAYÚSCULA en el texto del
+// modelo (la forma de un marcador) se neutraliza con el mismo separador
+// invisible antes de acumularse, transmitirse o guardarse, así que nada
+// escrito por el modelo autoriza una escritura. Cualquier otro «[[» (p. ej.
+// arreglos anidados de un JSON) queda intacto. Por fragmentos del stream:
+// retiene un «[» o «[[» final hasta ver el carácter siguiente.
+const SEPARADOR = '⁠'
+export function neutralizarMarcadoresProtocolo(texto: string): string {
+  return texto.replace(/\[(?=\[[A-Z])/g, `[${SEPARADOR}`)
+}
+export class NeutralizadorProtocolo {
+  private pendiente = ''
+
+  agregar(fragmento: string): string {
+    const texto = this.pendiente + fragmento
+    const retenido = texto.endsWith('[[') ? 2 : texto.endsWith('[') ? 1 : 0
+    this.pendiente = retenido ? texto.slice(-retenido) : ''
+    return neutralizarMarcadoresProtocolo(retenido ? texto.slice(0, -retenido) : texto)
+  }
+
+  // Lo retenido al final (un «[» sin carácter siguiente no abre un marcador).
+  cerrar(): string {
+    const resto = this.pendiente
+    this.pendiente = ''
+    return resto
+  }
+}

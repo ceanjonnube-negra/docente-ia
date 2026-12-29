@@ -1197,6 +1197,11 @@ export default function AsistentePanel() {
                   {/* Estado de la entrega según el servidor (m.calidad): no es un
                       defecto del material; aviso discreto, mismo lugar. */}
                   {!esUltimoGenerando && avisosDeCalidad(m.calidad).map((aviso) => <p key={aviso} role="note" className="w-full px-1 text-xs text-gray-500">ℹ️ {aviso}</p>)}
+                  {/* Comentario de una respuesta compuesta (m.comentario): la
+                      explicación que pidió el docente, ligada al documento de
+                      este mensaje pero fuera de él (no se copia, exporta ni
+                      versiona con el documento). */}
+                  {!esUltimoGenerando && m.comentario ? <p className="w-full whitespace-pre-wrap px-1 text-sm text-gray-800">{m.comentario}</p> : null}
                   {/* Un mensaje puede traer archivo (ej. el respaldo del
                       calendario, ver confirmarAccionCalendario) SIN ser un
                       documento formal con título — esDoc solo cubre el

@@ -37,9 +37,9 @@ export function extraerTextoFinal(respuesta: string): { texto: string; textoFina
 // (completos o a medias) ni un inicio de marcador cortado al final del
 // fragmento ("[[TEXTO_FI", "[[TUR"), que nunca debe verse ni un instante.
 // Los marcadores de progreso de una operación (progresoOperacion.ts) tampoco.
-const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[RESIDUALES:', '[[CALIDAD:', '[[PRESENTACION:', '[[VERSION_DE:', '[[DERIVADO_DE:', ...INICIOS_MARCADOR_OPERACION]
+const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[RESIDUALES:', '[[CALIDAD:', '[[PRESENTACION:', '[[VERSION_DE:', '[[DERIVADO_DE:', '[[COMENTARIO:', '[[RESULTADO_DOCUMENTAL:', ...INICIOS_MARCADOR_OPERACION]
 export function sinTextoFinalParcial(texto: string): string {
-  const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_PRESENTACION, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '')
+  const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_PRESENTACION, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '').replace(PATRON_COMENTARIO, '').replace(PATRON_RESULTADO_DOCUMENTAL, '')
   for (let n = Math.min(Math.max(...INICIOS_MARCADOR.map((m) => m.length)) - 1, sinMarcador.length); n > 0; n--) {
     if (INICIOS_MARCADOR.some((m) => n < m.length && sinMarcador.endsWith(m.slice(0, n)))) return sinMarcador.slice(0, -n)
   }
@@ -139,7 +139,7 @@ export function archivoSinTokenVistaPrevia(archivo: ArchivoGeneradoInfo): Archiv
 // sus tarjetas de archivo/contenido, sin tokens de vista previa. null si
 // quedan marcadores que dependen del estado del cliente (navegación,
 // propuesta de lista, perfil, proceso): esos mensajes los guarda el cliente.
-export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string; versionDe?: string; derivadoDe?: string; presentaciones?: Presentacion[]; calidad?: CalidadEntrega; residuales?: Residual[] }
+export type MensajeDeRespuesta = { texto: string; archivo?: ArchivoGeneradoInfo; archivos?: ArchivoGeneradoInfo[]; contenidoDocumento?: string; versionDe?: string; derivadoDe?: string; presentaciones?: Presentacion[]; calidad?: CalidadEntrega; residuales?: Residual[]; comentario?: string }
 export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
   // Progreso de la operación: nunca es parte del mensaje; una operación
   // fallida no tiene mensaje.
@@ -147,7 +147,8 @@ export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
   if (progreso.error !== null) return null
   // Presentaciones (MPI): se quitan SIEMPRE del texto, válidas o no, antes de
   // buscar marcadores restantes; una inválida nunca deja al mensaje sin texto.
-  const { texto: sinCalidad, calidad } = extraerCalidad(progreso.texto)
+  const { texto: sinComentario, comentario } = extraerComentario(extraerResultadoDocumental(progreso.texto).texto)
+  const { texto: sinCalidad, calidad } = extraerCalidad(sinComentario)
   const { texto: sinResiduales, residuales } = extraerResiduales(sinCalidad)
   const { texto: sinFuentes, fuentesConfirmadas } = extraerFuentesConfirmadas(sinResiduales)
   const { texto: sinPresentaciones, presentaciones } = extraerPresentaciones(sinFuentes, fuentesConfirmadas ?? [])
@@ -168,6 +169,7 @@ export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
     ...(presentaciones ? { presentaciones } : {}),
     ...(residuales ? { residuales } : {}),
     ...(calidad ? { calidad } : {}),
+    ...(comentario ? { comentario } : {}),
   }
 }
 
@@ -222,6 +224,36 @@ export function extraerCalidad(respuesta: string): { texto: string; calidad?: Ca
     const calidad = leerCalidad(JSON.parse(decodificarBase64Utf8(match[1])))
     return calidad ? { texto, calidad } : { texto }
   } catch { return { texto } }
+}
+// Comentario conversacional de una respuesta compuesta
+// (lib/chat/comentarioDocumento.ts): lo emite SOLO el servidor al cierre; el
+// cliente lo quita del texto y lo conserva aparte, ligado al mismo mensaje.
+// Nunca forma parte del documento, de sus versiones ni de su exportación.
+export const PATRON_COMENTARIO = /\n*\[\[COMENTARIO:([^\]]*)(\]\])?/
+export function marcadorComentario(comentario: string | null): string {
+  return comentario?.trim() ? `\n\n[[COMENTARIO:${base64Utf8(comentario.trim())}]]` : ''
+}
+export function extraerComentario(respuesta: string): { texto: string; comentario?: string } {
+  const match = respuesta.match(PATRON_COMENTARIO)
+  if (!match) return { texto: respuesta }
+  const texto = respuesta.replace(PATRON_COMENTARIO, '')
+  try { const comentario = decodificarBase64Utf8(match[1]).trim(); return comentario ? { texto, comentario } : { texto } } catch { return { texto } }
+}
+// Resultado documental del turno, declarado por el SERVIDOR después de
+// validar la operación (la clasificación sola no lo autoriza): «documento»
+// (material nuevo) o «version» (versión de un documento). Solo con él el
+// cliente registra un texto en el historial de documentos; sin él, la
+// respuesta es conversación aunque parezca un documento.
+export type ResultadoDocumental = 'documento' | 'version'
+export const PATRON_RESULTADO_DOCUMENTAL = /\n*\[\[RESULTADO_DOCUMENTAL:([a-z]*)(\]\])?/
+export function marcadorResultadoDocumental(resultado: ResultadoDocumental | null): string {
+  return resultado ? `\n\n[[RESULTADO_DOCUMENTAL:${resultado}]]` : ''
+}
+export function extraerResultadoDocumental(respuesta: string): { texto: string; resultadoDocumental?: ResultadoDocumental } {
+  const match = respuesta.match(PATRON_RESULTADO_DOCUMENTAL)
+  if (!match) return { texto: respuesta }
+  const texto = respuesta.replace(PATRON_RESULTADO_DOCUMENTAL, '')
+  return match[1] === 'documento' || match[1] === 'version' ? { texto, resultadoDocumental: match[1] } : { texto }
 }
 export const PATRON_RESIDUALES = /\n*\[\[RESIDUALES:([^\]]*)(\]\])?/
 export function marcadorResiduales(residuales: Residual[]): string {

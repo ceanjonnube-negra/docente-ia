@@ -37,7 +37,8 @@ async function main() {
   verificar(documentoParaHistorial(AVISO_ARCHIVO_GENERADO, { contenidoOriginal: AVISO, archivos: [archivo({ tipo: 'word', archivoId: 'no-es-uuid' })] })?.archivo === null
     && documentoParaHistorial(AVISO_ARCHIVO_GENERADO, { contenidoOriginal: AVISO, archivos: [archivo({ tipo: 'imagen', archivoId: ID })] })?.archivo === null,
     '1d. archivoId inválido o formato no soportado → sin vínculo (nunca se inventa)')
-  const textual = documentoParaHistorial('📨 CITATORIO\n\nEstimados padres de familia: reunión el viernes.')
+  // Texto: solo con el resultado documental que declaró el servidor.
+  const textual = documentoParaHistorial('📨 CITATORIO\n\nEstimados padres de familia: reunión el viernes.', { resultadoDocumental: 'documento' })
   verificar(textual?.origen === 'texto' && textual.archivo === null, '1e. Documento textual sin archivo → sin vínculo')
   verificar(documentoParaHistorial(AVISO_ARCHIVO_GENERADO, { archivos: [archivo({ tipo: 'pdf', archivoId: ID })] }) === null,
     '1f. Conversión (archivo sin contenido nuevo) → ningún registro adicional')

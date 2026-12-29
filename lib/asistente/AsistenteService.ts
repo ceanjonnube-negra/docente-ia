@@ -13,7 +13,7 @@ import { estadoSuperficieVoz } from './estadoVoz'
 import { CoordinadorOperaciones, type ProcesamientoOperacion } from './coordinadorOperaciones'
 import { MENSAJE_CONVERSACION_ELIMINADA } from '@/lib/vinculoConversacion'
 import { MotorTextoClaude } from './motores/motorTextoClaude'
-import { textoParaLeerEnVoz, tipoArtefactoLectura } from './lecturaVoz'
+import { textoParaLeerEnVoz } from './lecturaVoz'
 import { contenidoParaLectura } from './artefactoLectura'
 import { hayPreguntaPendiente, solicitudParaRecuperar } from './aceptacionVoz'
 import { ConexionCanceladaError, MENSAJE_ERROR_VOZ, MotorOpenAIRealtime, motivoFalloArranqueVoz } from './motores/motorOpenAIRealtime'
@@ -22,8 +22,8 @@ import { obtenerPerfilYSesion, type PerfilDocente } from './perfilDocente'
 import { fechaISOHoy, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
 import { esVerificacionCalendarioConImagen } from '@/lib/calendario/analisisCalendario'
 import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'
-import { esBorradorDeAjuste, esBorradorPlaneacion, esConfirmacionDePlaneacionGuardada, esVersionGuardadaMostrada } from '@/lib/planeacion/extraerBorrador'
-import { extraerDerivadoDe, extraerFuentesConfirmadas, extraerCalidad, extraerResiduales, extraerVersionDe, type MarcaTurno } from './textoFinalChat'
+import { esBorradorPlaneacion } from '@/lib/planeacion/extraerBorrador'
+import { extraerDerivadoDe, extraerFuentesConfirmadas, extraerCalidad, extraerComentario, extraerResiduales, extraerVersionDe, type MarcaTurno } from './textoFinalChat'
 import { consultaPlaneacionEnServidor } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import {
   esTarjetaAcademica,
@@ -914,6 +914,7 @@ class AsistenteServiceImpl {
   // [[RESIDUALES]] de texto_crudo y se agregan igual que las fuentes.
   private residualesRecuperados = new Map<string, { conversacion: string; residuales: NonNullable<MensajeConversacion['residuales']> }>()
   private calidadRecuperada = new Map<string, { conversacion: string; calidad: NonNullable<MensajeConversacion['calidad']> }>()
+  private comentarioRecuperado = new Map<string, { conversacion: string; comentario: string }>()
   // Una sola sincronización a la vez por conversación (la apertura y el
   // envío comparten la misma) y la hora de la última exitosa: un fallo
   // nunca cuenta como actualizada.
@@ -1043,6 +1044,11 @@ class AsistenteServiceImpl {
       if (conversacion !== id || !this.mensajes.some((m) => m.id === idMensaje)) continue
       this.mensajes = this.mensajes.map((m) => (m.id === idMensaje && !m.residuales?.length ? { ...m, residuales } : m))
       this.residualesRecuperados.delete(idMensaje)
+    }
+    for (const [idMensaje, { conversacion, comentario }] of this.comentarioRecuperado) {
+      if (conversacion !== id || !this.mensajes.some((m) => m.id === idMensaje)) continue
+      this.mensajes = this.mensajes.map((m) => (m.id === idMensaje && !m.comentario ? { ...m, comentario } : m))
+      this.comentarioRecuperado.delete(idMensaje)
     }
     for (const [idMensaje, { conversacion, calidad }] of this.calidadRecuperada) {
       if (conversacion !== id || !this.mensajes.some((m) => m.id === idMensaje)) continue
@@ -2200,6 +2206,12 @@ class AsistenteServiceImpl {
           const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
           if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], calidad: evento.calidad }, ...this.mensajes.slice(i + 1)]
         }
+        // Comentario de una respuesta compuesta (documento + comentario): metadata
+        // del MISMO mensaje, nunca parte de su texto (el documento).
+        if (evento.comentario && this.turnoAbierto) {
+          const i = this.mensajes.findIndex((m) => m.id === this.turnoAbierto)
+          if (i !== -1) this.mensajes = [...this.mensajes.slice(0, i), { ...this.mensajes[i], comentario: evento.comentario }, ...this.mensajes.slice(i + 1)]
+        }
         // Presentaciones del MPI (ya validadas por el motor): datos del mensaje,
         // igual que su procedencia.
         if (evento.presentaciones?.length && this.turnoAbierto) {
@@ -2599,17 +2611,16 @@ class AsistenteServiceImpl {
 
   // ¿El mensaje sobre el documento activo va con el documento como REFERENTE
   // (el servidor decide con Nivel0 si se edita) en vez de la operación local?
-  // No: lo que no necesita interpretación (entregar o convertir a un formato,
-  // una foto sobre el documento) y los documentos con flujo especializado
-  // propio, cuya autoridad ya está en el servidor (planeaciones —borradores,
-  // ajustes y versiones guardadas— y fichas o reportes académicos).
+  // No: una foto sobre el documento y las fichas o reportes académicos (su
+  // motor propio). Cualquier planeación —borrador, guardada, su confirmación o
+  // un borrador de ajuste— va como referente: el servidor decide con Nivel0 si
+  // se consulta, acompaña, deriva, ajusta o entrega, y elige su ejecutor
+  // (nunca se convierte aquí en edición).
   private esReferenteGenerico(limpio: string, adjunto?: AdjuntoImagen): boolean {
     const documento = this.documentoActivo
     // Nombrar un formato o un archivo tampoco decide aquí: Nivel0 distingue
     // entregar, convertir, editar y entregar, o solo conversar.
     if (!documento || documento.noRecuperado || adjunto) return false
-    const t = documento.texto
-    if (tipoArtefactoLectura(t) === 'planeacion' || esBorradorPlaneacion(t) || esBorradorDeAjuste(t) || esVersionGuardadaMostrada(t) || esConfirmacionDePlaneacionGuardada(t)) return false
     const mensaje = this.mensajes.find((m) => m.id === documento.id)
     return !mensaje || !esTarjetaAcademica(mensaje)
   }
@@ -3929,6 +3940,8 @@ class AsistenteServiceImpl {
       if (residuales?.length && idLocal) this.residualesRecuperados.set(idLocal, { conversacion: r.conversacion, residuales })
       const calidad = extraerCalidad(turno.texto_crudo ?? '').calidad
       if (calidad && idLocal) this.calidadRecuperada.set(idLocal, { conversacion: r.conversacion, calidad })
+      const comentario = extraerComentario(turno.texto_crudo ?? '').comentario
+      if (comentario && idLocal) this.comentarioRecuperado.set(idLocal, { conversacion: r.conversacion, comentario })
       await this.traerMensajeCanonico(r.conversacion, turno.mensaje_asistente_id)
     } else {
       const respuesta = this.mensajes.find((m) => m.rol === 'asistente' && m.turnoServidor?.estado === 'pendiente' && m.turnoServidor.requestId === requestId)
