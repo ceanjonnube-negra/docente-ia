@@ -303,11 +303,12 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     const comentario = mensaje && typeof contexto.comentario === 'string' && contexto.comentario.trim() ? contexto.comentario.trim().slice(0, MAX_COMENTARIO) : null
     // Aclaración sobre versiones decidida por el servidor (P2c): con el mensaje.
     const aclaracionVersion = mensaje && contexto.aclaracionVersion ? contexto.aclaracionVersion : null
-    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length || calidad || comentario || aclaracionVersion ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}), ...(calidad ? { calidad } : {}), ...(comentario ? { comentario } : {}), ...(aclaracionVersion ? { aclaracionVersion } : {}) } : null
+    const aclaracionDocumento = mensaje && contexto.aclaracionDocumento ? contexto.aclaracionDocumento : null
+    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length || calidad || comentario || aclaracionVersion || aclaracionDocumento ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}), ...(calidad ? { calidad } : {}), ...(comentario ? { comentario } : {}), ...(aclaracionVersion ? { aclaracionVersion } : {}), ...(aclaracionDocumento ? { aclaracionDocumento } : {}) } : null
     // Una restauración (o una aclaración) solo existe guardada con el mensaje del
     // servidor (protocolo 1): sin materialización, el turno falla y nada cambia
     // (fail-closed; nunca se aplica desde el marcador).
-    const exigeMaterializar = !!(contexto.vinculo && 'restauraVersion' in contexto.vinculo) || !!aclaracionVersion
+    const exigeMaterializar = !!(contexto.vinculo && 'restauraVersion' in contexto.vinculo) || !!aclaracionVersion || !!aclaracionDocumento
     if (exigeMaterializar && (protocolo !== 1 || visible === null)) {
       await fallar('error_persistencia', crudo, 'restauración o aclaración sin mensaje del servidor')
       return protocolo === 1 ? marcadorTurno({ estado: 'fallido', requestId, turnoId, codigoError: 'error_persistencia' }) : null

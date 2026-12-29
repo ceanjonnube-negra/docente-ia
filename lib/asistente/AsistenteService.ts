@@ -17,7 +17,7 @@ import { textoParaLeerEnVoz } from './lecturaVoz'
 import { contenidoParaLectura } from './artefactoLectura'
 import { hayPreguntaPendiente, solicitudParaRecuperar } from './aceptacionVoz'
 import { ConexionCanceladaError, MENSAJE_ERROR_VOZ, MotorOpenAIRealtime, motivoFalloArranqueVoz } from './motores/motorOpenAIRealtime'
-import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, nombraDocumentoAcademico, esConsultaDocumentoActual, esDocumentoFormal, pideOperacionDocumento, respuestaAclaracionDocumento, respuestaAclaracionVersion, tituloNombraTipo, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, identificadorDeDocumento, documentoTieneIdentificador, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
+import { AVISO_ARCHIVO_LISTO, detectarFormatoExplicito, detectarHerramientaDocumento, detectarSolicitudVersion, destinoNombrado, tituloNombraTipo, esConsultaDocumentoActual, esDocumentoFormal, respuestaAclaracionVersion, type SolicitudVersion, MENSAJE_ARCHIVO_SIN_SESION, esPedidoDocumentoNuevo, construirPromptEdicion, esEdicionConFormato, referenciaCompatibleConDocumento, nombraOtroDocumento, refiereColeccionDeDocumentos, type FormatoEntrega, type TipoHerramienta } from './documentos'
 import { obtenerPerfilYSesion, type PerfilDocente } from './perfilDocente'
 import { fechaISOHoy, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
 import { esVerificacionCalendarioConImagen } from '@/lib/calendario/analisisCalendario'
@@ -38,9 +38,7 @@ import {
   contenidoDocumentoDe,
   descargarConversacionRemota,
   documentoRaizDe,
-  documentosDeConversacion,
   elegirDocumentoActivo,
-  leerIndiceDocumental,
   leerMensajesRemotosPorId,
   resolverDocumentoVigente,
   TOPE_MENSAJES,
@@ -303,36 +301,6 @@ const MENSAJE_DOCUMENTO_SIN_VERIFICAR = 'No se pudo comprobar si este documento 
 const MENSAJE_RESTAURACION_NO_CONFIRMADA = 'No pude dejar registrada la restauración, así que no cambié el documento actual. Intenta de nuevo.'
 // Documento al que se refiere el docente (P3a).
 const MENSAJE_DOCUMENTO_ELEGIDO_NO_RECUPERADO = 'El documento que se eligió no está disponible en este dispositivo, así que todavía no puedo usarlo. No modifiqué nada.'
-const MENSAJE_DOCUMENTO_NOMBRADO_CONSULTADO = 'Este es el documento que mencionas; lo resalté más arriba. No cambié el documento actual.'
-const MENSAJE_DOCUMENTO_NOMBRADO_NO_DISPONIBLE = 'Ese documento no está disponible en esta conversación en este dispositivo, así que no cambié nada.'
-const MENSAJE_ORDINAL_INCOMPLETO = 'Esta conversación es larga y en este dispositivo no tengo todos sus documentos, así que no puedo saber cuál es por su orden. Dime su título. No cambié nada.'
-// Tiempo máximo para leer el índice documental (P3b); si se excede, sigue
-// la protección de P3a.
-const LIMITE_INDICE_DOCUMENTAL_MS = 6000
-const MENSAJE_ORDINAL_INEXISTENTE = 'No encuentro ese documento en esta conversación, así que no cambié nada.'
-const PRECISAR_DOCUMENTO = '¿Cuál de ellos? Responde con el número de la lista o con «el más reciente». No cambié nada.'
-const NOMBRE_TIPO: Record<string, [string, string]> = {
-  oficio: ['un', 'oficio'], examen: ['un', 'examen'], citatorio: ['un', 'citatorio'], planeacion: ['una', 'planeación'], rubrica: ['una', 'rúbrica'], resumen: ['un', 'resumen'], carta: ['una', 'carta'],
-  circular: ['una', 'circular'], ficha: ['una', 'ficha'], reporte: ['un', 'reporte'], informe: ['un', 'informe'], presentacion: ['una', 'presentación'], aviso: ['un', 'aviso'],
-}
-function sinDocumentoDelTipo(tipo: string, incompleta: boolean): string {
-  const [articulo, nombre] = NOMBRE_TIPO[tipo] ?? ['un', tipo]
-  return `No encuentro ${articulo} ${nombre} en esta conversación, así que no cambié nada.${incompleta ? ' Si está más atrás en la conversación, todavía no puedo ubicarlo desde aquí.' : ''}`
-}
-// Título legible de un documento (su primera línea, sin emoji ni formato).
-function tituloVisible(titulo: string): string {
-  const limpio = titulo.replace(/^[^\p{L}\p{N}]+/u, '').replace(/[*_#]+/g, '').trim()
-  return limpio.length > 70 ? `${limpio.slice(0, 67)}…` : limpio || 'Documento sin título'
-}
-// Con títulos repetidos, la lista agrega la fecha de cada documento.
-function aclararCualDocumento(candidatos: { titulo: string; creadoEn: number }[], incompleta: boolean): string {
-  const titulos = candidatos.map((c) => c.titulo)
-  if (titulos.length === 1) return `Encontré este documento entre los mensajes recientes: «${tituloVisible(titulos[0])}». Esta conversación es larga y puede haber otro más atrás. ¿Uso este? Responde «sí» o dime su título. No cambié nada.`
-  const repetidos = new Set(titulos.filter((t, i) => titulos.indexOf(t) !== i))
-  const fecha = (ms: number) => { const d = new Date(ms); const dos = (n: number) => String(n).padStart(2, '0'); return `${dos(d.getDate())}/${dos(d.getMonth() + 1)} ${dos(d.getHours())}:${dos(d.getMinutes())}` }
-  const lista = candidatos.map((c, i) => `${i + 1}. «${tituloVisible(c.titulo)}»${repetidos.has(c.titulo) ? ` (${fecha(c.creadoEn)})` : ''}`).join('\n')
-  return `Hay ${titulos.length} documentos que coinciden con lo que pides:\n${lista}\n¿Con cuál trabajo? Responde con el número o con «el más reciente».${incompleta ? ' Esta conversación es larga y puede haber otros más atrás.' : ''} No cambié nada.`
-}
 
 // Cierre de sesión seguro (etapa 3).
 const LIMITE_ENVIO_AL_SALIR_MS = 4000
@@ -471,12 +439,6 @@ class AsistenteServiceImpl {
   // documento existente" sin que el motor conversacional sepa nada de
   // documentos ni de ediciones.
   private editandoDocumentoId: string | null = null
-  // Documento elegido para la operación en curso (P3a): el próximo mensaje
-  // del docente lo registra (documentoDestinoId) y, tras una aclaración,
-  // muestra la respuesta del docente ("El segundo") en lugar de la
-  // solicitud original. Si la operación no llega a escribir ese mensaje,
-  // el documento activo vuelve al anterior.
-  private destinoPendiente: { id?: string; burbuja?: string } | null = null
   // Señal efímera para la UI: acaba de reutilizarse (sin regenerar) el
   // archivo de ESE mensaje — AsistentePanel baja el scroll hasta ahí y
   // aplica una animación breve de resaltado. Se apaga sola (mismo
@@ -2476,9 +2438,9 @@ class AsistenteServiceImpl {
     // completa la acción original sin repetir la solicitud.
     const aclarada = await this.responderAclaracion(limpio, adjunto)
     if (aclarada !== null) return aclarada ? 'enviado' : 'otra_conversacion'
-    // Respuesta a una aclaración sobre cuál documento (P3a).
-    const documentoAclarado = await this.responderAclaracionDocumento(limpio, adjunto, contextoSinVerificar)
-    if (documentoAclarado !== null) return documentoAclarado
+    // Un documento nombrado (P3a) y la respuesta a una aclaración sobre cuál
+    // documento los resuelve el SERVIDOR (resolución documental unificada):
+    // el mensaje viaja con el documento activo como referente.
 
     // Las solicitudes conversacionales sobre versiones (consultar, restaurar,
     // convertir, editar o derivar de una versión anterior) las decide el
@@ -2496,19 +2458,11 @@ class AsistenteServiceImpl {
       return 'no_enviado'
     }
 
-    // Documento nombrado (P3a): "Cambia la fecha del citatorio" con el
-    // examen activo trabaja sobre el citatorio, nunca sobre el examen.
-    // Sin un tipo nombrado como destino, o si es el activo, todo sigue
-    // igual.
-    if (!consultaGuardada && !(adjuntos && adjuntos.length > 1) && !esVerificacionCalendarioConImagen(limpio, adjunto)) {
-      const referido = await this.atenderDocumentoNombrado(limpio, adjunto, contextoSinVerificar)
-      if (referido !== null) return referido
-    }
 
     // Ver el documento actual ("Muéstrame el documento actual"): se muestra
     // la versión vigente (también una restaurada), igual que una consulta
     // de versiones, sin generar archivos ni llamar a la IA.
-    if (!consultaGuardada && this.documentoActivo && !this.documentoActivo.noRecuperado && !adjunto && esConsultaDocumentoActual(limpio, this.documentoActivo.texto)) {
+    if (!consultaGuardada && this.documentoActivo && !this.documentoActivo.noRecuperado && !adjunto && !this.nombraOtroTipo(limpio) && esConsultaDocumentoActual(limpio, this.documentoActivo.texto)) {
       return (await this.mostrarDocumentoActual(limpio)) ? 'enviado' : 'otra_conversacion'
     }
 
@@ -2661,208 +2615,9 @@ class AsistenteServiceImpl {
     await this.enviarComoEdicion(this.documentoActivo.id, limpio, construirPromptEdicion(this.documentoActivo.texto, limpio), adjunto)
   }
 
-  // Mensaje del docente que inicia una edición o conversión: si se eligió
-  // otro documento para ella (P3a), lo registra.
+  // Mensaje del docente que inicia una edición o conversión del documento activo.
   private mensajeDocente(texto: string, imagen?: AdjuntoImagen): MensajeConversacion {
-    const pendiente = this.destinoPendiente
-    this.destinoPendiente = null
-    return { id: nuevoId(), rol: 'usuario', texto: pendiente?.burbuja ?? texto, creadoEn: marcaTiempo(), ...(imagen ? { imagen } : {}), ...(pendiente?.id ? { documentoDestinoId: pendiente.id } : {}) }
-  }
-
-  // --- Documento al que se refiere el docente (P3a) ---
-  // Con un documento activo y un tipo nombrado como destino ("del
-  // citatorio", "al examen"; no como tema ni como documento nuevo):
-  // - el activo lo nombra (y no hay ordinal): null, todo sigue igual;
-  // - un solo documento de ese tipo en la conversación: se usa ese;
-  // - varios, o el único candidato con la conversación posiblemente
-  //   incompleta en el dispositivo: aclaración, sin ejecutar nada;
-  // - ninguno: aviso, aunque el activo sea el único documento (nombrar otro
-  //   tipo nunca opera sobre el activo);
-  // - un ordinal ("el segundo citatorio") solo se resuelve con la
-  //   conversación completa.
-  // Devuelve null si el mensaje sigue el camino normal.
-  private async atenderDocumentoNombrado(limpio: string, adjunto: AdjuntoImagen | undefined, sinVerificar: boolean): Promise<ResultadoEnvio | null> {
-    const activo = this.documentoActivo
-    if (!activo || activo.noRecuperado || esPedidoDocumentoNuevo(limpio) || detectarAprobarPlaneacion(limpio, { hayBorradorPlaneacion: esBorradorPlaneacion(activo.texto) })) return null
-    // Documentos académicos (ficha descriptiva, reportes de evaluación): no
-    // se resuelven en el cliente con los documentos de la conversación; el
-    // servidor los resuelve por su identidad canónica (también desde otra
-    // conversación). Un documento ordinario nombrado (citatorio, examen…)
-    // sigue la protección de siempre aunque el activo sea académico.
-    if (nombraDocumentoAcademico(limpio)) return null
-    const destino = destinoNombrado(limpio)
-    if (!destino) return null
-    const mensajeActivo = this.mensajes.find((m) => m.id === activo.id)
-    if (mensajeActivo && esTarjetaAcademica(mensajeActivo) && destino.tipos.every((t) => t === 'ficha' || t === 'reporte')) return null
-    let documentos = documentosDeConversacion(this.mensajes)
-    let incompleta = this.mensajes.length >= TOPE_MENSAJES
-    // Con la conversación posiblemente incompleta en el dispositivo y otro
-    // documento nombrado (o un ordinal), se conocen TODOS sus documentos
-    // por el índice de Supabase (P3b). Si falla, sigue la protección de
-    // P3a (confirmar o avisar); nunca se elige otro documento en silencio.
-    let traidos: MensajeConversacion[] = []
-    if (incompleta && (destino.ordinal || destino.tipos.length > 1 || !tituloNombraTipo(activo.texto, destino.tipos[0]))) {
-      const conversacion = this.conversacionActivaId
-      const completos = await this.documentosCompletos()
-      if (conversacion !== this.conversacionActivaId) return 'otra_conversacion'
-      if (completos) {
-        documentos = completos.documentos
-        traidos = completos.traidos
-        incompleta = false
-      }
-    }
-    const delTipo = documentos.filter((d) => destino.tipos.some((t) => tituloNombraTipo(d.titulo ?? '', t)))
-    const delActivo = documentos.find((d) => d.id === activo.id)
-    // Identificado por su nombre ("la planeación de las leyendas"): solo los
-    // documentos de la conversación que corresponden a ese nombre. Si
-    // ninguno, no es de esta conversación: el servidor lo busca.
-    const identificador = identificadorDeDocumento(limpio)
-    const identificados = identificador.length > 0 ? delTipo.filter((d) => this.documentoConIdentificador(d, identificador)) : delTipo
-    let candidatos: typeof documentos
-    if (destino.ordinal) {
-      if (destino.tipos.length > 1) candidatos = delTipo
-      else if (incompleta) return this.responderSinCambios(limpio, adjunto, MENSAJE_ORDINAL_INCOMPLETO)
-      else {
-        const elegido = delTipo[destino.ordinal === -1 ? delTipo.length - 1 : destino.ordinal - 1]
-        if (!elegido) return this.responderSinCambios(limpio, adjunto, MENSAJE_ORDINAL_INEXISTENTE)
-        candidatos = [elegido]
-      }
-    } else if (destino.tipos.length === 1 && tituloNombraTipo(activo.texto, destino.tipos[0]) && !nombraOtroDocumento(limpio, activo.texto)) {
-      candidatos = delActivo ? [delActivo] : []
-      if (!destino.seleccion) return null
-    } else if (identificador.length > 0 && identificados.length === 0) {
-      return null
-    } else if (delTipo.length === 0) {
-      return this.responderSinCambios(limpio, adjunto, sinDocumentoDelTipo(destino.tipos[0], incompleta))
-    } else candidatos = identificados
-    if (candidatos.length === 0) return null
-    // Con la conversación posiblemente incompleta, el único candidato
-    // visible se confirma (P3b lo buscará en Supabase); salvo el activo.
-    if (candidatos.length > 1 || (incompleta && !destino.ordinal && candidatos[0].id !== activo.id)) {
-      return this.aclararDocumento(limpio, adjunto, candidatos, incompleta)
-    }
-    if (candidatos[0].id === activo.id && !destino.seleccion) return null
-    return this.ejecutarConDestino(limpio, limpio, candidatos[0].id, adjunto, sinVerificar, traidos)
-  }
-
-  // Todos los documentos de la conversación (P3b): el índice documental de
-  // Supabase combinado con los mensajes en memoria (regla canónica del
-  // vigente por documento) y el título de los que no están en memoria, leído
-  // por id. null si algo falla, tarda demasiado o llega incompleto.
-  private async documentosCompletos(): Promise<{ documentos: ReturnType<typeof documentosDeConversacion>; traidos: MensajeConversacion[] } | null> {
-    const localId = this.conversacionActivaId
-    try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const docenteId = session?.user?.id
-      if (!docenteId || !localId) return null
-      return await conLimiteDeTiempoAccion((async () => {
-        const indice = await leerIndiceDocumental(docenteId, localId)
-        const documentos = documentosDeConversacion(this.mensajes, indice)
-        const faltan = [...new Set(documentos.filter((d) => d.titulo === undefined).map((d) => d.idTitulo))]
-        const traidos = faltan.length ? await leerMensajesRemotosPorId(docenteId, await idRemotoDe(docenteId, localId), faltan) : []
-        const titulos = new Map(traidos.map((m) => [m.id, contenidoDocumentoDe(m)?.trim().split('\n')[0]]))
-        if (faltan.some((id) => titulos.get(id) === undefined)) return null
-        return { documentos: documentos.map((d) => (d.titulo === undefined ? { ...d, titulo: titulos.get(d.idTitulo) } : d)), traidos }
-      })(), LIMITE_INDICE_DOCUMENTAL_MS, 'índice documental')
-    } catch (e) {
-      console.error('[INDICE_DOCUMENTAL] leido=false', e && typeof e === 'object' && 'message' in e ? String(e.message) : String(e))
-      return null
-    }
-  }
-
-  // Respuesta a la aclaración sobre cuál documento que es el ÚLTIMO mensaje
-  // (P3a): con el documento vigente igual que cuando se preguntó, completa
-  // la solicitud original sobre el elegido. Una solicitud nueva y completa
-  // sigue el camino normal; una respuesta breve que no elige a ninguno
-  // repite la pregunta (nunca opera sobre el documento activo en su lugar).
-  private async responderAclaracionDocumento(limpio: string, adjunto: AdjuntoImagen | undefined, sinVerificar: boolean): Promise<ResultadoEnvio | null> {
-    const ultimo = this.mensajes[this.mensajes.length - 1]
-    const aclaracion = ultimo?.rol === 'asistente' ? ultimo.aclaracionDocumento : undefined
-    if (!aclaracion || resolverDocumentoVigente(this.mensajes)?.origenId !== aclaracion.origenId) return null
-    // Una solicitud nueva y completa ("Corrige el primer citatorio") no es
-    // la respuesta, aunque traiga un ordinal.
-    if (pideOperacionDocumento(limpio)) return null
-    const documentos = documentosDeConversacion(this.mensajes)
-    const titulo = (id: string, i: number) => aclaracion.titulos?.[i] ?? documentos.find((d) => d.id === id)?.titulo ?? ''
-    const eleccion = respuestaAclaracionDocumento(limpio, aclaracion.candidatos.map(titulo))
-    if (typeof eleccion === 'number') return this.ejecutarConDestino(aclaracion.instruccion, limpio, aclaracion.candidatos[eleccion], adjunto, sinVerificar)
-    if (eleccion === null && limpio.split(/\s+/).length > 6) return null
-    return this.responderSinCambios(limpio, adjunto, PRECISAR_DOCUMENTO, aclaracion)
-  }
-
-  // Opera sobre el documento elegido (su versión vigente, también una
-  // restaurada). Antes de cambiar nada se comprueba que sea un documento
-  // disponible (si no está en memoria se trae por su id). Ver no cambia el
-  // documento activo; elegirlo o editarlo/convertirlo sí, y el mensaje del
-  // docente lo registra (documentoDestinoId) para el resto de dispositivos.
-  private async ejecutarConDestino(instruccion: string, textoVisible: string, destinoId: string, adjunto: AdjuntoImagen | undefined, sinVerificar: boolean, traidos: MensajeConversacion[] = []): Promise<ResultadoEnvio> {
-    const conversacion = this.conversacionActivaId
-    // Ya leída con el índice (P3b): no se vuelve a pedir.
-    const traido = traidos.find((m) => m.id === destinoId)
-    if (traido && !this.mensajes.some((m) => m.id === destinoId)) this.mensajes = combinarMensajes(this.mensajes, [traido])
-    if (!this.mensajes.some((m) => m.id === destinoId)) {
-      await this.traerVersionRemota(destinoId)
-      if (conversacion !== this.conversacionActivaId) return 'otra_conversacion'
-    }
-    const destino = this.mensajes.find((m) => m.id === destinoId)
-    const texto = destino ? contenidoDocumentoDe(destino) : null
-    if (!destino || !texto) return this.responderSinCambios(textoVisible, adjunto, MENSAJE_DOCUMENTO_NOMBRADO_NO_DISPONIBLE)
-    if (esConsultaDocumentoActual(instruccion, texto)) {
-      this.aplicarSeleccionVersion(textoVisible, 'consultar', 'anterior', { id: destino.id, distinto: true }, adjunto, destino.id === this.documentoActivo?.id ? MENSAJE_DOCUMENTO_ACTUAL_CONSULTADO : MENSAJE_DOCUMENTO_NOMBRADO_CONSULTADO)
-      return 'enviado'
-    }
-    if (sinVerificar) {
-      this.mostrarAvisoGeneracion(MENSAJE_DOCUMENTO_SIN_VERIFICAR, true)
-      this.notificar()
-      return 'no_enviado'
-    }
-    const formato = destino.archivo?.tipo
-    if (destinoNombrado(instruccion)?.seleccion) {
-      const yaActivo = destino.id === this.documentoActivo?.id
-      this.transcripcionParcial = ''
-      this.mensajes = [
-        ...this.mensajes,
-        { id: nuevoId(), rol: 'usuario', texto: textoVisible, creadoEn: marcaTiempo(), imagen: adjunto, ...(yaActivo ? {} : { documentoDestinoId: destino.id }) },
-        { id: nuevoId(), rol: 'asistente', texto: yaActivo ? `Ya estamos trabajando con «${tituloVisible(texto.trim().split('\n')[0] ?? '')}».` : `Listo: ahora trabajo con «${tituloVisible(texto.trim().split('\n')[0] ?? '')}». Los siguientes cambios y archivos partirán de él.`, creadoEn: marcaTiempo() },
-      ]
-      if (!yaActivo) this.documentoActivo = { id: destino.id, texto, archivosGenerados: {}, ...(formato ? { ultimoFormatoGenerado: formato } : {}) }
-      this.mostrarArchivoReutilizado(destino.id)
-      this.turnoAbierto = null
-      this.notificar()
-      return 'enviado'
-    }
-    // Editar o convertir: el documento activo pasa al elegido para esta
-    // operación; si no llega a escribirse el mensaje del docente, vuelve.
-    const previo = this.documentoActivo
-    const cambia = destino.id !== previo?.id
-    if (cambia) this.documentoActivo = { id: destino.id, texto, archivosGenerados: {}, ...(formato ? { ultimoFormatoGenerado: formato } : {}) }
-    this.destinoPendiente = { ...(cambia ? { id: destino.id } : {}), ...(textoVisible !== instruccion ? { burbuja: textoVisible } : {}) }
-    try {
-      await this.operarDocumentoActivo(instruccion, adjunto)
-    } finally {
-      if (this.destinoPendiente) {
-        this.destinoPendiente = null
-        if (cambia) this.documentoActivo = previo
-        this.notificar()
-      }
-    }
-    return 'enviado'
-  }
-
-  // Aviso o aclaración sin cambiar nada: la burbuja del docente y la
-  // respuesta, sin IA.
-  private responderSinCambios(limpio: string, adjunto: AdjuntoImagen | undefined, texto: string, aclaracionDocumento?: MensajeConversacion['aclaracionDocumento']): ResultadoEnvio {
-    this.transcripcionParcial = ''
-    this.mensajes = [...this.mensajes, { id: nuevoId(), rol: 'usuario', texto: limpio, creadoEn: marcaTiempo(), imagen: adjunto }, { id: nuevoId(), rol: 'asistente', texto, creadoEn: marcaTiempo(), ...(aclaracionDocumento ? { aclaracionDocumento } : {}) }]
-    this.turnoAbierto = null
-    this.notificar()
-    return 'enviado'
-  }
-
-  private aclararDocumento(limpio: string, adjunto: AdjuntoImagen | undefined, candidatos: { id: string; titulo?: string; creadoEn: number }[], incompleta: boolean): ResultadoEnvio {
-    const origenId = resolverDocumentoVigente(this.mensajes)?.origenId ?? this.documentoActivo?.id ?? ''
-    const conTitulo = candidatos.map((c) => ({ titulo: c.titulo ?? '', creadoEn: c.creadoEn }))
-    return this.responderSinCambios(limpio, adjunto, aclararCualDocumento(conTitulo, incompleta), { origenId, instruccion: limpio, candidatos: candidatos.map((c) => c.id), titulos: conTitulo.map((c) => c.titulo) })
+    return { id: nuevoId(), rol: 'usuario', texto, creadoEn: marcaTiempo(), ...(imagen ? { imagen } : {}) }
   }
 
   // Cierre de una edición de contenido (no de una conversión): devuelve el
@@ -3071,14 +2826,6 @@ class AsistenteServiceImpl {
     }
   }
 
-  // El mensaje trabaja sobre el documento activo (edición o conversión),
-  // con las mismas excepciones de siempre: aprobar la planeación, pedir
-  // un documento nuevo o editar y entregar otro documento.
-  private documentoConIdentificador(d: { id: string; titulo?: string }, identificador: string[]): boolean {
-    const mensaje = this.mensajes.find((m) => m.id === d.id)
-    return documentoTieneIdentificador((mensaje ? contenidoDocumentoDe(mensaje) : null) ?? d.titulo ?? '', identificador)
-  }
-
   // Consulta de una planeación GUARDADA ("Muéstrame la planeación de
   // cuentos propios", "¿qué planeaciones trabajé en noviembre?"): va como
   // mensaje normal y el servidor la resuelve con la versión VIGENTE, sin
@@ -3090,6 +2837,16 @@ class AsistenteServiceImpl {
     return consultaPlaneacionEnServidor(limpio, fechaISOHoy(obtenerZonaHorariaDispositivo()), activo?.texto ?? null, posteriores)
   }
 
+  // ¿El mensaje nombra un TIPO de documento que el título del activo no lleva
+  // ("convierte el citatorio" o "muéstrame el citatorio" con el examen o una
+  // ficha activos)? No es trabajo ni consulta del activo: lo identifica el
+  // servidor (resolución documental unificada).
+  private nombraOtroTipo(limpio: string): boolean {
+    const documento = this.documentoActivo
+    const destino = destinoNombrado(limpio)
+    return !!documento && !!destino && !destino.tipos.some((t) => tituloNombraTipo(documento.texto, t))
+  }
+
   private trabajaSobreDocumentoActivo(limpio: string): boolean {
     if (this.esConsultaPlaneacionGuardada(limpio)) return false
     const documento = this.documentoActivo
@@ -3097,7 +2854,7 @@ class AsistenteServiceImpl {
     // planeación de las leyendas" con otra abierta), o una pregunta sobre
     // la colección ("¿qué planeaciones trabajé en noviembre?"), no es
     // trabajo sobre él: va como mensaje normal (el servidor la resuelve).
-    return !!documento && !detectarAprobarPlaneacion(limpio, { hayBorradorPlaneacion: esBorradorPlaneacion(documento.texto) }) && !esPedidoDocumentoNuevo(limpio) && !nombraOtroDocumento(limpio, documento.texto) && !refiereColeccionDeDocumentos(limpio) && !(esEdicionConFormato(limpio) && !referenciaCompatibleConDocumento(limpio, documento.texto))
+    return !!documento && !this.nombraOtroTipo(limpio) && !detectarAprobarPlaneacion(limpio, { hayBorradorPlaneacion: esBorradorPlaneacion(documento.texto) }) && !esPedidoDocumentoNuevo(limpio) && !nombraOtroDocumento(limpio, documento.texto) && !refiereColeccionDeDocumentos(limpio) && !(esEdicionConFormato(limpio) && !referenciaCompatibleConDocumento(limpio, documento.texto))
   }
 
   // Mismo camino que el envío normal de arriba (asegurarMotor,

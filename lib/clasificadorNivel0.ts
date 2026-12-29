@@ -213,6 +213,10 @@ export type ClasificacionNivel0 = {
   // Regla 29: con "consulta" y "version_objetivo", true si SOLO pide ver o
   // mostrar esa versión; omitido si pide explicarla, analizarla o compararla.
   mostrar_version?: boolean;
+  // Regla 30: documento DISTINTO del activo al que se refiere el docente,
+  // descrito como lo dijo (tipo, nombre, orden). El servidor lo identifica
+  // en la conversación y en los documentos guardados; nunca lo inventa.
+  documento_referido?: DocumentoReferido | null;
   // Regla 24 (ALCANCE): con relación "modifica", QUÉ unidades del documento
   // cambian, con los identificadores del mapa (nunca posiciones ni texto).
   // null = no informado; { cambios: [] } = no se pudo señalar con certeza.
@@ -256,6 +260,8 @@ export type FormatoDocumentoActivo = (typeof FORMATOS_DOCUMENTO_ACTIVO)[number];
 // deriva: un material NUEVO hecho a partir de ESTE documento (hereda su
 // destino académico; el documento no cambia); nuevo: un material propio e
 // independiente; sin_relacion: una conversación ajena al documento.
+export const TIPOS_DOCUMENTO_REFERIDO = ['planeacion', 'examen', 'citatorio', 'oficio', 'rubrica', 'resumen', 'carta', 'circular', 'informe', 'presentacion', 'aviso', 'actividad', 'ficha', 'reporte'] as const;
+export type DocumentoReferido = { tipo: (typeof TIPOS_DOCUMENTO_REFERIDO)[number] | null; nombre: string | null; ordinal: number | null };
 // restaura: volver vigente una versión u otro documento anterior SIN
 // reescribirlo (con version_objetivo).
 export const RELACIONES_DOCUMENTO_ACTIVO = ['nuevo', 'deriva', 'modifica', 'entrega', 'consulta', 'restaura', 'sin_relacion'] as const;
@@ -315,6 +321,7 @@ const FALLBACK: ClasificacionNivel0 = {
   solicita_documento: false,
   version_objetivo: null,
   mostrar_version: false,
+  documento_referido: null,
   alcance_edicion: null,
   perfil_contenido: null,
   periodo_documento_academico: null,
@@ -457,6 +464,7 @@ Formato exacto de salida:
   "solicita_documento": boolean,
   "version_objetivo": "anterior" | "primera" | "otro_documento" | null,
   "mostrar_version": boolean,
+  "documento_referido": { "tipo": "planeacion" | "examen" | "citatorio" | "oficio" | "rubrica" | "resumen" | "carta" | "circular" | "informe" | "presentacion" | "aviso" | "actividad" | "ficha" | "reporte" | null, "nombre": string | null, "ordinal": number | null } | null,
   "alcance_edicion": { "referencia_version_anterior": boolean, "cambios": { "operacion": "sustituir" | "reformular" | "ampliar" | "resumir" | "corregir" | "eliminar" | "mover" | "agregar" | "actualizar", "objetivo": string[], "aspecto": "enunciado" | "opciones" | "clave" | "explicacion" | null, "aspectos": ("enunciado" | "opciones" | "clave" | "explicacion")[] | null, "opciones_protegidas": string[] | null, "opcion": string | null, "valor_anterior": string | null, "valor_nuevo": string | null, "destino": { "antesDe": string } | { "despuesDe": string } | null, "cantidad": number | null, "total": number | null }[] } | null,
   "perfil_contenido": { "tipos": ("factual" | "conceptual" | "tecnico_cientifico" | "evaluacion_con_claves" | "operaciones_verificables" | "creativo_bajo_riesgo")[], "riesgo": "bajo" | "medio" | "alto" } | null,
   "periodo_documento_academico": string | null,
@@ -540,14 +548,20 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
 26. consulta_normativa=true SOLO cuando el mensaje pregunta por el contenido, efectos, requisitos, beneficios, población, plazos, vigencia o aplicabilidad de una publicación oficial CONCRETA: una novedad oficial que ya apareció en la conversación ("¿qué significa la primera novedad?", "¿qué requisitos establece ese acuerdo?", "¿cómo me beneficia?" justo después de una novedad) o una publicación identificable por su nombre o número ("el Programa de Vivienda para el Bienestar del FOVISSSTE", "el acuerdo 16 del ISSSTE", "¿qué dice la Ley de Aguas Nacionales?", "el reglamento de la Escuela Normal"), aunque no haya aparecido antes en la conversación: el servidor la busca primero en la memoria normativa y, si no está, en fuentes oficiales. Va con intencion_principal="conversacion_general"; si el docente pide además generar algo (planeación, documento, registro), esa intención gana. referencia_normativa describe a cuál se refiere: {"tipo":"ordinal","n":N} para "la primera/segunda… novedad o publicación"; {"tipo":"anafora"} para "ese acuerdo", "ese programa", "lo anterior" o una pregunta que continúa la publicación recién tratada; {"tipo":"nombre","texto":"…"} con el nombre o tema mencionado; null si no hay. consulta_normativa=false para: preguntas generales sin una publicación concreta (esas usan requiere_consulta_oficial), datos internos del grupo, documentos del docente y conversación casual. Cuando consulta_normativa=true, requiere_consulta_oficial=false.
 27. PERFIL DEL CONTENIDO: solo cuando el turno pide GENERAR o MODIFICAR contenido educativo (explicación, material, examen, actividad, cuestionario, planeación, documento o una edición del documento activo con relación "modifica"), incluye "perfil_contenido" con las características de lo que se producirá —no las del mensaje— y su riesgo de error; en cualquier otro turno (consultas de datos, conversación breve, entregas o conversiones sin cambios) omítelo. "tipos" (uno o varios): "factual" (hechos, fechas, personajes, lugares, datos), "conceptual" (explicación de conceptos o procesos), "tecnico_cientifico" (fenómenos, propiedades o leyes científicas o técnicas), "evaluacion_con_claves" (reactivos con respuestas o claves), "operaciones_verificables" (cálculos con resultado exacto comprobable), "creativo_bajo_riesgo" (cuentos, dinámicas, juegos, mensajes, sin afirmaciones verificables). "riesgo": "alto" si un error es probable o grave (datos precisos, conceptos científicos o técnicos, claves que califican a los alumnos), "medio" para explicaciones conceptuales generales, "bajo" para contenido creativo u organizativo. Decide por la naturaleza del contenido, nunca por el tema concreto.
 28. solicita_documento=true SOLO cuando el docente pide RECIBIR un documento o material propio para usar o entregar (un examen, una actividad, un cuestionario, una lectura, una rúbrica, un oficio, un citatorio, una planeación…), ya sea nuevo o una nueva versión del documento activo. Omítelo cuando pide explicar, desglosar, orientar, acompañar, opinar, dar ideas o sugerencias, o responder una pregunta, aunque la respuesta sea larga o tenga apartados. Si pide las dos cosas (el material y una explicación), es true.
-29. OPERACIÓN, OBJETO, FORMATO Y RESTRICCIONES son cosas distintas. La OPERACIÓN es "relacion_documento_activo" (consultar, derivar, crear, modificar o entregar). El FORMATO de archivo que nombre el docente (Word, PDF, PowerPoint, Excel) es solo cómo quiere recibir el resultado: NUNCA decide la operación ("prepárame una hoja basada en la sesión 4 en Word" es "deriva", no "entrega"). "version_objetivo" SOLO cuando el OBJETO de la operación es una versión anterior del documento ("anterior": "la versión anterior", "como estaba antes"; "primera": "la primera versión", "la original") u otro documento anterior de la conversación ("otro_documento": "el documento anterior", "el examen de antes"). Una RESTRICCIÓN o negativa ("sin modificar el original", "no cambies la planeación", "no lo conviertas todavía", "sin regresar a la versión anterior") no es un objeto ni una operación: se respeta y omite "version_objetivo". VERSIONES: volver a usar una versión o documento anterior ("regresa a la versión anterior", "recupera la primera versión", "vuelve al documento anterior") es relación "restaura" con su "version_objetivo" (intención "conversacion_general"); verla es "consulta" con "version_objetivo" y "mostrar_version": true si solo pide verla o mostrarla, u omitido si pide explicarla, analizarla o compararla ("¿qué cambió respecto a la versión anterior?"); modificarla, convertirla o crear algo a partir de ella es "modifica", "entrega" o "deriva" con su "version_objetivo".`;
+29. OPERACIÓN, OBJETO, FORMATO Y RESTRICCIONES son cosas distintas. La OPERACIÓN es "relacion_documento_activo" (consultar, derivar, crear, modificar o entregar). El FORMATO de archivo que nombre el docente (Word, PDF, PowerPoint, Excel) es solo cómo quiere recibir el resultado: NUNCA decide la operación ("prepárame una hoja basada en la sesión 4 en Word" es "deriva", no "entrega"). "version_objetivo" SOLO cuando el OBJETO de la operación es una versión anterior del documento ("anterior": "la versión anterior", "como estaba antes"; "primera": "la primera versión", "la original") u otro documento anterior de la conversación ("otro_documento": "el documento anterior", "el examen de antes"). Una RESTRICCIÓN o negativa ("sin modificar el original", "no cambies la planeación", "no lo conviertas todavía", "sin regresar a la versión anterior") no es un objeto ni una operación: se respeta y omite "version_objetivo". VERSIONES: volver a usar una versión o documento anterior ("regresa a la versión anterior", "recupera la primera versión", "vuelve al documento anterior") es relación "restaura" con su "version_objetivo" (intención "conversacion_general"); verla es "consulta" con "version_objetivo" y "mostrar_version": true si solo pide verla o mostrarla, u omitido si pide explicarla, analizarla o compararla ("¿qué cambió respecto a la versión anterior?"); modificarla, convertirla o crear algo a partir de ella es "modifica", "entrega" o "deriva" con su "version_objetivo".
+30. DOCUMENTO REFERIDO: si el docente se refiere a un documento DISTINTO del documento activo, identificado por su tipo, su nombre o su orden ("la planeación Guardianes del agua", "el citatorio", "el segundo examen"), devuélvelo en "documento_referido": "tipo" (de la lista, o null), "nombre" tal como lo escribió el docente sin el tipo ni la versión (o null) y "ordinal" (1, 2…; -1 para "el último"; o null). Omítelo (null) si se refiere al documento activo, a un documento NUEVO o a una colección ("mis planeaciones de noviembre"). La operación, la versión, el formato y las restricciones se deciden igual (reglas 24, 28 y 29) sobre ese documento: "muéstrame la primera versión de la planeación X" es "consulta" con "version_objetivo": "primera", "mostrar_version": true y "documento_referido"; volver a trabajar con otro documento nombrado ("regresa al citatorio", "trabajemos con el examen") es "restaura" sin "version_objetivo".`;
 
 // Contexto variable del turno (grupo, ciclo, alumnos y últimos turnos):
 // va después del bloque fijo y nunca se cachea.
-function contextoNivel0(sesion: SesionContexto, historialReciente: TurnoReciente[], documentoActivo?: DescriptorDocumento): string {
+function contextoNivel0(sesion: SesionContexto, historialReciente: TurnoReciente[], documentoActivo?: DescriptorDocumento, documentoMencionado?: DescriptorDocumento): string {
   // Descriptor (nunca el documento completo) del documento activo (regla 24).
   const bloqueDocumento = documentoActivo
     ? `\n\nDOCUMENTO ACTIVO (referente de la conversación; úsalo SOLO para la regla 24):\ntítulo: ${documentoActivo.titulo}\ncierre del documento: ${documentoActivo.cierre || '(sin texto de cierre)'}${documentoActivo.mapa ? `\nMAPA DEL DOCUMENTO (identificadores para "alcance_edicion"; no es el contenido):\n${documentoActivo.mapa}` : ''}`
+    : '';
+  // Candidato que el servidor identificó en la conversación para el documento
+  // que el mensaje parece nombrar (regla 30): solo su descriptor.
+  const bloqueMencionado = documentoMencionado
+    ? `\n\nDOCUMENTO MENCIONADO (candidato de la conversación para la regla 30; si el docente se refiere a él, devuélvelo en "documento_referido" y usa ESTE mapa para "alcance_edicion"):\ntítulo: ${documentoMencionado.titulo}${documentoMencionado.mapa ? `\nMAPA DEL DOCUMENTO MENCIONADO:\n${documentoMencionado.mapa}` : ''}`
     : '';
   return `CONTEXTO DE SESIÓN (dato, no lo inventes, úsalo tal cual):
 grupo_activo_id: ${sesion.grupo_activo_id ?? 'ninguno'}
@@ -555,7 +569,7 @@ ciclo_escolar_id: ${sesion.ciclo_escolar_id ?? 'ninguno'}
 alumnos_del_grupo_activo: ${JSON.stringify(sesion.alumnos_del_grupo_activo)}
 
 ÚLTIMOS TURNOS DE LA CONVERSACIÓN (úsalos ÚNICAMENTE cuando una regla de este clasificador lo indique expresamente: resolver una confirmación (regla 13), reconocer una ficha o reporte académico recién entregado para editarlo (regla 3, AJUSTE), continuar un borrador o flujo previsto por las reglas (p. ej. regla 4) o heredar la fuente de datos de una referencia explícita al turno anterior (regla 23); no los uses para ninguna otra inferencia):
-${historialReciente.length > 0 ? historialReciente.map((t) => `${t.role === 'user' ? 'MAESTRO' : 'ASISTENTE'}: ${t.content}`).join('\n') : '(sin turnos previos)'}${bloqueDocumento}`;
+${historialReciente.length > 0 ? historialReciente.map((t) => `${t.role === 'user' ? 'MAESTRO' : 'ASISTENTE'}: ${t.content}`).join('\n') : '(sin turnos previos)'}${bloqueDocumento}${bloqueMencionado}`;
 }
 
 // Bloque fijo cacheable → contexto variable; el mensaje del docente va en
@@ -569,10 +583,10 @@ ${historialReciente.length > 0 ? historialReciente.map((t) => `${t.role === 'use
 export const cacheInstruccionesNivel0 = (env: Record<string, string | undefined> = process.env): Anthropic.CacheControlEphemeral =>
   env.NIVEL0_CACHE_TTL === '1h' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
 
-function construirSistema(sesion: SesionContexto, historialReciente: TurnoReciente[], documentoActivo?: DescriptorDocumento): Anthropic.TextBlockParam[] {
+function construirSistema(sesion: SesionContexto, historialReciente: TurnoReciente[], documentoActivo?: DescriptorDocumento, documentoMencionado?: DescriptorDocumento): Anthropic.TextBlockParam[] {
   return [
     { type: 'text', text: INSTRUCCIONES_NIVEL0, cache_control: cacheInstruccionesNivel0() },
-    { type: 'text', text: contextoNivel0(sesion, historialReciente, documentoActivo) },
+    { type: 'text', text: contextoNivel0(sesion, historialReciente, documentoActivo, documentoMencionado) },
   ];
 }
 
@@ -643,12 +657,14 @@ export async function clasificarNivel0(
   // convierte en fallo técnico ni en reintento.
   señal?: AbortSignal,
   // Descriptor del documento activo (referente), nunca su texto completo.
-  documentoActivo?: DescriptorDocumento
+  documentoActivo?: DescriptorDocumento,
+  // Descriptor del documento que el mensaje parece nombrar (regla 30).
+  documentoMencionado?: DescriptorDocumento
 ): Promise<ClasificacionNivel0> {
   const parametros: Anthropic.MessageCreateParamsNonStreaming = {
     model: modeloNivel0(),
     max_tokens: MAX_TOKENS_NIVEL0,
-    system: construirSistema(sesion, historialReciente, documentoActivo),
+    system: construirSistema(sesion, historialReciente, documentoActivo, documentoMencionado),
     messages: [{ role: 'user', content: mensaje }],
   };
   const inicio = Date.now();
@@ -770,6 +786,15 @@ function perfilValido(v: unknown): PerfilContenido | null {
   return { tipos, riesgo: x.riesgo as PerfilContenido['riesgo'] };
 }
 
+function normalizarDocumentoReferido(v: unknown): DocumentoReferido | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const tipo = (TIPOS_DOCUMENTO_REFERIDO as readonly unknown[]).includes(o.tipo) ? o.tipo as DocumentoReferido['tipo'] : null;
+  const nombre = typeof o.nombre === 'string' && o.nombre.trim() ? o.nombre.trim().slice(0, 200) : null;
+  const ordinal = typeof o.ordinal === 'number' && Number.isInteger(o.ordinal) && (o.ordinal === -1 || (o.ordinal >= 1 && o.ordinal <= 50)) ? o.ordinal : null;
+  return tipo || nombre || ordinal ? { tipo, nombre, ordinal } : null;
+}
+
 export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): ClasificacionNivel0 {
   const r: Record<string, unknown> = { ...FALLBACK, ...p };
   for (const [k, v] of Object.entries(FALLBACK)) if (r[k] === null || r[k] === undefined) r[k] = v;
@@ -785,7 +810,8 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
   if (!(RELACIONES_DOCUMENTO_ACTIVO as readonly unknown[]).includes(r.relacion_documento_activo)) r.relacion_documento_activo = null;
   r.solicita_documento = r.solicita_documento === true;
   if (!(VERSIONES_OBJETIVO as readonly unknown[]).includes(r.version_objetivo)) r.version_objetivo = null;
-  r.mostrar_version = r.mostrar_version === true && !!r.version_objetivo;
+  r.documento_referido = normalizarDocumentoReferido(r.documento_referido);
+  r.mostrar_version = r.mostrar_version === true && (!!r.version_objetivo || !!r.documento_referido);
   r.perfil_contenido = perfilValido(r.perfil_contenido);
   r.alcance_edicion = alcanceValido(p.alcance_edicion);
   return r as unknown as ClasificacionNivel0;

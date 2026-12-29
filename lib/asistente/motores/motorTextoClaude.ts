@@ -24,7 +24,7 @@ import type {
   TurnoSolicitud,
 } from '../tipos'
 import { esPropuestaListaParaCliente, type PropuestaListaParaCliente } from '@/lib/listaOficial/vistaPropuestaLista'
-import { extraerArchivos, extraerContenidoDocumento, extraerDerivadoDe, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerPresentaciones, extraerAclaracionVersion, extraerCalidad, extraerComentario, extraerConsultaVersion, extraerResiduales, extraerRestauraVersion, extraerResultadoDocumental, extraerTextoFinal, extraerVersionDe, sinTextoFinalParcial } from '../textoFinalChat'
+import { extraerArchivos, extraerContenidoDocumento, extraerDerivadoDe, extraerFuentesConfirmadas, extraerMarcadorTurno, extraerPresentaciones, extraerAclaracionDocumento, extraerAclaracionVersion, extraerCalidad, extraerComentario, extraerConsultaVersion, extraerResiduales, extraerRestauraVersion, extraerResultadoDocumental, extraerTextoFinal, extraerVersionDe, sinTextoFinalParcial } from '../textoFinalChat'
 import { leerProgresoOperacion } from '../progresoOperacion'
 import type { FuenteConfirmada } from '../fuentesConfirmadas'
 import { referenciaCompacta } from '../../presentacion/referencia'
@@ -441,7 +441,9 @@ export class MotorTextoClaude implements MotorConversacional {
       // Resultados históricos decididos por el servidor (restauración, consulta, aclaración).
       const { texto: sinRestauracion, restauraVersion, documentoRaizId: raizRestaurada } = extraerRestauraVersion(respuesta)
       const { texto: sinConsulta, consultaVersion } = extraerConsultaVersion(sinRestauracion)
-      const { texto: sinAclaracion, aclaracionVersion } = extraerAclaracionVersion(sinConsulta)
+      // La aclaración sobre cuál documento la continúa el servidor con su copia
+      // canónica: aquí solo se retira del texto visible.
+      const { texto: sinAclaracion, aclaracionVersion } = extraerAclaracionVersion(extraerAclaracionDocumento(sinConsulta).texto)
       const { texto: respuestaSinResultado, resultadoDocumental } = extraerResultadoDocumental(sinAclaracion)
       const { texto: respuestaSinComentario, comentario } = extraerComentario(respuestaSinResultado)
       const { texto: respuestaSinCalidad, calidad } = extraerCalidad(respuestaSinComentario)

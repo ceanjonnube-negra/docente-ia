@@ -823,6 +823,12 @@ export function identificadorDeDocumento(texto: string): string[] {
   }
   return palabras
 }
+// Palabras que identifican un documento a partir de su NOMBRE tal como lo
+// escribió el docente ("Guardianes del agua"): las mismas exclusiones que
+// identificadorDeDocumento (tipos, tiempo, orden y versión no identifican).
+export function palabrasDeNombre(nombre: string): string[] {
+  return normalizar(nombre).split(/\s+/).filter((p) => p.length >= 3 && !NO_IDENTIFICAN.has(p) && !FIN_IDENTIFICADOR.has(p))
+}
 export function documentoTieneIdentificador(documentoTexto: string, palabras: string[]): boolean {
   const t = normalizar(documentoTexto)
   return palabras.every((w) => t.includes(w) || (w.length >= 5 && t.includes(w.slice(0, w.length - 2))))

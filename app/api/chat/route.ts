@@ -17,7 +17,7 @@ import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
 import { cantidadConfirmada, confirmacionFinalOperacion, tipoDelDocumento } from '@/lib/asistente/confirmacionOperacion'
 import { detectarConsultaCanonica } from '@/lib/chat/consultaCanonica'
 import { cancelarCambioPerfil, confirmarCambioPerfil, leerPropuestaPerfil, pideCambiarGrupoActivo, proponerCambioPerfil, respondeALaPropuesta, respuestaAPropuesta, TEXTO_PERFIL_CANCELADO, TEXTO_PERFIL_ERROR, TEXTO_PERFIL_SIN_CONVERSACION, TEXTO_PROPUESTA_NO_VIGENTE, TEXTO_PROPUESTA_VENCIDA, textoLimitacionGrupoActivo, textoPerfilActualizado, textoPropuestaPerfil } from '@/lib/chat/perfilDocenteChat'
-import { diferirAclaracionVersionAlTurno, diferirCalidadAlTurno, diferirComentarioAlTurno, diferirFuentesAlTurno, diferirResidualesAlTurno, diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
+import { diferirAclaracionDocumentoAlTurno, diferirAclaracionVersionAlTurno, diferirCalidadAlTurno, diferirComentarioAlTurno, diferirFuentesAlTurno, diferirResidualesAlTurno, diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { FiltroMarcadorPresentacion, NeutralizadorProtocolo, neutralizarMarcadoresProtocolo, neutralizarMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
 import { INSTRUCCION_COMENTARIO, SeparadorComentario, separarComentario } from '@/lib/chat/comentarioDocumento'
 import { textoObservacionVoz } from '@/lib/asistente/aceptacionVoz'
@@ -69,9 +69,13 @@ import { CONTRATO_FUNDAMENTACION, diagnosticoNormativoActivo, FiltroNormativo, f
 import { cargarPerfilEntrega, prepararConsultaNormativa } from '@/lib/vigilancia/consultaNormativaServidor'
 import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeReferente, evidenciaLocalSuficiente, faseDelGrupo, refiereFuenteAnterior, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, recuperarEvidencia, resolverMenciones, soloPideEnlace, textoEnlaceOficial, type DocumentoReferencia } from '@/lib/vigilancia/referencias/consulta'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
-import { marcadorAclaracionVersion, marcadorCalidad, marcadorComentario, marcadorConsultaVersion, marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorRestauraVersion, marcadorResultadoDocumental, marcadorVersionDe, type ResultadoDocumental } from '@/lib/asistente/textoFinalChat'
-import { cargarHistorialCanonico, confirmacionHistorica, MENSAJE_HISTORIAL_INCOMPLETO, seleccionarVersionHistorica } from '@/lib/asistente/versiones'
-import { contenidoDocumentoDe, documentoRaizDe } from '@/lib/asistente/persistencia'
+import { marcadorAclaracionDocumento, marcadorAclaracionVersion, marcadorCalidad, marcadorComentario, marcadorConsultaVersion, marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorRestauraVersion, marcadorResultadoDocumental, marcadorVersionDe, type ResultadoDocumental } from '@/lib/asistente/textoFinalChat'
+import { ACLARAR_DOCUMENTO_NOMBRADO, MAX_OPCIONES_DOCUMENTO, opcionesParaAclarar, candidatosNombrados, cargarHistorialCanonico, confirmacionHistorica, MENSAJE_DOCUMENTO_NOMBRADO_MOSTRADO, MENSAJE_FUENTES_INCOMPLETAS, MENSAJE_HISTORIAL_INCOMPLETO, MENSAJE_VERSION_NO_DISPONIBLE, seleccionarVersionHistorica, sinDocumentoNombrado, textoAclaracionDocumento, tituloVisibleDe, versionNumeroDe, type MencionDocumento, type OpcionDocumento, type ResolucionNombrada } from '@/lib/asistente/versiones'
+import { contenidoDocumentoDe, documentoRaizDe, documentosDeConversacion } from '@/lib/asistente/persistencia'
+import { aclaracionDocumentoPendiente, resolverDocumentoNombrado } from '@/lib/chat/resolucionDocumental'
+import { destinoNombrado, identificadorDeDocumento, nombraDocumentoAcademico, nombraOtroDocumento, pideOperacionDocumento, respuestaAclaracionDocumento, tituloNombraTipo } from '@/lib/asistente/documentos'
+import type { MensajeConversacion } from '@/lib/asistente/tipos'
+import type { VersionSolicitada } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
 import { instruccionComplementoOficial, lineaPoliticaFuentes, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
@@ -452,7 +456,10 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // closure del ReadableStream de más abajo.
   const inicioRequestMs = Date.now()
   console.log('[STREAM][chat] chatRequestIniciado=true')
-  const { mensaje, historial, contexto, imagenBase64, imagenTipo, nombreArchivo, imagenesBase64, userId: userIdCliente, accessToken, zonaHoraria, finalizarArchivo, esEdicionDocumento, formatoEntrega, channel, turnId, voiceDebug, vozObservacion, conversacionId, fuentesReferidas, documentoReferente, referentesNormativos } = await req.json()
+  const { mensaje: mensajeRecibido, historial, contexto, imagenBase64, imagenTipo, nombreArchivo, imagenesBase64, userId: userIdCliente, accessToken, zonaHoraria, finalizarArchivo, esEdicionDocumento, formatoEntrega, channel, turnId, voiceDebug, vozObservacion, conversacionId, fuentesReferidas, documentoReferente, referentesNormativos } = await req.json()
+  // Mensaje que se atiende: el del docente o, al continuar una aclaración
+  // sobre cuál documento, su instrucción original (resolución documental).
+  let mensaje = mensajeRecibido
 
   // Cliente con la sesión real del docente (necesario para que
   // auth.uid() funcione dentro de las RPC del Motor de Contexto).
@@ -2065,6 +2072,31 @@ ${partes.claves}` : partes.reactivos
         return respuestaTexto(mensajeGrupoNoDisponible(sesion) ?? (continuacionAjuste || ajusteDesdeEdicion ? 'No pude preparar el ajuste de la planeación en este momento. Intenta de nuevo en unos segundos.' : 'No encontré esa planeación guardada en tu grupo activo. Dime su nombre como aparece en Planeación.'))
       }
 
+      // RESOLUCIÓN DOCUMENTAL — continuación de una aclaración sobre cuál
+      // documento que el servidor guardó con su ÚLTIMO mensaje (opciones
+      // cerradas validadas por completar_turno_chat): la elección se toma de
+      // esa copia canónica y se atiende la instrucción ORIGINAL sobre el
+      // documento elegido. Una solicitud nueva y completa no es la respuesta.
+      let documentoElegido: OpcionDocumento | null = null
+      // Solo se lee la copia canónica si el último turno que trae el cliente es esa
+      // pregunta (evita una lectura por mensaje; la autoridad sigue siendo la copia).
+      const ultimoDelCliente = historialMensajes[historialMensajes.length - 1]
+      const respondeAclaracion = ultimoDelCliente?.role === 'assistant' && String(ultimoDelCliente.content ?? '').includes(ACLARAR_DOCUMENTO_NOMBRADO.slice(0, 40))
+      if (respondeAclaracion && !esEdicionDocumento && !finalizarArchivo && !formatoEntrega && supabaseUser && String(mensaje ?? '').trim().split(/\s+/).length <= 12 && !pideOperacionDocumento(String(mensaje ?? ''))) {
+        const conversacionAclaracion = await conversacionPropia()
+        const pendiente = conversacionAclaracion ? await aclaracionDocumentoPendiente(supabaseUser, conversacionAclaracion) : null
+        const eleccion = pendiente ? respuestaAclaracionDocumento(String(mensaje ?? ''), pendiente.opciones.map((o) => o.titulo)) : null
+        if (pendiente && typeof eleccion === 'number') {
+          documentoElegido = pendiente.opciones[eleccion]
+          mensaje = pendiente.instruccion
+          console.log(`[DOCUMENTO] aclaración continuada · fuente=${documentoElegido.fuente} opcion=${eleccion + 1}/${pendiente.opciones.length}`)
+        } else if (pendiente && (eleccion === 'imprecisa' || String(mensaje ?? '').trim().split(/\s+/).length <= 6)) {
+          // Sigue sin elegir una sola opción: se repite la misma pregunta.
+          if (diferirAclaracionDocumentoAlTurno(pendiente)) return respuestaTexto(`${textoAclaracionDocumento(pendiente.opciones)}${marcadorAclaracionDocumento(pendiente)}`)
+          return respuestaTexto(textoAclaracionDocumento(pendiente.opciones))
+        }
+      }
+
       // Consulta inequívoca de planeaciones guardadas (Hito 2): sin
       // modelo. Elegir de una lista ("la 2") solo si la última respuesta
       // fue esa pregunta; pedir otra versión, solo con una planeación en
@@ -2084,6 +2116,20 @@ ${partes.claves}` : partes.reactivos
         const contextual = await resolverConsultaContextual(supabaseUser, userId, await conversacionPropia(), historialMensajes)
         if (contextual?.tipo === 'aclaracion') return respuestaTexto(contextual.texto)
         if (contextual?.tipo === 'vigente') consultaPlaneacion = { tipo: 'version', version: 'vigente' }
+      }
+      // PRECEDENCIA: una petición por NOMBRE nunca la decide el detector (que
+      // falte en la conversación no prueba que sea consultar lo guardado: puede
+      // pedir una versión, restringir, convertir o derivar). El detector solo
+      // aporta el nombre y la versión; decide Nivel0 y la resolución documental
+      // busca en la conversación y en las planeaciones aprobadas. Las consultas
+      // de colección (listado, periodo, actual, última) siguen deterministas.
+      let historialDocumental: { mensajes: MensajeConversacion[]; completo: boolean } | null = null
+      let candidatoPorNombre: { nombre: string; version: VersionSolicitada | null } | null = null
+      if (documentoElegido) consultaPlaneacion = null
+      if (consultaPlaneacion?.tipo === 'por_nombre' && supabaseUser) {
+        candidatoPorNombre = { nombre: consultaPlaneacion.nombre, version: consultaPlaneacion.version }
+        console.log('[PLANEACION_CONSULTA] por_nombre — parámetros al resolutor; decide Nivel0')
+        consultaPlaneacion = null
       }
       // Pregunta sobre el contenido de la planeación abierta (no es consulta
       // de planeaciones ni pide volver a mostrarla): el modelo recibe la
@@ -2156,6 +2202,30 @@ ${partes.claves}` : partes.reactivos
         const grupoActivo = [sesion.grupo_activo_grado, sesion.grupo_activo_letra].filter(Boolean).join(' ') || null
         return respuestaTexto(textoLimitacionGrupoActivo(grupoActivo))
       }
+      // Candidato del documento que el mensaje parece NOMBRAR (parámetros
+      // deterministas: tipo, nombre u orden; nunca la decisión): su mapa va a
+      // Nivel0 en la MISMA llamada para que el alcance de una edición use los
+      // identificadores de ese documento y no los del activo.
+      let candidatoMencionado: { id: string; texto: string } | null = null
+      if (!esEdicionDocumento && !finalizarArchivo && !formatoEntrega && supabaseUser && !nombraDocumentoAcademico(String(mensaje ?? ''))) {
+        const texto = String(mensaje ?? '')
+        const destino = destinoNombrado(texto)
+        const nombre = candidatoPorNombre?.nombre ?? (identificadorDeDocumento(texto).join(' ') || null)
+        const nombraOtro = !referente || !!candidatoPorNombre || !!documentoElegido || !!destino?.ordinal || nombraOtroDocumento(texto, referente.texto) || (!!destino && destino.tipos.length === 1 && !tituloNombraTipo(referente.texto, destino.tipos[0]))
+        if ((destino || candidatoPorNombre || documentoElegido?.fuente === 'conversacion') && nombraOtro) {
+          const conversacionCandidato = await conversacionPropia()
+          if (conversacionCandidato) {
+            historialDocumental = historialDocumental ?? await cargarHistorialCanonico(supabaseUser, conversacionCandidato)
+            const mensajesCandidato = historialDocumental.mensajes
+            const lista = !historialDocumental.completo ? []
+              : documentoElegido?.fuente === 'conversacion' ? documentosDeConversacion(mensajesCandidato).filter((d) => d.id === documentoElegido!.id || d.raiz === documentoElegido!.id).map((d) => ({ id: d.id }))
+              : candidatosNombrados(mensajesCandidato, { tipo: candidatoPorNombre ? 'planeacion' : destino && destino.tipos.length === 1 ? destino.tipos[0] : null, nombre, ordinal: destino?.ordinal ?? null })
+            const unico = lista.length === 1 && lista[0].id !== referente?.id ? mensajesCandidato.find((m) => m.id === lista[0].id) : undefined
+            const textoCandidato = unico ? contenidoDocumentoDe(unico) : null
+            if (unico && textoCandidato) candidatoMencionado = { id: unico.id, texto: textoCandidato }
+          }
+        }
+      }
       cancelacion.etapa('clasificacion')
       // Nivel0 clasifica lo que dijo el docente, nunca el prompt de
       // generación: en una edición, el mensaje es el prompt de edición
@@ -2175,7 +2245,7 @@ ${partes.claves}` : partes.reactivos
               ? clasificacionContinuacionAcademica(identidadContinuacion)
               : consultaCanonica
                 ? clasificacionConsultaCanonica(consultaCanonica)
-                : await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), medirCliente(client, telemetriaUso, 'clasificacion'), cancelacion.señal, referente ? describirDocumento(referente.texto) : undefined)
+                : await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), medirCliente(client, telemetriaUso, 'clasificacion'), cancelacion.señal, referente ? describirDocumento(referente.texto) : undefined, candidatoMencionado ? describirDocumento(candidatoMencionado.texto) : undefined)
       // RESOLUCIÓN CONTEXTUAL del referente (documento activo autorizado):
       // Nivel0 ya decidió la relación (regla 24, con la prioridad de la regla
       // 4); el servidor elige el EJECUTOR especializado del tipo de documento.
@@ -2190,6 +2260,79 @@ ${partes.claves}` : partes.reactivos
       //   (publicado, pendiente u obsoleto).
       let clasificacion = clasificacionDelTurno
       let ajustePorNivel0 = false
+      // RESOLUCIÓN DOCUMENTAL UNIFICADA (regla 30): el documento al que se
+      // refiere el docente cuando no es el activo, con una sola autoridad
+      // (lib/chat/resolucionDocumental.ts). Nivel0 describe la mención; el
+      // servidor la identifica en la conversación y en las planeaciones
+      // aprobadas (identidad canónica, nunca título) y fija el ANCLA del
+      // despachador de versiones. Los documentos académicos (fichas,
+      // reportes) siguen su resolución canónica de siempre.
+      let anclaNombrada: { id: string; texto: string } | null = null
+      let versionNombrada: string | null = null
+      {
+        const c = clasificacion
+        const referido = c.documento_referido && c.documento_referido.tipo !== 'ficha' && c.documento_referido.tipo !== 'reporte' ? c.documento_referido : null
+        const mencion: MencionDocumento | null = documentoElegido ? null
+          : referido ?? (c.intencion_principal === 'planeacion_consultar' && c.tipo_consulta_planeacion === 'por_nombre' && c.nombre_planeacion_consulta ? { tipo: 'planeacion', nombre: c.nombre_planeacion_consulta, ordinal: null } : null)
+          ?? (candidatoPorNombre ? { tipo: 'planeacion', nombre: candidatoPorNombre.nombre, ordinal: null } : null)
+        if ((mencion || documentoElegido) && !c.fallo_tecnico && supabaseUser && !nombraDocumentoAcademico(String(mensaje ?? ''))) {
+          const conversacionNombrada = await conversacionPropia()
+          // Sin conversación remota no hay fuente conversacional (vacía y
+          // completa); un vínculo que no se pudo leer la deja incompleta.
+          const sinConversacion = !conversacionNombrada && (await vinculoConversacionPromise).estado === 'sin_conversacion'
+          historialDocumental = historialDocumental ?? (sinConversacion ? { mensajes: [], completo: true } : await cargarHistorialCanonico(supabaseUser, conversacionNombrada))
+          let resolucion: ResolucionNombrada | 'incompleta'
+          let buscoGuardadas = false
+          if (documentoElegido) {
+            const doc = historialDocumental.completo ? documentosDeConversacion(historialDocumental.mensajes).find((d) => d.id === documentoElegido!.id || d.raiz === documentoElegido!.id) : undefined
+            resolucion = !historialDocumental.completo ? 'incompleta'
+              : documentoElegido.fuente === 'planeacion' ? { tipo: 'planeacion', planeacion: { id: documentoElegido.id, nombre: documentoElegido.titulo, claves: [] } }
+              : doc ? { tipo: 'conversacion', documento: { raiz: doc.raiz, id: doc.id, titulo: doc.titulo ?? '' } } : { tipo: 'ninguno' }
+          } else {
+            const r = conversacionNombrada || sinConversacion ? await resolverDocumentoNombrado(supabaseUser, { conversacionId: conversacionNombrada ?? '', grupoId: sesion.grupo_activo_id ?? null, mencion: mencion!, historial: historialDocumental }) : { completo: false as const }
+            resolucion = r.completo ? r.resultado : 'incompleta'
+            buscoGuardadas = r.completo && r.buscoGuardadas
+          }
+          console.log(`[DOCUMENTO] resolución ${resolucion === 'incompleta' ? 'incompleta' : resolucion.tipo}${mencion ? ` tipo=${mencion.tipo ?? '-'} nombre=${mencion.nombre ? 'si' : 'no'} ordinal=${mencion.ordinal ?? '-'}` : ' (elegido)'} relacion=${c.relacion_documento_activo ?? '-'} intencion=${c.intencion_principal}`)
+          if (resolucion === 'incompleta') return respuestaTexto(MENSAJE_FUENTES_INCOMPLETAS)
+          if (resolucion.tipo === 'ninguno') return respuestaTexto(sinDocumentoNombrado(mencion ?? { tipo: null, nombre: null, ordinal: null }, buscoGuardadas))
+          if (resolucion.tipo === 'ambiguo') {
+            // Todas las coincidencias (P3b); demasiadas no caben en una pregunta cerrada.
+            if (resolucion.opciones.length > MAX_OPCIONES_DOCUMENTO) return respuestaTexto(`Encontré ${resolucion.opciones.length} documentos que coinciden. Dime su nombre completo para ubicarlo. No cambié nada.`)
+            const aclaracion = { instruccion: String(mensaje ?? '').slice(0, 2000), opciones: opcionesParaAclarar(resolucion.opciones, typeof zonaHoraria === 'string' ? zonaHoraria : undefined) }
+            // Las opciones solo valen guardadas con el mensaje (fail-closed).
+            if (diferirAclaracionDocumentoAlTurno(aclaracion)) return respuestaTexto(`${textoAclaracionDocumento(aclaracion.opciones)}${marcadorAclaracionDocumento(aclaracion)}`)
+            return respuestaTexto(`${textoAclaracionDocumento(aclaracion.opciones).replace('Responde con el número.', 'Dime su nombre completo.')}`)
+          }
+          const versionPedida = c.version_planeacion_consulta ?? candidatoPorNombre?.version ?? null
+          const comoConsulta = c.intencion_principal === 'planeacion_consultar' || (!referido && !!candidatoPorNombre)
+          if (resolucion.tipo === 'planeacion') {
+            // Planeación APROBADA: su herramienta de siempre (versión vigente o
+            // pedida, garantías académicas). Modificarla, entregarla o derivar
+            // de ella siguen sus flujos especializados.
+            const nombre = resolucion.planeacion.nombre
+            if (comoConsulta) clasificacion = { ...c, nombre_planeacion_consulta: nombre }
+            else if (c.relacion_documento_activo === 'consulta' || !c.relacion_documento_activo) clasificacion = clasificacionConsultaPlaneacion({ tipo: 'por_nombre', nombre, version: versionPedida ?? (c.version_objetivo === 'primera' ? 'original' : c.version_objetivo === 'anterior' ? 'anterior' : null) })
+          } else {
+            const mensajeAncla = historialDocumental.mensajes.find((m) => m.id === resolucion.documento.id)
+            const textoAncla = mensajeAncla ? contenidoDocumentoDe(mensajeAncla) : null
+            if (!textoAncla) return respuestaTexto(MENSAJE_FUENTES_INCOMPLETAS)
+            // El nombrado ES el activo y no se pide otra versión: su flujo de siempre.
+            const esElActivo = resolucion.documento.id === referente?.id && !comoConsulta && versionPedida === null && !c.version_objetivo && c.relacion_documento_activo !== 'restaura' && !c.mostrar_version
+            if (!esElActivo) anclaNombrada = { id: resolucion.documento.id, texto: textoAncla }
+            if (typeof versionPedida === 'number' && versionPedida > 1) {
+              versionNombrada = versionNumeroDe(historialDocumental.mensajes, resolucion.documento.raiz, versionPedida)
+              if (!versionNombrada) return respuestaTexto(MENSAJE_VERSION_NO_DISPONIBLE)
+            }
+            // Una consulta de planeación por nombre que resultó ser de la
+            // conversación: ver (o la versión pedida), sin la herramienta.
+            if (comoConsulta) {
+              const vo = versionPedida === 'original' || versionPedida === 1 ? 'primera' as const : versionPedida === 'anterior' ? 'anterior' as const : null
+              clasificacion = { ...c, intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, relacion_documento_activo: 'consulta', mostrar_version: true, version_objetivo: versionNombrada ? null : vo, tipo_consulta_planeacion: null, nombre_planeacion_consulta: null, version_planeacion_consulta: null }
+            }
+          }
+        }
+      }
       // VERSIONES HISTÓRICAS (regla 29): Nivel0 decide la operación y el objeto;
       // el servidor resuelve la versión con el selector compartido sobre el
       // historial CANÓNICO (RLS) y le asigna su papel:
@@ -2201,24 +2344,33 @@ ${partes.claves}` : partes.reactivos
       //   referente operativo (revalidado) de los ejecutores de siempre; derivar
       //   la usa solo como fuente.
       // P2a solo si la versión no se identifica con seguridad o no se autoriza.
-      if (clasificacionDelTurno.version_objetivo && !clasificacionDelTurno.fallo_tecnico) {
-        const c = clasificacionDelTurno
+      if ((clasificacion.version_objetivo || anclaNombrada) && !clasificacion.fallo_tecnico) {
+        const c = clasificacion
         const rel = c.relacion_documento_activo
         const operacion = rel === 'restaura' ? 'restaurar'
           : c.intencion_principal === 'editar_documento_activo' || rel === 'modifica' ? 'modificar'
           : c.intencion_principal === 'entregar_documento_activo' || rel === 'entrega' ? 'convertir'
           : rel === 'deriva' || rel === 'nuevo' ? 'derivar'
-          : rel === 'consulta' ? (c.mostrar_version ? 'mostrar' : 'explicar') : null
+          : rel === 'consulta' ? (c.mostrar_version ? 'mostrar' : 'explicar')
+          // Documento nombrado sin una relación reconocible: se conversa sobre él.
+          : anclaNombrada ? 'explicar' : null
         if (operacion) {
           const objetivo = c.version_objetivo === 'primera' ? 'primera' as const : 'anterior' as const
           const solicitud = { accion: operacion === 'restaurar' ? 'restaurar' as const : 'consultar' as const, objetivo, referencia: c.version_objetivo === 'otro_documento' ? 'documento' as const : 'version' as const }
           const p2a = operacion === 'modificar' ? 'modificar' : operacion === 'convertir' ? 'convertir' : operacion === 'derivar' ? 'usar como base' : operacion === 'restaurar' ? 'recuperar' : 'ver'
-          const estado = referente ? await estadoReferentePromise : null
-          if (!referente || !referentePermiteEditar(estado)) { console.log(`[VERSION] operacion=${operacion} sin referente autorizado (P2a)`); return respuestaTexto(mensajeVersionNoIdentificada(p2a)) }
+          // Ancla: el documento nombrado (ya identificado sobre el historial
+          // canónico) o el activo, autorizado contra su copia canónica.
+          const estado = !anclaNombrada && referente ? await estadoReferentePromise : null
+          if (!anclaNombrada && (!referente || !referentePermiteEditar(estado))) { console.log(`[VERSION] operacion=${operacion} sin referente autorizado (P2a)`); return respuestaTexto(mensajeVersionNoIdentificada(p2a)) }
+          const ancla = anclaNombrada ?? referente!
           const conversacionHistorica = await conversacionPropia()
-          const historial = await cargarHistorialCanonico(supabaseUser, conversacionHistorica)
+          const historial = historialDocumental ?? await cargarHistorialCanonico(supabaseUser, conversacionHistorica)
           if (!historial.completo) { console.log(`[VERSION] operacion=${operacion} historial incompleto (${historial.mensajes.length}) — no se aproxima`); return respuestaTexto(MENSAJE_HISTORIAL_INCOMPLETO) }
-          const seleccion = seleccionarVersionHistorica(historial.mensajes, referente.id, referente.texto, solicitud, true)
+          // Sin versión pedida, el objeto es el documento nombrado mismo.
+          const sobreElNombrado = !!anclaNombrada && !versionNombrada && !c.version_objetivo
+          const seleccion = versionNombrada ? { id: versionNombrada, distinto: false }
+            : sobreElNombrado ? { id: ancla.id, distinto: true }
+            : seleccionarVersionHistorica(historial.mensajes, ancla.id, ancla.texto, solicitud, true)
           if ('aviso' in seleccion) {
             console.log(`[VERSION] operacion=${operacion} objetivo=${c.version_objetivo} sin destino seguro${seleccion.aclaracion ? ' — aclaración' : ''}`)
             // La aclaración (opciones cerradas) solo vale guardada con el mensaje.
@@ -2227,15 +2379,21 @@ ${partes.claves}` : partes.reactivos
           }
           const destino = historial.mensajes.find((m) => m.id === seleccion.id)!
           const textoDestino = contenidoDocumentoDe(destino)!
-          console.log(`[VERSION] operacion=${operacion} objetivo=${c.version_objetivo} destino=${seleccion.distinto ? 'otro_documento' : 'version'}`)
+          console.log(`[VERSION] operacion=${operacion} objetivo=${c.version_objetivo ?? (versionNombrada ? 'numero' : '-')} destino=${sobreElNombrado ? 'documento_nombrado' : seleccion.distinto ? 'otro_documento' : 'version'}`)
+          const tituloDestino = tituloVisibleDe(textoDestino)
           if (operacion === 'restaurar') {
+            // Volver a trabajar con el documento nombrado que ya es el vigente: nada que registrar.
+            if (sobreElNombrado && seleccion.id === referente?.id) return respuestaTexto(`Ya estamos trabajando con «${tituloDestino}».`)
             if (!enTurnoDuradero() || !diferirVinculoAlTurno(conversacionHistorica, { restauraVersion: seleccion.id })) return respuestaTexto(MENSAJE_RESTAURACION_NO_DURADERA)
-            return respuestaTexto(`${confirmacionHistorica('restaurar', objetivo, seleccion.distinto)}${marcadorRestauraVersion(seleccion.id, documentoRaizDe(destino))}`)
+            const confirmacion = sobreElNombrado ? `Listo: ahora trabajo con «${tituloDestino}». Los siguientes cambios y archivos partirán de él.` : confirmacionHistorica('restaurar', objetivo, seleccion.distinto)
+            return respuestaTexto(`${confirmacion}${marcadorRestauraVersion(seleccion.id, documentoRaizDe(destino))}`)
           }
-          if (operacion === 'mostrar') return respuestaTexto(`${confirmacionHistorica('consultar', objetivo, seleccion.distinto)}${marcadorConsultaVersion(seleccion.id)}`)
+          if (operacion === 'mostrar') return respuestaTexto(`${sobreElNombrado ? MENSAJE_DOCUMENTO_NOMBRADO_MOSTRADO : versionNombrada ? 'Esta es la versión que pides; la resalté más arriba. No cambié el documento actual.' : confirmacionHistorica('consultar', objetivo, seleccion.distinto)}${marcadorConsultaVersion(seleccion.id)}`)
           if (operacion === 'explicar') {
-            mensajeConDocumento = `${String(mensaje ?? '')}\n\n[Versión indicada por el docente (${seleccion.distinto ? 'otro documento anterior' : objetivo === 'primera' ? 'primera versión' : 'versión anterior'}), solo de consulta:]\n${textoDestino}\n\n[Versión vigente, solo de consulta:]\n${referente.texto}\n\n[Responde lo que pide sobre esas versiones (explicar, analizar o comparar) con base en sus textos; no las reescribas ni las modifiques.]`
-            clasificacion = { ...c, version_objetivo: null }
+            mensajeConDocumento = sobreElNombrado
+              ? `${String(mensaje ?? '')}\n\n[Documento que menciona el docente, solo de consulta:]\n${textoDestino}\n\n[Responde lo que pide sobre ese documento con base en su texto; no lo reescribas ni lo modifiques.]`
+              : `${String(mensaje ?? '')}\n\n[Versión indicada por el docente (${versionNombrada ? 'versión pedida' : seleccion.distinto ? 'otro documento anterior' : objetivo === 'primera' ? 'primera versión' : 'versión anterior'}), solo de consulta:]\n${textoDestino}\n\n[Versión vigente, solo de consulta:]\n${ancla.texto}\n\n[Responde lo que pide sobre esas versiones (explicar, analizar o comparar) con base en sus textos; no las reescribas ni las modifiques.]`
+            clasificacion = { ...c, version_objetivo: null, documento_referido: null }
           } else {
             // Referente OPERATIVO: la versión histórica, revalidada contra su copia
             // canónica (identidad, conversación y docente) con su procedencia.
@@ -2249,7 +2407,11 @@ ${partes.claves}` : partes.reactivos
             estadoReferentePromise = supabaseUser ? validarReferente(supabaseUser, conversacionIdSolicitada, conversacionHistorica, operativo, fuentesDelReferente, residualesDelReferente, procedenciaDelReferente) : Promise.resolve(null)
             versionAnteriorDelTurno = false
             if (operacion === 'derivar') mensajeConDocumento = `${String(mensaje ?? '')}\n\n[Documento base indicado por el docente (solo como fuente; no se modifica):]\n${textoDestino}`
-            clasificacion = { ...c, version_objetivo: null, ...(c.alcance_edicion ? { alcance_edicion: { ...c.alcance_edicion, referencia_version_anterior: undefined } } : {}) }
+            // El alcance de Nivel0 usa los identificadores del mapa que vio: el
+            // del activo o el del candidato mencionado. Sobre OTRO documento
+            // nombrado no es fiable y se descarta (la edición pide precisarlo).
+            const alcanceFiable = !anclaNombrada || anclaNombrada.id === candidatoMencionado?.id
+            clasificacion = { ...c, version_objetivo: null, documento_referido: null, ...(c.alcance_edicion ? { alcance_edicion: alcanceFiable ? { ...c.alcance_edicion, referencia_version_anterior: undefined } : null } : {}) }
           }
         }
       }

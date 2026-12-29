@@ -11,8 +11,8 @@ import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { conTurnoDuradero, huellaSolicitud, MENSAJE_CONVERSACION_OCUPADA, PLAZO_TURNO_SEGUNDOS, textoVisibleDeRespuesta, type DependenciasTurno } from '../lib/chat/turnosChat'
 import { registrarAjuste } from '../lib/planeacion/modificarPlaneacion'
-import { diferirAclaracionVersionAlTurno, diferirCalidadAlTurno, diferirFuentesAlTurno, diferirResidualesAlTurno, diferirVinculoAlTurno } from '../lib/chat/contextoTurno'
-import { extraerMarcadorTurno, marcadorAclaracionVersion, marcadorCalidad, marcadorFuentesConfirmadas, marcadorResiduales, marcadorRestauraVersion, mensajeDeRespuesta } from '../lib/asistente/textoFinalChat'
+import { diferirAclaracionDocumentoAlTurno, diferirAclaracionVersionAlTurno, diferirCalidadAlTurno, diferirFuentesAlTurno, diferirResidualesAlTurno, diferirVinculoAlTurno } from '../lib/chat/contextoTurno'
+import { extraerMarcadorTurno, marcadorAclaracionDocumento, marcadorAclaracionVersion, marcadorCalidad, marcadorFuentesConfirmadas, marcadorResiduales, marcadorRestauraVersion, mensajeDeRespuesta } from '../lib/asistente/textoFinalChat'
 
 let fallos = 0
 function verificar(condicion: boolean, nombre: string) {
@@ -414,6 +414,36 @@ async function main() {
     await e5.terminar()
     verificar(e5.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args.p_contenido === null,
       '9e. Un marcador de restauración solo en el texto no se guarda (la fuente de verdad es la ruta)')
+    // Aclaración sobre cuál documento (resolución documental unificada).
+    const ACLD = { instruccion: 'Muéstrame la planeación Guardianes del agua', opciones: [{ fuente: 'conversacion' as const, id: 'p3', titulo: 'PLANEACIÓN' }, { fuente: 'planeacion' as const, id: 'da000000-0000-4000-8000-000000000003', titulo: 'Guardianes del agua' }] }
+    const conAclaracionDoc = (diferir: boolean) => ({ procesar: async () => new Response(new ReadableStream({
+      async start(c) {
+        await espera(5)
+        if (diferir) diferirAclaracionDocumentoAlTurno(ACLD)
+        c.enqueue(new TextEncoder().encode(`Encontré más de un documento que coincide.${marcadorAclaracionDocumento(ACLD)}`))
+        c.close()
+      },
+    }), { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }) })
+    const e6 = entorno()
+    await leerTodo(await conTurnoDuradero(pedirH(6), conAclaracionDoc(true).procesar, e6.deps))
+    await e6.terminar()
+    const a6 = e6.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args
+    verificar(JSON.stringify((a6?.p_contenido as Record<string, unknown> | null)?.aclaracionDocumento) === JSON.stringify(ACLD) && !String(a6?.p_texto_final).includes('ACLARACION_DOCUMENTO'),
+      '9f. Aclaración sobre cuál documento: guardada con el mensaje del turno (opciones cerradas), fuera de su texto')
+    let intentosD = 0
+    const e7 = entorno({ completar: async () => { intentosD++; return { data: null, error: { message: 'contenido_invalido' } } } })
+    const t7 = await leerTodo(await conTurnoDuradero(pedirH(7), conAclaracionDoc(true).procesar, e7.deps))
+    await e7.terminar()
+    verificar(intentosD >= 1 && e7.servidor.filter((x) => x.nombre === 'completar_turno_chat').every((x) => !!(x.args.p_contenido as Record<string, unknown> | null)?.aclaracionDocumento) && extraerMarcadorTurno(t7).turno?.estado === 'fallido',
+      '9g. Base sin la migración o falla al guardar la aclaración: ningún reintento la quita; el turno queda fallido (fail-closed)')
+    const e8 = entorno()
+    await leerTodo(await conTurnoDuradero(pedirH(8, false), conAclaracionDoc(true).procesar, e8.deps))
+    await e8.terminar()
+    const e9 = entorno()
+    await leerTodo(await conTurnoDuradero(pedirH(9), conAclaracionDoc(false).procesar, e9.deps))
+    await e9.terminar()
+    verificar(!e8.servidor.some((x) => x.nombre === 'completar_turno_chat') && e9.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args.p_contenido === null,
+      '9h. Sin protocolo de turnos la aclaración falla cerrada; un marcador solo en el texto no se guarda')
   }
 
   console.log(fallos === 0 ? '\nTodas las pruebas pasaron.' : `\n${fallos} prueba(s) fallaron.`)

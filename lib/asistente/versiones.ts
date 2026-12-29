@@ -7,8 +7,8 @@
 // para el cliente —acciones explícitas de interfaz y continuaciones de
 // aclaraciones con opciones cerradas—. Sin red, sin IA y sin estado.
 
-import { contenidoDocumentoDe, documentoRaizDe, resolverDocumentoVigente } from './persistencia'
-import { tituloNombraTipo } from './documentos'
+import { contenidoDocumentoDe, documentoRaizDe, documentosDeConversacion, resolverDocumentoVigente } from './persistencia'
+import { documentoTieneIdentificador, palabrasDeNombre, tituloNombraTipo } from './documentos'
 import type { MensajeConversacion } from './tipos'
 
 export type SolicitudHistorica = { accion: 'consultar' | 'restaurar'; objetivo: 'anterior' | 'primera'; referencia: 'version' | 'documento'; tipo?: string }
@@ -57,7 +57,10 @@ export function elegirVersionHistorica(mensajes: MensajeConversacion[], activoId
   if (!activoId || !actual) return { aviso: MENSAJE_VERSION_NO_DISPONIBLE }
   if (solicitud.tipo && !tituloNombraTipo(activoTexto ?? '', solicitud.tipo)) return { aviso: ACLARAR_TIPO_NOMBRADO }
   const raiz = documentoRaizDe(actual)
-  const vigente = resolverDocumentoVigente(mensajes)
+  // Ancla: el documento activo o uno NOMBRADO (resolución documental). Las
+  // ramas de una restauración solo existen para el documento vigente.
+  const vigenteGlobal = resolverDocumentoVigente(mensajes)
+  const vigente = vigenteGlobal?.documento.id === actual.id ? vigenteGlobal : null
   const origenId = vigente?.origenId ?? actual.id
   const versionId = solicitud.objetivo === 'primera' ? raiz : actual.versionDe
   if (solicitud.referencia === 'documento') {
@@ -127,4 +130,98 @@ export async function cargarHistorialCanonico(sb: unknown, conversacionId: strin
     if (lista.length < pagina) return { mensajes, completo: true }
   }
   return { mensajes, completo: false }
+}
+
+// ---------- Documentos nombrados (resolución documental unificada) ----------
+// Mención de un documento DISTINTO del activo, como la describió Nivel0
+// (regla 30) o como la extrajo un detector (solo parámetros de búsqueda).
+export type MencionDocumento = { tipo: string | null; nombre: string | null; ordinal: number | null }
+export type DocumentoNombrado = { raiz: string; id: string; titulo: string; creadoEn?: number }
+// Tipos cuyo título los dice siempre (tituloNombraTipo); «actividad» se
+// reconoce por su título propio.
+const nombraTipo = (texto: string, tipo: string) => tipo === 'actividad' ? /^\W*actividad/i.test(texto.trim().normalize('NFD').replace(/\p{M}/gu, '')) : tituloNombraTipo(texto, tipo)
+
+// Documentos de la conversación que corresponden a la mención: por tipo
+// (título), por nombre (palabras del nombre en el contenido de su versión más
+// reciente; nunca solo el título) y por orden de aparición.
+export function candidatosNombrados(mensajes: MensajeConversacion[], mencion: MencionDocumento): DocumentoNombrado[] {
+  const documentos = documentosDeConversacion(mensajes).filter((d) => !d.noRecuperado)
+  const texto = (id: string) => { const m = mensajes.find((x) => x.id === id); return (m ? contenidoDocumentoDe(m) : null) ?? '' }
+  const ultimaDe = (raiz: string) => [...mensajes].reverse().find((m) => contenidoDocumentoDe(m) && documentoRaizDe(m) === raiz)?.id ?? raiz
+  let lista = documentos.map((d) => ({ raiz: d.raiz, id: d.id, titulo: d.titulo ?? '', creadoEn: d.creadoEn, contenido: texto(ultimaDe(d.raiz)) }))
+  if (mencion.tipo) lista = lista.filter((d) => nombraTipo(d.contenido, mencion.tipo!))
+  const palabras = mencion.nombre ? palabrasDeNombre(mencion.nombre) : []
+  if (palabras.length) lista = lista.filter((d) => documentoTieneIdentificador(d.contenido, palabras))
+  if (mencion.ordinal) { const e = lista[mencion.ordinal === -1 ? lista.length - 1 : mencion.ordinal - 1]; lista = e ? [e] : [] }
+  return lista.map(({ raiz, id, titulo, creadoEn }) => ({ raiz, id, titulo, creadoEn }))
+}
+
+// Planeación aprobada candidata, con sus vínculos canónicos de origen
+// (planeaciones.borrador_clave y planeacion_versiones.borrador_clave:
+// «msg:<conversación>:<mensaje>»).
+export type PlaneacionCandidata = { id: string; nombre: string; claves: string[] }
+export type OpcionDocumento = { fuente: 'conversacion' | 'planeacion'; id: string; titulo: string }
+// Máximo de opciones de una aclaración (P3b: todas las coincidencias, sin el tope de 30).
+export const MAX_OPCIONES_DOCUMENTO = 100
+export type ResolucionNombrada =
+  | { tipo: 'conversacion'; documento: DocumentoNombrado }
+  | { tipo: 'planeacion'; planeacion: PlaneacionCandidata }
+  | { tipo: 'ambiguo'; opciones: (OpcionDocumento & { creadoEn?: number })[] }
+  | { tipo: 'ninguno' }
+
+// Une los candidatos de la conversación y los aprobados: una planeación
+// aprobada que nació de un borrador de esta conversación (su clave apunta a
+// un mensaje de esa raíz) es la MISMA entidad (manda la aprobada: sus
+// garantías académicas y su historial de versiones). Nunca se deduplica por
+// título: dos candidatos sin vínculo canónico son documentos distintos.
+export function resolverNombrado(mensajes: MensajeConversacion[], conversacionId: string, conversacion: DocumentoNombrado[], planeaciones: PlaneacionCandidata[]): ResolucionNombrada {
+  const raizDeClave = (clave: string) => {
+    if (!clave.startsWith(`msg:${conversacionId}:`)) return null
+    const m = mensajes.find((x) => x.id === clave.slice(`msg:${conversacionId}:`.length))
+    return m ? documentoRaizDe(m) : null
+  }
+  const unidas = new Set<string>()
+  for (const p of planeaciones) for (const c of p.claves) { const r = raizDeClave(c); if (r) unidas.add(r) }
+  const propios = conversacion.filter((d) => !unidas.has(d.raiz))
+  const opciones: OpcionDocumento[] = [
+    ...propios.map((d) => ({ fuente: 'conversacion' as const, id: d.id, titulo: d.titulo, ...(d.creadoEn ? { creadoEn: d.creadoEn } : {}) })),
+    ...planeaciones.map((p) => ({ fuente: 'planeacion' as const, id: p.id, titulo: p.nombre })),
+  ]
+  if (opciones.length === 0) return { tipo: 'ninguno' }
+  if (opciones.length > 1) return { tipo: 'ambiguo', opciones }
+  return propios.length ? { tipo: 'conversacion', documento: propios[0] } : { tipo: 'planeacion', planeacion: planeaciones[0] }
+}
+
+// Versión n (1 = la primera) del documento de esa raíz, en su orden.
+export function versionNumeroDe(mensajes: MensajeConversacion[], raiz: string, numero: number): string | null {
+  const versiones = mensajes.filter((m) => contenidoDocumentoDe(m) && documentoRaizDe(m) === raiz)
+  return versiones[numero - 1]?.id ?? null
+}
+
+// Título legible de un documento (su primera línea, sin emoji ni formato).
+export function tituloVisible(titulo: string): string {
+  const limpio = titulo.replace(/^[^\p{L}\p{N}]+/u, '').replace(/[*_#]+/g, '').trim()
+  return limpio.length > 70 ? `${limpio.slice(0, 67)}…` : limpio || 'Documento sin título'
+}
+export const tituloVisibleDe = (texto: string) => tituloVisible(texto.trim().split('\n')[0] ?? '')
+
+export const MENSAJE_DOCUMENTO_NOMBRADO_MOSTRADO = 'Este es el documento que mencionas; lo resalté más arriba. No cambié el documento actual.'
+export const MENSAJE_FUENTES_INCOMPLETAS = 'No pude revisar todas las fuentes de documentos (esta conversación o tus documentos guardados), así que no puedo asegurar cuál es. No cambié nada; intenta de nuevo en un momento.'
+export const ACLARAR_DOCUMENTO_NOMBRADO = 'Encontré más de un documento que coincide. ¿Cuál de ellos? Responde con el número. No cambié nada.'
+export function sinDocumentoNombrado(mencion: MencionDocumento, buscoGuardadas: boolean): string {
+  const nombre = mencion.nombre ? ` «${mencion.nombre}»` : ''
+  return buscoGuardadas
+    ? `No encontré la planeación${nombre} ni en esta conversación ni en las planeaciones guardadas de tu grupo activo. No cambié nada.`
+    : `No encontré ese documento${nombre} en esta conversación. No cambié nada.`
+}
+// Opciones listas para mostrarse y guardarse (claves cerradas): con títulos
+// repetidos, el título lleva la fecha de creación (zona del docente).
+export function opcionesParaAclarar(opciones: (OpcionDocumento & { creadoEn?: number })[], zonaHoraria?: string): OpcionDocumento[] {
+  const repetidos = new Set(opciones.map((o) => tituloVisible(o.titulo)).filter((t, i, a) => a.indexOf(t) !== i))
+  let formato: Intl.DateTimeFormat
+  try { formato = new Intl.DateTimeFormat('es-MX', { timeZone: zonaHoraria || 'America/Mexico_City', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) } catch { formato = new Intl.DateTimeFormat('es-MX', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) }
+  return opciones.map(({ creadoEn, ...o }) => repetidos.has(tituloVisible(o.titulo)) && creadoEn ? { ...o, titulo: `${tituloVisible(o.titulo)} (${formato.format(new Date(creadoEn)).replace(',', '')})`.slice(0, 300) } : { ...o, titulo: o.titulo.slice(0, 300) })
+}
+export function textoAclaracionDocumento(opciones: OpcionDocumento[]): string {
+  return `${ACLARAR_DOCUMENTO_NOMBRADO}\n${opciones.map((o, i) => `${i + 1}. «${tituloVisible(o.titulo)}» (${o.fuente === 'planeacion' ? 'planeación guardada' : 'en esta conversación'})`).join('\n')}`
 }

@@ -56,9 +56,7 @@ async function main() {
   const tablas: Record<string, Fila[]> = { conversaciones_chat: [], mensajes_chat: [] }
   const escrituras: { tabla: string; op: string; ids?: string[] }[] = []
   const lecturas: { tabla: string; columnas: string; ids?: string[] }[] = []
-  let fallarPorId = false
   // Índice documental no disponible (P3b falla → P3a), igual que en verificar-documento-remoto.ts.
-  let fallarIndice = false
   const alLeer: ((tabla: string, columnas: string) => void) | null = null
   const retrasoLecturas = 0
   const fallarLecturas = false
@@ -99,8 +97,6 @@ async function main() {
       const coinciden = () => filas.filter((f) => this.filtros.every((x) => x(f)))
       if (this.op === 'select') {
         lecturas.push({ tabla: this.tabla, columnas: this.columnas, ids: this.idsPedidos })
-        if (fallarPorId && this.porId && this.tabla === 'mensajes_chat') return { data: null, error: { message: 'fallo simulado de red' } }
-        if (fallarIndice && this.columnas.includes('raiz:')) return { data: null, error: { message: 'fallo simulado del índice' } }
         if (fallarLecturas) return { data: null, error: { message: 'fallo simulado de red' } }
         let datos = coinciden().map((f) => JSON.parse(JSON.stringify(f))) as Fila[]
         if (this.orden) { const { c, asc } = this.orden; datos.sort((a, b) => (String(a[c]) < String(b[c]) ? -1 : 1) * (asc ? 1 : -1)) }
@@ -143,7 +139,6 @@ async function main() {
 
   const CITATORIO = (n: number, motivo = 'A REUNIÓN DE PADRES') => `📨 CITATORIO ${motivo}\n\nTexto ficticio sin datos de alumnos. Fecha: ${n} de mayo.`
   const EXAMEN = (n: number) => `📝 EXAMEN DE FRACCIONES\n\nPregunta ficticia ${n}.`
-  const REPORTE = `📊 REPORTE DE LECTURA\n\nTexto ficticio.`
   const d = await import('../lib/asistente/documentos')
 
   // ---- 1. Detector: destino, tema y documento nuevo ----
@@ -188,6 +183,9 @@ async function main() {
     return { turno: { estado: 'completado' as const, requestId: turno.requestId, turnoId, mensajeAsistenteId: `${remoto}:turno-${turnoId}` }, ...(typeof tarjetas.versionDe === 'string' ? { versionDe: tarjetas.versionDe } : {}) }
   }
   let fallarRestauracion = false
+  // Resultado que el SERVIDOR ya decidió para el próximo envío (resolución
+  // documental unificada): se confirma con el mismo completar_turno_chat.
+  let siguienteServidor: { texto: string; consultaVersion?: string; versionDe?: string; restauraVersion?: string; documentoRaizId?: string } | null = null
   const motor = {
     establecerHistorial: () => {},
     establecerFuentesReferidas: () => {},
@@ -197,6 +195,14 @@ async function main() {
     enviarTexto: async (texto: string, _adj: unknown, finalizar?: { tipo: string; documentoTexto: string }, edicion?: boolean, ...resto: unknown[]) => {
       llamadas.push({ texto, finalizar, edicion, ...(resto[6] ? { referente: resto[6] as { id: string; texto: string } } : {}) })
       if (finalizar) return
+      if (siguienteServidor) {
+        const { texto: t, consultaVersion, ...tarjetas } = siguienteServidor
+        siguienteServidor = null
+        const confirmacion = await confirmacionDelServidor(chat.conversacionActivaId, resto[5] as { requestId: string } | undefined, t, tarjetas)
+        chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: t })
+        chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: t, ...confirmacion, ...(consultaVersion ? { consultaVersion } : {}), ...(tarjetas.restauraVersion ? { restauraVersion: tarjetas.restauraVersion, documentoRaizId: tarjetas.documentoRaizId } : {}) })
+        return
+      }
       // Restauración decidida por el SERVIDOR (simulación de Nivel0 «restaura»
       // + selector compartido sobre el historial canónico): sin IA; el
       // vínculo se guarda con el mensaje del turno y el cliente lo aplica solo
@@ -242,7 +248,6 @@ async function main() {
   interno.asegurarMotor = async () => {}
   interno.asegurarMotorTexto = async () => motor
   const ultimo = () => chat.mensajes[chat.mensajes.length - 1]
-  const candidatosDe = (m: Mensaje) => (m.aclaracionDocumento as { candidatos?: string[] } | undefined)?.candidatos
   const docente = () => [...chat.mensajes].reverse().find((m) => m.rol === 'usuario')!
   const pedir = async (texto: string, r: { texto: string } | null = null) => {
     respuesta = r
@@ -262,51 +267,47 @@ async function main() {
   // viaja como referente y la decide el servidor (documento activo implícito).
   const editoCon = (texto: string) => llamadas.length === 1 && (llamadas[0].edicion === true ? llamadas[0].texto.includes(texto) : !!llamadas[0].referente?.texto.includes(texto))
 
-  // ---- 2. Citatorio + examen ----
+  // Secciones 2–5 y 7–10 anteriores (P3a en el CLIENTE: destino por tipo,
+  // nombre u orden, aclaraciones, índice incompleto, fallo de recuperación y
+  // avisos locales) retiradas: la resolución es del SERVIDOR (ver
+  // scripts/verificar-resolucion-documental.ts). Aquí queda lo del cliente:
+  // transportar la solicitud y aplicar solo resultados confirmados.
+
+  // ---- 2. Documentos nombrados: el cliente TRANSPORTA ----
   chat.nuevaConversacion()
   const conv = chat.conversacionActivaId!
   const c1 = (await pedir('Haz un citatorio para padres', { texto: CITATORIO(10) })).m
   const c2 = (await pedir('Agrégale la hora', { texto: CITATORIO(11) })).m
   const ex = (await pedir('Hazme un examen de fracciones', { texto: EXAMEN(1) })).m
-  verificar(chat.documentoActivo?.id === ex.id && c2.versionDe === c1.id && !ex.versionDe, '2a. Preparación: citatorio (V1→V2) y después un examen, que queda activo')
-  const e1 = await pedir('Cambia la fecha del citatorio', { texto: CITATORIO(12) })
-  const pidio = docente()
-  verificar(editoCon('Fecha: 11 de mayo') && !llamadas[0].texto.includes('EXAMEN') && pidio.documentoDestinoId === c2.id, '2b. "Cambia la fecha del citatorio": edita la versión vigente del citatorio (V2), no el examen; el mensaje del docente registra el destino')
-  const c3 = e1.m
-  verificar(c3.versionDe === c2.id && c3.documentoRaizId === c1.id && chat.documentoActivo?.id === c3.id && ex.texto === EXAMEN(1) && !chat.mensajes.some((m) => m.restauraVersion), '2c. La versión nueva queda en el historial del citatorio y vigente; el examen no cambia; no se usa restauraVersion')
+  verificar(c2.versionDe === c1.id && chat.documentoActivo?.id === ex.id, '2a. Preparación: citatorio (V1→V2) y después un examen, que queda activo')
+  const nombradas = ['Cambia la fecha del citatorio', 'Convierte el citatorio a PDF', 'Muéstrame el citatorio', 'Regresa al citatorio', 'Corrige el primer citatorio', 'Cambia la fecha del oficio']
+  const viajan: string[] = []
+  for (const f of nombradas) {
+    const r = await pedir(f)
+    if (r.resultado === 'enviado' && llamadas.length === 1 && llamadas[0].texto === f && !llamadas[0].finalizar && !llamadas[0].edicion && llamadas[0].referente?.id === ex.id && chat.documentoActivo?.id === ex.id && !chat.mensajes.some((m) => m.documentoDestinoId)) viajan.push(f)
+    else console.log('   no viajó al servidor:', f, JSON.stringify(llamadas))
+  }
+  verificar(viajan.length === nombradas.length, `2b. ${nombradas.length} solicitudes que nombran otro documento (editar, convertir, ver, elegir, ordinal, tipo inexistente) viajan al servidor tal cual, con el examen activo como referente; el cliente no edita, convierte, elige ni responde por su cuenta`)
 
-  // ---- 3. Conversión del citatorio con el examen activo ----
-  await pedir('Agrégale una pregunta al examen', { texto: EXAMEN(2) })
-  const ex2 = ultimo()
-  verificar(chat.documentoActivo?.id === ex2.id && ex2.versionDe === ex.id, '3a. Preparación: el examen vuelve a quedar activo (V2)')
-  await pedir('Convierte el citatorio a PDF')
-  verificar(llamadas.length === 1 && llamadas[0].finalizar?.tipo === 'pdf' && llamadas[0].finalizar.documentoTexto === CITATORIO(12) && docente().documentoDestinoId === c3.id && chat.documentoActivo?.id === c3.id, '3b. "Convierte el citatorio a PDF": convierte el citatorio vigente; el destino queda registrado y activo')
-  await pedir('Pasa el examen a Word')
-  verificar(llamadas[0]?.finalizar?.tipo === 'word' && llamadas[0].finalizar.documentoTexto === EXAMEN(2) && docente().documentoDestinoId === ex2.id, '3c. "Pasa el examen a Word": vuelve al examen y lo convierte')
-
-  // ---- 4. Tema, consulta y selección expresa ----
-  const rep = (await pedir('Hazme un reporte de lectura', { texto: REPORTE })).m
-  await pedir('Pasa el examen a PDF')
-  verificar(chat.documentoActivo?.id === ex2.id && rep.id !== ex2.id, '4a. Preparación: un reporte y otra vez el examen activo')
-  await pedir('Agrega al examen una pregunta sobre el reporte', { texto: EXAMEN(3) })
-  const ex3 = ultimo()
-  verificar(editoCon('EXAMEN DE FRACCIONES') && !docente().documentoDestinoId && ex3.versionDe === ex2.id, '4b. "Agrega al examen una pregunta sobre el reporte": edita el examen (el reporte es el tema), sin registrar selección')
-  const consulta = await pedir('Muéstrame el citatorio')
-  verificar(consulta.resultado === 'enviado' && llamadas.length === 0 && chat.archivoReutilizadoId === c3.id && chat.documentoActivo?.id === ex3.id && !docente().documentoDestinoId && p.documentoVigente(chat.mensajes as never)?.id === ex3.id, '4c. "Muéstrame el citatorio": lo resalta sin IA y sin cambiar el documento activo ni registrar selección')
-  const seleccion = await pedir('Regresa al citatorio')
-  verificar(llamadas.length === 0 && docente().documentoDestinoId === c3.id && chat.documentoActivo?.id === c3.id && /ahora trabajo con «CITATORIO A REUNIÓN DE PADRES»/.test(seleccion.m.texto) && !seleccion.m.restauraVersion, '4d. "Regresa al citatorio": lo elige sin IA ni archivo; queda vigente y registrado en el mensaje del docente')
-  const vigenteSeleccion = p.resolverDocumentoVigente(chat.mensajes as never)
-  const seleccionGuardada = chat.mensajes.find((m) => m.id === vigenteSeleccion?.origenId)
-  const conDestinoAntes = chat.mensajes.filter((m) => m.documentoDestinoId).length
-  await pedir('Muéstrame el examen')
-  const vigenteTrasVer = p.resolverDocumentoVigente(chat.mensajes as never)
-  verificar(llamadas.length === 0 && chat.archivoReutilizadoId === ex3.id && chat.documentoActivo?.id === c3.id && vigenteTrasVer?.origenId === vigenteSeleccion?.origenId && vigenteTrasVer?.documento.id === c3.id
-    && seleccionGuardada?.documentoDestinoId === c3.id && chat.mensajes.filter((m) => m.documentoDestinoId).length === conDestinoAntes, '4d-2. "Muéstrame el examen" tras elegir el citatorio: lo resalta sin tocar documentoDestinoId ni la selección vigente')
-  await pedir('Cambia la fecha', { texto: CITATORIO(13) })
+  // ---- 3. Resultados CONFIRMADOS del servidor sobre un documento nombrado ----
+  siguienteServidor = { texto: 'Este es el documento que mencionas; lo resalté más arriba. No cambié el documento actual.', consultaVersion: c2.id }
+  await pedir('Muéstrame el citatorio')
+  verificar(chat.archivoReutilizadoId === c2.id && chat.documentoActivo?.id === ex.id && !ultimo().restauraVersion, '3a. Consulta del nombrado: se resalta el citatorio que identificó el servidor; el examen sigue activo')
+  siguienteServidor = { texto: 'Listo: ahora trabajo con «CITATORIO A REUNIÓN DE PADRES». Los siguientes cambios y archivos partirán de él.', restauraVersion: c2.id, documentoRaizId: c1.id }
+  await pedir('Regresa al citatorio')
+  verificar(ultimo().restauraVersion === c2.id && chat.documentoActivo?.id === c2.id && !docente().documentoDestinoId, '3b. Selección del nombrado: con el turno confirmado queda vigente por su vínculo canónico (restauraVersion del servidor), sin una selección escrita por el cliente')
+  siguienteServidor = { texto: CITATORIO(12), versionDe: c2.id }
+  await pedir('Cambia la fecha del citatorio al 12')
+  const c3 = ultimo()
+  verificar(c3.versionDe === c2.id && chat.documentoActivo?.id === c3.id && p.resolverDocumentoVigente(chat.mensajes as never)?.documento.id === c3.id, '3c. Edición del nombrado: la versión nueva desciende del citatorio y queda vigente; el examen no cambia')
+  await pedir('Agrégale una nota', { texto: CITATORIO(13) })
   const c4 = ultimo()
-  verificar(editoCon('Fecha: 12 de mayo') && c4.versionDe === c3.id, '4e. Después, una edición sin nombrar documento trabaja sobre el citatorio elegido')
+  verificar(editoCon('Fecha: 12 de mayo') && c4.versionDe === c3.id, '3d. Después, una edición sin nombrar documento trabaja sobre el citatorio vigente')
+
+  // ---- 4. Versiones (P2, decididas por el servidor) y su recuperación ----
   await pedir('Regresa a la versión anterior')
-  verificar(llamadas.length === 1 && ultimo().restauraVersion === c3.id && chat.documentoActivo?.id === c3.id, '4f. P2 decidido por el servidor: "Regresa a la versión anterior" restaura la versión anterior del citatorio (no el examen), confirmada con el turno')
+  const restauradaP2 = ultimo()
+  verificar(llamadas.length === 1 && restauradaP2.restauraVersion === c3.id && chat.documentoActivo?.id === c3.id, '4f. "Regresa a la versión anterior": restaura la versión anterior del citatorio (no el examen), confirmada con el turno')
   fallarRestauracion = true
   await pedir('Regresa a la versión anterior')
   fallarRestauracion = false
@@ -327,107 +328,36 @@ async function main() {
     chat.guardarInmediatamente()
     await esperar(2300)
     const remotosA = (await p.leerMensajesRemotosPorId(DOCENTE_A, await p.idRemotoDe(DOCENTE_A, conv), chat.mensajes.map((m) => m.id))).sort((x, y) => x.creadoEn - y.creadoEn)
-    verificar(!!requestId && chat.documentoActivo?.id === c3.id && vigenteLocal === c3.id && !chat.mensajes.some((m) => m.restauraVersion === c2.id) && !/^Volví/.test(chat.mensajes.find((m) => m.id === fallida.id)?.texto ?? '')
-      && !remotosA.some((m) => m.restauraVersion === c2.id) && p.resolverDocumentoVigente(remotosA as never)?.documento.id === c3.id,
+    const posteriores = (m: { id: string; creadoEn: number }) => m.creadoEn >= restauradaP2.creadoEn && m.id !== restauradaP2.id
+    verificar(!!requestId && chat.documentoActivo?.id === c3.id && vigenteLocal === c3.id && !chat.mensajes.some((m) => posteriores(m) && m.restauraVersion) && !/^Volví/.test(chat.mensajes.find((m) => m.id === fallida.id)?.texto ?? '')
+      && !remotosA.some((m) => posteriores(m) && m.restauraVersion) && p.resolverDocumentoVigente(remotosA as never)?.documento.id === c3.id,
       '4f-3. Recuperar o reabrir el turno fallido: ni restauración exitosa ni cambio del documento vigente (local ni en Supabase); el marcador del texto crudo se ignora')
   }
-  await pedir('Regresa al citatorio')
-  verificar(/Ya estamos trabajando/.test(ultimo().texto) && !docente().documentoDestinoId && chat.documentoActivo?.id === c3.id, '4g. Elegir el documento que ya está activo: solo lo confirma, sin registrar selección')
-
-  // ---- 5. Restauración previa: el destino es la versión restaurada ----
-  await pedir('Pasa el examen a Word')
-  verificar(chat.documentoActivo?.id === ex3.id, '5a. Preparación: citatorio con la V3 restaurada y el examen activo')
-  await pedir('Agrégale al citatorio una nota', { texto: CITATORIO(14) })
-  verificar(editoCon('Fecha: 12 de mayo') && ultimo().versionDe === c3.id && docente().documentoDestinoId === c3.id, '5b. "Agrégale al citatorio una nota": parte de la versión restaurada (V3), no de la V4 descartada')
 
   // ---- 6. Sincronización y reapertura ----
   chat.guardarInmediatamente()
   await esperar(2300)
   const remoto = await p.idRemotoDe(DOCENTE_A, conv)
-  const fila = tablas.mensajes_chat.find((f) => f.id === `${remoto}:${docente().id}`)
-  verificar((fila?.contenido as Record<string, unknown> | undefined)?.documentoDestinoId === c3.id, '6a. La selección viaja en el mensaje del docente (contenido JSONB), sin filas ni tablas nuevas')
   const remotos = await p.leerMensajesRemotosPorId(DOCENTE_A, remoto, chat.mensajes.map((m) => m.id))
   remotos.sort((a, b) => a.creadoEn - b.creadoEn)
   verificar(p.documentoVigente(remotos)?.id === chat.documentoActivo?.id, '6b. Otro dispositivo, con los mensajes de Supabase, resuelve el mismo documento vigente')
   const activoAntes = chat.documentoActivo?.id
-  const antigua = { id: 'msg-seleccion-antigua', rol: 'usuario' as const, texto: 'Regresa al examen', creadoEn: c4.creadoEn - 1, documentoDestinoId: ex3.id }
+  // Compatibilidad: una selección HISTÓRICA (documentoDestinoId que escribía el
+  // cliente) que llega tarde de otro dispositivo no reemplaza el vigente.
+  const antigua = { id: 'msg-seleccion-antigua', rol: 'usuario' as const, texto: 'Regresa al examen', creadoEn: c2.creadoEn + 1, documentoDestinoId: ex.id }
   tablas.mensajes_chat.push(p.mensajeAFilaRemota(remoto, DOCENTE_A, antigua as never) as unknown as Fila)
   await pedir('Muéstrame el documento actual')
-  verificar(chat.mensajes.some((m) => m.id === antigua.id) && chat.documentoActivo?.id === activoAntes && chat.archivoReutilizadoId === activoAntes, '6c. Una selección antigua que llega tarde de otro dispositivo no reemplaza el documento vigente más reciente')
+  verificar(chat.mensajes.some((m) => m.id === antigua.id) && chat.documentoActivo?.id === activoAntes && chat.archivoReutilizadoId === activoAntes, '6c. Una selección histórica que llega tarde de otro dispositivo no reemplaza el documento vigente más reciente')
   chat.nuevaConversacion()
   chat.abrirConversacion(conv)
   await esperar(300)
   verificar(chat.documentoActivo?.id === activoAntes, '6d. Al reabrir la conversación, el documento activo es el mismo')
 
-  // ---- 7. Dos citatorios: aclaración ----
-  chat.nuevaConversacion()
-  const a1 = (await pedir('Haz un citatorio para padres', { texto: CITATORIO(1, 'A REUNIÓN DE PADRES') })).m
-  const b1 = (await pedir('Hazme otro citatorio', { texto: CITATORIO(2, 'POR CONDUCTA') })).m
-  const e7 = (await pedir('Hazme un examen de fracciones', { texto: EXAMEN(1) })).m
-  const aclara = await pedir('Corrige el citatorio')
-  verificar(llamadas.length === 0 && chat.documentoActivo?.id === e7.id && JSON.stringify(candidatosDe(aclara.m)) === JSON.stringify([a1.id, b1.id]) && /1\. «CITATORIO A REUNIÓN DE PADRES»\n2\. «CITATORIO POR CONDUCTA»/.test(aclara.m.texto), '7a. "Corrige el citatorio" con dos citatorios: aclaración con ambos títulos, sin IA ni cambios')
-  await pedir('gracias')
-  verificar(llamadas.length === 0 && !!ultimo().aclaracionDocumento && chat.documentoActivo?.id === e7.id, '7b. Una respuesta que no elige ninguno repite la pregunta (nunca edita el examen)')
-  await pedir('El segundo', { texto: CITATORIO(3, 'POR CONDUCTA') })
-  verificar(editoCon('POR CONDUCTA') && llamadas[0].texto.includes('Corrige el citatorio') && docente().texto === 'El segundo' && docente().documentoDestinoId === b1.id && ultimo().versionDe === b1.id, '7c. "El segundo": completa la solicitud original sobre ese citatorio y registra el destino')
-  await pedir('Pasa el examen a Word')
-  await pedir('Corrige el citatorio')
-  await pedir('El de la reunión', { texto: CITATORIO(4, 'A REUNIÓN DE PADRES') })
-  verificar(editoCon('A REUNIÓN DE PADRES') && ultimo().versionDe === a1.id, '7d. Respuesta con una palabra del título ("el de la reunión")')
-  await pedir('Pasa el examen a Word')
-  await pedir('Corrige el primer citatorio', { texto: CITATORIO(5, 'A REUNIÓN DE PADRES') })
-  verificar(editoCon('A REUNIÓN DE PADRES') && docente().documentoDestinoId !== undefined, '7e. Con la conversación completa, "el primer citatorio" se resuelve por su orden')
-  await pedir('Corrige el tercer citatorio')
-  verificar(llamadas.length === 0 && /No encuentro ese documento/.test(ultimo().texto), '7f. Ordinal sin documento: aviso, sin cambios')
-  await pedir('Cambia la fecha del oficio')
-  verificar(llamadas.length === 0 && /No encuentro un oficio/.test(ultimo().texto), '7g. Tipo sin ningún documento: aviso, sin editar el activo')
-
-  // ---- 8. Historial posiblemente incompleto e índice documental no disponible
-  // (P3a: confirmar, sin ordinales). Con el índice disponible resuelve P3b
-  // (verificar-documento-remoto.ts). ----
-  chat.nuevaConversacion()
-  fallarIndice = true
-  const cit = (await pedir('Haz un citatorio para padres', { texto: CITATORIO(20) })).m
-  const relleno: Mensaje[] = Array.from({ length: 80 }, (_, i) => ({ id: `msg-relleno-${i}`, rol: i % 2 ? 'asistente' as const : 'usuario' as const, texto: `Charla ${i}`, creadoEn: cit.creadoEn + 1 + i }))
-  chat.mensajes = [...chat.mensajes, ...relleno]
-  const exa = (await pedir('Hazme un examen de fracciones', { texto: EXAMEN(1) })).m
-  await pedir('Cambia la fecha del citatorio')
-  verificar(llamadas.length === 0 && chat.documentoActivo?.id === exa.id && /Esta conversación es larga/.test(ultimo().texto) && JSON.stringify(candidatosDe(ultimo())) === JSON.stringify([cit.id]), '8a. Conversación posiblemente incompleta: el único citatorio visible se confirma antes de editar')
-  await pedir('Sí', { texto: CITATORIO(21) })
-  verificar(editoCon('Fecha: 20 de mayo') && docente().documentoDestinoId === cit.id, '8b. "Sí": edita ese citatorio')
-  await pedir('Pasa el examen a Word')
-  verificar(llamadas.length === 0 && JSON.stringify(candidatosDe(ultimo())) === JSON.stringify([exa.id]), '8c. Volver al examen también se confirma (el historial puede estar incompleto)')
-  await pedir('Corrige el primer citatorio')
-  verificar(llamadas.length === 0 && /no puedo saber cuál es por su orden/.test(ultimo().texto) && chat.documentoActivo?.id !== exa.id, '8d. Una solicitud nueva con ordinal no se toma como respuesta a la aclaración pendiente; con historial incompleto el ordinal no se resuelve')
-
-  fallarIndice = false
-
-  // ---- 9. Fallo de recuperación ----
-  chat.nuevaConversacion()
-  const f1 = (await pedir('Haz un citatorio para padres', { texto: CITATORIO(30) })).m
-  chat.mensajes = [...chat.mensajes, { id: 'msg-marcador-perdido', rol: 'asistente', texto: 'Volví a la versión anterior del documento.', creadoEn: f1.creadoEn + 1, restauraVersion: 'msg-version-perdida', documentoRaizId: f1.id }]
-  const fx = (await pedir('Hazme un examen de fracciones', { texto: EXAMEN(1) })).m
-  fallarPorId = true
-  await pedir('Cambia la fecha del citatorio')
-  fallarPorId = false
-  verificar(llamadas.length === 0 && chat.documentoActivo?.id === fx.id && !docente().documentoDestinoId && /no está disponible/.test(ultimo().texto), '9a. La versión vigente del citatorio no se puede recuperar: aviso; el activo no cambia y no se registra selección')
-  await pedir('Agrégale una pregunta', { texto: EXAMEN(2) })
-  verificar(editoCon('EXAMEN DE FRACCIONES'), '9b. Después, lo implícito sigue sobre el examen')
-
-  // ---- 10. Un solo documento: nombrar otro tipo nunca opera sobre él ----
+  // ---- 10. Lo implícito y lo nuevo siguen su camino ----
   chat.nuevaConversacion()
   const unico = (await pedir('Hazme un examen de fracciones', { texto: EXAMEN(1) })).m
-  const antesUnico = chat.mensajes.length
-  const corrige = await pedir('Corrige el citatorio', { texto: CITATORIO(40) })
-  const sinDestino = !chat.mensajes.some((m) => m.documentoDestinoId)
-  verificar(corrige.resultado === 'enviado' && llamadas.length === 0 && /No encuentro un citatorio en esta conversación/.test(corrige.m.texto) && chat.documentoActivo?.id === unico.id
-    && chat.mensajes.length === antesUnico + 2 && !chat.mensajes.slice(antesUnico).some((m) => p.contenidoDocumentoDe(m as never)) && sinDestino && p.documentoVigente(chat.mensajes as never)?.id === unico.id, '10a. Examen como único documento y "Corrige el citatorio": aviso; no edita ni convierte el examen, no crea versión ni registra destino')
-  await pedir('Convierte el citatorio a PDF')
-  verificar(llamadas.length === 0 && /No encuentro un citatorio/.test(ultimo().texto) && chat.documentoActivo?.id === unico.id && !chat.mensajes.some((m) => m.documentoDestinoId), '10b. "Convierte el citatorio a PDF" con solo un examen: aviso, sin archivo')
-  await pedir('Muéstrame el citatorio')
-  verificar(llamadas.length === 0 && /No encuentro un citatorio/.test(ultimo().texto) && chat.archivoReutilizadoId === null && chat.documentoActivo?.id === unico.id, '10c. "Muéstrame el citatorio" con solo un examen: aviso (no muestra el examen como si fuera el citatorio)')
   await pedir('Agrégale una pregunta', { texto: EXAMEN(2) })
-  verificar(editoCon('EXAMEN DE FRACCIONES') && ultimo().versionDe === unico.id, '10d. Lo implícito sigue editando el examen')
+  verificar(editoCon('EXAMEN DE FRACCIONES') && ultimo().versionDe === unico.id, '10d. Lo implícito sigue editando el examen activo')
   await pedir('Hazme un citatorio para padres', { texto: CITATORIO(41) })
   verificar(llamadas.length === 1 && !llamadas[0].edicion && !llamadas[0].finalizar && !docente().documentoDestinoId && chat.documentoActivo?.texto === CITATORIO(41), '10e. Crear un citatorio nuevo sigue el camino normal')
 
@@ -448,7 +378,7 @@ async function main() {
   chat.nuevaConversacion()
   const examenActivo = (await pedir('Hazme un examen de fracciones', { texto: EXAMEN(9) })).m
   const sinOficio = await pedir('Cambia la fecha del oficio')
-  verificar(chat.documentoActivo?.id === examenActivo.id && sinOficio.resultado === 'enviado' && llamadas.length === 0 && /No encuentro un oficio/.test(ultimo().texto), '13c. Documento ordinario activo + documento ordinario inexistente nombrado: conserva la protección local («No encuentro un oficio…»)')
+  verificar(chat.documentoActivo?.id === examenActivo.id && sinOficio.resultado === 'enviado' && llamadas.length === 1 && !llamadas[0].edicion && llamadas[0].referente?.id === examenActivo.id, '13c. Documento ordinario activo + otro tipo nombrado: viaja al servidor con el activo como referente (el servidor responde si no existe); el examen no se edita')
   chat.nuevaConversacion()
   const sinActivo = await pedir('Reformula el reporte grupal de 3° A.')
   verificar(chat.documentoActivo === null && sinActivo.resultado === 'enviado' && llamadas.length === 1 && !/No encuentro/.test(ultimo().texto), '13d. Sin documento activo + documento académico nombrado: llega al servidor')
@@ -458,13 +388,10 @@ async function main() {
   chat.mensajes.push(fichaConCitatorio as unknown as Mensaje)
   chat.documentoActivo = { id: fichaConCitatorio.id, texto: fichaConCitatorio.texto }
   await pedir('Convierte el citatorio a PDF')
-  verificar(llamadas.length === 1 && llamadas[0].finalizar?.tipo === 'pdf' && llamadas[0].finalizar.documentoTexto === CITATORIO(20) && docente().documentoDestinoId === citatorioOrd.id, '13g. Ficha académica activa + «Convierte el citatorio a PDF» (ordinario existente): la protección y selección locales siguen intactas')
-  const sinCitatorio = await pedir('Cambia la fecha del oficio')
-  verificar(llamadas.length === 0 && /No encuentro un oficio/.test(sinCitatorio.m.texto), '13h. Ficha académica activa + documento ordinario inexistente: conserva el aviso local')
+  verificar(llamadas.length === 1 && !llamadas[0].finalizar && !llamadas[0].edicion && chat.documentoActivo?.id === fichaConCitatorio.id && !docente().documentoDestinoId && !!citatorioOrd, '13g. Ficha académica activa + «Convierte el citatorio a PDF»: nunca convierte la ficha en el cliente; viaja al servidor, que identifica el citatorio')
   verificar(d.nombraDocumentoAcademico('Reformula el reporte grupal de 3° A.') && d.nombraDocumentoAcademico('la ficha descriptiva de Ana') && d.nombraDocumentoAcademico('el reporte de evaluación de Luis') && !d.nombraDocumentoAcademico('Cambia la fecha del citatorio') && !d.nombraDocumentoAcademico('Hazme un reporte de lectura') && !d.nombraDocumentoAcademico('Corrige la ficha de trabajo'), '13e. Detector: ficha descriptiva y reportes de evaluación (individual o del grupo); no fichas de trabajo, reportes de lectura ni otros documentos')
   const fuenteServicio = readFileSync('lib/asistente/AsistenteService.ts', 'utf-8')
-  const tramo = fuenteServicio.slice(fuenteServicio.indexOf('private async atenderDocumentoNombrado('), fuenteServicio.indexOf('private async documentosCompletos('))
-  verificar(!/supabase|\.from\(|fetch\(|enviarTexto|clasificar/.test(tramo.slice(0, tramo.indexOf('let documentos = documentosDeConversacion'))), '13f. Sin consultas, llamadas de IA ni resolución paralela en el cliente: solo deja pasar al servidor')
+  verificar(!/atenderDocumentoNombrado|responderAclaracionDocumento|documentosCompletos|leerIndiceDocumental|ejecutarConDestino/.test(fuenteServicio), '13f. El cliente ya no interpreta documentos nombrados ni lee el índice documental: una sola autoridad (servidor)')
 
   // ---- 14. Continuación de una aclaración ofrecida por el SERVIDOR ----
   chat.nuevaConversacion()

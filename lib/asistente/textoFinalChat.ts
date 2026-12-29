@@ -37,9 +37,9 @@ export function extraerTextoFinal(respuesta: string): { texto: string; textoFina
 // (completos o a medias) ni un inicio de marcador cortado al final del
 // fragmento ("[[TEXTO_FI", "[[TUR"), que nunca debe verse ni un instante.
 // Los marcadores de progreso de una operación (progresoOperacion.ts) tampoco.
-const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[RESIDUALES:', '[[CALIDAD:', '[[PRESENTACION:', '[[VERSION_DE:', '[[DERIVADO_DE:', '[[COMENTARIO:', '[[RESULTADO_DOCUMENTAL:', '[[RESTAURA_VERSION:', '[[CONSULTA_VERSION:', '[[ACLARACION_VERSION:', ...INICIOS_MARCADOR_OPERACION]
+const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[RESIDUALES:', '[[CALIDAD:', '[[PRESENTACION:', '[[VERSION_DE:', '[[DERIVADO_DE:', '[[COMENTARIO:', '[[RESULTADO_DOCUMENTAL:', '[[RESTAURA_VERSION:', '[[CONSULTA_VERSION:', '[[ACLARACION_VERSION:', '[[ACLARACION_DOCUMENTO:', ...INICIOS_MARCADOR_OPERACION]
 export function sinTextoFinalParcial(texto: string): string {
-  const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_PRESENTACION, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '').replace(PATRON_COMENTARIO, '').replace(PATRON_RESULTADO_DOCUMENTAL, '').replace(PATRON_RESTAURA_VERSION, '').replace(PATRON_CONSULTA_VERSION, '').replace(PATRON_ACLARACION_VERSION, '')
+  const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_PRESENTACION, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '').replace(PATRON_COMENTARIO, '').replace(PATRON_RESULTADO_DOCUMENTAL, '').replace(PATRON_RESTAURA_VERSION, '').replace(PATRON_CONSULTA_VERSION, '').replace(PATRON_ACLARACION_VERSION, '').replace(PATRON_ACLARACION_DOCUMENTO, '')
   for (let n = Math.min(Math.max(...INICIOS_MARCADOR.map((m) => m.length)) - 1, sinMarcador.length); n > 0; n--) {
     if (INICIOS_MARCADOR.some((m) => n < m.length && sinMarcador.endsWith(m.slice(0, n)))) return sinMarcador.slice(0, -n)
   }
@@ -149,7 +149,7 @@ export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
   // buscar marcadores restantes; una inválida nunca deja al mensaje sin texto.
   // Resultados históricos (restauración, consulta, aclaración): metadata del
   // turno que guarda el servidor por su contexto; nunca texto del mensaje.
-  const sinHistoricos = extraerAclaracionVersion(extraerConsultaVersion(extraerRestauraVersion(progreso.texto).texto).texto).texto
+  const sinHistoricos = extraerAclaracionDocumento(extraerAclaracionVersion(extraerConsultaVersion(extraerRestauraVersion(progreso.texto).texto).texto).texto).texto
   const { texto: sinComentario, comentario } = extraerComentario(extraerResultadoDocumental(sinHistoricos).texto)
   const { texto: sinCalidad, calidad } = extraerCalidad(sinComentario)
   const { texto: sinResiduales, residuales } = extraerResiduales(sinCalidad)
@@ -294,6 +294,23 @@ export function extraerAclaracionVersion(respuesta: string): { texto: string; ac
     const ids = ['origenId', 'version', 'otroDocumento', 'previa'].every((k) => a[k] === undefined || (typeof a[k] === 'string' && ID_HISTORICO.test(a[k] as string)))
     const valida = (a.accion === 'consultar' || a.accion === 'restaurar') && (a.objetivo === 'anterior' || a.objetivo === 'primera') && typeof a.origenId === 'string' && ids && (a.varios === undefined || typeof a.varios === 'boolean')
     return valida ? { texto, aclaracionVersion: a as never } : { texto }
+  } catch { return { texto } }
+}
+// Aclaración sobre cuál documento (resolución documental del servidor):
+// opciones cerradas (fuente, id, título) y la instrucción original.
+export const PATRON_ACLARACION_DOCUMENTO = /\n*\[\[ACLARACION_DOCUMENTO:([^\]]*)(\]\])?/
+export type AclaracionDocumentoServidor = { instruccion: string; opciones: { fuente: 'conversacion' | 'planeacion'; id: string; titulo: string }[] }
+export function marcadorAclaracionDocumento(aclaracion: AclaracionDocumentoServidor): string {
+  return `\n\n[[ACLARACION_DOCUMENTO:${base64Utf8(JSON.stringify(aclaracion))}]]`
+}
+export function extraerAclaracionDocumento(respuesta: string): { texto: string; aclaracionDocumento?: AclaracionDocumentoServidor } {
+  const m = respuesta.match(PATRON_ACLARACION_DOCUMENTO)
+  if (!m) return { texto: respuesta }
+  const texto = respuesta.replace(PATRON_ACLARACION_DOCUMENTO, '')
+  try {
+    const a = JSON.parse(decodificarBase64Utf8(m[1])) as AclaracionDocumentoServidor
+    const valida = typeof a.instruccion === 'string' && Array.isArray(a.opciones) && a.opciones.length >= 2 && a.opciones.every((o) => (o.fuente === 'conversacion' || o.fuente === 'planeacion') && typeof o.id === 'string' && ID_HISTORICO.test(o.id) && typeof o.titulo === 'string')
+    return valida ? { texto, aclaracionDocumento: a } : { texto }
   } catch { return { texto } }
 }
 export const PATRON_RESIDUALES = /\n*\[\[RESIDUALES:([^\]]*)(\]\])?/

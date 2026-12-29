@@ -33,7 +33,7 @@ export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: 
 // que aparezca escrita en el texto generado).
 // residuales: defectos objetivos del material DEFINITIVO (después de todas las
 // reparaciones), calculados por la ruta; se guardan con el mensaje.
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; comentario?: string | null; aclaracionVersion?: AclaracionVersionTurno | null; identidad?: IdentidadTurno }
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; comentario?: string | null; aclaracionVersion?: AclaracionVersionTurno | null; aclaracionDocumento?: AclaracionDocumentoTurno | null; identidad?: IdentidadTurno }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -103,6 +103,15 @@ export function diferirComentarioAlTurno(comentario: string | null): boolean {
   const contexto = almacen.getStore()
   if (!contexto) return false
   contexto.comentario = comentario
+  return true
+}
+
+// Aclaración sobre cuál documento (resolución documental del servidor).
+export type AclaracionDocumentoTurno = { instruccion: string; opciones: { fuente: 'conversacion' | 'planeacion'; id: string; titulo: string }[] }
+export function diferirAclaracionDocumentoAlTurno(aclaracion: AclaracionDocumentoTurno): boolean {
+  const contexto = almacen.getStore()
+  if (!contexto) return false
+  contexto.aclaracionDocumento = aclaracion
   return true
 }
 
