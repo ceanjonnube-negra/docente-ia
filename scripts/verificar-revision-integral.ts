@@ -13,9 +13,9 @@
 
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { coberturaIntegral, estadoDeRevision, instruccionesRevisionIntegral, instruccionesRevisionSemantica, lineaRevisionSemantica, revisionSemanticaLocalizada } from '../lib/chat/edicionParcial'
+import { coberturaIntegral, estadoDeRevision, instruccionesRevisionIntegral, lineasTrazaIntegral, instruccionesRevisionSemantica, lineaRevisionSemantica, revisionSemanticaLocalizada } from '../lib/chat/edicionParcial'
 import { zonasDeReactivos } from '../lib/verificacion/reactivos'
-import { MODELO_REVISION_INTEGRAL, modeloRevisionIntegral, revisionIntegralActiva } from '../lib/verificacion/verificador'
+import { datosNuevosSinRespaldo, MODELO_REVISION_INTEGRAL, modeloRevisionIntegral, revisionIntegralActiva } from '../lib/verificacion/verificador'
 import { costoEstimadoUsd, modeloConTarifa } from '../lib/asistente/telemetriaUso'
 
 let fallos = 0
@@ -232,6 +232,58 @@ const resto = (t: string, n: number) => zonasDeReactivos(t).filter((z) => z.nume
     const fr = await reproducir('actividad-suma-fracciones-con-errores.txt')
     verificar(/b\) 9\/12/.test(zonaDe(fr.r.texto, 5)) && !/c\) 7\/12/.test(fr.r.texto.slice(fr.r.texto.indexOf('5 —'))) && fr.r.reactivos.find((x) => x.numero === 5)?.resultado === 'completa' && zonaDe(fr.r.texto, 1) === zonaDe(fr.texto, 1) && zonaDe(fr.r.texto, 3) === zonaDe(fr.texto, 3) && zonaDe(fr.r.texto, 4) === zonaDe(fr.texto, 4),
       `11d. Matemáticas (salida real): la clave crítica de R5 (9/12) se corrige; R1, R3 y R4 correctos quedan idénticos (${fr.r.reactivos.filter((x) => x.severidad).map((x) => `R${x.numero}:${x.resultado}:${x.detalle}`).join(' ')})`)
+  }
+
+  // 12. Guardián de evidencia en reparaciones y trazabilidad (prueba real del 29-dic:
+  //     el revisor sustituyó una cifra de la fuente por otra sin evidencia).
+  {
+    const F = JSON.parse(readFileSync('scripts/fixtures/acervo/r57-fotosintesis-recuperacion.json', 'utf8')) as { nuevos: { factual: { identidad: string; pagina: number; encabezado: string; texto: string }[] } }
+    const p122 = F.nuevos.factual.filter((f) => f.identidad === 'edu:sep:nuestros-saberes-5' && f.pagina === 122).map((f) => `${f.encabezado} ${f.texto}`)
+    const guardian = (evidencia: string[], docente = '') => (antes: string, despues: string) => datosNuevosSinRespaldo(antes, despues, { docente, evidencia })
+    const M = ['📝 EXAMEN', 'Grado: 5.º', '', '1. ¿Qué organismos, además de las plantas, son grandes productores de oxígeno?', 'a) Las algas', 'b) Los hongos', 'c) Los insectos', '',
+      '2. ¿Qué gas liberan las plantas en la fotosíntesis?', 'a) Nitrógeno', 'b) Oxígeno', 'c) Helio', '', '🔑 CLAVE DE RESPUESTAS', '',
+      '1. Respuesta correcta: a) Las algas', 'Las algas producen la mayor parte del oxígeno de la Tierra.', '', '2. Respuesta correcta: b) Oxígeno', 'Las plantas liberan oxígeno durante la fotosíntesis.'].join('\n')
+    const reparar = (nueva: string) => simulado((p) => {
+      const [id, actual] = [...zonasDe(p)].find(([, z]) => z.includes('Las algas producen la mayor parte'))!
+      return { correctos: [2], reactivos: [hallazgo(1, { motivo: 'imprecision_conceptual', zonas: [{ id, contenido: actual.replace('Las algas producen la mayor parte del oxígeno de la Tierra.', nueva) }] })] }
+    })
+    const correr = (nueva: string, evidencia = p122) => revisionSemanticaLocalizada(reparar(nueva).cliente as never, M, { integral: true, datosSinRespaldo: guardian(evidencia) })
+    const introduce = await correr('En el océano, las algas microscópicas producen aproximadamente la mitad del oxígeno generado en el planeta.')
+    const elimina = await correr('Las algas son grandes productoras de oxígeno.')
+    const respaldada = await correr('En conjunto, las algas producen alrededor de 70% del oxígeno del planeta.')
+    const sinEvidencia = await correr('En conjunto, las algas producen alrededor de 70% del oxígeno del planeta.', [])
+    const r1 = (r: typeof introduce) => r.reactivos.find((x) => x.numero === 1)
+    verificar(introduce.texto === M && r1(introduce)?.detalle === 'dato_sin_evidencia' && introduce.residualesSemanticos.some((x) => x.reactivo === 1) && coberturaIntegral(introduce).validacion === 'con_pendientes',
+      '12a. Reparación que INTRODUCE un dato sin respaldo («la mitad»): rechazada; el hallazgo queda pendiente con su aviso y el material no se valida')
+    verificar(r1(elimina)?.resultado === 'completa' && elimina.texto.includes('Las algas son grandes productoras de oxígeno.') && zonaDe(elimina.texto, 2) === zonaDe(M, 2),
+      '12b. Reparación que ELIMINA el dato cuestionable y reformula el concepto: se aplica; la unidad 2 queda idéntica')
+    verificar(r1(respaldada)?.resultado === 'completa' && respaldada.texto.includes('alrededor de 70% del oxígeno') && r1(sinEvidencia)?.detalle === 'dato_sin_evidencia',
+      '12c. SUSTITUCIÓN por un dato respaldado en la evidencia del turno (70 %, p. 122): se aplica; el mismo dato sin evidencia del turno se rechaza')
+    const t = lineasTrazaIntegral(introduce, 'chat')
+    verificar(t.length === 1 && /^\[REVISION_TRAZA\] ruta=chat r1 motivo=imprecision_conceptual severidad=mayor confianza=alta resultado=rechazada guardian=dato_sin_evidencia datos_nuevos=1 zonas=R1\S*:\d+>\d+:[0-9a-z-]{4,8}>[0-9a-z-]{4,8}$/.test(t[0]) && !/algas|oxígeno|mitad/i.test(t[0]),
+      `12d. Trazabilidad sin contenido: zona modificada, longitudes y huellas, motivo, severidad, confianza, resultado y guardián («${t.join(' | ')}»)`)
+    // Matemáticas: los valores operados de la propia unidad no son datos nuevos (la clave crítica se sigue corrigiendo).
+    verificar(datosNuevosSinRespaldo('5. ¿Cuánto es 1/3 + 5/12?\na) 6/15\nb) 9/12\n5 — c) 7/12', '5. ¿Cuánto es 1/3 + 5/12?\na) 6/15\nb) 9/12\n5 — b) 9/12\n1/3 + 5/12 = 4/12 + 5/12 = 9/12.', { evidencia: [] }).length === 0
+        && JSON.stringify(datosNuevosSinRespaldo('España firmó el tratado en 1821.', 'España firmó el tratado en 1821 y lo reconoció en 1836.', { evidencia: [] })) === '["1836"]',
+      '12e. Distingue cálculo de dato: «4/12 + 5/12 = 9/12» no es un dato nuevo; un año nuevo («1836») sin evidencia sí lo es')
+    // Reutilización: un dato de OTRA unidad del material no autoriza su uso en una afirmación distinta;
+    // el de la misma unidad (mismo contexto factual) y el que dio el docente, sí.
+    const otraUnidad = datosNuevosSinRespaldo('La independencia se consumó con la entrada del ejército.', 'La independencia se consumó con la entrada del ejército en 1821.', { evidencia: [] })
+    const mismaUnidad = datosNuevosSinRespaldo('El ejército entró a la ciudad en 1821. La independencia se consumó entonces.', 'La independencia se consumó en 1821, con la entrada del ejército a la ciudad.', { evidencia: [] })
+    const delDocente = datosNuevosSinRespaldo('El problema usa los datos del docente.', 'El terreno mide 125 metros de largo.', { docente: 'Haz un problema con un terreno de 125 metros', evidencia: [] })
+    const enOtra = await revisionSemanticaLocalizada(reparar('Las algas producen alrededor de la mitad del oxígeno; ese oxígeno llega a la atmósfera.').cliente as never, M.replace('Las plantas liberan oxígeno durante la fotosíntesis.', 'Las plantas liberan oxígeno; cerca de la mitad sale del océano.'), { integral: true, datosSinRespaldo: guardian(p122) })
+    verificar(JSON.stringify(otraUnidad) === '["1821"]' && mismaUnidad.length === 0 && delDocente.length === 0 && enOtra.reactivos.find((x) => x.numero === 1)?.detalle === 'dato_sin_evidencia',
+      '12g. Reutilización: un dato presente solo en OTRA unidad («la mitad» en R2) no autoriza introducirlo en R1; sí el de la misma unidad y el dado por el docente')
+    // Salida real de la evaluación (Córdoba) con el guardián y la evidencia del acervo del turno (pp. 217 y 220).
+    const R53 = JSON.parse(readFileSync('scripts/fixtures/acervo/r53-consumacion-quinto.json', 'utf8')) as { factual: { pagina: number; encabezado: string; texto: string }[] }
+    const ev53 = R53.factual.filter((f) => [217, 220].includes(f.pagina)).map((f) => `${f.encabezado} ${f.texto}`)
+    const R = JSON.parse(readFileSync(`${DIR}/resultados.json`, 'utf8')).corridas as { archivo: string; modelo: string; resultado: { hallazgos: { unidad: string; correccion: { zona: string; texto_actual: string; texto_nuevo: string }[] }[] } }[]
+    const h7 = R.find((c) => c.modelo === 'claude-sonnet-5-6' && c.archivo === 'r54-independencia-complemento.txt')!.resultado.hallazgos.find((h) => h.unidad === 'R7')!
+    const T54 = material('r54-independencia-complemento.txt')
+    const s54 = simulado((p) => { const zonas = zonasDe(p); const nuevas = new Map<string, string>(); for (const c of h7.correccion) for (const [id, z] of zonas) if (id.startsWith('R7') && (nuevas.get(id) ?? z).includes(c.texto_actual)) { nuevas.set(id, (nuevas.get(id) ?? z).replace(c.texto_actual, c.texto_nuevo)); break } return { correctos: todos(p).filter((n) => n !== 7), reactivos: [hallazgo(7, { severidad: 'critica', motivo: 'premisa_incorrecta', zonas: [...nuevas].map(([id, contenido]) => ({ id, contenido })) })] } })
+    const c54 = await revisionSemanticaLocalizada(s54.cliente as never, T54, { integral: true, datosSinRespaldo: guardian(ev53) })
+    verificar(c54.texto === T54 && c54.reactivos.find((x) => x.numero === 7)?.detalle === 'dato_sin_evidencia' && c54.residualesSemanticos.some((x) => x.reactivo === 7) && /datos_nuevos=[1-9]/.test(lineasTrazaIntegral(c54, 'chat').join('\n')),
+      '12f. Córdoba (salida real) con el guardián: la reparación crítica añade un año sin evidencia del turno («1836») → se rechaza y el error queda pendiente con aviso (la rúbrica pide eliminar el dato en vez de sustituirlo)')
   }
 
   console.info('')

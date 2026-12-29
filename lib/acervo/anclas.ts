@@ -209,14 +209,23 @@ export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: str
   const citas: Cita[] = evaluables.map((x) => ({ clave: x.e.clave, oracion: unidad(x), ...(x.r?.reactivo != null && propiosDe.has(x.r.reactivo) ? { datosPropios: propiosDe.get(x.r.reactivo) } : {}) }))
   const { porCita } = validarCitas(citas, [...piezas.values()])
   const validezDe = new Map(evaluables.map((x, i) => [x.e, porCita[i]]))
-  // Papel sin respaldo posible (distractor, negación…) o polaridad distinta: la
-  // fuente se está usando contra lo que dice; la clave no se respalda a medias.
-  // (Una cita que solo no encuentra respaldo ya no anula las demás de su clave.)
+  // Papel sin respaldo posible (distractor, negación, renglón sin afirmación
+  // evaluable, fragmento) o polaridad distinta: la fuente se está usando contra
+  // lo que dice en ESA cita, que se rechaza. En el acervo cada cita es
+  // independiente: su rechazo no anula otras citas legítimas de la misma fuente.
+  // En la web la unidad es la asociación del renglón citado (clave W…): falla entera.
   const fallidas = new Set<string>()
+  const citaFallida = new Set<EvidenciaCitada>()
   for (const x of evaluables) {
-    if (x.motivo) fallidas.add(x.e.clave)
-    else if (niega(unidad(x)) && !niega(x.e.respaldo)) fallidas.add(x.e.clave)
+    const falla = !!x.motivo || (niega(unidad(x)) && !niega(x.e.respaldo))
+    if (!falla) continue
+    citaFallida.add(x.e)
+    if (x.e.procedencia !== 'acervo') fallidas.add(x.e.clave)
   }
+  // La cita corresponde al contenido FINAL: una oración citada que ya no está en
+  // él (p. ej. reemplazada por una reparación) no respalda nada.
+  const planoFinal = normalizarRenglon(textoFinal.replace(/\s+/g, ' '))
+  const enFinal = (e: EvidenciaCitada) => { const o = normalizarRenglon(e.oracion.replace(/\s+/g, ' ')); return !o || planoFinal.includes(o) }
   // Una ASOCIACIÓN citada (lo que el modelo atribuyó a una fuente) se respalda
   // completa o no se respalda: en la web, cada renglón del bloque citado tiene
   // su clave (W…) y todas sus oraciones deben pasar; en el acervo, cada cita es
@@ -228,11 +237,13 @@ export function evaluarEvidencias(evidencias: EvidenciaCitada[], textoFinal: str
     const evaluable = evaluables.some((x) => x.e === e)
     const v = validezDe.get(e)
     const asociacionFallida = !!v?.valida && asociacionConFalla.has(e.clave)
-    const valida = evaluable && !!v?.valida && !fallidas.has(e.clave) && !asociacionFallida
-    const polaridad = evaluable && !motivo && fallidas.has(e.clave) && !!v?.valida
+    const fueraDelFinal = e.procedencia === 'acervo' && !r && !enFinal(e)
+    const anulada = citaFallida.has(e) || fallidas.has(e.clave)
+    const valida = evaluable && !!v?.valida && !anulada && !asociacionFallida && !fueraDelFinal
+    const polaridad = evaluable && !motivo && anulada && !!v?.valida
     const ancla = valida && r?.huella && conteo.get(r.huella) === 1 ? r.huella : null
     if (ancla) { const l = anclasPorClave.get(e.clave) ?? []; if (!l.includes(ancla)) l.push(ancla); anclasPorClave.set(e.clave, l) }
-    const razon = valida ? null : motivo ?? (!r && e.procedencia === 'web_inspeccion' ? 'sin_renglon' : polaridad ? 'polaridad' : asociacionFallida ? 'asociacion_con_afirmacion_sin_respaldo' : v?.motivo ?? (fallidas.has(e.clave) ? 'clave_con_cita_sin_respaldo' : 'sin_respaldo'))
+    const razon = valida ? null : motivo ?? (fueraDelFinal && v?.valida ? 'fuera_del_contenido_final' : null) ?? (!r && e.procedencia === 'web_inspeccion' ? 'sin_renglon' : polaridad ? 'polaridad' : asociacionFallida ? 'asociacion_con_afirmacion_sin_respaldo' : v?.motivo ?? (fallidas.has(e.clave) ? 'clave_con_cita_sin_respaldo' : 'sin_respaldo'))
     // Dato concreto: una cifra o fecha factual, o una cita textual que aparece
     // literalmente en el texto de la fuente (p. ej. un PDA citado entre comillas).
     const textoFuente = piezas.get(e.clave)?.fragmento.texto ?? e.respaldo ?? ''

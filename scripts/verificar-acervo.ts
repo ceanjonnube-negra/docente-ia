@@ -292,10 +292,10 @@ verificar(/userId && !normativaDelTurno && !tieneImagenAdjunta && !esEdicionDocu
   const cie = evaluarEvidencias([A('E1', ren(CIE, 'La evaporación ocurre'), FC), A('E2', 'a) Condensación', FC)], CIE)
   const len = evaluarEvidencias([A('E1', ren(LEN, 'La moraleja'), FL)], LEN)
   const inventada = evaluarEvidencias([A('E9', ren(LEN, 'La moraleja'), '')], LEN)
-  verificar(mat.evaluadas.every((e) => e.valida) && !!mat.evaluadas[0].ancla && mat.evaluadas[1].papel === 'correcta' && mat.evaluadas[1].ancla === null && matMal.evaluadas.every((e) => !e.valida && !e.ancla)
+  verificar(mat.evaluadas.every((e) => e.valida) && !!mat.evaluadas[0].ancla && mat.evaluadas[1].papel === 'correcta' && mat.evaluadas[1].ancla === null && matMal.evaluadas[0].valida && !!matMal.evaluadas[0].ancla && !matMal.evaluadas[1].valida && matMal.evaluadas[1].motivo === 'distractor' && !matMal.evaluadas[1].ancla
       && cie.evaluadas[0].valida && cie.evaluadas[1].valida === false && cie.evaluadas[1].motivo === 'distractor' && len.evaluadas[0].valida && len.evaluadas[0].papel === 'fuera'
       && inventada.evaluadas[0].valida === false && inventada.evaluadas[0].motivo === 'clave inexistente',
-    '15g. Matemáticas, ciencias y lenguajes: explicaciones y respuestas correctas respaldadas (una respuesta tan breve como «b) 4/8» se valida como proposición, pero no se ancla); una clave que también se citó en un distractor no se respalda a medias; una cita en un distractor se rechaza; una clave inventada se sigue rechazando')
+    '15g. Matemáticas, ciencias y lenguajes: explicaciones y respuestas correctas respaldadas (una respuesta tan breve como «b) 4/8» se valida como proposición, pero no se ancla); una cita en un distractor se rechaza sin anular la cita legítima de la misma fuente en la explicación; una clave inventada se sigue rechazando')
 }
 
 // ============================================================
@@ -947,6 +947,38 @@ verificar(tlsReal.every((r) => r === 'tls') && tlsSep === 'sin_error' && !/rejec
   const criterio = revisor.slice(revisor.indexOf('Distingue: simplificar'), revisor.indexOf('también simplifica.') + 20)
   verificar(/omitir detalle sin volverse falso/.test(criterio) && /afirmación universal comprobada/.test(criterio) && /no son equivalentes/.test(criterio) && /Una fuente oficial respalda que lo dice, no que sea exacto/.test(criterio) && !/fotos[ií]ntesis|glucosa|ox[ií]geno|independencia|iturbide/i.test(criterio) && criterio.length < 500,
     '22h. Criterios del revisor compactos y generales: simplificación vs. error, generalización vs. universal, conceptos relacionados no equivalentes, fuente oficial ≠ exactitud; sin temas')
+}
+
+// ============================================================
+// 23. Independencia de las citas del acervo (prueba real del 29-dic 01:29: una
+//     cita en un renglón negado anulaba todas las de la misma página) y
+//     correspondencia con el contenido FINAL tras una reparación
+// ============================================================
+{
+  const F = JSON.parse(readFileSync('scripts/fixtures/acervo/r57-fotosintesis-recuperacion.json', 'utf8')) as { nuevos: { factual: PiezaEvidencia['fragmento'][] } }
+  const p122 = F.nuevos.factual.filter((f) => f.identidad === 'edu:sep:nuestros-saberes-5' && f.pagina === 122).map((f) => `${f.encabezado} ${f.texto}`).join(' ')
+  const T = ['📝 EXAMEN', '', '1. ¿Qué sustancia de alta energía produce la planta?', 'a) Glucosa', 'b) Sal', '', '2. ¿Qué gas liberan las plantas?', 'a) Oxígeno', 'b) Nitrógeno', '', '3. ¿Qué usa la planta además del agua?', 'a) Dióxido de carbono', 'b) Arena', '',
+    '🔑 CLAVE DE RESPUESTAS', '',
+    '1. Respuesta correcta: a) Glucosa', 'La glucosa es el azúcar de alta energía que se produce en la fotosíntesis.', '',
+    '2. Respuesta correcta: a) Oxígeno', 'El oxígeno es un subproducto de la fotosíntesis que va a la atmósfera.', '',
+    '3. Respuesta correcta: a) Dióxido de carbono', 'La energía solar no es un ingrediente material de la fotosíntesis.'].join('\n')
+  const cita = (oracion: string) => ({ clave: 'E1', fuente: 'edu:sep:nuestros-saberes-5@122', procedencia: 'acervo' as const, oracion, respaldo: p122 })
+  const valida1 = cita('La glucosa es el azúcar de alta energía que se produce en la fotosíntesis.')
+  const valida2 = cita('El oxígeno es un subproducto de la fotosíntesis que va a la atmósfera.')
+  const negada = cita('La energía solar no es un ingrediente material de la fotosíntesis.')
+  const { evaluadas, anclasPorClave } = evaluarEvidencias([valida1, valida2, negada], T)
+  verificar(evaluadas[0].valida && evaluadas[1].valida && !evaluadas[2].valida && evaluadas[2].motivo === 'polaridad' && (anclasPorClave.get('E1') ?? []).length === 2,
+    `23a. Citas independientes de una misma página: la cita en un renglón negado se rechaza (polaridad) y las otras dos se conservan con sus anclas (${evaluadas.map((e) => e.valida ? 'válida' : e.motivo).join(', ')})`)
+  // Tras una reparación, la oración citada que ya no está en el contenido final no respalda nada; las demás siguen.
+  const reparado = T.replace('El oxígeno es un subproducto de la fotosíntesis que va a la atmósfera.', 'El oxígeno que se libera va a la atmósfera.')
+  const tras = evaluarEvidencias([valida1, valida2], reparado).evaluadas
+  verificar(tras[0].valida && !tras[1].valida && tras[1].motivo === 'fuera_del_contenido_final',
+    '23b. Después de una reparación, la cita cuya oración ya no existe en el contenido final se invalida (fuera_del_contenido_final); la cita no afectada se conserva')
+  // La web conserva su unidad de asociación: una oración fallida en el renglón citado anula la asociación W completa.
+  const web = (oracion: string) => ({ clave: 'W1', fuente: 'https://www.gob.mx/x', procedencia: 'web_oficial' as const, oracion, respaldo: p122 })
+  const w = evaluarEvidencias([web('La glucosa es el azúcar de alta energía que se produce en la fotosíntesis.'), web('La energía solar no es un ingrediente material de la fotosíntesis.')], T).evaluadas
+  verificar(!w[0].valida && !w[1].valida,
+    '23c. La asociación web (clave W del renglón citado) sigue validándose completa: los controles de atribución no se relajan')
 }
 
 console.log('')

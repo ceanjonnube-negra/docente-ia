@@ -170,6 +170,32 @@ const fraccionesDe = (t: string) => [...new Set([...t.matchAll(/(\d+)\s*\/\s*(\d
 const cifrasDe = (t: string) => [...new Set([...datosVerificables(t.replace(/\d+\s*\/\s*\d+/g, ' ')), ...fraccionesDe(t)])]
 const datosDe = (t: string) => [...cifrasDe(t), ...nombresPropios(t)]
 
+// Proporciones escritas con palabras («la mitad», «dos tercios», «el doble»,
+// «setenta por ciento»): un dato cuantitativo igual que una cifra.
+const PROPORCION = /\b(?:la mitad|un tercio|dos tercios|un cuarto|tres cuartos|una (?:quinta|decima) parte|el doble|el triple|(?:diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien) por ciento)\b/g
+const proporcionesDe = (t: string) => [...new Set(normal(t).match(PROPORCION) ?? [])]
+// Valores que operan dentro de la propia unidad («4/12 + 5/12 = 9/12»): son el
+// cálculo del ejercicio, no datos de la realidad.
+const operadosDe = (t: string) => new Set([...t.matchAll(/(\d+(?:[.,]\d+)?(?:\s*\/\s*\d+)?)\s*%?\s*(?=[+\-−×x*÷=])|(?<=[+\-−×x*÷=]\s*\$?\s*)(\d+(?:[.,]\d+)?(?:\s*\/\s*\d+)?)/g)].map((m) => (m[1] ?? m[2]).replace(/\s+/g, '')))
+
+// Datos factuales específicos (cifras, fechas, proporciones, nombres propios)
+// que una REPARACIÓN introduce sin respaldo. Solo se admiten sin evidencia:
+// los que ya estaban en la MISMA unidad (mismo contexto factual), los que dio
+// el docente en su petición y los valores operados de la propia unidad
+// (cálculos). Que un dato aparezca en OTRA unidad del material no lo respalda
+// en una afirmación distinta: necesita la evidencia del turno, en una misma
+// oración (respaldoEnEvidencia, el mismo control de datos nuevos del verificador).
+// Corregir un concepto, eliminar un dato o sustituirlo por uno respaldado no
+// produce ninguno; introducir un dato específico sin respaldo, sí.
+export function datosNuevosSinRespaldo(antes: string, despues: string, contexto: { docente?: string; evidencia: readonly string[] }): string[] {
+  const conocidos = normal(`${antes}\n${contexto.docente ?? ''}`)
+  const operados = operadosDe(despues)
+  const piezas = piezasDe(contexto.evidencia)
+  const candidatos = [...cifrasDe(despues).filter((d) => !operados.has(d)), ...nombresPropios(despues), ...proporcionesDe(despues)].filter((d) => !contiene(conocidos, d))
+  const oraciones = oracionesDe(despues)
+  return [...new Set(candidatos)].filter((d) => { const o = oraciones.find((x) => contiene(x, d)) ?? normal(despues); return !respaldoEnEvidencia(o, [d], piezas) })
+}
+
 // Evasiva: el reemplazo pierde el foco educativo del original.
 export function esEvasiva(original: string, reemplazo: string): boolean {
   const nr = normal(reemplazo)
