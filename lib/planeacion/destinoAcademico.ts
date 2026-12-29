@@ -13,7 +13,7 @@
 // que para vincular o aprobar cuenta como no compatible.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { contextoExplicito, gradoExplicito, grupoExplicito, type ContextoEducativo } from '@/lib/acervo/evidencia'
+import { contextoDelDocumento, contextoExplicito, gradoExplicito, grupoExplicito, type ContextoEducativo } from '@/lib/acervo/evidencia'
 import { esBorradorPlaneacion } from '@/lib/planeacion/extraerBorrador'
 
 type Turno = { role: string; content: string }
@@ -96,7 +96,10 @@ export function destinoDelBorrador(historial: Turno[], indice?: number): Destino
 //   - falla: no se pudo leer — el destino es DESCONOCIDO, nunca el del grupo.
 type FilaMensaje = { id: string; rol: string; texto: string | null; contenido: { versionDe?: unknown } | null }
 export type LinajeDestino = { estado: 'leido'; destino: DestinoAcademico | null } | { estado: 'no_encontrado' } | { estado: 'falla' }
-export async function destinoDelLinaje(sb: SupabaseClient, conversacionId: string | null, documento: { id?: string | null; texto?: string | null }): Promise<LinajeDestino> {
+// Mensajes del DOCENTE que originaron cada versión del linaje (el más
+// reciente primero), o el estado si no se pudo recorrer.
+export type MensajesDelLinaje = { estado: 'leido'; mensajes: string[] } | { estado: 'no_encontrado' } | { estado: 'falla' }
+export async function mensajesDelLinaje(sb: SupabaseClient, conversacionId: string | null, documento: { id?: string | null; texto?: string | null }): Promise<MensajesDelLinaje> {
   if (!conversacionId || (!documento.id && !documento.texto)) return { estado: 'no_encontrado' }
   let data: unknown
   try {
@@ -105,25 +108,62 @@ export async function destinoDelLinaje(sb: SupabaseClient, conversacionId: strin
     data = r.data
   } catch { return { estado: 'falla' } }
   if (!Array.isArray(data)) return { estado: 'falla' }
-  const filas = data as FilaMensaje[]
+  // Solo filas con la forma esperada (nunca se interrumpe el turno por una fila rara).
+  const filas = (data as Partial<FilaMensaje>[]).filter((f): f is FilaMensaje => typeof f?.id === 'string' && typeof f.rol === 'string')
   // Id persistido «<conversación>:<mensaje>»; versionDe guarda el del mensaje.
   const propio = (f: FilaMensaje) => (f.id.startsWith(`${conversacionId}:`) ? f.id.slice(conversacionId.length + 1) : f.id)
   let i = documento.id ? filas.findLastIndex((f) => f.rol === 'asistente' && (f.id === documento.id || propio(f) === documento.id)) : -1
   if (i < 0 && documento.texto) i = filas.findLastIndex((f) => f.rol === 'asistente' && f.texto === documento.texto)
   if (i < 0) return { estado: 'no_encontrado' }
+  const mensajes: string[] = []
   for (let pasos = 0; i >= 0 && pasos < 50; pasos++) {
     // Mensaje del docente que originó esta versión.
     for (let j = i - 1; j >= 0; j--) {
       if (filas[j].rol === 'asistente') continue
-      const d = destinoExplicito(filas[j].texto ?? '')
-      if (d) return { estado: 'leido', destino: d }
+      mensajes.push(filas[j].texto ?? '')
       break
     }
     const origen = filas[i].contenido?.versionDe
-    if (typeof origen !== 'string' || !origen) return { estado: 'leido', destino: null }
+    if (typeof origen !== 'string' || !origen) break
     i = filas.findLastIndex((f, k) => k < i && f.rol === 'asistente' && propio(f) === origen)
   }
+  return { estado: 'leido', mensajes }
+}
+export async function destinoDelLinaje(sb: SupabaseClient, conversacionId: string | null, documento: { id?: string | null; texto?: string | null }): Promise<LinajeDestino> {
+  const m = await mensajesDelLinaje(sb, conversacionId, documento)
+  if (m.estado !== 'leido') return m
+  for (const texto of m.mensajes) { const d = destinoExplicito(texto); if (d) return { estado: 'leido', destino: d } }
   return { estado: 'leido', destino: null }
+}
+
+// Destino académico CANÓNICO de un referente (documento activo validado), una
+// sola resolución para consultar, modificar, derivar o entregar:
+//   1. su linaje: lo que pidió el docente para él y sus versiones (si el linaje
+//      no se pudo leer, la cadena de solicitudes del historial de un borrador);
+//   2. si el docente no indicó ningún destino, lo que el propio documento
+//      declara en su encabezado (el material declara su grado y nivel);
+//   3. sin nada de eso: el del grupo si el linaje se leyó o el documento aún no
+//      está guardado; DESCONOCIDO si la lectura falló (nunca se presume el del
+//      grupo ante una falla).
+// La aprobación de un borrador NO usa el encabezado: solo el linaje
+// (aprobarBorrador.ts).
+export type DestinoDelReferente = { destino: DestinoAcademico | null; origen: 'linaje' | 'documento' | 'grupo' | 'desconocido' }
+export async function resolverDestinoDelReferente(sb: SupabaseClient, conversacionId: string | null, referente: { id: string; texto: string }, historial: Turno[] = []): Promise<DestinoDelReferente> {
+  const linaje = await destinoDelLinaje(sb, conversacionId, { id: referente.id })
+  if (linaje.estado === 'leido' && linaje.destino) return { destino: linaje.destino, origen: 'linaje' }
+  const cadena = linaje.estado !== 'leido' && esBorradorPlaneacion(referente.texto) ? destinoDelBorrador(historial) : null
+  if (cadena) return { destino: cadena, origen: 'linaje' }
+  const declarado = contextoDelDocumento(referente.texto)
+  if (declarado && (declarado.grado || declarado.nivel)) return { destino: { ...declarado, letra: null }, origen: 'documento' }
+  return linaje.estado === 'falla' ? { destino: null, origen: 'desconocido' } : { destino: null, origen: 'grupo' }
+}
+
+// Indicación para el generador cuando el destino del turno no es el grupo
+// activo (o no se pudo confirmar): ningún dato académico de ese grupo se
+// atribuye al documento.
+export function instruccionDestinoAjeno(destino: DestinoAcademico | null): string {
+  const para = destino && (destino.grado || destino.nivel || destino.fase) ? `es para ${rotuloDestino(destino)}, no para el grupo activo` : 'no se pudo confirmar que corresponda al grupo activo'
+  return `DESTINO ACADÉMICO DEL TURNO: el documento o material de este turno ${para}. Trabaja para ese destino; no lo atribuyas al grupo activo ni a sus alumnos, y no uses su calendario, sus evaluaciones ni sus registros.`
 }
 
 // Rótulo breve («4.º B de primaria», «fase 4»).

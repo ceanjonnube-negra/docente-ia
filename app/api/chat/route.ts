@@ -45,7 +45,7 @@ import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/con
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
 import { archivoPedidoConAjuste, dependenciasArchivoVersion, obtenerArchivoDeVersion, respuestaArchivoVersion } from '@/lib/planeacion/archivosVersion'
-import { pedidoArchivoPlaneacion } from '@/lib/planeacion/detectarConsultaPlaneacion'
+import { pedidoArchivoPlaneacion, rangoDeFechasEnTexto } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import { mensajeGrupoNoDisponible, obtenerSesionContexto, textoGrupoAcademico } from '@/lib/sesionContexto'
 import { leerVinculoConversacion, MENSAJE_CONVERSACION_ELIMINADA, type VinculoConversacion } from '@/lib/vinculoConversacion'
 import { autenticarRequestApi } from '@/lib/server/authApi'
@@ -83,7 +83,8 @@ import { separarDatosDocente, sistemaPorCapas, textoFechaHora } from '@/lib/asis
 import { INSTRUCCIONES_PLANEACION_GENERAR } from '@/lib/asistente/instruccionesPlaneacionGenerar'
 import { instruccionesPresentacion, seccionesDePresentacion, tieneCantidadExplicita } from '@/lib/asistente/instruccionesPresentacion'
 import { duracionSolicitadaEnMensaje, prepararContextoGeneracionPlaneacion } from '@/lib/planeacion/generarBorrador'
-import { compatibilidadDestino, destinoDelBorrador, destinoDelLinaje, identidadDelGrupo } from '@/lib/planeacion/destinoAcademico'
+import { compatibilidadDestino, identidadDelGrupo, instruccionDestinoAjeno, mensajesDelLinaje, resolverDestinoDelReferente, type Compatibilidad } from '@/lib/planeacion/destinoAcademico'
+import { ROTULO_PENDIENTE_VALIDACION } from '@/lib/planeacion/identidadCurricularVisibleBorrador'
 import { aprobarBorradorPlaneacion, type HojaAprobacion } from '@/lib/planeacion/aprobarBorrador'
 import { completarBorradorCurricular } from '@/lib/planeacion/completarBorradorCurricular'
 import type { ResultadoContextoCurricularPlaneacion } from '@/lib/planeacion/resolverCurricularPlaneacion'
@@ -241,6 +242,13 @@ const MENSAJE_VERSION_ANTERIOR = 'Necesito identificar con seguridad qué docume
 // Huella de los criterios de calidad vigentes (telemetría [CALIDAD]).
 const HUELLA_CRITERIOS = huellaDe(BLOQUE_CALIDAD_VERIFICABLE).split('-').pop()
 const MENSAJE_CONSERVACION_NO_SEGURA = 'No pude aplicar el cambio sin modificar el contenido que pediste conservar, así que dejé el documento como estaba. Puedes pedírmelo de nuevo.'
+// Contexto del cliente sin los datos de un alumno del grupo activo (el alumno
+// seleccionado en pantalla): para un turno cuyo destino académico no es ese
+// grupo. El perfil del docente y la pantalla se conservan.
+function contextoSinGrupoActivo(contexto: string): string {
+  return contexto.split('\n').filter((l) => !/^Alumno seleccionado( id)?:/.test(l)).join('\n').trim()
+}
+
 // Consulta o acompañamiento sobre una planeación GUARDADA: se responde con
 // base en el texto canónico de la versión consultada, sin reescribirla.
 function mensajeSobreVersion(pregunta: string, numero: number, contenido: string | null): string {
@@ -1239,6 +1247,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // El linaje del borrador que se ajusta no se pudo recuperar: su destino es
   // desconocido y no se presume el del grupo activo.
   let destinoDesconocidoDelTurno = false
+  let compatibilidadDelTurno: Compatibilidad = 'compatible'
+  // Correcciones del SERVIDOR sobre el documento por una inconsistencia
+  // comprobada (programación sin respaldo, sección curricular de un grupo
+  // incompatible): se informan en el comentario conversacional del turno.
+  const avisosDelServidor: string[] = []
   // Intención documental declarada por Nivel0 (regla 28) y relación con el
   // documento activo: el servidor la contrasta con lo que efectivamente se
   // produjo antes de declarar un resultado documental (nunca la sola etiqueta).
@@ -2215,7 +2228,7 @@ ${partes.claves}` : partes.reactivos
             clasificacion = clasificacionAjustePlaneacion()
             ajustePorNivel0 = true
           }
-        } else if (tipoReferente === 'guardada' && !modifica && !entrega && c.relacion_documento_activo !== 'nuevo') {
+        } else if (tipoReferente === 'guardada' && c.relacion_documento_activo === 'consulta') {
           // Consultar o acompañar una planeación guardada: sobre su texto
           // canónico (la versión consultada), sin reescribirla ni modificarla.
           const consultada = await versionConsultada(supabaseUser, await conversacionPropia())
@@ -2348,7 +2361,7 @@ ${partes.claves}` : partes.reactivos
       // Su formato de archivo, si lo pidió («…en Word»), lo detecta el mismo
       // detector que sin documento activo (con referente estaba apagado para
       // que ninguna palabra convirtiera el documento activo).
-      if (referente && clasificacion.relacion_documento_activo === 'nuevo' && !tipoHerramientaEfectivo) {
+      if (referente && (clasificacion.relacion_documento_activo === 'nuevo' || clasificacion.relacion_documento_activo === 'deriva') && !tipoHerramientaEfectivo) {
         tipoHerramientaEfectivo = tipoArchivoSolicitado({ mensaje: mensaje || '', esEdicionDocumento: false, formatoEntrega: null, finalizarArchivo: null })
         console.log(`[REFERENTE] material nuevo con documento activo · formato=${tipoHerramientaEfectivo ?? 'vista_previa'}`)
       }
@@ -2685,19 +2698,42 @@ ${partes.claves}` : partes.reactivos
           const perfilAcervo = await cargarPerfilEntrega(supabaseUser, userId)
           const faseGrupoAcervo = faseDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado)
           contextoGrupoDelTurno = contextoDelGrupo(perfilAcervo.niveles, sesion.grupo_activo_grado, faseGrupoAcervo)
-          const destinoMensaje = contextoDeDestino({ mensaje: String(mensaje ?? ''), documentoEditado: edicionConContenido?.texto ?? null, grupo: contextoGrupoDelTurno })
-          // Ajuste de un borrador de planeación sin grado en el mensaje: conserva
-          // el destino de la solicitud que lo creó (nunca vuelve al del grupo).
-          // Por el linaje canónico del borrador activo (versiones y mensajes del
-          // docente que las originaron), aunque haya conversación intermedia.
-          const ajusteSinGrado = destinoMensaje.origen === 'grupo' && clasificacion.intencion_principal === 'planeacion_generar' && clasificacion.accion_planeacion_generar === 'ajustar'
-          const linaje = ajusteSinGrado && ajusteDeBorradorActivo ? await destinoDelLinaje(supabaseUser, await conversacionPropia(), { id: ajusteDeBorradorActivo }) : null
-          const destinoBorrador = ajusteSinGrado ? (linaje?.estado === 'leido' ? linaje.destino : destinoDelBorrador(historialMensajes)) : null
-          // Linaje no recuperado (falla de lectura) y sin destino explícito en el
-          // historial: destino DESCONOCIDO (no el del grupo). El ajuste se genera
-          // sin datos del grupo.
-          if (linaje?.estado === 'falla' && !destinoBorrador) destinoDesconocidoDelTurno = true
-          const destino: ContextoDestino = destinoBorrador ? { ...destinoBorrador, nivel: destinoBorrador.nivel ?? contextoGrupoDelTurno.nivel, fase: destinoBorrador.fase ?? (destinoBorrador.grado === contextoGrupoDelTurno.grado ? contextoGrupoDelTurno.fase : null), origen: 'documento' } : destinoMensaje
+          // CONTEXTO ACADÉMICO UNIFICADO: una sola resolución por turno, que
+          // consumen el acervo, la indicación al generador, la planeación y el
+          // verificador. Lo explícito del docente manda (un material nuevo para
+          // otro grado); si no, con un referente que se consulta, modifica,
+          // deriva o entrega, el destino canónico del referente (su linaje);
+          // una conversación ajena usa el del grupo.
+          const destinoMensaje = contextoDeDestino({ mensaje: String(mensaje ?? ''), documentoEditado: null, grupo: contextoGrupoDelTurno })
+          const relacionTurno = clasificacion.relacion_documento_activo
+          // Un material nuevo e independiente («nuevo») usa el grupo; uno DERIVADO, el del referente.
+          const usaReferente = !!referente && (relacionTurno === 'consulta' || relacionTurno === 'modifica' || relacionTurno === 'deriva' || relacionTurno === 'entrega' || !!ajusteDeBorradorActivo || !!edicionDelReferente)
+          let destino: ContextoDestino = destinoMensaje
+          let origenDelDestino: string | null = null
+          if (destinoMensaje.origen === 'grupo' && usaReferente) {
+            const delReferente = await resolverDestinoDelReferente(supabaseUser, await conversacionPropia(), referente!, historialMensajes)
+            if (delReferente.origen === 'desconocido') destinoDesconocidoDelTurno = true
+            origenDelDestino = delReferente.origen
+            const d = delReferente.destino
+            if (d) destino = { nivel: d.nivel ?? contextoGrupoDelTurno.nivel, grado: d.grado, fase: d.fase ?? (d.grado === contextoGrupoDelTurno.grado ? contextoGrupoDelTurno.fase : null), origen: 'documento', ...(d.letra ? { grupo: d.letra } : {}) }
+            console.log(`[DESTINO] referente origen=${delReferente.origen} relacion=${relacionTurno ?? '-'}`)
+          }
+          // Compatibilidad con la identidad REGISTRADA del grupo, una vez: sin
+          // compatibilidad demostrada, nada académico del grupo entra al turno.
+          if (destino.origen !== 'grupo' || destinoDesconocidoDelTurno) {
+            const identidad = sesion.grupo_activo_id ? await identidadDelGrupo(supabaseUser, sesion.grupo_activo_id) : null
+            const pedido = destinoDesconocidoDelTurno ? null : { ...destino, letra: destino.grupo ?? null }
+            compatibilidadDelTurno = !pedido || !identidad ? 'indeterminado' : compatibilidadDestino(pedido, identidad)
+            // Lo que el documento declara en su encabezado (lo escribió el modelo)
+            // puede demostrar una diferencia, pero sus vacíos no excluyen al grupo:
+            // indeterminado por falta de grado en el encabezado = el del grupo.
+            if (origenDelDestino === 'documento' && compatibilidadDelTurno === 'indeterminado' && identidad) compatibilidadDelTurno = 'compatible'
+            if (compatibilidadDelTurno !== 'compatible') {
+              destinoAjenoDelTurno = pedido ?? { nivel: null, grado: null, fase: null }
+              contextoEnriquecido += `\n\n${instruccionDestinoAjeno(pedido)}`
+              console.log(`[DESTINO] destino=${pedido?.nivel ?? '-'}:${pedido?.grado ?? '-'}${pedido?.letra ? `:${pedido.letra}` : ''} grupo=${identidad?.nivel ?? '-'}:${identidad?.grado ?? '-'}:${identidad?.letra ?? '-'} ${compatibilidadDelTurno} — sin datos académicos del grupo`)
+            }
+          }
           contextoEducativoDelTurno = destino
           const indicacion = textoContextoDestino(destino)
           if (indicacion) contextoEnriquecido += `\n\n${indicacion}`
@@ -3106,19 +3142,15 @@ ${partes.claves}` : partes.reactivos
             // duración (alcance global: se calculan como siempre).
             const ajusteGlobal = ajusteDelTurno ? alcanceDeInstruccion(ajusteDelTurno.instruccion) === 'global' : false
             const datosBase = (ajusteDelTurno?.referencia?.estructura ?? ajusteDelTurno?.base.estructura)?.planeacion
-            // Destino académico: el nivel, grado y grupo pedidos (o los del borrador
-            // que se ajusta) frente a la identidad REGISTRADA del grupo activo.
-            // Sin compatibilidad demostrada, nada del grupo entra al borrador.
-            const destinoPedido = destinoDesconocidoDelTurno ? { nivel: null, grado: null, fase: null, letra: null }
-              : contextoEducativoDelTurno && contextoEducativoDelTurno.origen !== 'grupo' ? { ...contextoEducativoDelTurno, letra: contextoEducativoDelTurno.grupo ?? null } : null
-            const identidadGrupo = destinoPedido ? await identidadDelGrupo(supabaseUser, sesion.grupo_activo_id) : null
-            const compatibilidad = destinoDesconocidoDelTurno ? 'indeterminado' : destinoPedido ? (identidadGrupo ? compatibilidadDestino(destinoPedido, identidadGrupo) : 'indeterminado') : 'compatible'
-            const destinoDePlaneacion = destinoPedido ? { contexto: destinoPedido, compatible: compatibilidad === 'compatible' } : null
-            if (destinoPedido && compatibilidad !== 'compatible') {
-              destinoAjenoDelTurno = destinoPedido
-              console.log(`[PLANEACION_GENERAR] destino=${destinoPedido.nivel ?? '-'}:${destinoPedido.grado ?? '-'}${destinoPedido.letra ? `:${destinoPedido.letra}` : ''} grupo=${identidadGrupo?.nivel ?? '-'}:${identidadGrupo?.grado ?? '-'}:${identidadGrupo?.letra ?? '-'} ${compatibilidad} — sin datos del grupo`)
-            }
-            const { paraPrompt: resultadoGeneracion, curricularServidor } = await prepararContextoGeneracionPlaneacion(supabaseUser, sesion, {
+            // Destino académico: la resolución única del turno (arriba).
+            const destinoDePlaneacion = destinoAjenoDelTurno ? { contexto: destinoAjenoDelTurno, compatible: false } : null
+            // Ajuste del borrador activo (no guardado): su programación anterior,
+            // con el mismo contrato de fechas que una generación. Sus fechas solo
+            // cuentan como del docente si él las indicó en el linaje.
+            const resumenReferente = ajusteDeBorradorActivo && referente ? extraerResumenBorrador([{ role: 'assistant', content: referente.texto }]) : null
+            const linajeFechas = resumenReferente?.fechaInicio ? await mensajesDelLinaje(supabaseUser, await conversacionPropia(), { id: ajusteDeBorradorActivo }) : null
+            const heredado = resumenReferente ? { fechaInicio: resumenReferente.fechaInicio, fechaFin: resumenReferente.fechaFin, duracionDias: resumenReferente.duracionDias, fechasDelDocente: linajeFechas?.estado === 'leido' && linajeFechas.mensajes.some((m) => rangoDeFechasEnTexto(m, sesion.fecha_actual) !== null) } : null
+            const { paraPrompt: resultadoGeneracion, curricularServidor, cambioProgramacion } = await prepararContextoGeneracionPlaneacion(supabaseUser, sesion, {
               tema: ajusteDelTurno ? ajusteDelTurno.base.planeacion.nombre : clasificacion.tema_planeacion,
               fechaInicio: ajusteDelTurno && !ajusteGlobal ? datosBase?.fecha_inicio ?? ajusteDelTurno.base.planeacion.fecha_inicio : clasificacion.fecha_inicio_planeacion,
               fechaFin: ajusteDelTurno && !ajusteGlobal ? datosBase?.fecha_fin ?? ajusteDelTurno.base.planeacion.fecha_fin : clasificacion.fecha_fin_planeacion,
@@ -3128,8 +3160,16 @@ ${partes.claves}` : partes.reactivos
               unidadDuracion: unidadDuracionDelTurno,
               mensajeDocente: esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) : String(mensaje ?? ''),
               destino: destinoDePlaneacion,
+              heredado,
             })
             curricularDelTurno = curricularServidor
+            // Transparencia: solo si el servidor corrige algo del borrador que se
+            // ajusta por una inconsistencia comprobada (no en cada turno).
+            if (cambioProgramacion === 'fechas_sin_respaldo') avisosDelServidor.push(resultadoGeneracion.programacion === 'pendiente'
+              ? 'Ajusté la programación: las fechas anteriores eran estimadas y no hay un calendario escolar confirmado, así que las sesiones quedan numeradas con fechas pendientes de programación.'
+              : 'Ajusté las fechas: las anteriores no se sostenían con el calendario escolar registrado, así que las recalculé.')
+            if (resumenReferente && referente!.texto.includes(ROTULO_PENDIENTE_VALIDACION) && curricularServidor.paraPrompt.disponible === false && curricularServidor.paraPrompt.motivo === 'DESTINO_DISTINTO')
+              avisosDelServidor.push('Actualicé la sección de contenidos y PDA: la anterior tomaba el catálogo del grupo activo, que no corresponde al grado de esta planeación, así que ahora queda como propuesta no verificada.')
             contextoEnriquecido += `\n\nCONTEXTO REAL PARA GENERAR LA PLANEACIÓN (usa estos datos, no inventes otros):\n${JSON.stringify(resultadoGeneracion)}`
             contextoEnriquecido += `\n\n${INSTRUCCIONES_PLANEACION_GENERAR}`
             // La base canónica y las reglas del ajuste van al final: tienen prioridad.
@@ -3296,7 +3336,15 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
   // Prompt de sistema por capas (lib/asistente/sistemaChat.ts): estática
   // global (caché compartida), semiestática del docente y grupo (caché
   // propia) y dinámica del turno. Mismo texto de siempre, reordenado.
-  const datosDocente = separarDatosDocente(contextoDocenteBase, contextoEnriquecido)
+  // AISLAMIENTO del grupo activo: con un destino académico incompatible o
+  // indeterminado (resolución única del turno), el generador no recibe los
+  // datos académicos de ese grupo —su rótulo, su lista de alumnos ni el alumno
+  // seleccionado en pantalla—; sí la identidad del docente, el contexto de la
+  // aplicación y lo que el turno agregó para la tarea. Nada persistido cambia.
+  const baseDelTurno = destinoAjenoDelTurno ? contextoSinGrupoActivo(String(contexto || '')) : contextoDocenteBase
+  const completoDelTurno = destinoAjenoDelTurno ? `${baseDelTurno}${contextoEnriquecido.slice(contextoDocenteBase.length)}` : contextoEnriquecido
+  if (destinoAjenoDelTurno) console.log(`[DESTINO] contexto del generador sin datos del grupo activo (alumnos=${sesion?.alumnos_del_grupo_activo.length ?? 0} omitidos)`)
+  const datosDocente = separarDatosDocente(baseDelTurno, completoDelTurno)
   // Presentación visual elaborada por el asistente (MPI-1D): solo en una
   // respuesta conversacional que la pide, sin datos académicos canónicos en
   // el turno (esos se presentan con las gráficas del servidor). La
@@ -4284,7 +4332,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           }
           else if (resultado === 'documento_distinto') resultadoDocumental = 'documento'
           else if (resultado === 'sin_cambios') controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(MENSAJE_EDICION_SIN_CAMBIOS, 'utf-8').toString('base64')}]]`))
-        } else if (!edicionDescartada && !esTurnoDeBorradorPlaneacion && !normativaDelTurno && (solicitaDocumentoDelTurno || relacionDocumentoDelTurno === 'nuevo') && esDocumentoFormal(textoEntregado)) {
+        } else if (!edicionDescartada && !esTurnoDeBorradorPlaneacion && !normativaDelTurno && (solicitaDocumentoDelTurno || relacionDocumentoDelTurno === 'nuevo' || relacionDocumentoDelTurno === 'deriva') && esDocumentoFormal(textoEntregado)) {
           resultadoDocumental = 'documento'
         }
         if (resultadoDocumental) {
@@ -4293,6 +4341,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         }
         // Comentario de una respuesta compuesta: aparte del documento y ligado
         // al mismo mensaje (metadata del turno), nunca dentro de su texto.
+        if (avisosDelServidor.length && !edicionDescartada) comentarioDelTurno = [comentarioDelTurno, ...avisosDelServidor].filter(Boolean).join('\n\n')
         if (comentarioDelTurno && !edicionDescartada) {
           diferirComentarioAlTurno(comentarioDelTurno)
           controller.enqueue(encoder.encode(marcadorComentario(comentarioDelTurno)))

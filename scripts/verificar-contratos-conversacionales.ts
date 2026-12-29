@@ -112,10 +112,10 @@ let referenteActual = BORRADOR
   // 1. Consulta sobre una planeación GUARDADA: Nivel0 «sin_relacion» → respuesta sobre su texto canónico.
   {
     referenciaGuardada = { esquema: 'referencia-planeacion-v1', planeacionId: PLANEACION, numero: 1, opciones: [] }
-    nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'sin_relacion' })]
+    nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'consulta' })]
     fragmentos = ['En la sesión 2, los alumnos comparan el agua antes y después del filtro.']
     const r = await enviar('¿Qué se hace en la sesión 2 y cómo la guío?', VERSION_MOSTRADA, [{ role: 'assistant', content: VERSION_MOSTRADA }])
-    verificar(registro.some((l) => l.startsWith('[REFERENTE] resolución contextual tipo=guardada relacion=sin_relacion')) && registro.some((l) => /\[PLANEACION_CONSULTA\] consulta sobre la versión 1 — decidida por Nivel0/.test(l))
+    verificar(registro.some((l) => l.startsWith('[REFERENTE] resolución contextual tipo=guardada relacion=consulta')) && registro.some((l) => /\[PLANEACION_CONSULTA\] consulta sobre la versión 1 — decidida por Nivel0/.test(l))
       && r.mensajeGenerado.includes('[Pregunta sobre la planeación guardada') && r.mensajeGenerado.includes('filtramos agua turbia con arena y grava') && !r.mensajeGenerado.includes('Devuelve el documento COMPLETO'),
       '1a. Planeación guardada: Nivel0 decide la consulta; se responde sobre su texto canónico (versión consultada), sin edición')
     verificar(!extraerVersionDe(r.crudo).versionDe && !extraerResultadoDocumental(r.crudo).resultadoDocumental && !registro.some((l) => l.includes('[PLANEACION_AJUSTE]')),

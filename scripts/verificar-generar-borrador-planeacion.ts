@@ -606,7 +606,7 @@ async function main() {
     const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
     verificar(ruta.includes("mensajeDocente: esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) : String(mensaje ?? ''),") && (ruta.match(/prepararContextoGeneracionPlaneacion\(/g) ?? []).length === 1,
       '28j. El Chat pasa la instrucción del docente (también en ediciones) con una sola carga curricular por turno')
-    verificar(ruta.includes('const { paraPrompt: resultadoGeneracion, curricularServidor } = await prepararContextoGeneracionPlaneacion(') && ruta.includes('${JSON.stringify(resultadoGeneracion)}')
+    verificar(ruta.includes('const { paraPrompt: resultadoGeneracion, curricularServidor, cambioProgramacion } = await prepararContextoGeneracionPlaneacion(') && ruta.includes('${JSON.stringify(resultadoGeneracion)}')
       && !/JSON\.stringify\(curricularServidor|JSON\.stringify\(curricularDelTurno/.test(ruta),
       '28k. Al prompt solo va paraPrompt; los candidatos del servidor nunca se serializan')
     // Rama del borrador normal (la de un ajuste de planeación guardada va antes, con su propio texto final).

@@ -170,7 +170,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     generado = BORRADOR
     const r = await enviar(PEDIDO, [])
     const contexto = (JSON.stringify(r.generacion?.messages ?? '') + r.sistema).replace(/\\"/g, '"')
-    verificar(registro.some((l) => /\[PLANEACION_GENERAR\] destino=primaria:4 grupo=primaria:3:A incompatible/.test(l)) && /"destinoAcademico":\{[^}]*"grado":4/.test(contexto) && /"programacion":"pendiente"/.test(contexto) && /"contextoGrupo":null/.test(contexto),
+    verificar(registro.some((l) => /\[DESTINO\] destino=primaria:4 grupo=primaria:3:A incompatible/.test(l)) && /"destinoAcademico":\{[^}]*"grado":4/.test(contexto) && /"programacion":"pendiente"/.test(contexto) && /"contextoGrupo":null/.test(contexto),
       '6a. Otro grado: se genera directo para 4.º, sin contexto del grupo 3.° A y con fechas pendientes de programación')
     verificar(!rest.some((l) => / (contexto_grupo|calendario_eventos|periodos_evaluacion|planeaciones)$/.test(l)),
       `6b. Sin lecturas del grupo incompatible (alumnos, calendario, periodos, planeaciones previas)`)

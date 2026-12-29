@@ -46,6 +46,11 @@ export type SolicitudGeneracionPlaneacion = {
   // incompatible con el grupo activo → sin alumnos, calendario, periodos,
   // planeaciones previas ni catálogo de ESE grupo.
   destino?: { contexto: ContextoEducativo; compatible: boolean } | null
+  // Ajuste de un borrador NO guardado: su programación anterior (resumen) y si
+  // sus fechas las indicó el docente. Mismo contrato que una generación: solo
+  // se conservan fechas con respaldo (del docente, o confirmadas por el
+  // calendario oficial sin conflicto); sin él, sesiones numeradas.
+  heredado?: { fechaInicio: string | null; fechaFin: string | null; duracionDias: number | null; fechasDelDocente: boolean } | null
 }
 
 export type ResumenPlaneacionPrevia = { nombre: string; periodo: string | null; fechaInicio: string | null; fechaFin: string | null }
@@ -79,9 +84,13 @@ export type ResultadoContextoGeneracion = {
 // lo que solo usa el servidor en este mismo turno: los candidatos
 // ofrecidos, para validar las referencias al terminar el streaming
 // (completarBorradorCurricular). Nunca se serializan.
+// Corrección del servidor sobre la programación de un borrador que se ajusta
+// (para informarla al docente): sus fechas anteriores no tenían respaldo.
+export type CambioProgramacion = 'fechas_sin_respaldo' | null
 export type ContextoGeneracionPlaneacion = {
   paraPrompt: ResultadoContextoGeneracion
   curricularServidor: ResultadoContextoCurricularPlaneacion
+  cambioProgramacion: CambioProgramacion
 }
 
 // Solo eventos OFICIALES SEP cancelan clases automáticamente — una
@@ -205,19 +214,34 @@ export async function prepararContextoGeneracionPlaneacion(
   // cálculo (lo que el modelo ya debe mencionar), nunca como lectivas.
   const AVISO_FECHAS_ESTIMADAS = 'Fechas estimadas: no hay un calendario escolar oficial registrado, así que solo se excluyeron fines de semana; pueden cambiar si hay suspensiones, días inhábiles o vacaciones.'
 
-  const calculo = calcularFechasPlaneacion({
-    fechaInicio: solicitud.fechaInicio,
-    fechaFin: solicitud.fechaFin,
-    duracionDiasEfectivos: solicitud.duracionDias,
-    duracionSemanas: solicitud.duracionSemanas,
+  // Ajuste de un borrador: la duración anterior sigue vigente si el mensaje no
+  // la cambia; sus fechas, solo con respaldo (ver «heredado»).
+  const h = solicitud.heredado ?? null
+  const fechasPropias = !!solicitud.fechaInicio || !!solicitud.fechaFin
+  const duracionPropia = !!solicitud.duracionDias || !!solicitud.duracionSemanas
+  const duracionDias = duracionPropia ? solicitud.duracionDias : h?.duracionDias ?? null
+  let heredarFechas = !fechasPropias && !!h?.fechaInicio && !!h?.fechaFin && (h.fechasDelDocente || (!ajeno && eventosCiclo.some((e) => e.es_sep)))
+  const calcular = (inicio: string | null, fin: string | null) => calcularFechasPlaneacion({
+    fechaInicio: inicio,
+    fechaFin: fin,
+    duracionDiasEfectivos: inicio && fin ? null : duracionDias,
+    duracionSemanas: inicio && fin ? null : duracionPropia ? solicitud.duracionSemanas : null,
     diasNoLaborables,
     fechaReferencia,
   })
+  let calculo = heredarFechas ? calcular(h!.fechaInicio, h!.fechaFin) : calcular(solicitud.fechaInicio, solicitud.fechaFin)
+  // Fechas heredadas que no se sostienen (conflicto con el calendario o
+  // distinta cantidad de sesiones): no se conservan.
+  if (heredarFechas && (calculo.conflicto || (h!.duracionDias && calculo.totalDiasEfectivos !== h!.duracionDias))) {
+    heredarFechas = false
+    calculo = calcular(null, null)
+  }
+  const cambioProgramacion: CambioProgramacion = !h || fechasPropias || !h.fechaInicio ? null : heredarFechas ? null : 'fechas_sin_respaldo'
   // Sin un calendario confirmado (ni fechas dadas por el docente), o con un
   // destino que no es el grupo, las sesiones se numeran y sus fechas quedan
   // pendientes de programación: nunca se presentan días escolares efectivos
   // que nadie confirmó. El cálculo solo aporta la cantidad de sesiones.
-  const fechasDelDocente = !!solicitud.fechaInicio && !!solicitud.fechaFin
+  const fechasDelDocente = (!!solicitud.fechaInicio && !!solicitud.fechaFin) || (heredarFechas && !!h?.fechasDelDocente)
   const programacion: ResultadoContextoGeneracion['programacion'] = !ajeno && calendarioOficialRegistrado ? 'calendario' : !ajeno && fechasDelDocente ? 'fechas_del_docente' : 'pendiente'
   const AVISO_FECHAS_PENDIENTES = ajeno
     ? 'Fechas pendientes de programación: la planeación es para otro grado que el del grupo activo, así que no se usó su calendario; las sesiones van numeradas.'
@@ -258,7 +282,7 @@ export async function prepararContextoGeneracionPlaneacion(
     eventosCalendarioDelPeriodo,
     contextoCurricularPlaneacion: curricular.paraPrompt,
   }
-  return { paraPrompt, curricularServidor: curricular }
+  return { paraPrompt, curricularServidor: curricular, cambioProgramacion }
 }
 
 // ------------------------------------------------------------------

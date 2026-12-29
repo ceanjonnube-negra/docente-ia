@@ -76,7 +76,8 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     return json(objeto ? fila : [fila])
   }
   if (url.includes('/rest/v1/mensajes_chat')) {
-    lecturasCanonicas++
+    // Lecturas de VALIDACIÓN del referente (no la del linaje, ordenada por fecha).
+    if (!url.includes('order=creado_en.asc')) lecturasCanonicas++
     if (errorCanonico) return json({ code: '42501', message: 'permiso denegado' }, 403)
     if (!filaCanonica) return json([])
     return json(objeto ? filaCanonica : [filaCanonica])
@@ -377,7 +378,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   // 10. Regla 24: autorización, no tema.
   {
     const nivel0 = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
-    verificar(/"sin_relacion": [\s\S]*ideas, sugerencias, opiniones o propuestas SOBRE el documento[\s\S]*eso no autoriza ningún cambio/.test(nivel0) && /que NO cambie o NO convierta todavía[\s\S]*se respeta/.test(nivel0) && /VARIAS alternativas y la respuesta no elige una sin ambigüedad, o si no propuso ninguna acción, es "sin_relacion"/.test(nivel0) && /SOLO si ese turno propuso o preguntó por UNA modificación concreta/.test(nivel0),
+    verificar(/"consulta": [\s\S]*ideas, sugerencias, opiniones o propuestas SOBRE él[\s\S]*eso no autoriza ningún cambio/.test(nivel0) && /"sin_relacion": una conversación AJENA al documento[\s\S]*no autoriza ningún cambio/.test(nivel0) && /que NO cambie o NO convierta todavía[\s\S]*se respeta/.test(nivel0) && /VARIAS alternativas y la respuesta no elige una sin ambigüedad, o si no propuso ninguna acción, es "sin_relacion"/.test(nivel0) && /SOLO si ese turno propuso o preguntó por UNA modificación concreta/.test(nivel0),
       '10. Regla 24: ideas/sugerencias no autorizan edición; una negativa explícita se respeta; una confirmación solo vale para UNA modificación concreta propuesta; alternativas ambiguas → conversación')
   }
 
