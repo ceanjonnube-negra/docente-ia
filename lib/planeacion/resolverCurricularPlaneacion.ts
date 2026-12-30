@@ -578,6 +578,9 @@ export type ResultadoContextoCurricularPlaneacion = {
   // que el borrador tomó del catálogo — la misma regla que aplicará la
   // aprobación al recargarlo. Nunca va al prompt.
   candidatosGrupo: CandidatoCurricularPlaneacion[]
+  // Nivel y fase del catálogo cargado (null sin catálogo): el documento
+  // oficial con que se cotejan los contenidos y PDA.
+  contextoCurricular: { nivelEducativo: string; curriculoFaseClave: string } | null
   resolucion: ResultadoResolucionCurricular | null
   programaAnalitico: { id: string; versionId: string } | null
   programaAnaliticoNoUsado: Exclude<MotivoProgramaAnaliticoNoUsado, 'SIN_PROGRAMA_ANALITICO'> | null
@@ -601,6 +604,7 @@ export function contextoSinCobertura(motivo: MotivoSinCatalogo, solicitud: Solic
     paraPrompt: { disponible: false, motivo, rotuloFuente: ROTULO_PROPUESTA_NO_VERIFICADA, referenciasDocente: referenciasSolicitud(solicitud) },
     candidatosOfrecidos: [],
     candidatosGrupo: [],
+    contextoCurricular: null,
     resolucion: null,
     programaAnalitico: null,
     programaAnaliticoNoUsado: null,
@@ -620,7 +624,7 @@ export async function prepararContextoCurricularPlaneacion(sb: SupabaseClient, o
     rotuloFuente: rotuloFuenteCurricular(carga.fuente, carga.estadoVerificacion),
     referenciasDocente: resolucion.referenciasDocente,
   }
-  const comun = { resolucion, candidatosGrupo: carga.candidatos, programaAnalitico: carga.programaAnalitico, programaAnaliticoNoUsado: carga.programaAnaliticoNoUsado }
+  const comun = { resolucion, candidatosGrupo: carga.candidatos, contextoCurricular: { nivelEducativo: carga.contexto.nivelEducativo, curriculoFaseClave: carga.contexto.curriculoFaseClave }, programaAnalitico: carga.programaAnalitico, programaAnaliticoNoUsado: carga.programaAnaliticoNoUsado }
   if (decidirModo(resolucion) === 'A') {
     return { paraPrompt: { ...base, modo: 'A', candidatosCerrados: construirItemsCerrados(resolucion.candidatos) }, candidatosOfrecidos: resolucion.candidatos, ...comun }
   }

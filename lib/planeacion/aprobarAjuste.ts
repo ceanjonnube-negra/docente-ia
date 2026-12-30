@@ -23,6 +23,7 @@ import { esBorradorPlaneacion, esConfirmacionDePlaneacionGuardada, PREFIJO_VERSI
 import { detectarAprobarPlaneacion } from './detectarAprobarPlaneacion'
 import { documentoDeEdicion, instruccionDeEdicion } from '../asistente/documentos'
 import { CAMPOS_FORMATIVOS_VALIDOS, MENSAJE_NO_PERSISTIDO, construirProyecto, estructuraDeVersion, hojaEntregable, leerHoja, resolverIdentidadBorrador, type HojaAprobacion } from './aprobarBorrador'
+import { fuenteDeCotejo } from './cotejoCurricular'
 import { normalizarTexto } from './resolverCurricularPlaneacion'
 import { resolverCurricularAprobacion, type CurricularAprobado, type TrazabilidadCurricularAprobada } from './curricularAprobacion'
 import { validarContenidoBorrador } from './validarContenidoBorrador'
@@ -139,12 +140,12 @@ const iguales = (a: string[] | null | undefined, b: string[] | null | undefined)
 // Curricular de la versión: si contenidos, PDA y campos son los de la base,
 // se conserva su trazabilidad tal cual (no se recalcula la selección); si
 // el ajuste los cambió, se revalida como en la primera aprobación (sin IA).
-async function curricularDeVersion(sb: SupabaseClient, grupoId: string, base: BaseAjuste, contenido: string, cuerpo: string, resumen: ResumenBorrador, textosDocente: string[]): Promise<CurricularAprobado> {
+async function curricularDeVersion(sb: SupabaseClient, grupoId: string, base: BaseAjuste, contenido: string, cuerpo: string, resumen: ResumenBorrador, textosDocente: string[], servidor: SupabaseClient | null): Promise<CurricularAprobado> {
   const p = base.estructura.proyecto
   if (iguales(resumen.contenidos, p?.contenidos) && iguales(resumen.pda, p?.pda) && iguales(resumen.camposFormativos, p?.campos_formativos)) {
     return { identidad: null, trazabilidad: base.trazabilidad as TrazabilidadCurricularAprobada, textoDefinitivo: cuerpo, cicloEscolarGrupo: null }
   }
-  return resolverCurricularAprobacion(sb, grupoId, contenido, resumen, textosDocente)
+  return resolverCurricularAprobacion(sb, grupoId, contenido, resumen, textosDocente, servidor)
 }
 
 // null: el borrador vigente no es un ajuste (sigue la primera aprobación).
@@ -211,7 +212,7 @@ export async function aprobarAjusteSiCorresponde(
   // Texto canónico de la versión: el documento, sin resumen, línea de ajuste ni pregunta.
   const cuerpo = separarResumen(contenido).cuerpo
   const textosDocente = [...historial.filter((h) => h.role === 'user').map((h) => h.content), mensajeDocente]
-  const curricular = await curricularDeVersion(sb, sesion.grupo_activo_id, base, contenido, cuerpo, resumen, textosDocente)
+  const curricular = await curricularDeVersion(sb, sesion.grupo_activo_id, base, contenido, cuerpo, resumen, textosDocente, servidor)
   const contenidoVersion = curricular.textoDefinitivo || cuerpo
   const r = await publicarVersionPlaneacion(sb, {
     planeacionId: planeacion.id,
@@ -237,7 +238,9 @@ export async function aprobarAjusteSiCorresponde(
   // antes de que exista cualquier archivo de la versión (se generan después,
   // al pedirlos, desde lo sellado). Sin sello, la versión no presenta fuentes.
   if (r.versionId) {
-    const origenes = [await origenDelBorrador(sb, sesion.docente_id, clave), await origenDeVersion(sb, sesion.docente_id, { planeacionId: planeacion.id, numero: ajuste.versionBase })]
+    // Con la selección curricular revalidada, también su cotejo documental (servidor).
+    const fuenteCotejo = curricular.identidad?.cotejo ? fuenteDeCotejo(curricular.identidad.cotejo, contenidoVersion, new Date().toISOString()) : null
+    const origenes = [await origenDelBorrador(sb, sesion.docente_id, clave), await origenDeVersion(sb, sesion.docente_id, { planeacionId: planeacion.id, numero: ajuste.versionBase }), fuenteCotejo ? { procedencia: { fuentes: [fuenteCotejo], calidad: null }, texto: contenidoVersion, delTurno: false } : null]
       .filter((o): o is OrigenProcedencia => o !== null)
     await sellarProcedenciaVersion(servidor, { docenteId: sesion.docente_id, versionId: r.versionId, contenido: contenidoVersion, procedencia: procedenciaParaContenido(origenes, contenidoVersion) })
   }

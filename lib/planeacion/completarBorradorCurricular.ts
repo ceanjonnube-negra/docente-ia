@@ -28,6 +28,7 @@
 import { extraerResumenBorrador, ETIQUETA_INICIO_BLOQUE } from './extraerBorrador'
 import { normalizarTexto, type CandidatoCurricularPlaneacion, type ReferenciaDocente, type ResultadoContextoCurricularPlaneacion } from './resolverCurricularPlaneacion'
 import { reconocerCandidatosPorTexto, textosConocidos, unirFragmentosDelCatalogo, type EntradaCurricular } from './validarSeleccionCurricularPlaneacion'
+import { elementosDeCandidatos, type CotejoCurricular, type ElementoCurricular } from './cotejoCurricular'
 import {
   construirIdentidadCurricularVisible,
   normalizarSeccionCurricular,
@@ -41,6 +42,9 @@ export type EntradaCompletarBorrador = {
   curricular: ResultadoContextoCurricularPlaneacion
   // Mensajes del DOCENTE (nunca del asistente) de esta conversación.
   textosDocente: string[]
+  // Cotejo documental que el servidor calculó para estos mismos elementos
+  // (elementosCotejablesDelBorrador): se presenta en la sección.
+  cotejo?: CotejoCurricular | null
 }
 
 export type BorradorCompletado = {
@@ -107,14 +111,27 @@ function yaTienePreguntaDeCierre(texto: string): boolean {
   return preguntaSuelta || normalizarTexto(texto).includes('aprobarla para guardarla')
 }
 
-export function completarBorradorCurricular(entrada: EntradaCompletarBorrador): BorradorCompletado | null {
+function reconocidosDelBorrador(entrada: Pick<EntradaCompletarBorrador, 'textoModelo' | 'curricular'>) {
   const resumen = extraerResumenBorrador([{ role: 'assistant', content: entrada.textoModelo }])
   if (!resumen) return null // sin borrador completo (p. ej. conflicto de fechas): nada que añadir
-
   const entradas = entradasCurricularesDelResumen(resumen.contenidos, resumen.pda, entrada.curricular.candidatosGrupo)
-  const { aceptados, noReconocidas } = reconocerCandidatosPorTexto(entrada.curricular.candidatosGrupo, entradas)
+  return reconocerCandidatosPorTexto(entrada.curricular.candidatosGrupo, entradas)
+}
+
+// Elementos del catálogo que la sección del borrador muestra (cada contenido
+// reconocido con sus PDA reales), con sus identificadores: lo que el servidor
+// coteja antes de completar el borrador.
+export function elementosCotejablesDelBorrador(entrada: Pick<EntradaCompletarBorrador, 'textoModelo' | 'curricular'>): ElementoCurricular[] {
+  return elementosDeCandidatos(reconocidosDelBorrador(entrada)?.aceptados ?? [])
+}
+
+export function completarBorradorCurricular(entrada: EntradaCompletarBorrador): BorradorCompletado | null {
+  const reconocidos = reconocidosDelBorrador(entrada)
+  if (!reconocidos) return null
+  const { aceptados, noReconocidas } = reconocidos
   const { delDocente, propuestas } = clasificarNoReconocidas(noReconocidas, entrada.textosDocente)
-  const identidad = construirIdentidadCurricularVisible(aceptados, [...entrada.curricular.paraPrompt.referenciasDocente, ...delDocente], propuestas)
+  const construida = construirIdentidadCurricularVisible(aceptados, [...entrada.curricular.paraPrompt.referenciasDocente, ...delDocente], propuestas)
+  const identidad = construida && entrada.cotejo ? { ...construida, cotejo: entrada.cotejo } : construida
 
   const normalizado = normalizarSeccionCurricular(entrada.textoModelo, identidad)
   const textoFinal = yaTienePreguntaDeCierre(entrada.textoModelo) ? normalizado : `${normalizado.trimEnd()}\n\n${PREGUNTA_CIERRE_BORRADOR}`

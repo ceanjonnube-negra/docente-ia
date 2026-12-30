@@ -21,6 +21,7 @@
 
 import type { CandidatoCurricularPlaneacion, EstadoVerificacionCurricular, FuenteCurricular, ReferenciaDocente } from './resolverCurricularPlaneacion'
 import { ETIQUETA_INICIO_BLOQUE } from './extraerBorrador'
+import { renglonesDeCotejo, type CotejoCurricular } from './cotejoCurricular'
 
 export type IdentidadCurricularVisible = {
   fuente: FuenteCurricular | null
@@ -32,6 +33,9 @@ export type IdentidadCurricularVisible = {
   // Contenidos o PDA sin respaldo en el catálogo ni del docente: se
   // muestran, pero siempre como propuesta no verificada.
   propuestas: ReferenciaDocente[]
+  // Cotejo documental de los contenidos y PDA del catálogo contra el programa
+  // oficial (cotejoCurricular.ts): lo calcula SIEMPRE el servidor.
+  cotejo?: CotejoCurricular | null
 }
 
 export const ENCABEZADO_IDENTIDAD_VISIBLE = '📌 CONTENIDOS Y PDA DE ESTA PLANEACIÓN'
@@ -143,6 +147,8 @@ export function renderizarBloqueIdentidadCurricularVisible(identidad: IdentidadC
   if (contenidosPropuestos.length > 0 || pdaPropuestos.length > 0) lineas.push(`${ROTULO_PROPUESTA_NO_VERIFICADA}:`)
   grupo('Contenidos propuestos:', contenidosPropuestos)
   grupo('PDA propuestos:', pdaPropuestos)
+  // Comprobación documental (distinta del estado administrativo de «Fuente:»).
+  if (identidad.cotejo && (identidad.contenidos.length > 0 || identidad.pda.length > 0)) lineas.push(...renglonesDeCotejo(identidad.cotejo))
   return lineas.join('\n')
 }
 

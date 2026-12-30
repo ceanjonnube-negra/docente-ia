@@ -25,6 +25,8 @@ import { cargarCandidatosCurricularesGrupo, normalizarTexto, type CandidatoCurri
 import { reconocerCandidatosPorTexto, type EntradaCurricular } from './validarSeleccionCurricularPlaneacion'
 import { construirIdentidadCurricularVisible, elementosDeGrupoEnSeccion, normalizarSeccionCurricular, ETIQUETA_PDA_DE_REFERENCIA, type IdentidadCurricularVisible } from './identidadCurricularVisibleBorrador'
 import { clasificarNoReconocidas, entradasCurricularesDelResumen } from './completarBorradorCurricular'
+import { elementosDeCandidatos, registroDeCotejo, type CotejoCurricular, type ElementoCurricular } from './cotejoCurricular'
+import { cotejarSeleccionCurricular, type ContextoCotejo } from './cotejoCurricularServidor'
 
 // Trazabilidad guardada en planeacion_proyectos.evaluacion.trazabilidad_curricular.
 // Conserva los nombres de los registros anteriores (programaAnaliticoId,
@@ -58,6 +60,10 @@ export type TrazabilidadCurricularAprobada = {
   }[]
   delDocente: ReferenciaDocente[]
   propuestasNoVerificadas: ReferenciaDocente[]
+  // Constancia del cotejo documental hecho al aprobar (registroDeCotejo). No es
+  // prueba de autenticidad: esta fila la puede modificar el docente, así que
+  // nunca se vuelve a presentar desde aquí (se coteja de nuevo).
+  cotejo?: ReturnType<typeof registroDeCotejo>
 }
 
 export type CurricularAprobado = {
@@ -68,6 +74,9 @@ export type CurricularAprobado = {
   textoDefinitivo: string
   // Ciclo escolar del grupo (para el periodo de evaluación), si se resolvió.
   cicloEscolarGrupo: string | null
+  // Elementos del catálogo aprobados (con sus identificadores), los títulos de
+  // su catálogo y su contexto: lo que se coteja contra el programa oficial.
+  cotejable?: { elementos: ElementoCurricular[]; titulosCatalogo: string[]; contexto: ContextoCotejo | null }
 }
 
 // PDA que el docente vio en la última sección curricular del borrador
@@ -133,7 +142,17 @@ export function decidirCurricularAprobacion(
     propuestasNoVerificadas: identidad?.propuestas ?? [],
   }
 
-  return { identidad, trazabilidad, textoDefinitivo: textoDefinitivoConIdentidad(contenidoBorrador, identidad), cicloEscolarGrupo: contexto?.cicloEscolarId ?? null }
+  const cotejable = { elementos: elementosDeCandidatos(validados), titulosCatalogo: candidatos.flatMap((c) => (c.tituloContenido ? [c.tituloContenido] : [])), contexto: contexto ? { nivelEducativo: contexto.nivelEducativo, curriculoFaseClave: contexto.curriculoFaseClave } : null }
+  return { identidad, trazabilidad, textoDefinitivo: textoDefinitivoConIdentidad(contenidoBorrador, identidad), cicloEscolarGrupo: contexto?.cicloEscolarId ?? null, cotejable }
+}
+
+// El cotejo (calculado por el servidor) en la identidad, el texto definitivo y
+// la constancia de la trazabilidad.
+export function conCotejo(c: CurricularAprobado, contenidoBorrador: string, cotejo: CotejoCurricular): CurricularAprobado {
+  if (!c.identidad) return c
+  const identidad = { ...c.identidad, cotejo }
+  const textoDefinitivo = textoDefinitivoConIdentidad(contenidoBorrador, identidad)
+  return { ...c, identidad, textoDefinitivo, trazabilidad: { ...c.trazabilidad, cotejo: registroDeCotejo(cotejo) } }
 }
 
 export async function resolverCurricularAprobacion(
@@ -141,7 +160,9 @@ export async function resolverCurricularAprobacion(
   grupoId: string,
   contenidoBorrador: string,
   resumen: Pick<ResumenBorrador, 'contenidos' | 'pda'>,
-  textosDocente: string[]
+  textosDocente: string[],
+  // Cliente de servidor: coteja los contenidos y PDA con el programa oficial.
+  servidor: SupabaseClient | null = null
 ): Promise<CurricularAprobado> {
   let carga: CargaCurricularGrupo | { ok: false; motivo: string }
   try {
@@ -150,7 +171,10 @@ export async function resolverCurricularAprobacion(
     console.error('[PLANEACION_GENERAR][aprobar] fallo cargando el catálogo curricular (nada se marca como verificado):', e)
     carga = { ok: false, motivo: 'CARGA_FALLIDA' }
   }
-  return decidirCurricularAprobacion(carga, grupoId, contenidoBorrador, resumen, textosDocente)
+  const decidido = decidirCurricularAprobacion(carga, grupoId, contenidoBorrador, resumen, textosDocente)
+  if (!servidor || !decidido.identidad || !decidido.cotejable?.elementos.length) return decidido
+  const { elementos, titulosCatalogo, contexto } = decidido.cotejable
+  return conCotejo(decidido, contenidoBorrador, await cotejarSeleccionCurricular(servidor, contexto, elementos, titulosCatalogo))
 }
 
 // Periodo de evaluación de la planeación: el ÚNICO periodo del ciclo del

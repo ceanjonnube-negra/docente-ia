@@ -11,8 +11,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { almacenServidor } from '../canonicoServidor'
-import { obtenerTextoCanonico } from '../textoCanonico'
-import type { Unidad } from '../textoOficial'
+import { obtenerTextoCanonico, type AlmacenCanonico, type OrigenCanonico } from '../textoCanonico'
+import type { PaginaTexto, Unidad } from '../textoOficial'
 import { normalizarOficial, PREFIJO_RECONOCIMIENTO } from './verificar'
 import { esIlegible, esPreguntaCurricular, expandirTerminos, faseEnPregunta, raiz, seccionesDelPlan, unidadesCurriculares } from './curricular'
 import { fuentesConEnlace, leerFuenteConfirmada, type FuenteConfirmada, type FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
@@ -204,6 +204,28 @@ async function unidadesDe(sbServicio: SupabaseClient, d: DocumentoReferencia): P
   unidadesCache.set(d.versionId, unidades)
   return unidades
 }
+
+// Texto canónico PERSISTIDO de un documento de referencia (páginas del
+// documento principal, huella SHA-256 de su original y calidad): el objeto
+// guardado de su versión o, si falta, construido desde el original guardado;
+// nunca una descarga de la web. Solo lectura. La caché por instancia es un
+// complemento (en frío se lee el objeto guardado).
+export type TextoDeReferencia = { paginas: PaginaTexto[]; huella: string; calidad: 'valida' | 'deficiente' | 'vacia'; origen: OrigenCanonico }
+const textoCache = new Map<string, TextoDeReferencia>()
+export async function textoCanonicoDeReferencia(almacen: AlmacenCanonico, d: DocumentoReferencia): Promise<TextoDeReferencia | null> {
+  const enCache = textoCache.get(d.versionId)
+  if (enCache) return enCache
+  const r = await obtenerTextoCanonico(almacen, { identidad: d.identidad, documentoId: d.id, versionId: d.versionId, novedadId: null },
+    { principal: { ruta: d.storageRuta, url: d.url }, adjuntos: d.anexos.map((a) => ({ ruta: a.ruta, url: a.url, nombre: a.nombre })) })
+  const principal = r?.canonico.documentos.find((x) => x.documento === null)
+  if (!r || !principal) return null
+  const t: TextoDeReferencia = { paginas: principal.paginas, huella: principal.original.sha256, calidad: principal.calidad.estado, origen: r.origen }
+  if (r.origen === 'conflicto') return t
+  if (textoCache.size > 12) textoCache.delete(textoCache.keys().next().value as string)
+  textoCache.set(d.versionId, t)
+  return t
+}
+export const reiniciarCacheTextoReferencias = () => { textoCache.clear() }
 
 // Documentos a consultar: los nombrados en el mensaje; si no nombra ninguno,
 // los pertinentes cuyo título o nombres comparten términos con la pregunta.

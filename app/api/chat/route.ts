@@ -62,7 +62,7 @@ import {
 } from '@/lib/motorContexto'
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, referenteCompatibleConIntencion, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
-import { avisoEnlacesVerificados, desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloqueFuentes, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, conEvidencia, type FuenteConEvidencia, type FuenteConfirmada, type FuenteOficialExterna, type FuenteDeModulo, type FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
+import { avisoEnlacesVerificados, desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloqueFuentes, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, conEvidencia, type FuenteAcervo, type FuenteConEvidencia, type FuenteConfirmada, type FuenteOficialExterna, type FuenteDeModulo, type FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
 import { referenciaOficialMasReciente } from '@/lib/asistente/referentesNormativos'
 import { inspeccionarFuente, pideHistorico, rangoDeFuente, seleccionarFuentesExternas, type Inspeccion } from '@/lib/asistente/fuentesExternas'
 import { almacenServidor } from '@/lib/vigilancia/canonicoServidor'
@@ -79,7 +79,7 @@ import type { MensajeConversacion } from '@/lib/asistente/tipos'
 import type { VersionSolicitada } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
-import { instruccionComplementoOficial, lineaPoliticaFuentes, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaCurricularDelAcervo, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
+import { instruccionComplementoOficial, lineaPoliticaFuentes, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
 import { agruparClavesDelExamen, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { LIMITES_INTEGRAL, cantidadDeElementos, lineasTrazaIntegral, ensamblarEdicion, textoDeVista, nombreNaturalDeUnidad, opcionPendienteDeAlcance, resolverReferencia, resumenDeElementos, type Unidad, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
@@ -93,7 +93,9 @@ import { duracionSolicitadaEnMensaje, prepararContextoGeneracionPlaneacion } fro
 import { compatibilidadDestino, construirIdentidad, destinoDelLinaje, encabezadoDeIdentidad, heredarIdentidad, identidadDelGrupo, identidadHistorica, instruccionDestinoAjeno, mensajesDelLinaje, resolverDestinoDelReferente, type Compatibilidad, type IdentidadAcademica } from '@/lib/planeacion/destinoAcademico'
 import { ROTULO_PENDIENTE_VALIDACION } from '@/lib/planeacion/identidadCurricularVisibleBorrador'
 import { aprobarBorradorPlaneacion, type HojaAprobacion } from '@/lib/planeacion/aprobarBorrador'
-import { completarBorradorCurricular } from '@/lib/planeacion/completarBorradorCurricular'
+import { completarBorradorCurricular, elementosCotejablesDelBorrador } from '@/lib/planeacion/completarBorradorCurricular'
+import { fuenteDeCotejo, type CotejoCurricular } from '@/lib/planeacion/cotejoCurricular'
+import { cotejarSeleccionCurricular, precargarTextoDelPrograma } from '@/lib/planeacion/cotejoCurricularServidor'
 import type { ResultadoContextoCurricularPlaneacion } from '@/lib/planeacion/resolverCurricularPlaneacion'
 import { esBorradorDeAjuste as esTextoDeAjuste, esBorradorPlaneacion, esConfirmacionDePlaneacionGuardada, esVersionGuardadaMostrada, extraerResumenBorrador, extraerTextoCompletoBorrador, PREFIJO_CONFIRMACION_APROBACION } from '@/lib/planeacion/extraerBorrador'
 import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'
@@ -2057,6 +2059,18 @@ ${partes.claves}` : partes.reactivos
   // Contexto curricular cargado en este turno (solo servidor): con él se
   // validan, al terminar el streaming, las referencias que citó el modelo.
   let curricularDelTurno: ResultadoContextoCurricularPlaneacion | null = null
+  // Cotejo documental de los contenidos y PDA del borrador contra el programa
+  // oficial de su nivel y fase (lib/planeacion/cotejoCurricularServidor.ts).
+  let fuenteCotejoDelTurno: FuenteAcervo | null = null
+  const cotejarBorrador = async (textoModelo: string): Promise<CotejoCurricular | null> => {
+    if (!curricularDelTurno) return null
+    try {
+      return await cotejarSeleccionCurricular(supabaseRAG, curricularDelTurno.contextoCurricular, elementosCotejablesDelBorrador({ textoModelo, curricular: curricularDelTurno }), curricularDelTurno.candidatosGrupo.flatMap((c) => (c.tituloContenido ? [c.tituloContenido] : [])))
+    } catch (e) {
+      console.error('[COTEJO_CURRICULAR] falla (sin cotejo):', (e as Error).message)
+      return null
+    }
+  }
   // Ajuste de una planeación guardada sin sesión resuelta: se dice; nunca
   // cae en la edición convencional del texto del cliente.
   if (!sesion && (ajusteDesdeEdicion || continuacionAjuste || formatoDelAjuste)) {
@@ -3200,14 +3214,6 @@ ${partes.claves}` : partes.reactivos
           // Cobertura parcial: la consulta oficial complementa solo los subtemas que faltan.
           if (p.motivo === 'acervo_parcial') complementoOficial = instruccionComplementoOficial(evidenciaAcervo?.pertinencia?.faltantes ?? [])
           console.log(`${lineaPoliticaFuentes(p, entrada, 'acervo')}${p.motivo === 'acervo_parcial' ? ` faltantes=${evidenciaAcervo?.pertinencia?.faltantes?.join('+') || '-'}` : ''}`)
-        } else if (acervoConsultado && clasificacion.intencion_principal === 'planeacion_generar' && clasificacion.consulta_normativa !== true) {
-          // Planeación: con la referencia curricular oficial de su fase en el
-          // acervo, la búsqueda externa del mismo programa es redundante; sin
-          // ella, la consulta oficial sigue como la decidió la intención.
-          const entrada = { material: false, planeacion: true, explicita: solicitaFuentesOficiales(String(mensaje ?? '')), vigencia: requiereVigencia(String(mensaje ?? '')), normativa: false, nivel0: requiereConsultaOficial, acervo: suficienciaCurricularDelAcervo(evidenciaAcervo) }
-          const p = politicaDeRecuperacion(entrada)
-          requiereConsultaOficial = p.externa
-          console.log(lineaPoliticaFuentes(p, entrada, 'acervo'))
         }
       }
       // La asistencia siempre se vuelve a consultar con su periodo (nuevo o
@@ -3587,6 +3593,7 @@ ${partes.claves}` : partes.reactivos
               heredado,
             })
             curricularDelTurno = curricularServidor
+            precargarTextoDelPrograma(supabaseRAG, curricularServidor.contextoCurricular)
             // Transparencia: solo si el servidor corrige algo del borrador que se
             // ajusta por una inconsistencia comprobada (no en cada turno).
             if (cambioProgramacion === 'fechas_sin_respaldo') avisosDelServidor.push(resultadoGeneracion.programacion === 'pendiente'
@@ -4372,8 +4379,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           try {
             const alcance = alcanceDeInstruccion(ajusteDelTurno.instruccion)
             let textoModelo = textoBorradorAcumulado
+            let cotejoAjuste: CotejoCurricular | null = null
             if (mencionaCurricular(ajusteDelTurno.instruccion) && curricularDelTurno) {
-              const completado = completarBorradorCurricular({ textoModelo, curricular: curricularDelTurno, textosDocente: [ajusteDelTurno.instruccion] })
+              cotejoAjuste = await cotejarBorrador(textoModelo)
+              const completado = completarBorradorCurricular({ textoModelo, curricular: curricularDelTurno, textosDocente: [ajusteDelTurno.instruccion], cotejo: cotejoAjuste })
               if (completado) textoModelo = completado.textoParaVistaPrevia
             }
             const formatoAjuste = ajusteDelTurno.formato ?? ajusteDelTurno.formatoHeredado ?? null
@@ -4381,6 +4390,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
             if (ajustado) {
               controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(ajustado.textoFinal, 'utf-8').toString('base64')}]]`))
               textoBorradorAcumulado = ajustado.textoFinal
+              if (cotejoAjuste) fuenteCotejoDelTurno = fuenteDeCotejo(cotejoAjuste, ajustado.textoFinal, new Date().toISOString())
               await registrarAjuste(supabaseUser!, ajusteDelTurno.conversacionId, { planeacionId: ajusteDelTurno.base.planeacion.id, versionBase: ajusteDelTurno.base.numero, grupoId: ajusteDelTurno.base.planeacion.grupo_id, huella: huellaBorrador(ajustado.textoFinal), formatoSolicitado: formatoAjuste })
               console.log(`[PLANEACION_AJUSTE] cambios=${ajustado.cambios.length} restauradas=${ajustado.restauradas.length} verificado=${ajustado.verificado}`)
             }
@@ -4389,9 +4399,11 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           }
         } else if (esTurnoDeBorradorPlaneacion && sesion?.grupo_activo_id && curricularDelTurno) {
           try {
+            const cotejo = await cotejarBorrador(textoBorradorAcumulado)
             const completado = completarBorradorCurricular({
               textoModelo: textoBorradorAcumulado,
               curricular: curricularDelTurno,
+              cotejo,
               textosDocente: [...historialMensajes.filter((h) => h.role === 'user').map((h) => h.content), esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) ?? '' : String(mensaje ?? '')],
             })
             if (completado) {
@@ -4407,6 +4419,8 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
               const textoFinalTurno = heredado ?? completado.textoFinal
               controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(textoFinalTurno, 'utf-8').toString('base64')}]]`))
               textoBorradorAcumulado = completado.textoParaVistaPrevia
+              // Referencia curricular comprobada por el servidor, anclada en el texto final del turno.
+              if (cotejo) fuenteCotejoDelTurno = fuenteDeCotejo(cotejo, textoFinalTurno, new Date().toISOString())
               console.log(`[PLANEACION_GENERAR] seccionCurricular=${!!completado.identidad} contenidosDelCatalogo=${completado.identidad?.contenidos.length ?? 0}`)
             }
           } catch (e) {
@@ -4737,6 +4751,8 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           const heredadas = deLaBase ? (procedenciaParaContenido([{ procedencia: deLaBase, texto: ajusteDelTurno.base.contenido, delTurno: false }], textoBorradorAcumulado)?.fuentes ?? []).filter(conEvidencia) : []
           if (heredadas.length) fuentesDelTurno = [...fuentesDelTurno.filter((f) => !conEvidencia(f)), ...combinarFuentes(fuentesDelTurno.filter(conEvidencia), heredadas).fuentes]
         }
+        // Cotejo documental del borrador (servidor): no depende de una cita del modelo.
+        if (!edicionDescartada && fuenteCotejoDelTurno) incorporarEvidencia([fuenteCotejoDelTurno], evidenciaDelTurno())
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcarFuentesDelTurno(fuentesDelTurno)))
         if (!edicionDescartada) { const marcaCalidad = marcarCalidadDelTurno(fuentesDelTurno, textoEntregado); if (marcaCalidad) controller.enqueue(encoder.encode(marcaCalidad)) }
         if (presentacionDelTurno && userId) {

@@ -54,6 +54,7 @@ CONTENIDOS Y PDA — "contextoCurricularPlaneacion" (en "CONTEXTO REAL PARA GENE
 - "referenciasDocente" y cualquier contenido o PDA que el maestro haya indicado expresamente: inclúyelos en "Contenidos:" o "PDA:" tal como los escribió, aunque no estén en el catálogo, sin cambiarles una palabra; nunca los sustituyas por uno del catálogo.
 - Si "disponible" es false (no hay catálogo para este grupo): pon en "Contenidos:" y "PDA:" los que propongas; el sistema los mostrará como propuesta no verificada.
 - Solo si "estadoVerificacion" es "oficial_vigente" puedes llamarlos oficiales; en cualquier otro caso NUNCA escribas, en ninguna parte del borrador, que los contenidos o PDA son de la SEP, oficiales, validados o confirmados (el catálogo de la app está pendiente de validación oficial).
+- Tampoco afirmes ni niegues que los contenidos o PDA se cotejaron o compararon con un programa o documento oficial: el sistema comprueba su texto contra el programa oficial y lo indica en esa misma sección.
 - Nunca escribas identificadores, códigos ni claves técnicas en el borrador. En una corrección, si en tu turno anterior ves una sección "📌 CONTENIDOS Y PDA", no la copies: la vuelve a agregar el sistema.
 - Los contenidos y PDA sirven de base: las actividades deben ser creativas, contextualizadas al grupo y pedagógicamente sólidas, sin copiar el catálogo como actividad.
 

@@ -49,7 +49,8 @@ import { ajusteDelBorrador, ETIQUETA_AJUSTE, MENSAJE_AJUSTE_SIN_APROBACION } fro
 import { generarYGuardarHojaSeguimiento } from '../seguimiento/generarYGuardarHoja'
 import { CAMPOS_FORMATIVOS, CANTIDAD_INDICADORES_HOJA, type IndicadorProyecto } from '../seguimiento/tipos'
 import { ejecutarHerramientaDocumento } from '../documentGen/herramientas'
-import { origenDelBorrador, procedenciaParaContenido, sellarProcedenciaVersion } from './procedenciaPlaneacion'
+import { origenDelBorrador, procedenciaParaContenido, sellarProcedenciaVersion, type OrigenProcedencia } from './procedenciaPlaneacion'
+import { cotejoCorresponde, fuenteDeCotejo } from './cotejoCurricular'
 import { perfilConGrupoAcademico } from '../documentGen/encabezadoDocumento'
 import type { Planeacion } from './tipos'
 import { compatibilidadDestino, destinoDelBorrador, destinoDelLinaje, identidadDelGrupo, mensajeDestinoNoVinculable } from './destinoAcademico'
@@ -488,7 +489,7 @@ export async function aprobarBorradorPlaneacion(
     // catálogo del grupo recargado (RLS) — ver curricularAprobacion.ts.
     // Sin IA; si falla, nada se marca como verificado y se sigue.
     const textosDocente = [...historial.filter((h) => h.role === 'user').map((h) => h.content), mensajeDocente]
-    const curricular = await resolverCurricularAprobacion(sb, sesion.grupo_activo_id, seleccion.contenido, resumen, textosDocente)
+    const curricular = await resolverCurricularAprobacion(sb, sesion.grupo_activo_id, seleccion.contenido, resumen, textosDocente, servidor)
 
     // Periodo de evaluación: regla compartida con la creación manual de
     // proyectos y el historial (periodoProyecto.ts) — el único periodo del
@@ -659,7 +660,11 @@ export async function aprobarBorradorPlaneacion(
     if (!persistido) {
       canonico = { trazabilidad: curricular.trazabilidad, textoDefinitivo: curricular.textoDefinitivo }
     } else if (esTrazabilidadCanonica(trazabilidadPersistida)) {
-      canonico = { trazabilidad: trazabilidadPersistida, textoDefinitivo: textoDefinitivoConIdentidad(seleccion.contenido, identidadDesdeTrazabilidad(trazabilidadPersistida)) }
+      // El cotejo nunca se lee de la fila (modificable): el de esta solicitud,
+      // solo si se hizo sobre los mismos textos.
+      const persistida = identidadDesdeTrazabilidad(trazabilidadPersistida)
+      const cotejo = persistida && cotejoCorresponde(curricular.identidad?.cotejo, [...persistida.contenidos, ...persistida.pda]) ? curricular.identidad!.cotejo! : null
+      canonico = { trazabilidad: trazabilidadPersistida, textoDefinitivo: textoDefinitivoConIdentidad(seleccion.contenido, persistida && cotejo ? { ...persistida, cotejo } : persistida) }
     } else {
       const listas = listasCurriculares(resumen, curricular)
       const coincide = trazabilidadPersistida == null
@@ -672,7 +677,11 @@ export async function aprobarBorradorPlaneacion(
     // borrador, solo la que corresponde a ese texto): anexo de sus archivos y
     // snapshot sellado de la versión 1 al publicarla.
     const origenBorrador = canonico ? await origenDelBorrador(sb, sesion.docente_id, clave) : null
-    const procedencia = canonico && origenBorrador ? procedenciaParaContenido([origenBorrador], canonico.textoDefinitivo) : null
+    // Más el cotejo documental que el servidor acaba de hacer (sin depender de
+    // que el turno o el modelo lo trajeran): sus anclas, sobre este mismo texto.
+    const fuenteCotejo = canonico ? fuenteDeCotejo(curricular.identidad?.cotejo ?? { estado: 'no_disponible', motivo: null, documento: null, elementos: [] }, canonico.textoDefinitivo, new Date().toISOString()) : null
+    const origenes = [origenBorrador, fuenteCotejo && canonico ? { procedencia: { fuentes: [fuenteCotejo], calidad: null }, texto: canonico.textoDefinitivo, delTurno: false } : null].filter((o): o is OrigenProcedencia => !!o)
+    const procedencia = canonico && origenes.length ? procedenciaParaContenido(origenes, canonico.textoDefinitivo) : null
 
     // Fase 3: proyectos_seguimiento del proyecto de ESTA planeación
     // (planeacion_proyecto_id, único) — nunca por nombre y fechas.
