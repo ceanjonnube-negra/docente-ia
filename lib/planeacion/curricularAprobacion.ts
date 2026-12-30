@@ -25,8 +25,7 @@ import { cargarCandidatosCurricularesGrupo, normalizarTexto, type CandidatoCurri
 import { reconocerCandidatosPorTexto, type EntradaCurricular } from './validarSeleccionCurricularPlaneacion'
 import { construirIdentidadCurricularVisible, elementosDeGrupoEnSeccion, normalizarSeccionCurricular, ETIQUETA_PDA_DE_REFERENCIA, type IdentidadCurricularVisible } from './identidadCurricularVisibleBorrador'
 import { clasificarNoReconocidas, entradasCurricularesDelResumen } from './completarBorradorCurricular'
-import { elementosDeCandidatos, registroDeCotejo, type CotejoCurricular, type ElementoCurricular } from './cotejoCurricular'
-import { cotejarSeleccionCurricular, type ContextoCotejo } from './cotejoCurricularServidor'
+import { elementosDeCandidatos, registroDeCotejo, type Cotejador, type CotejoCurricular, type ElementoCurricular } from './cotejoCurricular'
 
 // Trazabilidad guardada en planeacion_proyectos.evaluacion.trazabilidad_curricular.
 // Conserva los nombres de los registros anteriores (programaAnaliticoId,
@@ -76,7 +75,7 @@ export type CurricularAprobado = {
   cicloEscolarGrupo: string | null
   // Elementos del catálogo aprobados (con sus identificadores), los títulos de
   // su catálogo y su contexto: lo que se coteja contra el programa oficial.
-  cotejable?: { elementos: ElementoCurricular[]; titulosCatalogo: string[]; contexto: ContextoCotejo | null }
+  cotejable?: { elementos: ElementoCurricular[]; titulosCatalogo: string[]; contexto: { nivelEducativo: string | null; curriculoFaseClave: string | null } | null }
 }
 
 // PDA que el docente vio en la última sección curricular del borrador
@@ -161,8 +160,8 @@ export async function resolverCurricularAprobacion(
   contenidoBorrador: string,
   resumen: Pick<ResumenBorrador, 'contenidos' | 'pda'>,
   textosDocente: string[],
-  // Cliente de servidor: coteja los contenidos y PDA con el programa oficial.
-  servidor: SupabaseClient | null = null
+  // Cotejador del servidor (cotejadorDeServidor): coteja contenidos y PDA con el programa oficial.
+  cotejar: Cotejador | null = null
 ): Promise<CurricularAprobado> {
   let carga: CargaCurricularGrupo | { ok: false; motivo: string }
   try {
@@ -172,9 +171,9 @@ export async function resolverCurricularAprobacion(
     carga = { ok: false, motivo: 'CARGA_FALLIDA' }
   }
   const decidido = decidirCurricularAprobacion(carga, grupoId, contenidoBorrador, resumen, textosDocente)
-  if (!servidor || !decidido.identidad || !decidido.cotejable?.elementos.length) return decidido
+  if (!cotejar || !decidido.identidad || !decidido.cotejable?.elementos.length) return decidido
   const { elementos, titulosCatalogo, contexto } = decidido.cotejable
-  return conCotejo(decidido, contenidoBorrador, await cotejarSeleccionCurricular(servidor, contexto, elementos, titulosCatalogo))
+  return conCotejo(decidido, contenidoBorrador, await cotejar(contexto, elementos, titulosCatalogo))
 }
 
 // Periodo de evaluación de la planeación: el ÚNICO periodo del ciclo del

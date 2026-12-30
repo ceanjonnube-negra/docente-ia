@@ -23,7 +23,7 @@ import { esBorradorPlaneacion, esConfirmacionDePlaneacionGuardada, PREFIJO_VERSI
 import { detectarAprobarPlaneacion } from './detectarAprobarPlaneacion'
 import { documentoDeEdicion, instruccionDeEdicion } from '../asistente/documentos'
 import { CAMPOS_FORMATIVOS_VALIDOS, MENSAJE_NO_PERSISTIDO, construirProyecto, estructuraDeVersion, hojaEntregable, leerHoja, resolverIdentidadBorrador, type HojaAprobacion } from './aprobarBorrador'
-import { fuenteDeCotejo } from './cotejoCurricular'
+import { cotejadorDeServidor, fuenteDeCotejo } from './cotejoCurricularServidor'
 import { normalizarTexto } from './resolverCurricularPlaneacion'
 import { resolverCurricularAprobacion, type CurricularAprobado, type TrazabilidadCurricularAprobada } from './curricularAprobacion'
 import { validarContenidoBorrador } from './validarContenidoBorrador'
@@ -145,7 +145,7 @@ async function curricularDeVersion(sb: SupabaseClient, grupoId: string, base: Ba
   if (iguales(resumen.contenidos, p?.contenidos) && iguales(resumen.pda, p?.pda) && iguales(resumen.camposFormativos, p?.campos_formativos)) {
     return { identidad: null, trazabilidad: base.trazabilidad as TrazabilidadCurricularAprobada, textoDefinitivo: cuerpo, cicloEscolarGrupo: null }
   }
-  return resolverCurricularAprobacion(sb, grupoId, contenido, resumen, textosDocente, servidor)
+  return resolverCurricularAprobacion(sb, grupoId, contenido, resumen, textosDocente, servidor ? cotejadorDeServidor(servidor) : null)
 }
 
 // null: el borrador vigente no es un ajuste (sigue la primera aprobación).

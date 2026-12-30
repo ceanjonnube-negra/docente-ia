@@ -17,10 +17,15 @@
 // curricular (contrato FuenteAcervo, autoridad 'curricular'): no depende de que
 // el modelo emita una cita y no respalda las demás afirmaciones de la planeación.
 
-import { normalizarParaPasajes } from '../asistente/fuentesExternas'
-import { normalizarRenglon, renglonesDe } from '../acervo/anclas'
-import type { FuenteAcervo } from '../asistente/fuentesConfirmadas'
+// Sin dependencias de servidor: este módulo también llega al cliente (por la
+// identidad visible y la aprobación curricular). La fuente con anclas se arma
+// en cotejoCurricularServidor.ts.
+import { sinAcentos } from '../vigilancia/prefiltro'
 import type { CandidatoCurricularPlaneacion } from './resolverCurricularPlaneacion'
+
+// La misma normalización de pasajes del verificador de fuentes externas
+// (normalizarParaPasajes): sin acentos, mayúsculas ni puntuación, con bordes.
+const normalizarParaPasajes = (t: string) => ` ${sinAcentos(t).replace(/[^a-z0-9]+/g, ' ').trim()} `
 
 // Elemento curricular resuelto por el catálogo: su identificador y su texto
 // oficial (el título del contenido, nunca el contextualizado por el docente).
@@ -107,6 +112,8 @@ export function resultadoDeCotejo(documento: DocumentoCotejo, elementos: Element
   const estado = !elementos.length ? 'no_disponible' : n === elementos.length ? 'completo' : n > 0 ? 'parcial' : 'sin_coincidencia'
   return { estado, motivo: elementos.length ? null : 'sin_elementos', documento, elementos }
 }
+// Cotejador inyectado (servidor): contexto, elementos y títulos del catálogo.
+export type Cotejador = (contexto: { nivelEducativo: string | null; curriculoFaseClave: string | null } | null, elementos: ElementoCurricular[], titulosCatalogo: string[]) => Promise<CotejoCurricular>
 export const cotejoNoDisponible = (motivo: MotivoCotejoNoDisponible, documento: DocumentoCotejo | null = null): CotejoCurricular => ({ estado: 'no_disponible', motivo, documento, elementos: [] })
 
 // ¿El cotejo describe exactamente estos textos? (p. ej. al reconstruir una
@@ -146,26 +153,6 @@ export function renglonesDeCotejo(c: CotejoCurricular): string[] {
       ? [`Cotejo documental: parcial — ${n} de ${c.elementos.length} contenidos y PDA tienen texto idéntico en «${d.titulo}»${paginas(c.elementos)}.`, ...noCotejados(c.elementos)]
       : [`Cotejo documental: sin coincidencia — ningún contenido o PDA tiene texto idéntico en «${d.titulo}».`]
   return [...lineas, `Vigencia normativa del documento: ${d.vigencia === 'vigente' ? 'vigente' : `no acreditada (${d.vigenciaTexto})`}.`, 'El cotejo comprueba solo el texto de estos contenidos y PDA; no respalda las demás afirmaciones de la planeación.']
-}
-
-// Fuente de referencia curricular del cotejo: anclas SOLO en los renglones de
-// los elementos cotejados («- texto», únicos en el texto final). Sin anclas, no
-// hay fuente que presentar.
-const NOTA_MAX = 160
-export function fuenteDeCotejo(c: CotejoCurricular, textoFinal: string, consultadoEn: string): FuenteAcervo | null {
-  const d = c.documento
-  if (!d || (c.estado !== 'completo' && c.estado !== 'parcial')) return null
-  const renglones = renglonesDe(textoFinal)
-  const anclas = [...new Set(c.elementos.filter((e) => e.estado === 'cotejado').flatMap((e) => {
-    const visible = normalizarRenglon(`- ${e.texto}`)
-    const iguales = renglones.filter((r) => r.visible === visible)
-    return iguales.length === 1 && iguales[0].huella ? [iguales[0].huella] : []
-  }))].slice(0, 12)
-  if (!anclas.length) return null
-  const n = c.elementos.filter((e) => e.estado === 'cotejado').length
-  const pagina = Math.min(...c.elementos.filter((e) => e.estado === 'cotejado' && e.pagina !== null).map((e) => e.pagina!))
-  const nota = `Cotejo documental ${c.estado}: ${n} de ${c.elementos.length} contenidos y PDA con texto idéntico · vigencia ${d.vigencia === 'vigente' ? 'vigente' : 'no acreditada'}`.slice(0, NOTA_MAX)
-  return { tipo: 'acervo', identidad: d.identidad, autoridad: 'curricular', titulo: d.titulo, url: d.url, pagina: Number.isFinite(pagina) ? pagina : null, ciclo: null, edicionAnterior: false, nota, consultadoEn, anclas }
 }
 
 // Registro (trazabilidad de la aprobación): qué se cotejó, contra qué versión

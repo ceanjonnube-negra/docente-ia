@@ -50,7 +50,8 @@ import { generarYGuardarHojaSeguimiento } from '../seguimiento/generarYGuardarHo
 import { CAMPOS_FORMATIVOS, CANTIDAD_INDICADORES_HOJA, type IndicadorProyecto } from '../seguimiento/tipos'
 import { ejecutarHerramientaDocumento } from '../documentGen/herramientas'
 import { origenDelBorrador, procedenciaParaContenido, sellarProcedenciaVersion, type OrigenProcedencia } from './procedenciaPlaneacion'
-import { cotejoCorresponde, fuenteDeCotejo } from './cotejoCurricular'
+import { cotejoCorresponde } from './cotejoCurricular'
+import { cotejadorDeServidor, fuenteDeCotejo } from './cotejoCurricularServidor'
 import { perfilConGrupoAcademico } from '../documentGen/encabezadoDocumento'
 import type { Planeacion } from './tipos'
 import { compatibilidadDestino, destinoDelBorrador, destinoDelLinaje, identidadDelGrupo, mensajeDestinoNoVinculable } from './destinoAcademico'
@@ -489,7 +490,7 @@ export async function aprobarBorradorPlaneacion(
     // catálogo del grupo recargado (RLS) — ver curricularAprobacion.ts.
     // Sin IA; si falla, nada se marca como verificado y se sigue.
     const textosDocente = [...historial.filter((h) => h.role === 'user').map((h) => h.content), mensajeDocente]
-    const curricular = await resolverCurricularAprobacion(sb, sesion.grupo_activo_id, seleccion.contenido, resumen, textosDocente, servidor)
+    const curricular = await resolverCurricularAprobacion(sb, sesion.grupo_activo_id, seleccion.contenido, resumen, textosDocente, servidor ? cotejadorDeServidor(servidor) : null)
 
     // Periodo de evaluación: regla compartida con la creación manual de
     // proyectos y el historial (periodoProyecto.ts) — el único periodo del

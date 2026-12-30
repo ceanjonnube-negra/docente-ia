@@ -12,7 +12,9 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { almacenServidor } from '../vigilancia/canonicoServidor'
 import type { AlmacenCanonico } from '../vigilancia/textoCanonico'
 import { catalogoReferencias, textoCanonicoDeReferencia, vigenciaLegible, type DocumentoReferencia } from '../vigilancia/referencias/consulta'
-import { cotejarTexto, cotejoNoDisponible, resultadoDeCotejo, type CotejoCurricular, type ElementoCurricular } from './cotejoCurricular'
+import { normalizarRenglon, renglonesDe } from '../acervo/anclas'
+import type { FuenteAcervo } from '../asistente/fuentesConfirmadas'
+import { cotejarTexto, cotejoNoDisponible, resultadoDeCotejo, type Cotejador, type CotejoCurricular, type ElementoCurricular } from './cotejoCurricular'
 
 // Contexto curricular ya resuelto: nivel y clave de fase («fase_4»).
 export type ContextoCotejo = { nivelEducativo: string | null; curriculoFaseClave: string | null }
@@ -58,3 +60,26 @@ export function precargarTextoDelPrograma(servidor: SupabaseClient, contexto: Co
   if (!contexto) return
   void catalogoReferencias(servidor).then((docs) => { const d = programaDeFase(docs, contexto); return d ? textoCanonicoDeReferencia(almacenServidor(servidor, false), d) : null }).catch(() => null)
 }
+
+// Fuente de referencia curricular del cotejo: anclas SOLO en los renglones de
+// los elementos cotejados («- texto», únicos en el texto final). Sin anclas, no
+// hay fuente que presentar.
+const NOTA_MAX = 160
+export function fuenteDeCotejo(c: CotejoCurricular, textoFinal: string, consultadoEn: string): FuenteAcervo | null {
+  const d = c.documento
+  if (!d || (c.estado !== 'completo' && c.estado !== 'parcial')) return null
+  const renglones = renglonesDe(textoFinal)
+  const anclas = [...new Set(c.elementos.filter((e) => e.estado === 'cotejado').flatMap((e) => {
+    const visible = normalizarRenglon(`- ${e.texto}`)
+    const iguales = renglones.filter((r) => r.visible === visible)
+    return iguales.length === 1 && iguales[0].huella ? [iguales[0].huella] : []
+  }))].slice(0, 12)
+  if (!anclas.length) return null
+  const n = c.elementos.filter((e) => e.estado === 'cotejado').length
+  const pagina = Math.min(...c.elementos.filter((e) => e.estado === 'cotejado' && e.pagina !== null).map((e) => e.pagina!))
+  const nota = `Cotejo documental ${c.estado}: ${n} de ${c.elementos.length} contenidos y PDA con texto idéntico · vigencia ${d.vigencia === 'vigente' ? 'vigente' : 'no acreditada'}`.slice(0, NOTA_MAX)
+  return { tipo: 'acervo', identidad: d.identidad, autoridad: 'curricular', titulo: d.titulo, url: d.url, pagina: Number.isFinite(pagina) ? pagina : null, ciclo: null, edicionAnterior: false, nota, consultadoEn, anclas }
+}
+
+// Cotejador para la aprobación (inyectado: curricularAprobacion.ts no importa servidor).
+export const cotejadorDeServidor = (servidor: SupabaseClient): Cotejador => (contexto, elementos, titulos) => cotejarSeleccionCurricular(servidor, contexto, elementos, titulos)
