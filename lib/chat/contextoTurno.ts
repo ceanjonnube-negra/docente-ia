@@ -33,7 +33,7 @@ export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: 
 // que aparezca escrita en el texto generado).
 // residuales: defectos objetivos del material DEFINITIVO (después de todas las
 // reparaciones), calculados por la ruta; se guardan con el mensaje.
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; comentario?: string | null; aclaracionVersion?: AclaracionVersionTurno | null; aclaracionDocumento?: AclaracionDocumentoTurno | null; identidad?: IdentidadTurno }
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; comentario?: string | null; aclaracionVersion?: AclaracionVersionTurno | null; aclaracionDocumento?: AclaracionDocumentoTurno | null; precondicion?: (() => Promise<boolean>) | null; identidad?: IdentidadTurno }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -107,11 +107,25 @@ export function diferirComentarioAlTurno(comentario: string | null): boolean {
 }
 
 // Aclaración sobre cuál documento (resolución documental del servidor).
-export type AclaracionDocumentoTurno = { instruccion: string; opciones: { fuente: 'conversacion' | 'planeacion'; id: string; titulo: string }[] }
+// Forma única del contrato (resolucionDocumental): aclaración de documento o de
+// la parte a editar (operación pendiente).
+export type { AclaracionDocumentoTurno } from './resolucionDocumental'
+import type { AclaracionDocumentoTurno } from './resolucionDocumental'
 export function diferirAclaracionDocumentoAlTurno(aclaracion: AclaracionDocumentoTurno): boolean {
   const contexto = almacen.getStore()
   if (!contexto) return false
   contexto.aclaracionDocumento = aclaracion
+  return true
+}
+
+// Precondición que se evalúa INMEDIATAMENTE antes de persistir el resultado del
+// turno (completar_turno_chat): si ya no se cumple (p. ej. la operación pendiente
+// dejó de estar vigente o el documento cambió), el turno falla sin guardar nada.
+// true si quedó registrada (hay turno duradero).
+export function diferirPrecondicionAlTurno(precondicion: () => Promise<boolean>): boolean {
+  const contexto = almacen.getStore()
+  if (!contexto) return false
+  contexto.precondicion = precondicion
   return true
 }
 

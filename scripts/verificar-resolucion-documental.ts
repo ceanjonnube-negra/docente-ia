@@ -121,6 +121,14 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       if (planeaciones === 'falla') return json({ message: 'timeout' }, 500)
       return json(planeaciones.flatMap((p) => p.claves_versiones.map((c) => ({ planeacion_id: p.id, borrador_clave: c }))))
     }
+    // Copia del turno del servidor (autoridad de una aclaración guardada): el
+    // texto crudo con su marcador, tal como lo escribe completar_turno_chat.
+    if (tabla === 'turnos_chat' && metodo === 'GET') {
+      const id = u.searchParams.get('id')?.replace(/^eq\./, '')
+      const m = historial === 'falla' ? undefined : historial.find((x) => x.id === `${CONV}:turno-${id}`)
+      const t = m ? { id, estado: 'completed', texto_crudo: `${m.texto}${m.contenido.aclaracionDocumento ? `\n\n[[ACLARACION_DOCUMENTO:${Buffer.from(JSON.stringify(m.contenido.aclaracionDocumento), 'utf-8').toString('base64')}]]` : ''}` } : null
+      return json(objeto ? t : t ? [t] : [])
+    }
     if (tabla === 'archivos_generados') { const f = { id: 'archivo', clase: 'conservar', estado: 'activo' }; return json(objeto ? f : [f]) }
     if (tabla === 'perfiles_docentes') { const f = { id: USUARIO, niveles: ['primaria'], nivel: 'primaria', grado: '3', grupo: 'A' }; return json(objeto ? f : [f]) }
     return json(objeto ? null : [])
@@ -212,13 +220,13 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       'E1. Mismo nombre, documentos distintos (sin vínculo): aclaración con opciones cerradas; fuera de un turno duradero, sin opciones que continuar (fail-closed)')
     // La aclaración guardada por el servidor con su último mensaje: la respuesta «1» la continúa.
     const ACL = { instruccion: PEDIDO_REAL, opciones: [{ fuente: 'conversacion', id: 'p3', titulo: '📋 PLANEACIÓN DIDÁCTICA' }, { fuente: 'planeacion', id: 'da000000-0000-4000-8000-000000000003', titulo: 'Guardianes del agua' }] }
-    historial = [...CONVERSACION_REAL, fila('u9', 'usuario', 'Muéstrame la planeación Guardianes del agua', {}, 30), fila('turno-acl', 'asistente', 'Encontré más de un documento que coincide.', { aclaracionDocumento: ACL }, 31)]
+    historial = [...CONVERSACION_REAL, fila('u9', 'usuario', 'Muéstrame la planeación Guardianes del agua', {}, 30), fila('turno-00000000-0000-4000-8000-0000000000a1', 'asistente', 'Encontré más de un documento que coincide.', { aclaracionDocumento: ACL }, 31)]
     nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'consulta', version_objetivo: 'primera', mostrar_version: true, documento_referido: { tipo: 'planeacion', nombre: 'Guardianes del agua', ordinal: null } })]
     const r2 = await enviar('1', ACTIVA)
     const aNivel0 = JSON.stringify(llamadas[0]?.messages ?? [])
     verificar(registro.some((l) => l.startsWith('[DOCUMENTO] aclaración continuada · fuente=conversacion opcion=1/2')) && aNivel0.includes('sin modificarla ni restaurarla') && r2.crudo.includes('[[CONSULTA_VERSION:p1]]') && sinEscrituras(),
       'E2. Respuesta «1» a la aclaración guardada: el servidor la toma de su copia canónica y atiende la instrucción ORIGINAL sobre el elegido')
-    historial = [...CONVERSACION_REAL, fila('turno-acl2', 'asistente', 'Encontré más de un documento que coincide.', { aclaracionDocumento: { ...ACL, opciones: [{ ...ACL.opciones[0], id: 'no-existe' }, ACL.opciones[1]] } }, 31)]
+    historial = [...CONVERSACION_REAL, fila('turno-00000000-0000-4000-8000-0000000000a2', 'asistente', 'Encontré más de un documento que coincide.', { aclaracionDocumento: { ...ACL, opciones: [{ ...ACL.opciones[0], id: 'no-existe' }, ACL.opciones[1]] } }, 31)]
     nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'consulta', mostrar_version: true })]
     const r3 = await enviar('1', ACTIVA)
     verificar(!r3.crudo.includes('CONSULTA_VERSION') && /No encontré|No pude/.test(r3.texto) && sinEscrituras(),
@@ -306,14 +314,16 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     verificar(/más de un documento/.test(r.texto) && /1\. «CITATORIO A REUNIÓN»/.test(r.texto) && /2\. «CITATORIO POR CONDUCTA»/.test(r.texto) && r.generaciones.length === 0 && sinEscrituras(),
       'J1. «Corrige el citatorio» con dos citatorios: aclaración con ambos títulos, sin IA ni cambios (nunca edita el examen)')
     const ACL = { instruccion: 'Muéstrame el citatorio', opciones: [{ fuente: 'conversacion', id: 'ca', titulo: '📄 CITATORIO A REUNIÓN' }, { fuente: 'conversacion', id: 'cb', titulo: '📄 CITATORIO POR CONDUCTA' }] }
-    historial = [...DOS, fila('u3', 'usuario', 'Muéstrame el citatorio', {}, 6), fila('turno-acl', 'asistente', 'Encontré más de un documento que coincide. ¿Cuál de ellos?', { aclaracionDocumento: ACL }, 7)]
+    historial = [...DOS, fila('u3', 'usuario', 'Muéstrame el citatorio', {}, 6), fila('turno-00000000-0000-4000-8000-0000000000a1', 'asistente', 'Encontré más de un documento que coincide. ¿Cuál de ellos?', { aclaracionDocumento: ACL }, 7)]
     nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'consulta', mostrar_version: true, ...referido('citatorio') })]
     const r2 = await enviar('El segundo', EXAMEN_ACTIVO)
     nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'consulta', mostrar_version: true, ...referido('citatorio') })]
     const r3 = await enviar('El de la conducta', EXAMEN_ACTIVO)
-    const r4 = await enviar('mmm', EXAMEN_ACTIVO)
-    verificar(r2.crudo.includes('[[CONSULTA_VERSION:cb]]') && r3.crudo.includes('[[CONSULTA_VERSION:cb]]') && /¿Cuál de ellos\?/.test(r4.texto) && r4.nivel0 === 0 && !r4.crudo.includes('CONSULTA_VERSION'),
-      'J2. Continuación en el servidor: «El segundo» y una palabra del título eligen ese citatorio; una respuesta que no elige repite la pregunta (sin IA)')
+    const r4 = await enviar('El de reunión o el de conducta', EXAMEN_ACTIVO)
+    nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'sin_relacion', respuesta_aclaracion: 'duda' })]
+    const r5 = await enviar('mmm', EXAMEN_ACTIVO)
+    verificar(r2.crudo.includes('[[CONSULTA_VERSION:cb]]') && r3.crudo.includes('[[CONSULTA_VERSION:cb]]') && /¿Cuál de ellos\?/.test(r4.texto) && r4.nivel0 === 0 && !r4.crudo.includes('CONSULTA_VERSION') && /¿Cuál de ellos\?/.test(r5.texto) && r5.nivel0 === 1 && !r5.crudo.includes('CONSULTA_VERSION'),
+      'J2. Continuación en el servidor: «El segundo» y una palabra del título eligen ese citatorio; una respuesta que señala ambos repite la pregunta (sin IA); una duda la interpreta Nivel0 y repite la pregunta')
   }
   // K. Ordinales por orden de aparición en la conversación (historial completo).
   {

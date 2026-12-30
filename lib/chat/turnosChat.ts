@@ -318,6 +318,11 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
       await fallar('error_persistencia', crudo, 'borrador de ajuste sin texto final')
       return marcadorTurno({ estado: 'fallido', requestId, turnoId, codigoError: 'error_persistencia' })
     }
+    // Vigencia inmediatamente antes de persistir (operación pendiente continuada).
+    if (contexto.precondicion && !(await contexto.precondicion().catch(() => false))) {
+      await fallar('error_persistencia', crudo, 'precondición del turno no vigente')
+      return protocolo === 1 ? marcadorTurno({ estado: 'fallido', requestId, turnoId, codigoError: 'error_persistencia' }) : null
+    }
     const completarCon = (c: typeof contenido) => servidorTurnos.rpc('completar_turno_chat', {
       p_turno_id: turnoId,
       p_ejecucion_id: ejecucionId,

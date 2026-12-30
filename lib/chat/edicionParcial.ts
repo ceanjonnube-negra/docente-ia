@@ -20,7 +20,7 @@
 // edición completa); dependencia no comprobable → documento vigente intacto.
 
 import { aplicarParches, conservaFuera, huellaDe, validarParches, type Parche, type Rango } from './parches'
-import { type ResolucionPuntaje, racionalDeLectura, cocienteRacional as cocienteRacionalExacto, type SolicitudPuntaje, lineaPuntajeCanonico, modeloDePuntaje, resolverSolicitudPuntaje, valorDeRacional, cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, renglonesDeSolucion, sonIncisosAbiertos, tramosDeReactivos, finEditable, idDeReactivo, idEnVista, leerIdReactivo, esIdReactivo, esIdClave, numeroUnicoEnDocumento, corresponderReactivos, type Reactivo } from '../verificacion/reactivos'
+import { type ResolucionPuntaje, racionalDeLectura, cocienteRacional as cocienteRacionalExacto, type SolicitudPuntaje, lineaPuntajeCanonico, modeloDePuntaje, resolverSolicitudPuntaje, valorDeRacional, cifraDe, coherenciaDelMaterial, escribirRacional, escribirTotalRacional, productoRacional, valorPuntajeRacional, separadorDecimal, type Racional, iguales as iguales_, racional, esTituloDeSeccion, escribirCifra, estructuraDe, evaluarPuntaje, evaluarReactivo, lecturaPuntaje, referenciasEstructurales, seccionDePuntaje, textoNormal, TOTAL_PUNTAJE, zonasDeReactivos, renglonesDeSolucion, sonIncisosAbiertos, tramosDeReactivos, finEditable, idDeReactivo, idEnVista, leerIdReactivo, esIdReactivo, esIdClave, numeroUnicoEnDocumento, corresponderReactivos, mismoTitulo, operacionDe, type Reactivo } from '../verificacion/reactivos'
 import { corregirClave, reescribirClave } from '../verificacion/correccion'
 import { criterioDeDefecto, JERARQUIA_INSTRUCCIONES } from '../verificacion/criterios'
 import { aceptarReparacion, dependenciaDeSustitucion, llamarModeloReparacion, MODELO_REPARACION, opcionesSolicitadas, repararReactivoProgramatico, residualesDe, type DefectoReparable, type ResultadoReparacion } from '../verificacion/reparacion'
@@ -48,6 +48,11 @@ export type Unidad = Rango & {
   // se repite en otra sección).
   numero?: number
   ambito?: number
+  // Identidad INTERNA del reactivo en este snapshot (ámbito.número) y su forma
+  // visible cuando la estructura la muestra con certeza: pregunta (lleva signo
+  // de interrogación) o ejercicio (operación explícita); null si no lo muestra.
+  reactivoId?: string
+  forma?: 'pregunta' | 'ejercicio' | null
   // Zonas del reactivo (en modo agrupado: el reactivo y su clave al final).
   // La primera es su tramo COMPLETO editable (tramosDeReactivos: tablas,
   // renglones de respuesta, incisos y recuadros incluidos).
@@ -120,7 +125,8 @@ export function mapaDelDocumento(texto: string): MapaDocumento {
     const seccion = seccionDe(r.inicio)
     const contextual = numeroUnicoEnDocumento(e.reactivos, r.numero) ? null : seccion
     const id = idDeReactivo(r.numero, contextual)
-    unidades.push({ id, tipo: 'reactivo', inicio: zs[0].inicio, fin: zs[0].fin, padre: seccion, rotulo: rotuloDe(r.enunciado), numero: r.numero, ambito: r.ambito, zonas: zs, nucleo })
+    const forma = /[¿?]/.test(r.enunciado) ? 'pregunta' as const : operacionDe(r.enunciado) ? 'ejercicio' as const : null
+    unidades.push({ id, tipo: 'reactivo', inicio: zs[0].inicio, fin: zs[0].fin, padre: seccion, rotulo: rotuloDe(r.enunciado), numero: r.numero, ambito: r.ambito, reactivoId: r.id, forma, zonas: zs, nucleo })
     const claves = r.claves.map((c) => ({ inicio: c.inicio, fin: c.fin }))
     if (claves.length) unidades.push({ id: idDeReactivo(r.numero, contextual, true), tipo: 'clave', inicio: claves[0].inicio, fin: claves[0].fin, padre: id, rotulo: rotuloDe(texto.slice(claves[0].inicio, claves[0].fin)), numero: r.numero, ambito: r.ambito, zonas: claves })
   }
@@ -153,7 +159,11 @@ export type Aspecto = 'enunciado' | 'opciones' | 'clave' | 'explicacion'
 // opciones_protegidas: letras de opciones que el docente pidió conservar.
 // opcion / valor_anterior / valor_nuevo: valores explícitos que Nivel0 copió
 // del mensaje (el servidor los valida contra el mensaje y el documento).
-export type CambioSolicitado = { operacion: Operacion; objetivo: string[]; aspecto?: Aspecto | null; aspectos?: Aspecto[] | null; opciones_protegidas?: string[] | null; opcion?: string | null; valor_anterior?: string | null; valor_nuevo?: string | null; destino?: { antesDe?: string; despuesDe?: string } | null; cantidad?: number | null; total?: number | null }
+// Referencia semántica del docente a un elemento (Nivel0, cuando no hay un
+// identificador inequívoco del mapa): número visible, sección que nombró y tipo
+// de elemento. La resuelve el servidor (resolverReferencia).
+export type ReferenciaUnidad = { numero: number | null; seccion: string | null; elemento: 'pregunta' | 'ejercicio' | 'paso' | 'opcion' | 'respuesta' | 'explicacion' | null }
+export type CambioSolicitado = { referencia?: ReferenciaUnidad | null; operacion: Operacion; objetivo: string[]; aspecto?: Aspecto | null; aspectos?: Aspecto[] | null; opciones_protegidas?: string[] | null; opcion?: string | null; valor_anterior?: string | null; valor_nuevo?: string | null; destino?: { antesDe?: string; despuesDe?: string } | null; cantidad?: number | null; total?: number | null }
 // referencia_version_anterior: el pedido se refiere al contenido de una
 // versión ANTERIOR (no la vigente): la generación conserva el historial completo.
 export type AlcanceEdicion = { cambios: CambioSolicitado[]; referencia_version_anterior?: boolean }
@@ -1398,12 +1408,69 @@ function validarEdicion(original: string, final: string, plan: PlanEdicion, frag
 
 // ---------- Mensajes al docente (sin modelo) ----------
 
+// ---------- Referencias semánticas y nombres naturales ----------
+const tituloDeSeccion = (mapa: MapaDocumento, id: string | null) => (mapa.unidades.find((x) => x.id === id)?.rotulo ?? '').replace(/^\(sin título\)\s*/, '').replace(/^[^\p{L}\p{N}]+/u, '').trim()
+// Nombre natural de un reactivo del mapa: su forma (si la estructura la
+// muestra), su número y, si el número se repite, su sección. Nunca un id.
+export function nombreNaturalDeUnidad(u: Unidad, mapa: MapaDocumento): string {
+  const repetido = !!leerIdReactivo(u.id)?.seccion
+  const seccion = tituloDeSeccion(mapa, u.padre)
+  const base = u.forma === 'pregunta' ? `la pregunta ${u.numero}` : u.forma === 'ejercicio' ? `el ejercicio ${u.numero}` : `el número ${u.numero}`
+  return repetido || !u.forma ? `${base}${seccion ? ` de «${seccion}»` : ''}` : base
+}
+// Resumen de los elementos numerados (nunca «N preguntas» cuando hay pasos,
+// ejercicios u otros elementos; por sección si la numeración se reinicia).
+export function resumenDeElementos(mapa: MapaDocumento): string {
+  const reactivos = mapa.unidades.filter((u) => u.tipo === 'reactivo')
+  if (!reactivos.length) return ''
+  // Por sección solo cuando la numeración se reinicia (un número en varias secciones).
+  const secciones = [...new Set(reactivos.map((u) => u.padre))]
+  if (secciones.length > 1 && reactivos.some((u) => leerIdReactivo(u.id)?.seccion)) {
+    const partes = secciones.map((s) => { const propios = reactivos.filter((u) => u.padre === s); return `«${tituloDeSeccion(mapa, s)}» (${propios[0].numero}–${propios[propios.length - 1].numero})` })
+    return ` El documento tiene ${secciones.length} secciones numeradas: ${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}.`
+  }
+  const n = reactivos.length
+  if (reactivos.every((u) => u.forma === 'pregunta')) return ` El documento tiene ${n} ${n === 1 ? 'pregunta' : 'preguntas'}.`
+  if (reactivos.every((u) => u.forma === 'ejercicio')) return ` El documento tiene ${n} ${n === 1 ? 'ejercicio' : 'ejercicios'}.`
+  return ` El documento tiene ${n} ${n === 1 ? 'elemento numerado' : 'elementos numerados'}.`
+}
+// Resolución de una referencia contra el mapa canónico: candidatos con ese
+// número visible, acotados por la sección que nombró el docente (comparación de
+// títulos del lector) y, solo si deja exactamente uno, por el tipo de elemento.
+export type ResolucionReferencia = { tipo: 'unico'; unidad: Unidad } | { tipo: 'ambiguo'; candidatos: Unidad[] } | { tipo: 'ninguno' }
+export function resolverReferencia(mapa: MapaDocumento, ref: ReferenciaUnidad): ResolucionReferencia {
+  let candidatos = mapa.unidades.filter((u) => u.tipo === 'reactivo' && (ref.numero === null || u.numero === ref.numero))
+  if (ref.seccion) candidatos = candidatos.filter((u) => mismoTitulo(ref.seccion!, tituloDeSeccion(mapa, u.padre)))
+  if (ref.numero === null && candidatos.length !== 1) return { tipo: 'ninguno' }
+  if (candidatos.length > 1 && ref.elemento && ['pregunta', 'ejercicio', 'paso'].includes(ref.elemento)) {
+    const porForma = candidatos.filter((u) => (ref.elemento === 'paso' ? u.forma === null : u.forma === ref.elemento))
+    if (porForma.length === 1) candidatos = porForma
+  }
+  return !candidatos.length ? { tipo: 'ninguno' } : candidatos.length === 1 ? { tipo: 'unico', unidad: candidatos[0] } : { tipo: 'ambiguo', candidatos }
+}
+
+// Opción de una operación pendiente que señala el alcance que interpretó Nivel0
+// sobre una respuesta no inequívoca: sus unidades (por identificador o por la
+// referencia: número y sección, sin suponer) intersecadas con los candidatos
+// guardados; vale solo si queda exactamente UNA.
+export function opcionPendienteDeAlcance<T extends { unidad?: string }>(opciones: T[], alcance: AlcanceEdicion | null, texto: string): T | null {
+  if (!alcance || alcance.cambios.length !== 1) return null
+  const c = alcance.cambios[0]
+  const mapa = mapaDelDocumento(texto)
+  const reactivos = mapa.unidades.filter((u) => u.tipo === 'reactivo')
+  const unidades = c.objetivo.length
+    ? c.objetivo.map((id) => { const l = leerIdReactivo(id); return l ? reactivos.find((u) => u.id === idDeReactivo(l.numero, l.seccion)) : undefined }).filter((u): u is Unidad => !!u)
+    : c.referencia ? reactivos.filter((u) => (c.referencia!.numero === null || u.numero === c.referencia!.numero) && (!c.referencia!.seccion || mismoTitulo(c.referencia!.seccion, tituloDeSeccion(mapa, u.padre)))) : []
+  const elegidas = opciones.filter((o) => unidades.some((u) => u.reactivoId === o.unidad))
+  return elegidas.length === 1 ? elegidas[0] : null
+}
+
 const nombreDe = (id: string, mapa: MapaDocumento): string => {
   const r = leerIdReactivo(id)
   if (r) {
-    const s = r.seccion ? mapa.unidades.find((x) => x.id === r.seccion) : undefined
-    const de = s ? ` de «${s.rotulo.replace(/^\(sin título\)\s*/, '')}»` : ''
-    return r.clave ? `la respuesta de la pregunta ${r.numero}${de}` : `la pregunta ${r.numero}${de}`
+    const u = r.seccion ? mapa.unidades.find((x) => x.id === idDeReactivo(r.numero, r.seccion)) : undefined
+    if (u) return r.clave ? `la respuesta de ${nombreNaturalDeUnidad(u, mapa)}` : nombreNaturalDeUnidad(u, mapa)
+    return r.clave ? `la respuesta de la pregunta ${r.numero}` : `la pregunta ${r.numero}`
   }
   const u = mapa.unidades.find((x) => x.id === id)
   const p = id.match(/^S(\d+)\.P(\d+)$/)
@@ -1411,7 +1478,7 @@ const nombreDe = (id: string, mapa: MapaDocumento): string => {
   return u ? `«${u.rotulo.replace(/^\(sin título\)\s*/, '')}»` : 'esa parte'
 }
 export function mensajeDeDecision(d: DecisionEdicion, mapa: MapaDocumento): string | null {
-  const resumen = mapa.reactivos ? ` El documento tiene ${mapa.reactivos} ${mapa.reactivos === 1 ? 'pregunta' : 'preguntas'}.` : ''
+  const resumen = resumenDeElementos(mapa)
   if (d.via === 'aclaracion') {
     switch (d.motivo) {
       case 'alcance_omitido': return `¿Quieres que cambie todo el documento o solo una parte? Si es una parte, dime cuál (por ejemplo, «la pregunta 3» o «las instrucciones»).${resumen}`
@@ -1424,7 +1491,7 @@ export function mensajeDeDecision(d: DecisionEdicion, mapa: MapaDocumento): stri
       case 'restricciones_incompatibles': return `Para corregir el error de ${nombreDe(d.objetivos[0] ?? '', mapa)} habría que cambiar alguna de las opciones que pediste conservar. ¿Cuál de ellas puedo modificar?`
       case 'opcion_protegida_inexistente': return `${nombreDe(d.objetivos[0] ?? '', mapa).replace(/^l/, 'L')} no tiene alguna de las opciones que pediste conservar. ¿Cuáles quieres conservar?`
       case 'actualizar_sin_dependencia': return `¿Qué cambio quieres hacer en el documento? Puedo ajustar la numeración, el puntaje y la escala cuando eliminas, mueves o agregas preguntas, pero necesito saber cuál es ese cambio.${resumen}`
-      case 'identificador_ambiguo': return `Hay más de una pregunta con ese número: ${d.objetivos.map((x) => nombreDe(x, mapa)).join(' y ')}. ¿Cuál quieres cambiar?`
+      case 'identificador_ambiguo': return `Hay más de un elemento con ese número: ${d.objetivos.map((x) => nombreDe(x, mapa)).join(' y ')}. ¿Cuál quieres cambiar?`
       case 'alcance_entre_secciones': return 'Ese cambio toca preguntas de secciones con numeración propia. ¿Lo hacemos por partes? Dime primero qué sección cambio.'
       case 'operacion_por_seccion_no_disponible': return 'En un documento cuya numeración se reinicia en cada sección, por ahora solo puedo corregir, reformular, sustituir o mover preguntas dentro de su sección. ¿Qué cambio de ese tipo quieres hacer?'
       case 'operaciones_combinadas': return 'Ese cambio combina operaciones que se afectan entre sí (por ejemplo, mover y eliminar preguntas a la vez). ¿Lo hacemos en dos pasos? Dime cuál va primero.'

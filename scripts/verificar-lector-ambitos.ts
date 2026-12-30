@@ -139,7 +139,7 @@ const examen = (clave: string, extra = '') => `📝 EXAMEN DE FRACCIONES\nTema: 
   const reflexion = mapa.unidades.find((u) => u.tipo === 'seccion' && u.rotulo.includes('PREGUNTAS DE REFLEXIÓN'))!
   const instrucciones = mapa.unidades.find((u) => u.tipo === 'seccion' && u.rotulo.includes('INSTRUCCIONES'))!
   const ambigua = planificarEdicion(GUARDIANES, { cambios: [{ operacion: 'reformular', objetivo: ['R2'] }] })
-  verificar(ambigua.via === 'aclaracion' && ambigua.motivo === 'identificador_ambiguo' && ambigua.objetivos.length === 2 && /más de una pregunta con ese número/.test(mensajeDeDecision(ambigua, mapa) ?? ''),
+  verificar(ambigua.via === 'aclaracion' && ambigua.motivo === 'identificador_ambiguo' && ambigua.objetivos.length === 2 && /más de un elemento con ese número: el número 2 de «INSTRUCCIONES» y la pregunta 2 de «PREGUNTAS DE REFLEXIÓN»/.test(mensajeDeDecision(ambigua, mapa) ?? ''),
     '6a. «R2» con una pregunta 2 en dos secciones: aclaración con ambas opciones, nunca se elige una')
   const id = idDeReactivo(2, reflexion.id)
   const d = planificarEdicion(GUARDIANES, { cambios: [{ operacion: 'reformular', objetivo: [id] }] })

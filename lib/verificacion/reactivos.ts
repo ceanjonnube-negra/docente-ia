@@ -662,7 +662,7 @@ function formaEvaluable(texto: string, r: Reactivo): boolean {
 // Mismo título de sección (subtítulo de la clave frente al título del ámbito):
 // las palabras de uno contenidas, completas y en orden, en las del otro.
 const palabrasDeTitulo = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
-function mismoTitulo(a: string, b: string): boolean {
+export function mismoTitulo(a: string, b: string): boolean {
   const x = palabrasDeTitulo(a), y = palabrasDeTitulo(b)
   if (!x || !y) return false
   return ` ${y} `.includes(` ${x} `) || ` ${x} `.includes(` ${y} `)

@@ -160,7 +160,9 @@ export function candidatosNombrados(mensajes: MensajeConversacion[], mencion: Me
 // (planeaciones.borrador_clave y planeacion_versiones.borrador_clave:
 // «msg:<conversación>:<mensaje>»).
 export type PlaneacionCandidata = { id: string; nombre: string; claves: string[] }
-export type OpcionDocumento = { fuente: 'conversacion' | 'planeacion'; id: string; titulo: string }
+// unidad: identidad interna (ámbito.número) de un ELEMENTO del documento `id`
+// cuando la aclaración es sobre cuál parte editar (operación pendiente).
+export type OpcionDocumento = { fuente: 'conversacion' | 'planeacion'; id: string; titulo: string; unidad?: string }
 // Máximo de opciones de una aclaración (P3b: todas las coincidencias, sin el tope de 30).
 export const MAX_OPCIONES_DOCUMENTO = 100
 export type ResolucionNombrada =
@@ -222,6 +224,13 @@ export function opcionesParaAclarar(opciones: (OpcionDocumento & { creadoEn?: nu
   try { formato = new Intl.DateTimeFormat('es-MX', { timeZone: zonaHoraria || 'America/Mexico_City', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) } catch { formato = new Intl.DateTimeFormat('es-MX', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) }
   return opciones.map(({ creadoEn, ...o }) => repetidos.has(tituloVisible(o.titulo)) && creadoEn ? { ...o, titulo: `${tituloVisible(o.titulo)} (${formato.format(new Date(creadoEn)).replace(',', '')})`.slice(0, 300) } : { ...o, titulo: o.titulo.slice(0, 300) })
 }
+// Aclaración sobre cuál PARTE de un documento editar (operación pendiente):
+// solo los candidatos reales, por su nombre natural y su sección.
+export const ACLARAR_ELEMENTO = 'Hay más de un elemento que coincide con lo que pediste. ¿Cuál quieres cambiar?'
+export const MENSAJE_ACLARACION_CANCELADA = 'De acuerdo, lo dejo como está. No cambié nada.'
+export const MENSAJE_OPERACION_NO_VIGENTE = 'El documento cambió desde mi pregunta o esa pregunta ya no está vigente, así que no apliqué ningún cambio. Vuelve a pedirme el cambio, por favor.'
+export const PREFIJOS_ACLARACION_SERVIDOR = [ACLARAR_DOCUMENTO_NOMBRADO.slice(0, 40), ACLARAR_ELEMENTO.slice(0, 40)]
 export function textoAclaracionDocumento(opciones: OpcionDocumento[]): string {
+  if (opciones.some((o) => o.unidad)) return `${ACLARAR_ELEMENTO}\n${opciones.map((o, i) => `${i + 1}. ${o.titulo.charAt(0).toUpperCase()}${o.titulo.slice(1)}`).join('\n')}\nResponde con el número de la opción o el nombre de la sección. No cambié nada.`
   return `${ACLARAR_DOCUMENTO_NOMBRADO}\n${opciones.map((o, i) => `${i + 1}. «${tituloVisible(o.titulo)}» (${o.fuente === 'planeacion' ? 'planeación guardada' : 'en esta conversación'})`).join('\n')}`
 }
