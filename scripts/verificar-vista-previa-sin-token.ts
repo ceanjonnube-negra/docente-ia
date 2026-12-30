@@ -35,6 +35,11 @@ const TOKEN_HISTORICO = 'TOKEN-HISTORICO-QUE-NUNCA-SE-REUTILIZA'
 // ---- Supabase falso: Auth por token y PostgREST con RLS por docente ----
 const usuarioPorToken: Record<string, string> = { [TOKEN_A]: DOCENTE_A, [TOKEN_B]: DOCENTE_B }
 const grupos = [{ id: GRUPO_A, docente_id: DOCENTE_A, grado: '4', grupo: 'B' }]
+// Turno del borrador de A con su identidad académica autoritativa (4.º B).
+const CONV_A = 'c0000000-0000-4000-8000-0000000000c0'
+const TURNO_A = 'd0000000-0000-4000-8000-0000000000d0'
+const identidadA = { nivel: 'primaria', grado: 4, fase: 4, grupo: 'B', ciclo: '2026-2027', procedencia: 'grupo' }
+const turnos = [{ id: TURNO_A, conversacion_id: CONV_A, docente_id: DOCENTE_A, estado: 'completed', texto_crudo: `📋 PLANEACIÓN DIDÁCTICA\n\n[[DESTINO_ACADEMICO:${Buffer.from(JSON.stringify(identidadA), 'utf-8').toString('base64')}]]` }]
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), { status, headers: { 'content-type': 'application/json' } })
 const fetchSupabase = async (entrada: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = new URL(typeof entrada === 'string' ? entrada : entrada instanceof URL ? entrada.href : entrada.url)
@@ -48,13 +53,17 @@ const fetchSupabase = async (entrada: RequestInfo | URL, init?: RequestInit): Pr
     const id = (url.searchParams.get('id') ?? '').replace(/^eq\./, '')
     return responder(grupos.filter((g) => g.id === id && g.docente_id === docente)) // RLS
   }
+  if (url.pathname === '/rest/v1/turnos_chat') {
+    const id = (url.searchParams.get('id') ?? '').replace(/^eq\./, '')
+    return responder(turnos.filter((t) => t.id === id && t.docente_id === docente)) // RLS
+  }
   if (url.pathname === '/rest/v1/perfiles_docentes') return responder(docente ? [{ id: docente, nombre: 'Docente ficticio', escuela: 'Escuela ficticia' }] : [])
   if (url.pathname === '/rest/v1/inscripciones') return json([])
   return json({ message: `ruta no simulada: ${url.pathname}` }, 404)
 }
 ;(globalThis as unknown as { fetch: typeof fetch }).fetch = fetchSupabase as typeof fetch
 
-const datosPlaneacion = gzipSync(Buffer.from(JSON.stringify({ texto: '📋 PLANEACIÓN DIDÁCTICA\nTema: Fracciones ficticias\n\nInicio: actividad ficticia.', zonaHoraria: 'America/Mexico_City', grupoId: GRUPO_A }))).toString('base64url')
+const datosPlaneacion = gzipSync(Buffer.from(JSON.stringify({ texto: '📋 PLANEACIÓN DIDÁCTICA\nTema: Fracciones ficticias\n\nInicio: actividad ficticia.', zonaHoraria: 'America/Mexico_City', conversacionId: CONV_A, turnoId: TURNO_A }))).toString('base64url')
 const datosHoja = Buffer.from(JSON.stringify({ grupoId: GRUPO_A, nombreProyecto: 'Proyecto ficticio', camposFormativos: ['Lenguajes'], trimestreNombre: null, fechaInicio: null, fechaFin: null, indicadores: ['Indicador ficticio'], zonaHoraria: null })).toString('base64')
 
 async function main() {
@@ -79,7 +88,7 @@ async function main() {
     const textoInvalido = await invalido.text()
     verificar(invalido.status === 401 && !textoInvalido.includes('TOKEN-FALSO-SECRETO-123') && !textoInvalido.includes(r.campos.datos.slice(0, 20)), `1c. ${r.nombre}: token inválido → 401 sin repetir credencial ni datos`)
     const ajeno = await r.modulo.POST(post(r.ruta, { ...r.campos, token: TOKEN_B, modo: 'descargar' }))
-    verificar(ajeno.status === 403 && !(await ajeno.text()).includes(TOKEN_B), `1d. ${r.nombre}: sesión de OTRO docente con este grupo → 403 (aislamiento)`)
+    verificar(ajeno.status === 403 && !(await ajeno.text()).includes(TOKEN_B), `1d. ${r.nombre}: sesión de OTRO docente con ${r.nombre.includes('planeación') ? 'este turno' : 'este grupo'} → 403 (aislamiento)`)
     const ok = await r.modulo.POST(post(r.ruta, { ...r.campos, token: TOKEN_A, modo: 'descargar' }))
     const bytes = Buffer.from(await ok.arrayBuffer())
     verificar(ok.status === 200 && bytes.subarray(0, r.firma.length).toString('latin1') === r.firma && /^attachment;/.test(ok.headers.get('content-disposition') ?? '') && /no-store/.test(ok.headers.get('cache-control') ?? ''), `1e. ${r.nombre}: sesión vigente del docente → archivo real, attachment, no-store`)

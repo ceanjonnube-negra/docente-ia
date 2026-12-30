@@ -4,7 +4,8 @@ import { autenticarRequestApi, leerFormularioPost, respuestaErrorNavegacion } fr
 import { generarPdfBuffer, nombreArchivoPdf } from '@/lib/documentGen/generarPdfServidor'
 import { extraerTitulo } from '@/lib/documentGen/parseContenido'
 import { perfilConGrupoAcademico } from '@/lib/documentGen/encabezadoDocumento'
-import { leerGrupoDelDocente } from '@/lib/grupoActivo'
+import { encabezadoDeIdentidad, identidadHistorica, type IdentidadAcademica } from '@/lib/planeacion/destinoAcademico'
+import { identidadDelTurnoPersistido } from '@/lib/chat/referenteDocumento'
 
 export const runtime = 'nodejs'
 
@@ -74,37 +75,42 @@ export async function POST(req: NextRequest) {
 
     let texto: string
     let zonaHoraria: string | null
-    let grupoId: string | null
-    // Planeación para otro grado que el del grupo activo: el encabezado lleva
-    // ese grado y ningún grupo (nunca el grupo activo ni el del perfil).
-    let gradoDestino: string | null
+    // Referencia al turno del borrador (la pone el servidor en el enlace). Los
+    // campos grupoId/gradoDestino de enlaces anteriores se ignoran: nunca son
+    // fuente de la identidad académica ni autorización.
+    let turno: { conversacionId: string; turnoId: string } | null
     try {
       const json = gunzipSync(Buffer.from(datosComprimidos, 'base64url')).toString('utf-8')
-      const datos = JSON.parse(json) as { texto?: string; zonaHoraria?: string | null; grupoId?: string | null; gradoDestino?: string | null }
+      const datos = JSON.parse(json) as { texto?: string; zonaHoraria?: string | null; conversacionId?: string | null; turnoId?: string | null }
       if (!datos.texto?.trim()) throw new Error('texto vacío')
-      if (datos.grupoId != null && !REGEX_UUID.test(datos.grupoId)) throw new Error('grupoId inválido')
-      if (datos.gradoDestino != null && !/^[1-6]$/.test(datos.gradoDestino)) throw new Error('gradoDestino inválido')
+      if ((datos.conversacionId != null || datos.turnoId != null) && !(REGEX_UUID.test(datos.conversacionId ?? '') && REGEX_UUID.test(datos.turnoId ?? ''))) throw new Error('referencia inválida')
       texto = datos.texto
       zonaHoraria = datos.zonaHoraria ?? null
-      grupoId = datos.grupoId ?? null
-      gradoDestino = datos.grupoId ? null : datos.gradoDestino ?? null
+      turno = datos.conversacionId && datos.turnoId ? { conversacionId: datos.conversacionId, turnoId: datos.turnoId } : null
     } catch {
       return respuestaErrorNavegacion('Datos de la vista previa inválidos.', 400)
     }
 
-    // Planeación de un grupo (grupoId, desde la sesión del Chat): grado y
-    // grupo de ESE grupo, verificado contra el docente (inválido → 400,
-    // ajeno → 403, error → 500; nunca otro grupo ni el perfil). El borrador
-    // aún no tiene identidad persistida: grupoId solo viaja en el enlace que
-    // genera el servidor, así que acredita la propiedad del grupo, no su
-    // vínculo con el texto (la aprobación usa el grupo validado de la
-    // sesión). Enlaces anteriores sin grupoId no tienen asociación académica
-    // verificable y conservan el encabezado del perfil, por compatibilidad.
-    const grupo = grupoId ? await leerGrupoDelDocente(supabase, grupoId, docenteId) : null
-    if (grupo === 'error') return respuestaErrorNavegacion('No se pudo verificar el grupo.', 500)
-    if (grupo === 'ajeno') return respuestaErrorNavegacion('No tienes acceso a este grupo.', 403)
+    // Identidad académica: la MISMA fuente que el archivo definitivo — la copia
+    // autoritativa del turno del borrador (turnos_chat, RLS del docente). Turno
+    // aún sin guardar, fallido o ajeno: falla cerrada con un mensaje claro.
+    // Enlaces anteriores sin referencia: solo lo que el texto declara
+    // explícitamente (nunca el grupo activo ni el perfil).
+    let identidad: IdentidadAcademica
+    if (turno) {
+      const r = await identidadDelTurnoPersistido(supabase, docenteId, turno.conversacionId, turno.turnoId)
+      if (r.estado !== 'ok') {
+        return r.estado === 'ajeno' ? respuestaErrorNavegacion('No tienes acceso a este documento.', 403)
+          : r.estado === 'pendiente' ? respuestaErrorNavegacion('La planeación todavía se está guardando. Vuelve a intentarlo en unos segundos.', 409)
+          : r.estado === 'fallido' ? respuestaErrorNavegacion('Esta planeación no se guardó. Vuelve a generarla desde el Chat.', 409)
+          : respuestaErrorNavegacion('No se pudo verificar el documento.', 500)
+      }
+      identidad = r.identidad
+    } else {
+      identidad = identidadHistorica(null, texto)
+    }
     const { data: perfilDocente } = await supabase.from('perfiles_docentes').select('*').eq('id', docenteId).single()
-    const perfil = perfilConGrupoAcademico(perfilDocente, grupo ?? (gradoDestino ? { grado: gradoDestino, grupo: null } : null))
+    const perfil = perfilConGrupoAcademico(perfilDocente, encabezadoDeIdentidad(identidad))
 
     // Marca discreta de "todavía no aprobado" — mismo criterio que
     // IDENTIFICADOR_VISTA_PREVIA en la hoja de evaluación, como una

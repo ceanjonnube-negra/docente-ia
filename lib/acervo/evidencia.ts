@@ -75,7 +75,7 @@ export function textoDeGrado(mensaje: string): string {
     .replace(new RegExp(`\\b(${ORDINAL_PALABRA})\\s+(?:de\\s+)?(${NIVEL_PALABRA})\\b`, 'g'), (_m, o: string, nivel: string) => `${ORDINALES[o]}º de ${nivel}`)
     .replace(/\bgrado\s*:?\s*([1-6])\b(?![.,]?\d|\s*\/)/g, '$1º grado')
 }
-const GRADOS_DEL_NIVEL: Record<'preescolar' | 'primaria' | 'secundaria', number> = { preescolar: 3, primaria: 6, secundaria: 3 }
+export const GRADOS_DEL_NIVEL: Record<'preescolar' | 'primaria' | 'secundaria', number> = { preescolar: 3, primaria: 6, secundaria: 3 }
 type LecturaGrado = { nivel: 'preescolar' | 'primaria' | 'secundaria' | null; grado: number | null }
 function leerGrado(mensaje: string): LecturaGrado & { conNivel: boolean; preescolar: boolean } {
   const n = textoDeGrado(mensaje)
@@ -120,7 +120,7 @@ export function grupoExplicito(mensaje: string): string | null {
     ?? mensaje.match(new RegExp(`${grado}[Gg]rupo\\s+["“«]?([a-h])(?![\\p{L}\\d])`, 'u'))?.[1]
   return letra ? letra.toUpperCase() : null
 }
-const faseDe = (nivel: 'preescolar' | 'primaria' | 'secundaria', g: number) => (nivel === 'preescolar' ? 2 : nivel === 'secundaria' ? 6 : g <= 2 ? 3 : g <= 4 ? 4 : 5)
+export const faseDe = (nivel: 'preescolar' | 'primaria' | 'secundaria', g: number) => (nivel === 'preescolar' ? 2 : nivel === 'secundaria' ? 6 : g <= 2 ? 3 : g <= 4 ? 4 : 5)
 
 // Contexto declarado por un documento (su encabezado: «Fase: Fase 4»,
 // «5° de primaria»), para una edición que no indica otro grado. null si el

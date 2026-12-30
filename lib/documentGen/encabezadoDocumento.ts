@@ -36,15 +36,18 @@ export type EncabezadoDocumento = {
 // perfil (escuela, docente, lugar…) se conserva tal cual. grupo = null:
 // documento sin grupo académico, el perfil sin cambios.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function perfilConGrupoAcademico(perfil: any, grupo: { grado: string | null; grupo: string | null } | null): any {
+// ciclo: el ciclo escolar de la identidad académica del documento; sin él, el
+// encabezado usa el ciclo vigente de la fecha (como siempre).
+export function perfilConGrupoAcademico(perfil: any, grupo: { grado: string | null; grupo: string | null; ciclo?: string | null } | null): any {
   if (!grupo) return perfil
   const grado = (grupo.grado ?? '').trim().replace(/°+$/, '')
-  return { ...(perfil ?? {}), grado: grado ? `${grado}°` : '', grupo: (grupo.grupo ?? '').trim() }
+  return { ...(perfil ?? {}), grado: grado ? `${grado}°` : '', grupo: (grupo.grupo ?? '').trim(), ...(grupo.ciclo ? { cicloEscolarDocumento: grupo.ciclo } : {}) }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function prepararEncabezado(perfil: any, zonaHoraria: string | null | undefined): EncabezadoDocumento {
-  const { fechaLegible, cicloEscolar } = obtenerFechaHora(zonaHoraria)
+  const { fechaLegible, cicloEscolar: cicloVigente } = obtenerFechaHora(zonaHoraria)
+  const cicloEscolar: string = typeof perfil?.cicloEscolarDocumento === 'string' && perfil.cicloEscolarDocumento ? perfil.cicloEscolarDocumento : cicloVigente
   const lugar = [perfil?.municipio, perfil?.estado].filter(Boolean).join(', ')
 
   return {

@@ -152,10 +152,10 @@ async function main() {
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
   verificar(/ejecutarHerramientaDocumento\(tipoHerramientaSolicitado, textoLista, perfilConGrupoAcademico\(perfilLista, sesion\.grupo_activo_datos \?\? \{ grado: null, grupo: null \}\)/.test(ruta), '6a. Lista en Word/PDF: grupo efectivo de la sesión (incompleto → vacío, nunca el perfil)')
   verificar((ruta.match(/ejecutarHerramientaDocumento\(tipoHerramientaSolicitado, (documentoTexto|texto), perfil,/g) ?? []).length === 2, '6b. Convertir y combinado generan con el perfil documental')
-  verificar(/const perfil = perfilConGrupoAcademico\(perfilDocente, grupoDelMaterial\(documentoTexto, sesionConversion\?\.grupo_activo_datos \?\? \{ grado: null, grupo: null \}\)\)/.test(ruta), '6b1. Convertir: grupo efectivo de la conversación (sin grupo → vacío, nunca el perfil)')
-  verificar(/const perfil = perfilConGrupoAcademico\(perfilDocente, grupoDelMaterial\(texto, sesion\?\.grupo_activo_datos \?\? \{ grado: null, grupo: null \}\)\)/.test(ruta) && /perfilConGrupoAcademico\(perfilDocente, grupoDelMaterial\(referente\.texto, sesion\?\.grupo_activo_datos/.test(ruta), '6b2. Documento combinado: grupo efectivo de la sesión (sin grupo → vacío, nunca el perfil)')
+  verificar(/const perfil = perfilConGrupoAcademico\(perfilDocente, encabezadoDeIdentidad\(identidadHistorica\(null, documentoTexto\)\)\)/.test(ruta), '6b1. Convertir contenido sin documento canónico: solo lo que su encabezado declara explícitamente (nunca el grupo activo ni el perfil; identidad académica, 20261231000005)')
+  verificar(/const perfil = perfilConGrupoAcademico\(perfilDocente, encabezadoDeIdentidad\(identidadAcademicaDelTurno \?\? identidadHistorica\(null, texto\)\)\)/.test(ruta) && /perfilConGrupoAcademico\(perfilDocente, encabezadoDeIdentidad\(await identidadDelReferente\(\)\)\)/.test(ruta), '6b2. Documento combinado y entrega del referente: la identidad académica del documento (nunca el grupo activo)')
   verificar(!/ejecutarHerramientaDocumento\(tipoHerramientaSolicitado, \w+, perfil(Docente|Lista),/.test(ruta), '6b3. Ningún documento del Chat se genera con el perfil sin resolver el grupo')
-  verificar(/grupoId: sesion\.grupo_activo_id \}/.test(ruta), '6c. El enlace de vista previa de la planeación lleva el grupo de la sesión')
+  verificar(/conversacionId: conversacionIdSolicitada, turnoId: identidadTurno\.turnoId/.test(ruta) && !/gradoDestino/.test(ruta) && /const datosDocumento = \{ texto: textoCompleto, zonaHoraria: zonaHoraria \?\? null, \.\.\./.test(ruta), '6c. El enlace de vista previa lleva la referencia al turno del borrador, nunca un grupo o grado (identidad académica, 20261231000005)')
   const aprobar = readFileSync('lib/planeacion/aprobarBorrador.ts', 'utf8')
   verificar(/const perfil = perfilConGrupoAcademico\(perfilDocente, sesion\.grupo_activo_datos \?\? \{ grado: null, grupo: null \}\)/.test(aprobar) && /ejecutarHerramientaDocumento\('word', textoCompleto, perfil,/.test(aprobar) && /ejecutarHerramientaDocumento\('pdf', textoCompleto, perfil,/.test(aprobar), '6d. Aprobación: hoja, Word y PDF con el grupo de la sesión')
   const hoja = readFileSync('app/api/proyectos-seguimiento/[id]/hoja/route.ts', 'utf8')
@@ -164,7 +164,7 @@ async function main() {
   verificar(/select\('id, docente_id, grado, grupo'\)/.test(vpHoja) && /perfilConGrupoAcademico\(perfil, \{ grado: grupo\.grado, grupo: grupo\.grupo \}\)/.test(vpHoja), '6f. Vista previa de la hoja: grupo ya verificado, sin consulta adicional')
   for (const f of ['app/api/planeaciones/vista-previa-documento/route.ts', 'app/api/planeaciones/vista-previa-documento-word/route.ts']) {
     const c = readFileSync(f, 'utf8')
-    verificar(/leerGrupoDelDocente\(supabase, grupoId, docenteId\)/.test(c) && /grupo === 'ajeno'.*403/.test(c) && /perfilConGrupoAcademico\(perfilDocente, grupo\)/.test(c), `6g. ${f.split('/').at(-2)}: grupo verificado contra el docente; ajeno → 403; sin grupoId → perfil`)
+    verificar(/identidadDelTurnoPersistido\(supabase, docenteId, turno\.conversacionId, turno\.turnoId\)/.test(c) && /perfilConGrupoAcademico\(perfilDocente, encabezadoDeIdentidad\(identidad\)\)/.test(c) && !/grupoId|gradoDestino\s*=|leerGrupoDelDocente/.test(c.replace(/\/\/.*$/gm, '')), `6g. ${f.split('/').at(-2)}: identidad autoritativa del turno (nunca el grupo del enlace); ajeno → 403, sin guardar → 409`)
   }
 
   // 8. Contexto canónico del material (grupoDelMaterial): el examen real R31

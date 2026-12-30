@@ -13,7 +13,7 @@
 // que para vincular o aprobar cuenta como no compatible.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { contextoDelDocumento, contextoExplicito, gradoExplicito, grupoExplicito, type ContextoEducativo } from '@/lib/acervo/evidencia'
+import { contextoDelDocumento, contextoExplicito, faseDe, GRADOS_DEL_NIVEL, gradoExplicito, grupoExplicito, type ContextoEducativo } from '@/lib/acervo/evidencia'
 import { esBorradorPlaneacion } from '@/lib/planeacion/extraerBorrador'
 
 type Turno = { role: string; content: string }
@@ -147,8 +147,11 @@ export async function destinoDelLinaje(sb: SupabaseClient, conversacionId: strin
 //      grupo ante una falla).
 // La aprobación de un borrador NO usa el encabezado: solo el linaje
 // (aprobarBorrador.ts).
-export type DestinoDelReferente = { destino: DestinoAcademico | null; origen: 'linaje' | 'documento' | 'grupo' | 'desconocido' }
-export async function resolverDestinoDelReferente(sb: SupabaseClient, conversacionId: string | null, referente: { id: string; texto: string }, historial: Turno[] = []): Promise<DestinoDelReferente> {
+export type DestinoDelReferente = { destino: DestinoAcademico | null; origen: 'canonico' | 'linaje' | 'documento' | 'grupo' | 'desconocido' }
+// 0. La identidad CANÓNICA guardada del documento (si existe) manda sobre todo
+// lo demás: no se vuelve a inferir del linaje ni del encabezado.
+export async function resolverDestinoDelReferente(sb: SupabaseClient, conversacionId: string | null, referente: { id: string; texto: string }, historial: Turno[] = [], almacenada: IdentidadAcademica | null = null): Promise<DestinoDelReferente> {
+  if (almacenada) return { destino: almacenada.procedencia === 'desconocida' ? null : destinoDeIdentidad(almacenada), origen: almacenada.procedencia === 'desconocida' ? 'grupo' : 'canonico' }
   const linaje = await destinoDelLinaje(sb, conversacionId, { id: referente.id })
   if (linaje.estado === 'leido' && linaje.destino) return { destino: linaje.destino, origen: 'linaje' }
   const cadena = linaje.estado !== 'leido' && esBorradorPlaneacion(referente.texto) ? destinoDelBorrador(historial) : null
@@ -181,4 +184,95 @@ export function mensajeDestinoNoVinculable(destino: DestinoAcademico, grupo: Ide
   return c === 'incompatible'
     ? `Esta planeación es para ${rotuloDestino(destino)} y tu grupo activo es ${rotulo}, así que no la guardo en ese grupo. Para guardarla, cambia al grupo correspondiente y vuelve a aprobarla, o pídeme que la adapte a tu grupo activo.`
     : `Esta planeación se pidió para ${rotuloDestino(destino)} y no puedo confirmar que corresponda a ${rotulo}, así que todavía no la guardo. Dime para qué nivel, grado y grupo es, o cambia al grupo correspondiente y vuelve a aprobarla.`
+}
+
+// ---------- Identidad académica CANÓNICA de un documento ----------
+// El destino académico con que el SERVIDOR generó el documento (el contexto
+// realmente resuelto en su turno, nunca lo que la IA escribió en el
+// encabezado), persistido con el mensaje del documento
+// (contenido.destinoAcademico, migración 20261231000005) y con la copia de su
+// turno (autoridad: turnos_chat). Es IDENTIDAD del material, no autorización:
+// no contiene grupo_id ni alumnos, y no concede acceso a datos de ningún grupo
+// (la autorización sigue siendo compatibilidadDestino frente al grupo, cada turno).
+//   grupo: rótulo del material (letra), solo de la identidad guardada, de lo
+//          que pidió el docente o del grupo CONFIRMADO al crear el documento;
+//   ciclo: ciclo escolar en que se creó o se fijó su destino («2026-2027»);
+//   procedencia: de dónde sale la identidad del documento RAÍZ de la que se
+//          hereda (una nueva versión no la mejora): 'solicitud' (lo pidió el
+//          docente), 'grupo' (creado con el grupo confirmado de su
+//          conversación), 'linaje' (histórico: lo pidió el docente en el
+//          linaje), 'documento' (histórico: su encabezado lo declara
+//          explícitamente), 'desconocida' (histórico sin evidencia: nulos);
+//   desde: documento del que se heredó (versión, derivación o conversión).
+export const PROCEDENCIAS_DESTINO = ['solicitud', 'grupo', 'linaje', 'documento', 'desconocida'] as const
+export type ProcedenciaDestino = (typeof PROCEDENCIAS_DESTINO)[number]
+export type IdentidadAcademica = { nivel: ContextoEducativo['nivel']; grado: number | null; fase: number | null; grupo: string | null; ciclo: string | null; procedencia: ProcedenciaDestino; desde?: string }
+const ID_DOCUMENTO = /^[A-Za-z0-9:_-]{1,200}$/
+const CICLO = /^(\d{4})-(\d{4})$/
+const LETRA = /^[A-Z]$/
+// Validación estricta (misma forma que destino_academico_valido en SQL): claves
+// cerradas, nivel cerrado, grado dentro de su nivel, fase coherente con nivel y
+// grado, letra solo con grado, ciclo de años consecutivos, procedencia cerrada,
+// 'grupo' con nivel y grado conocidos, 'desconocida' sin datos de grado ni grupo.
+export function identidadAcademicaValida(v: unknown): IdentidadAcademica | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const o = v as Record<string, unknown>
+  if (!Object.keys(o).every((k) => ['nivel', 'grado', 'fase', 'grupo', 'ciclo', 'procedencia', 'desde'].includes(k))) return null
+  if (!['nivel', 'grado', 'fase', 'grupo', 'ciclo', 'procedencia'].every((k) => k in o)) return null
+  const nivel = o.nivel === null ? null : (NIVELES as readonly unknown[]).includes(o.nivel) ? o.nivel as ContextoEducativo['nivel'] : undefined
+  if (nivel === undefined) return null
+  if (!(o.grado === null || (Number.isInteger(o.grado) && (o.grado as number) >= 1 && (o.grado as number) <= (nivel ? GRADOS_DEL_NIVEL[nivel] : 6)))) return null
+  if (!(o.fase === null || (Number.isInteger(o.fase) && (o.fase as number) >= 1 && (o.fase as number) <= 6))) return null
+  if (nivel && o.grado !== null && o.fase !== null && faseDe(nivel, o.grado as number) !== o.fase) return null
+  if (!(o.grupo === null || (typeof o.grupo === 'string' && LETRA.test(o.grupo) && o.grado !== null))) return null
+  const ciclo = typeof o.ciclo === 'string' ? CICLO.exec(o.ciclo) : null
+  if (!(o.ciclo === null || (ciclo && Number(ciclo[2]) === Number(ciclo[1]) + 1))) return null
+  if (!(PROCEDENCIAS_DESTINO as readonly unknown[]).includes(o.procedencia)) return null
+  if (o.procedencia === 'grupo' && (!nivel || o.grado === null)) return null
+  if (o.procedencia === 'desconocida' && (o.grado !== null || o.grupo !== null)) return null
+  if ('desde' in o && (typeof o.desde !== 'string' || !ID_DOCUMENTO.test(o.desde))) return null
+  return { nivel, grado: o.grado as number | null, fase: o.fase as number | null, grupo: o.grupo as string | null, ciclo: o.ciclo as string | null, procedencia: o.procedencia as ProcedenciaDestino, ...(typeof o.desde === 'string' ? { desde: o.desde } : {}) }
+}
+// Construcción coherente de una identidad: la fase se DERIVA de nivel y grado
+// cuando ambos se conocen (una fase contradictoria se descarta por la derivada);
+// un grado fuera de su nivel se descarta; la letra solo acompaña a un grado y
+// nunca se arrastra a otro grado distinto del que la trajo. null si no cumple.
+export function construirIdentidad(e: { nivel: ContextoEducativo['nivel']; grado: number | null; fase?: number | null; grupo?: string | null; ciclo?: string | null; procedencia: ProcedenciaDestino; desde?: string | null }): IdentidadAcademica | null {
+  const nivel = nivelValido(e.nivel)
+  const grado = e.grado && Number.isInteger(e.grado) && e.grado >= 1 && e.grado <= (nivel ? GRADOS_DEL_NIVEL[nivel] : 6) ? e.grado : null
+  const fase = nivel && grado ? faseDe(nivel, grado) : e.fase && e.fase >= 1 && e.fase <= 6 ? e.fase : null
+  const grupo = grado ? letraNormal(e.grupo) : null
+  return identidadAcademicaValida({ nivel, grado, fase, grupo: grupo && LETRA.test(grupo) ? grupo : null, ciclo: e.ciclo && CICLO.test(e.ciclo) ? e.ciclo : null, procedencia: e.procedencia, ...(e.desde ? { desde: e.desde } : {}) })
+}
+// Herencia: la MISMA identidad (su procedencia de origen intacta: heredar no
+// confirma una inferencia), con el documento del que se hereda.
+export function heredarIdentidad(i: IdentidadAcademica, desde: string): IdentidadAcademica | null {
+  return identidadAcademicaValida({ ...i, desde })
+}
+// Identidad de un documento HISTÓRICO sin identidad guardada, solo con
+// evidencia verificable: lo que el docente pidió en su linaje; si no, lo que su
+// encabezado declara EXPLÍCITAMENTE (nivel y grado); si no, desconocida (nulos).
+// Nunca el grupo actual de la conversación.
+export function identidadHistorica(linaje: DestinoAcademico | null, texto: string): IdentidadAcademica {
+  if (linaje && (linaje.grado || linaje.nivel)) {
+    const i = construirIdentidad({ nivel: linaje.nivel, grado: linaje.grado, fase: linaje.fase, grupo: linaje.letra ?? null, procedencia: 'linaje' })
+    if (i) return i
+  }
+  const declarado = contextoDelDocumento(texto)
+  // Encabezado con nivel y el grado en su rótulo («Grado: 4° de primaria»):
+  // el grado se acepta solo si existe en ese nivel (construirIdentidad).
+  const grado = declarado?.grado ?? (declarado?.nivel ? gradoExplicito(texto.split('\n').slice(0, 15).join('\n')) : null)
+  if (declarado?.nivel && grado) {
+    const i = construirIdentidad({ nivel: declarado.nivel, grado, procedencia: 'documento' })
+    if (i) return i
+  }
+  return { nivel: declarado?.nivel ?? null, grado: null, fase: declarado?.fase ?? null, grupo: null, ciclo: null, procedencia: 'desconocida' }
+}
+// Destino de generación equivalente a una identidad (para el contexto del
+// generador, el acervo y el verificador).
+export const destinoDeIdentidad = (i: IdentidadAcademica): DestinoAcademico => ({ nivel: i.nivel, grado: i.grado, fase: i.fase, letra: i.grupo })
+// Grado, grupo y ciclo del ENCABEZADO de un archivo (Word, PDF, PowerPoint):
+// exactamente los de la identidad; lo desconocido se omite (nunca el grupo activo).
+export function encabezadoDeIdentidad(i: IdentidadAcademica | null): { grado: string | null; grupo: string | null; ciclo: string | null } {
+  return { grado: i?.grado ? String(i.grado) : null, grupo: i?.grado && i.grupo ? i.grupo : null, ciclo: i?.ciclo ?? null }
 }

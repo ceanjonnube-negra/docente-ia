@@ -178,9 +178,9 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const datos = archivo.map((m) => JSON.parse(Buffer.from(m.slice(20, -2), 'base64').toString('utf-8')) as { url: string; tipoDocumento?: string })
     const { gunzipSync } = await import('node:zlib')
     const planeacion = datos.find((d) => d.url.includes('vista-previa-documento?'))
-    const enlace = planeacion ? JSON.parse(gunzipSync(Buffer.from(new URL(`http://x${planeacion.url}`).searchParams.get('datos')!, 'base64url')).toString('utf-8')) as { grupoId: string | null; gradoDestino?: string } : null
-    verificar(!!enlace && enlace.grupoId === null && enlace.gradoDestino === '4' && !datos.some((d) => d.url.includes('vista-previa-hoja')),
-      '6c. Vista previa con el grado de destino y sin el grupo activo; sin hoja de evaluación del grupo incompatible')
+    const enlace = planeacion ? JSON.parse(gunzipSync(Buffer.from(new URL(`http://x${planeacion.url}`).searchParams.get('datos')!, 'base64url')).toString('utf-8')) as Record<string, unknown> : null
+    verificar(!!enlace && !('grupoId' in enlace) && !('gradoDestino' in enlace) && !datos.some((d) => d.url.includes('vista-previa-hoja')),
+      '6c. Vista previa sin grupo ni grado en el enlace (la identidad sale del turno, 20261231000005); sin hoja de evaluación del grupo incompatible')
   }
 
   // 7. Fechas: sin calendario confirmado, sesiones numeradas; con calendario oficial, cálculo determinista.

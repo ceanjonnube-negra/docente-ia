@@ -17,7 +17,7 @@ import { ErrorOperacion, respuestaDeOperacion } from '@/lib/chat/operacionChat'
 import { cantidadConfirmada, confirmacionFinalOperacion, tipoDelDocumento } from '@/lib/asistente/confirmacionOperacion'
 import { detectarConsultaCanonica } from '@/lib/chat/consultaCanonica'
 import { cancelarCambioPerfil, confirmarCambioPerfil, leerPropuestaPerfil, pideCambiarGrupoActivo, proponerCambioPerfil, respondeALaPropuesta, respuestaAPropuesta, TEXTO_PERFIL_CANCELADO, TEXTO_PERFIL_ERROR, TEXTO_PERFIL_SIN_CONVERSACION, TEXTO_PROPUESTA_NO_VIGENTE, TEXTO_PROPUESTA_VENCIDA, textoLimitacionGrupoActivo, textoPerfilActualizado, textoPropuestaPerfil } from '@/lib/chat/perfilDocenteChat'
-import { diferirPrecondicionAlTurno, diferirAclaracionDocumentoAlTurno, diferirAclaracionVersionAlTurno, diferirCalidadAlTurno, diferirComentarioAlTurno, diferirFuentesAlTurno, diferirResidualesAlTurno, diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
+import { diferirDestinoAlTurno, diferirPrecondicionAlTurno, diferirAclaracionDocumentoAlTurno, diferirAclaracionVersionAlTurno, diferirCalidadAlTurno, diferirComentarioAlTurno, diferirFuentesAlTurno, diferirResidualesAlTurno, diferirVinculoAlTurno, enTurnoDuradero, identidadDelTurno, type VinculoDocumental } from '@/lib/chat/contextoTurno'
 import { FiltroMarcadorPresentacion, NeutralizadorProtocolo, neutralizarMarcadoresProtocolo, neutralizarMarcadorPresentacion } from '@/lib/presentacion/filtroModelo'
 import { INSTRUCCION_COMENTARIO, SeparadorComentario, separarComentario } from '@/lib/chat/comentarioDocumento'
 import { textoObservacionVoz } from '@/lib/asistente/aceptacionVoz'
@@ -25,7 +25,7 @@ import { emitirPresentaciones, type PropietarioPresentacion } from '@/lib/presen
 import { FiltroBloqueVisual, presentacionDeBloqueModelo } from '@/lib/presentacion/bloqueModelo'
 import { candidatoVisualDelTurno } from '@/lib/presentacion/seleccion'
 import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
-import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, declararGradoDelMaterial, generaContenidoEducativo, grupoDelMaterial, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoDestino, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
+import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, declararGradoDelMaterial, generaContenidoEducativo, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoDestino, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, FiltroMarcasCitaWeb, fuentesDeCitas, quitarCitasAcervo, quitarMarcasCitaWeb, respaldoDeDatos, type Cita, type MarcasCitaWeb } from '@/lib/acervo/citas'
 import { anclasPorFuente, combinarFuentes, datosLocalizados, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, resumenDeEvidencias, type BloqueCitado, type EvidenciaCitada } from '@/lib/acervo/anclas'
 import { lineaSeleccionConceptual, seleccionConceptual } from '@/lib/verificacion/seleccionConceptual'
@@ -89,7 +89,7 @@ import { separarDatosDocente, sistemaPorCapas, textoFechaHora } from '@/lib/asis
 import { INSTRUCCIONES_PLANEACION_GENERAR } from '@/lib/asistente/instruccionesPlaneacionGenerar'
 import { instruccionesPresentacion, seccionesDePresentacion, tieneCantidadExplicita } from '@/lib/asistente/instruccionesPresentacion'
 import { duracionSolicitadaEnMensaje, prepararContextoGeneracionPlaneacion } from '@/lib/planeacion/generarBorrador'
-import { compatibilidadDestino, identidadDelGrupo, instruccionDestinoAjeno, mensajesDelLinaje, resolverDestinoDelReferente, type Compatibilidad } from '@/lib/planeacion/destinoAcademico'
+import { compatibilidadDestino, construirIdentidad, destinoDelLinaje, encabezadoDeIdentidad, heredarIdentidad, identidadDelGrupo, identidadHistorica, instruccionDestinoAjeno, mensajesDelLinaje, resolverDestinoDelReferente, type Compatibilidad, type IdentidadAcademica } from '@/lib/planeacion/destinoAcademico'
 import { ROTULO_PENDIENTE_VALIDACION } from '@/lib/planeacion/identidadCurricularVisibleBorrador'
 import { aprobarBorradorPlaneacion, type HojaAprobacion } from '@/lib/planeacion/aprobarBorrador'
 import { completarBorradorCurricular } from '@/lib/planeacion/completarBorradorCurricular'
@@ -751,10 +751,25 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Residuales persistidos del documento vigente (misma lectura de validarReferente).
   const residualesDelReferente: Residual[] = []
   // Todas sus fuentes confirmadas y su estado de calidad (anexo de sus archivos).
-  const procedenciaDelReferente: { fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null } = { fuentes: [], calidad: null }
+  const procedenciaDelReferente: { identidad?: IdentidadAcademica | null; fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null } = { fuentes: [], calidad: null }
   let estadoReferentePromise = referente && supabaseUser
     ? (async () => validarReferente(supabaseUser, conversacionIdSolicitada, conversacionIdSolicitada ? await conversacionPropia() : null, referente, fuentesDelReferente, residualesDelReferente, procedenciaDelReferente))()
     : Promise.resolve(null)
+  // IDENTIDAD ACADÉMICA del referente (una resolución por turno): la canónica
+  // guardada (copia del turno del servidor, leída por validarReferente); si no
+  // existe (histórico), solo evidencia verificable — lo que el docente pidió en
+  // su linaje o lo que el encabezado declara explícitamente —, nunca el grupo
+  // actual. null si el referente no es válido o el linaje no se pudo leer.
+  let identidadReferentePromise: Promise<IdentidadAcademica | null> | null = null
+  // Identidad académica del documento que produce ESTE turno (si lo produce).
+  let identidadAcademicaDelTurno: IdentidadAcademica | null = null
+  const identidadDelReferente = (): Promise<IdentidadAcademica | null> => identidadReferentePromise ??= (async () => {
+    if (!referente || !supabaseUser || (await estadoReferentePromise) !== 'valido') return null
+    if (procedenciaDelReferente.identidad) return procedenciaDelReferente.identidad
+    const linaje = await destinoDelLinaje(supabaseUser, await conversacionPropia(), { id: referente.id })
+    if (linaje.estado === 'falla') return null
+    return identidadHistorica(linaje.estado === 'leido' ? linaje.destino : null, referente.texto)
+  })()
   // Edición del referente decidida por Nivel0: id del documento del que la
   // respuesta es versión ([[VERSION_DE]] al terminar bien).
   let edicionDelReferente: string | null = null
@@ -964,20 +979,11 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     if (documentoTexto && esDocumentoConvertible) {
       console.log(`[PIPELINE ${ETIQUETA_MODULO[tipoHerramientaSolicitado]}:contenido] OK — ${documentoTexto.length} caracteres (fuente=${fuenteContenido})`)
       try {
-        // Grado y grupo del encabezado: el grupo efectivo de esta
-        // conversación (fijado, o el grupo activo), resuelto con la misma
-        // función y el mismo vínculo del turno que la sesión de abajo —
-        // este camino siempre termina aquí, así que no se resuelve dos
-        // veces. Sin grupo confirmado: vacíos, nunca los del perfil.
-        const [{ data: perfilDocente }, sesionConversion] = await Promise.all([
-          supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single(),
-          conLimiteDeTiempo((async () => obtenerSesionContexto(supabaseUser, userId, zonaHoraria, await vinculoConversacionPromise))(), TIMEOUT_SESION_MS, 'Tiempo de espera agotado obteniendo la sesión de contexto').catch((e) => {
-            console.error('Error obteniendo sesión de contexto:', e)
-            return null
-          }),
-        ])
-        // El contexto que declara el propio documento manda (grupoDelMaterial).
-        const perfil = perfilConGrupoAcademico(perfilDocente, grupoDelMaterial(documentoTexto, sesionConversion?.grupo_activo_datos ?? { grado: null, grupo: null }))
+        // Grado, grupo y ciclo del encabezado: contenido sin documento canónico
+        // identificado (del cliente o del historial) → solo lo que su
+        // encabezado declara EXPLÍCITAMENTE; nunca el grupo activo ni el perfil.
+        const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
+        const perfil = perfilConGrupoAcademico(perfilDocente, encabezadoDeIdentidad(identidadHistorica(null, documentoTexto)))
         // Storage necesita el cliente de service role: el bucket
         // documentos-generados-ia se creó sin políticas RLS explícitas
         // (no hay acceso a SQL/migraciones desde este proyecto — ver
@@ -2757,6 +2763,8 @@ ${partes.claves}` : partes.reactivos
       if (clasificacion.intencion_principal === 'entregar_documento_activo' && referente) {
         const estado = await estadoReferentePromise
         estadoReferenteDecidido = estado
+        // El archivo derivado conserva la identidad académica del documento.
+        if (estado === 'valido') { const i = await identidadDelReferente(); const h = i ? heredarIdentidad(i, referente.id) : null; if (h) diferirDestinoAlTurno(h) }
         // Archivos ya generados de esta versión y su formato habitual: solo
         // con evidencia canónica (referente válido, conversación propia),
         // nunca con ids del cliente. Un referente aún no guardado no tiene.
@@ -2790,7 +2798,8 @@ ${partes.claves}` : partes.reactivos
               archivo = { tipo: formato, nombre: enlaces.nombre, url: enlaces.url, urlVer: enlaces.urlVer, archivoId: existente }
             } else {
               const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
-              const perfil = perfilConGrupoAcademico(perfilDocente, grupoDelMaterial(referente.texto, sesion?.grupo_activo_datos ?? { grado: null, grupo: null }))
+              // La identidad académica del documento (canónica o histórica verificable).
+              const perfil = perfilConGrupoAcademico(perfilDocente, encabezadoDeIdentidad(await identidadDelReferente()))
               // Fuentes y avisos canónicos del documento (validarReferente), en su anexo.
               const procedencia = estado === 'valido' ? { fuentes: procedenciaDelReferente.fuentes, residuales: residualesDelReferente, calidad: procedenciaDelReferente.calidad } : null
               // Borrador de planeación: el mismo texto de su vista previa, sin el
@@ -3099,7 +3108,7 @@ ${partes.claves}` : partes.reactivos
           let destino: ContextoDestino = destinoMensaje
           let origenDelDestino: string | null = null
           if (destinoMensaje.origen === 'grupo' && usaReferente) {
-            const delReferente = await resolverDestinoDelReferente(supabaseUser, await conversacionPropia(), referente!, historialMensajes)
+            const delReferente = await resolverDestinoDelReferente(supabaseUser, await conversacionPropia(), referente!, historialMensajes, (await estadoReferentePromise) === 'valido' ? procedenciaDelReferente.identidad ?? null : null)
             if (delReferente.origen === 'desconocido') destinoDesconocidoDelTurno = true
             origenDelDestino = delReferente.origen
             const d = delReferente.destino
@@ -3123,6 +3132,21 @@ ${partes.claves}` : partes.reactivos
             }
           }
           contextoEducativoDelTurno = destino
+          // IDENTIDAD ACADÉMICA del documento que produzca este turno (la guarda el
+          // turno duradero solo si el mensaje lleva un documento): lo que pidió el
+          // docente (con la letra solo si la indicó); si no, la del referente
+          // (canónica o histórica verificable, su procedencia intacta); si no, el
+          // grupo CONFIRMADO de la conversación al crear el material. Nunca el
+          // encabezado que escriba la IA.
+          const cicloDelTurno = obtenerFechaHora(zonaHoraria).cicloEscolar
+          if (destinoMensaje.origen === 'explicito') identidadAcademicaDelTurno = construirIdentidad({ nivel: destinoMensaje.nivel, grado: destinoMensaje.grado, fase: destinoMensaje.fase, grupo: destinoMensaje.grupo ?? null, ciclo: cicloDelTurno, procedencia: 'solicitud', desde: usaReferente ? referente!.id : null })
+          else if (usaReferente) { const base = await identidadDelReferente(); identidadAcademicaDelTurno = base ? heredarIdentidad(base, referente!.id) : null }
+          else {
+            const grupoCreacion = sesion.grupo_activo_id && !sesion.grupo_no_disponible ? await identidadDelGrupo(supabaseUser, sesion.grupo_activo_id) : null
+            identidadAcademicaDelTurno = grupoCreacion?.nivel && grupoCreacion.grado ? construirIdentidad({ nivel: grupoCreacion.nivel, grado: grupoCreacion.grado, grupo: grupoCreacion.letra, ciclo: cicloDelTurno, procedencia: 'grupo' }) : { nivel: null, grado: null, fase: null, grupo: null, ciclo: cicloDelTurno, procedencia: 'desconocida' }
+          }
+          if (identidadAcademicaDelTurno) diferirDestinoAlTurno(identidadAcademicaDelTurno)
+          console.log(`[IDENTIDAD] procedencia=${identidadAcademicaDelTurno?.procedencia ?? '-'} nivel=${identidadAcademicaDelTurno?.nivel ?? '-'} grado=${identidadAcademicaDelTurno?.grado ?? '-'} grupo=${identidadAcademicaDelTurno?.grupo ? 'si' : 'no'} heredada=${identidadAcademicaDelTurno?.desde ? 'si' : 'no'}`)
           const indicacion = textoContextoDestino(destino)
           if (indicacion) contextoEnriquecido += `\n\n${indicacion}`
           // Precisión en TODA generación educativa (con o sin acervo).
@@ -3950,10 +3974,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         if (texto && esDocumento) {
           console.log(`[PIPELINE ${etiquetaCaso3}:contenido] OK — ${texto.length} caracteres redactados por Claude — ${Date.now() - inicioContenido}ms`)
           const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
-          // Grado y grupo: los que declara el material (grupoDelMaterial); si no
-          // declara otros, el grupo efectivo de la sesión (vacíos sin grupo
-          // confirmado, nunca los del perfil) — mismo criterio que Lista.
-          const perfil = perfilConGrupoAcademico(perfilDocente, grupoDelMaterial(texto, sesion?.grupo_activo_datos ?? { grado: null, grupo: null }))
+          // Grado, grupo y ciclo: la identidad académica del documento que produce
+          // este turno (la misma que se guarda con él); sin ella, solo lo que el
+          // encabezado declara explícitamente — nunca el grupo activo.
+          const perfil = perfilConGrupoAcademico(perfilDocente, encabezadoDeIdentidad(identidadAcademicaDelTurno ?? identidadHistorica(null, texto)))
           // Ver nota en el CASO 1/2 arriba: Storage necesita service role.
           // PowerPoint nuevo: la cantidad pedida también la respeta el
           // generador (secciones de más se integran en la última).
@@ -4393,12 +4417,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
             console.log(`[STREAM][chat] borradorExtraido=${!!textoCompleto}`)
             if (textoCompleto) {
               const resumenParaTitulo = extraerResumenBorrador([{ role: 'assistant', content: textoBorradorAcumulado }])
-              // grupoId: la vista previa valida ese grupo y lo usa para el
-              // grado/grupo del encabezado (nunca el perfil). Con un destino de
-              // otro grado, el encabezado lleva ese grado y ningún grupo.
-              const datosDocumento = destinoAjenoDelTurno
-                ? { texto: textoCompleto, zonaHoraria: zonaHoraria ?? null, grupoId: null, gradoDestino: destinoAjenoDelTurno.grado ? String(destinoAjenoDelTurno.grado) : null }
-                : { texto: textoCompleto, zonaHoraria: zonaHoraria ?? null, grupoId: sesion.grupo_activo_id }
+              // Identidad académica del encabezado: la vista previa la lee de la
+              // copia AUTORITATIVA de este turno (turnos_chat), la misma que usa
+              // el archivo definitivo; nunca un grupo o grado del enlace.
+              const datosDocumento = { texto: textoCompleto, zonaHoraria: zonaHoraria ?? null, ...(identidadTurno && conversacionIdSolicitada ? { conversacionId: conversacionIdSolicitada, turnoId: identidadTurno.turnoId } : {}) }
               const datosComprimidos = gzipSync(Buffer.from(JSON.stringify(datosDocumento), 'utf-8')).toString('base64url')
               const descripcionPlaneacion = resumenParaTitulo
                 ? `${resumenParaTitulo.periodoTexto || 'Sin periodo asignado'} · ${resumenParaTitulo.duracionDias ?? '—'} ${resumenParaTitulo.fechaInicio ? 'días efectivos' : 'sesiones, fechas pendientes'}`

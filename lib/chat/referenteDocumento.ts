@@ -33,7 +33,8 @@ import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } f
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { conEvidencia, leerFuentesConfirmadas, type FuenteConEvidencia, type FuenteConfirmada } from '../asistente/fuentesConfirmadas'
 import { leerCalidad, type CalidadEntrega } from '../verificacion/avisosCalidad'
-import { extraerFuentesConfirmadas } from '../asistente/textoFinalChat'
+import { extraerDestinoAcademico, extraerFuentesConfirmadas } from '../asistente/textoFinalChat'
+import { identidadAcademicaValida, identidadHistorica, type IdentidadAcademica } from '../planeacion/destinoAcademico'
 import { iguales, racionalDeLectura, escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, corresponderReactivos, numeroUnicoEnDocumento, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 import { aplicarParches } from './parches'
 import { encabezadoDeMaterial, renglonDeEncabezado } from '../asistente/encabezadoMaterial'
@@ -122,7 +123,30 @@ function documentoDeFila(fila: { rol?: string; texto?: string | null; contenido?
 // para la continuidad de fuentes en ediciones.
 // procedencia: si se da, recibe TODAS las fuentes confirmadas y el estado de
 // calidad del referente válido (misma lectura), para el anexo de sus archivos.
-export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteConEvidencia[], residuales?: Residual[], procedenciaDelArchivo?: { fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null }): Promise<EstadoReferente> {
+// Identidad académica AUTORITATIVA del documento de un turno duradero (vistas
+// previas de un borrador): la copia que el servidor guardó en turnos_chat
+// (RLS: solo el docente dueño la lee; el cliente no la puede escribir).
+// Turno completado sin copia: solo lo que su texto (del servidor) declara
+// explícitamente, nunca el grupo activo. Turno aún en curso o fallido: sin
+// documento persistido → pendiente / fallido (falla cerrada, nunca lo que
+// envíe el cliente).
+export type IdentidadDeTurno = { estado: 'ok'; identidad: IdentidadAcademica } | { estado: 'pendiente' | 'fallido' | 'ajeno' | 'error' }
+export async function identidadDelTurnoPersistido(sb: SupabaseClient, docenteId: string, conversacionId: string, turnoId: string): Promise<IdentidadDeTurno> {
+  try {
+    const { data, error } = await sb.from('turnos_chat').select('estado, texto_crudo').eq('id', turnoId).eq('conversacion_id', conversacionId).eq('docente_id', docenteId).maybeSingle()
+    if (error) return { estado: 'error' }
+    const t = data as { estado?: string; texto_crudo?: string | null } | null
+    if (!t) return { estado: 'ajeno' }
+    if (t.estado === 'generating') return { estado: 'pendiente' }
+    if (t.estado !== 'completed') return { estado: 'fallido' }
+    const crudo = t.texto_crudo ?? ''
+    return { estado: 'ok', identidad: identidadAcademicaValida(extraerDestinoAcademico(crudo).destinoAcademico) ?? identidadHistorica(null, crudo) }
+  } catch {
+    return { estado: 'error' }
+  }
+}
+
+export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteConEvidencia[], residuales?: Residual[], procedenciaDelArchivo?: { identidad?: IdentidadAcademica | null; fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null }): Promise<EstadoReferente> {
   if (!conversacionSolicitada) return 'sin_conversacion'
   if (!conversacionPropia) return 'conversacion_no_verificada'
   try {
@@ -147,6 +171,9 @@ export async function validarReferente(sb: SupabaseClient, conversacionSolicitad
       : turno.error || !turno.data ? [] : extraerFuentesConfirmadas((turno.data as { texto_crudo?: string | null }).texto_crudo ?? '').fuentesConfirmadas ?? []
     fuentes?.push(...procedencia.filter(conEvidencia))
     if (procedenciaDelArchivo) {
+      // Identidad académica canónica: SOLO la copia del turno del servidor (el
+      // cliente puede reescribir la fila); sin turno legible, ninguna.
+      procedenciaDelArchivo.identidad = turno && !turno.error && turno.data ? identidadAcademicaValida(extraerDestinoAcademico((turno.data as { texto_crudo?: string | null }).texto_crudo ?? '').destinoAcademico) : null
       procedenciaDelArchivo.fuentes.push(...procedencia)
       procedenciaDelArchivo.calidad = leerCalidad((data as { contenido?: { calidad?: unknown } | null }).contenido?.calidad ?? null)
     }

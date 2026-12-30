@@ -178,7 +178,7 @@ async function main() {
   pd = await perfilDocumental('c-fijada')
   falla = null
   verificar(pd.grado === '' && pd.grupo === '', '7d. Error al leer el vínculo: grado y grupo vacíos')
-  verificar((ruta.match(/obtenerSesionContexto\(supabaseUser, userId, zonaHoraria, await vinculoConversacionPromise\)/g) ?? []).length === 2 && /sesionConversion\?\.grupo_activo_datos/.test(ruta), '7e. La conversión temprana resuelve el grupo con la misma sesión y el mismo vínculo del turno')
+  verificar((ruta.match(/obtenerSesionContexto\(supabaseUser, userId, zonaHoraria, await vinculoConversacionPromise\)/g) ?? []).length === 1 && !/sesionConversion/.test(ruta) && /encabezadoDeIdentidad\(identidadHistorica\(null, documentoTexto\)\)/.test(ruta), '7e. La conversión temprana ya no usa el grupo de la sesión para el encabezado (identidad académica del documento, 20261231000005)')
 
   // 8. Grado y grupo que recibe el modelo para redactar (cuerpo de
   // documentos y respuestas): el mismo grupo efectivo del encabezado,

@@ -37,9 +37,9 @@ export function extraerTextoFinal(respuesta: string): { texto: string; textoFina
 // (completos o a medias) ni un inicio de marcador cortado al final del
 // fragmento ("[[TEXTO_FI", "[[TUR"), que nunca debe verse ni un instante.
 // Los marcadores de progreso de una operación (progresoOperacion.ts) tampoco.
-const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[RESIDUALES:', '[[CALIDAD:', '[[PRESENTACION:', '[[VERSION_DE:', '[[DERIVADO_DE:', '[[COMENTARIO:', '[[RESULTADO_DOCUMENTAL:', '[[RESTAURA_VERSION:', '[[CONSULTA_VERSION:', '[[ACLARACION_VERSION:', '[[ACLARACION_DOCUMENTO:', ...INICIOS_MARCADOR_OPERACION]
+const INICIOS_MARCADOR = ['[[TEXTO_FINAL:', '[[TURNO:', '[[FUENTES_CONFIRMADAS:', '[[RESIDUALES:', '[[CALIDAD:', '[[PRESENTACION:', '[[VERSION_DE:', '[[DERIVADO_DE:', '[[COMENTARIO:', '[[RESULTADO_DOCUMENTAL:', '[[RESTAURA_VERSION:', '[[CONSULTA_VERSION:', '[[ACLARACION_VERSION:', '[[ACLARACION_DOCUMENTO:', '[[DESTINO_ACADEMICO:', ...INICIOS_MARCADOR_OPERACION]
 export function sinTextoFinalParcial(texto: string): string {
-  const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_PRESENTACION, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '').replace(PATRON_COMENTARIO, '').replace(PATRON_RESULTADO_DOCUMENTAL, '').replace(PATRON_RESTAURA_VERSION, '').replace(PATRON_CONSULTA_VERSION, '').replace(PATRON_ACLARACION_VERSION, '').replace(PATRON_ACLARACION_DOCUMENTO, '')
+  const sinMarcador = sinProgresoParcial(texto).replace(PATRON_TEXTO_FINAL, '').replace(PATRON_TURNO, '').replace(PATRON_FUENTES, '').replace(PATRON_PRESENTACION, '').replace(PATRON_VERSION_DE, '').replace(PATRON_DERIVADO_DE, '').replace(PATRON_COMENTARIO, '').replace(PATRON_RESULTADO_DOCUMENTAL, '').replace(PATRON_RESTAURA_VERSION, '').replace(PATRON_CONSULTA_VERSION, '').replace(PATRON_ACLARACION_VERSION, '').replace(PATRON_ACLARACION_DOCUMENTO, '').replace(PATRON_DESTINO_ACADEMICO, '')
   for (let n = Math.min(Math.max(...INICIOS_MARCADOR.map((m) => m.length)) - 1, sinMarcador.length); n > 0; n--) {
     if (INICIOS_MARCADOR.some((m) => n < m.length && sinMarcador.endsWith(m.slice(0, n)))) return sinMarcador.slice(0, -n)
   }
@@ -149,7 +149,7 @@ export function mensajeDeRespuesta(crudo: string): MensajeDeRespuesta | null {
   // buscar marcadores restantes; una inválida nunca deja al mensaje sin texto.
   // Resultados históricos (restauración, consulta, aclaración): metadata del
   // turno que guarda el servidor por su contexto; nunca texto del mensaje.
-  const sinHistoricos = extraerAclaracionDocumento(extraerAclaracionVersion(extraerConsultaVersion(extraerRestauraVersion(progreso.texto).texto).texto).texto).texto
+  const sinHistoricos = extraerDestinoAcademico(extraerAclaracionDocumento(extraerAclaracionVersion(extraerConsultaVersion(extraerRestauraVersion(progreso.texto).texto).texto).texto).texto).texto
   const { texto: sinComentario, comentario } = extraerComentario(extraerResultadoDocumental(sinHistoricos).texto)
   const { texto: sinCalidad, calidad } = extraerCalidad(sinComentario)
   const { texto: sinResiduales, residuales } = extraerResiduales(sinCalidad)
@@ -298,6 +298,17 @@ export function extraerAclaracionVersion(respuesta: string): { texto: string; ac
 }
 // Aclaración sobre cuál documento (resolución documental del servidor):
 // opciones cerradas (fuente, id, título) y la instrucción original.
+// Identidad académica CANÓNICA del documento del turno: la agrega el SERVIDOR
+// al texto crudo que guarda en turnos_chat (autoridad, de solo lectura para el
+// cliente); nunca se transmite al cliente ni es texto del mensaje.
+export const PATRON_DESTINO_ACADEMICO = /\n*\[\[DESTINO_ACADEMICO:([^\]]*)(\]\])?/
+export const marcadorDestinoAcademico = (identidad: object) => `\n\n[[DESTINO_ACADEMICO:${base64Utf8(JSON.stringify(identidad))}]]`
+export function extraerDestinoAcademico(respuesta: string): { texto: string; destinoAcademico?: unknown } {
+  const m = respuesta.match(PATRON_DESTINO_ACADEMICO)
+  if (!m) return { texto: respuesta }
+  const texto = respuesta.replace(PATRON_DESTINO_ACADEMICO, '')
+  try { return { texto, destinoAcademico: JSON.parse(decodificarBase64Utf8(m[1])) } } catch { return { texto } }
+}
 export const PATRON_ACLARACION_DOCUMENTO = /\n*\[\[ACLARACION_DOCUMENTO:([^\]]*)(\]\])?/
 export type AclaracionDocumentoServidor = { instruccion: string; opciones: { fuente: 'conversacion' | 'planeacion'; id: string; titulo: string }[] }
 export function marcadorAclaracionDocumento(aclaracion: AclaracionDocumentoServidor): string {

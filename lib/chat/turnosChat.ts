@@ -39,7 +39,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { leerProgresoOperacion, sinMarcadoresDeOperacion } from '../asistente/progresoOperacion'
 import { after } from 'next/server'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { marcadorTurno as marca, mensajeDeRespuesta, textoVisibleDeRespuesta, type MarcaTurno } from '../asistente/textoFinalChat'
+import { marcadorDestinoAcademico, marcadorTurno as marca, mensajeDeRespuesta, textoVisibleDeRespuesta, type MarcaTurno } from '../asistente/textoFinalChat'
+import { esDocumentoFormal } from '../asistente/documentos'
 import { leerFuentesConfirmadas } from '../asistente/fuentesConfirmadas'
 import { leerResiduales } from '../verificacion/advertencia'
 import { leerCalidad } from '../verificacion/avisosCalidad'
@@ -304,7 +305,13 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     // Aclaración sobre versiones decidida por el servidor (P2c): con el mensaje.
     const aclaracionVersion = mensaje && contexto.aclaracionVersion ? contexto.aclaracionVersion : null
     const aclaracionDocumento = mensaje && contexto.aclaracionDocumento ? contexto.aclaracionDocumento : null
-    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length || calidad || comentario || aclaracionVersion || aclaracionDocumento ? { ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}), ...(calidad ? { calidad } : {}), ...(comentario ? { comentario } : {}), ...(aclaracionVersion ? { aclaracionVersion } : {}), ...(aclaracionDocumento ? { aclaracionDocumento } : {}) } : null
+    // Identidad académica del documento (resuelta por la ruta): solo con un
+    // documento en el mensaje (tarjeta con su contenido, versión o archivo
+    // derivado, o un documento formal en el texto); nunca con una
+    // restauración ni con una aclaración.
+    const conDocumento = !!mensaje && (!!mensaje.contenidoDocumento || !!mensaje.archivo || !!(contexto.vinculo && !('restauraVersion' in contexto.vinculo)) || esDocumentoFormal(visible ?? ''))
+    const destinoAcademico = conDocumento && contexto.destinoAcademico && !aclaracionVersion && !aclaracionDocumento && !(contexto.vinculo && 'restauraVersion' in contexto.vinculo) ? contexto.destinoAcademico : null
+    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length || calidad || comentario || aclaracionVersion || aclaracionDocumento || destinoAcademico ? { ...(destinoAcademico ? { destinoAcademico } : {}), ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}), ...(calidad ? { calidad } : {}), ...(comentario ? { comentario } : {}), ...(aclaracionVersion ? { aclaracionVersion } : {}), ...(aclaracionDocumento ? { aclaracionDocumento } : {}) } : null
     // Una restauración (o una aclaración) solo existe guardada con el mensaje del
     // servidor (protocolo 1): sin materialización, el turno falla y nada cambia
     // (fail-closed; nunca se aplica desde el marcador).
@@ -326,7 +333,9 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     const completarCon = (c: typeof contenido) => servidorTurnos.rpc('completar_turno_chat', {
       p_turno_id: turnoId,
       p_ejecucion_id: ejecucionId,
-      p_texto_crudo: crudo,
+      // Copia AUTORITATIVA de la identidad académica en el texto crudo del turno
+      // (turnos_chat, que el cliente no puede modificar).
+      p_texto_crudo: destinoAcademico ? `${crudo}${marcadorDestinoAcademico(destinoAcademico)}` : crudo,
       p_texto_final: visible,
       p_materializar: protocolo === 1 && visible !== null,
       p_ajuste: contexto.ajuste,
@@ -334,6 +343,10 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     })
     let enviado = contenido
     let r = await completarCon(enviado)
+    // Identidad académica (20261231000005): NUNCA se reintenta sin ella. Un
+    // rechazo (identidad inválida, origen no autorizado, incoherencia o una base
+    // sin la migración: contenido_invalido en ambos casos, indistinguibles) deja
+    // el turno fallido; los reintentos de abajo la conservan siempre.
     // Una base sin la migración del comentario (20261231000000, pendiente)
     // rechaza la clave: el mensaje se guarda sin él (atómico) y el cliente lo
     // conserva del marcador del turno.

@@ -8,6 +8,7 @@
 // se puede aprobar. Fuera de un turno (imágenes, archivos, voz, o sin la
 // infraestructura de turnos) todo se escribe como siempre.
 
+import { identidadAcademicaValida, type IdentidadAcademica } from '../planeacion/destinoAcademico'
 import type { CalidadEntrega } from '@/lib/verificacion/avisosCalidad'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
@@ -33,7 +34,7 @@ export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: 
 // que aparezca escrita en el texto generado).
 // residuales: defectos objetivos del material DEFINITIVO (después de todas las
 // reparaciones), calculados por la ruta; se guardan con el mensaje.
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; comentario?: string | null; aclaracionVersion?: AclaracionVersionTurno | null; aclaracionDocumento?: AclaracionDocumentoTurno | null; precondicion?: (() => Promise<boolean>) | null; identidad?: IdentidadTurno }
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; comentario?: string | null; aclaracionVersion?: AclaracionVersionTurno | null; aclaracionDocumento?: AclaracionDocumentoTurno | null; precondicion?: (() => Promise<boolean>) | null; destinoAcademico?: IdentidadAcademica | null; identidad?: IdentidadTurno }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -119,6 +120,19 @@ export function diferirAclaracionDocumentoAlTurno(aclaracion: AclaracionDocument
   const contrato = contratoAclaracion(aclaracion)
   if (!contrato) return false
   contexto.aclaracionDocumento = contrato
+  return true
+}
+
+// Identidad académica CANÓNICA del documento que produce el turno (la resuelve
+// el servidor; nunca la del cliente ni la del encabezado): se guarda con el
+// mensaje del documento y en la copia de su turno. Una inválida no se guarda.
+// true si quedó registrada (hay turno duradero).
+export function diferirDestinoAlTurno(identidad: IdentidadAcademica): boolean {
+  const contexto = almacen.getStore()
+  if (!contexto) return false
+  const valida = identidadAcademicaValida(identidad)
+  if (!valida) return false
+  contexto.destinoAcademico = valida
   return true
 }
 
