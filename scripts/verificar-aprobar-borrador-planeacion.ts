@@ -1568,7 +1568,7 @@ async function main() {
     {
       const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
       verificar(ruta.includes("archivoId: word.archivoId, grupoAcademico: word.grupoAcademico, tipoDocumento: 'planeacion'") && ruta.includes("archivoId: pdf.archivoId, grupoAcademico: pdf.grupoAcademico, tipoDocumento: 'planeacion'")
-        && ruta.includes('if (word?.archivoId && contenidoDefinitivo) marcadores.push(`[[DOCUMENTO_CONTENIDO:') && ruta.includes('if (word) {') && ruta.includes('if (pdf) {'),
+        && ruta.includes('if (word?.archivoId && contenidoDefinitivo) {\n              marcadores.push(`[[DOCUMENTO_CONTENIDO:') && ruta.includes('if (word) {') && ruta.includes('if (pdf) {'),
         'H7. Tarjetas de la planeación aprobada con archivoId (B1), cada original por separado, y contenido definitivo para el registro del historial (B2)')
     }
   }

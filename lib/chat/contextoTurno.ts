@@ -9,6 +9,7 @@
 // infraestructura de turnos) todo se escribe como siempre.
 
 import { identidadAcademicaValida, type IdentidadAcademica } from '../planeacion/destinoAcademico'
+import { leerPlaneacionVersionMensaje, type PlaneacionVersionMensaje } from '../planeacion/identidadDocumentoPlaneacion'
 import type { CalidadEntrega } from '@/lib/verificacion/avisosCalidad'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { FuenteConfirmada } from '@/lib/asistente/fuentesConfirmadas'
@@ -34,7 +35,7 @@ export type IdentidadTurno = { requestId: string; turnoId: string; ejecucionId: 
 // que aparezca escrita en el texto generado).
 // residuales: defectos objetivos del material DEFINITIVO (después de todas las
 // reparaciones), calculados por la ruta; se guardan con el mensaje.
-export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; comentario?: string | null; aclaracionVersion?: AclaracionVersionTurno | null; aclaracionDocumento?: AclaracionDocumentoTurno | null; precondicion?: (() => Promise<boolean>) | null; destinoAcademico?: IdentidadAcademica | null; identidad?: IdentidadTurno }
+export type ContextoTurno = { conversacionId: string; ajuste: AjusteDelTurno | null; vinculo?: VinculoDocumental | null; presentaciones?: Presentacion[] | null; fuentes?: FuenteConfirmada[] | null; residuales?: Residual[] | null; calidad?: CalidadEntrega | null; comentario?: string | null; aclaracionVersion?: AclaracionVersionTurno | null; aclaracionDocumento?: AclaracionDocumentoTurno | null; precondicion?: (() => Promise<boolean>) | null; destinoAcademico?: IdentidadAcademica | null; planeacionVersion?: PlaneacionVersionMensaje | null; identidad?: IdentidadTurno }
 
 const almacen = new AsyncLocalStorage<ContextoTurno>()
 
@@ -133,6 +134,18 @@ export function diferirDestinoAlTurno(identidad: IdentidadAcademica): boolean {
   const valida = identidadAcademicaValida(identidad)
   if (!valida) return false
   contexto.destinoAcademico = valida
+  return true
+}
+
+// Identidad de planeación del documento que ENTREGA el turno (la versión
+// canónica que el servidor acaba de aprobar o publicar): se guarda con el
+// mensaje, en la misma inserción; la base la valida contra la versión
+// (20261231000007). true si quedó registrada (hay turno duradero).
+export function diferirPlaneacionVersionAlTurno(vinculo: PlaneacionVersionMensaje): boolean {
+  const contexto = almacen.getStore()
+  const valido = leerPlaneacionVersionMensaje(vinculo)
+  if (!contexto || !valido) return false
+  contexto.planeacionVersion = valido
   return true
 }
 

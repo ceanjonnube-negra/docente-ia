@@ -140,9 +140,14 @@ const iguales = (a: string[] | null | undefined, b: string[] | null | undefined)
 // Curricular de la versión: si contenidos, PDA y campos son los de la base,
 // se conserva su trazabilidad tal cual (no se recalcula la selección); si
 // el ajuste los cambió, se revalida como en la primera aprobación (sin IA).
-async function curricularDeVersion(sb: SupabaseClient, grupoId: string, base: BaseAjuste, contenido: string, cuerpo: string, resumen: ResumenBorrador, textosDocente: string[], servidor: SupabaseClient | null): Promise<CurricularAprobado> {
+// ¿El ajuste cambió la selección curricular (contenidos, PDA o campos) de su base?
+export function seleccionCurricularCambio(resumen: Pick<ResumenBorrador, 'contenidos' | 'pda' | 'camposFormativos'>, base: BaseAjuste): boolean {
   const p = base.estructura.proyecto
-  if (iguales(resumen.contenidos, p?.contenidos) && iguales(resumen.pda, p?.pda) && iguales(resumen.camposFormativos, p?.campos_formativos)) {
+  return !(iguales(resumen.contenidos, p?.contenidos) && iguales(resumen.pda, p?.pda) && iguales(resumen.camposFormativos, p?.campos_formativos))
+}
+
+async function curricularDeVersion(sb: SupabaseClient, grupoId: string, base: BaseAjuste, contenido: string, cuerpo: string, resumen: ResumenBorrador, textosDocente: string[], servidor: SupabaseClient | null): Promise<CurricularAprobado> {
+  if (!seleccionCurricularCambio(resumen, base)) {
     return { identidad: null, trazabilidad: base.trazabilidad as TrazabilidadCurricularAprobada, textoDefinitivo: cuerpo, cicloEscolarGrupo: null }
   }
   return resolverCurricularAprobacion(sb, grupoId, contenido, resumen, textosDocente, servidor ? cotejadorDeServidor(servidor) : null)

@@ -118,7 +118,12 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     if (!cuerpo.stream && nivel0[0] === 'SIN_CREDITOS') { nivel0.shift(); return json({ type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } }, 400) }
     if (cuerpo.stream && generado === 'SIN_CREDITOS') return json({ type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } }, 400)
     if (!cuerpo.stream) {
-      const texto = nivel0.length ? nivel0.shift()! : clasif({ intencion_principal: 'conversacion_general' })
+      const crudo = nivel0.length ? nivel0.shift()! : clasif({ intencion_principal: 'conversacion_general' })
+      // Contrato de Nivel0 (regla 18b): un pedido de fuentes oficiales lleva
+      // intencion_fuentes ["agregar"] (el simulador lo emite como el modelo).
+      const ultimo = (cuerpo.messages as { content: unknown }[] | undefined)?.at(-1)?.content
+      const pideFuentes = /fuentes oficiales/i.test(typeof ultimo === 'string' ? ultimo : JSON.stringify(ultimo ?? ''))
+      const texto = (() => { try { const c = JSON.parse(crudo); return pideFuentes && !('intencion_fuentes' in c) ? JSON.stringify({ ...c, intencion_fuentes: ['agregar'] }) : crudo } catch { return crudo } })()
       return json({ id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: texto }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
     }
     const eventos = eventosStream ?? [

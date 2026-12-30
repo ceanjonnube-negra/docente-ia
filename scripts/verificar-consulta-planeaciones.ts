@@ -359,9 +359,9 @@ ${MARCADOR_DOCUMENTO_RECUPERADO}` // lo que añade la ruta a toda consulta
     verificar(extraerMarcadorRecuperado(servidor('hola')).texto === 'hola' && !extraerMarcadorRecuperado(servidor(sinArchivos.texto)).texto.includes('[['.concat('DOCUMENTO_RECUPERADO')), '10c. El marcador nunca se muestra')
     const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
     const motor = readFileSync(join(__dirname, '..', 'lib', 'asistente', 'motores', 'motorTextoClaude.ts'), 'utf-8')
-    verificar(ruta.includes("intencion_principal === 'planeacion_consultar' ? `${resultadoDeModulo.texto}\\n${MARCADOR_DOCUMENTO_RECUPERADO}`") && (ruta.match(/respuestaArchivoVersion\(archivo\)\}\\n\$\{MARCADOR_DOCUMENTO_RECUPERADO\}`/g) ?? []).length === 3
+    verificar(ruta.includes("intencion_principal === 'planeacion_consultar' ? `${resultadoDeModulo.texto}\\n${MARCADOR_DOCUMENTO_RECUPERADO}`") && (ruta.match(/respuestaArchivoVersion\(archivo\)\}\\n\$\{MARCADOR_DOCUMENTO_RECUPERADO\}`/g) ?? []).length === 4
       && motor.includes('documentoParaHistorial(respuestaLimpia, { contenidoOriginal, archivos, recuperado, resultadoDocumental })') && motor.indexOf('extraerMarcadorRecuperado(respuesta)') < motor.indexOf('extraerTextoFinal(respuestaSinRecuperado)'),
-      '10d. La ruta marca toda consulta y entrega de originales; el cliente lo respeta antes de decidir el Historial')
+      '10d. La ruta marca toda consulta y entrega de originales (también la de la versión identificada del documento); el cliente lo respeta antes de decidir el Historial')
   }
 
   // 11. Regresión (Preview 34bb723): secuencia real cuentos → leyendas → "la 2" → "¿Qué planeaciones trabajé en noviembre?"

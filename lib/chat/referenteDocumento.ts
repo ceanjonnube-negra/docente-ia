@@ -154,7 +154,7 @@ export async function identidadDelTurnoPersistido(sb: SupabaseClient, docenteId:
   }
 }
 
-export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteConEvidencia[], residuales?: Residual[], procedenciaDelArchivo?: { identidad?: IdentidadAcademica | null; fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null }): Promise<EstadoReferente> {
+export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteConEvidencia[], residuales?: Residual[], procedenciaDelArchivo?: { identidad?: IdentidadAcademica | null; fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null; documento?: string | null; planeacionVersion?: { presente: boolean; valor: unknown } }): Promise<EstadoReferente> {
   if (!conversacionSolicitada) return 'sin_conversacion'
   if (!conversacionPropia) return 'conversacion_no_verificada'
   try {
@@ -184,6 +184,12 @@ export async function validarReferente(sb: SupabaseClient, conversacionSolicitad
       procedenciaDelArchivo.identidad = turno && !turno.error && turno.data ? identidadAcademicaValida(extraerDestinoAcademico((turno.data as { texto_crudo?: string | null }).texto_crudo ?? '').destinoAcademico) : null
       procedenciaDelArchivo.fuentes.push(...procedencia)
       procedenciaDelArchivo.calidad = leerCalidad((data as { contenido?: { calidad?: unknown } | null }).contenido?.calidad ?? null)
+      // Identidad de planeación (vínculo del servidor, 20261231000007) y el
+      // documento canónico de la fila: la misma lectura; se revalidan al usarse
+      // (lib/planeacion/identidadDocumentoPlaneacion.ts).
+      const contenidoFila = (data as { contenido?: Record<string, unknown> | null }).contenido ?? null
+      procedenciaDelArchivo.documento = documento
+      procedenciaDelArchivo.planeacionVersion = { presente: !!contenidoFila && 'planeacionVersion' in contenidoFila, valor: contenidoFila?.planeacionVersion ?? null }
     }
     // Residuales persistidos del documento vigente (misma lectura).
     residuales?.push(...leerResiduales((data as { contenido?: { residuales?: unknown } | null }).contenido?.residuales ?? []))

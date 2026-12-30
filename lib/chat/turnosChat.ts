@@ -311,7 +311,10 @@ export async function conTurnoDuradero(req: Request, procesar: (req: Request) =>
     // restauración ni con una aclaración.
     const conDocumento = !!mensaje && (!!mensaje.contenidoDocumento || !!mensaje.archivo || !!(contexto.vinculo && !('restauraVersion' in contexto.vinculo)) || esDocumentoFormal(visible ?? ''))
     const destinoAcademico = conDocumento && contexto.destinoAcademico && !aclaracionVersion && !aclaracionDocumento && !(contexto.vinculo && 'restauraVersion' in contexto.vinculo) ? contexto.destinoAcademico : null
-    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length || calidad || comentario || aclaracionVersion || aclaracionDocumento || destinoAcademico ? { ...(destinoAcademico ? { destinoAcademico } : {}), ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}), ...(calidad ? { calidad } : {}), ...(comentario ? { comentario } : {}), ...(aclaracionVersion ? { aclaracionVersion } : {}), ...(aclaracionDocumento ? { aclaracionDocumento } : {}) } : null
+    // Identidad de planeación: solo con el documento mismo en el mensaje y sin
+    // otro vínculo documental ni aclaración (la base lo exige y lo valida).
+    const planeacionVersion = mensaje?.contenidoDocumento && contexto.planeacionVersion && !contexto.vinculo && !aclaracionVersion && !aclaracionDocumento ? contexto.planeacionVersion : null
+    const contenido = tarjetas || contexto.vinculo || fuentes.length || residuales.length || calidad || comentario || aclaracionVersion || aclaracionDocumento || destinoAcademico ? { ...(destinoAcademico ? { destinoAcademico } : {}), ...(planeacionVersion ? { planeacionVersion } : {}), ...(tarjetas ?? {}), ...(contexto.vinculo ?? {}), ...(fuentes.length ? { fuentesConfirmadas: fuentes } : {}), ...(residuales.length ? { residuales } : {}), ...(calidad ? { calidad } : {}), ...(comentario ? { comentario } : {}), ...(aclaracionVersion ? { aclaracionVersion } : {}), ...(aclaracionDocumento ? { aclaracionDocumento } : {}) } : null
     // Una restauración (o una aclaración) solo existe guardada con el mensaje del
     // servidor (protocolo 1): sin materialización, el turno falla y nada cambia
     // (fail-closed; nunca se aplica desde el marcador).

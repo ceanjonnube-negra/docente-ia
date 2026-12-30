@@ -21,6 +21,15 @@ import type { EvidenciaAcervo } from './evidencia'
 export const solicitaFuentesOficiales = (mensaje: string) =>
   /\bfuentes?\s+(?:oficial(?:es)?|verificad[oa]s?|confiables?|de\s+la\s+sep)\b|\breferencias?\s+oficial(?:es)?\b/i.test(mensaje)
 
+// ¿El docente pide fuentes NUEVAS (agregar, verificar o buscar)? La intención la
+// interpreta el único Nivel0 (intencion_fuentes): su lista es una DECISIÓN
+// (vacía = no pide fuentes; conservar las existentes no es pedir otras; una
+// petición compuesta sí lo es) y ninguna regla léxica la contradice. La regla
+// de respaldo de siempre solo cuando no hubo interpretación de Nivel0
+// (clasificación determinista o falla técnica: intencion undefined).
+export const pideFuentesNuevas = (intencion: readonly string[] | null | undefined, mensaje: string) =>
+  Array.isArray(intencion) ? intencion.some((x) => x === 'agregar' || x === 'verificar' || x === 'buscar') : solicitaFuentesOficiales(mensaje)
+
 export const requiereVigencia = (mensaje: string) =>
   /\b(?:datos?|cifras?|estad[ií]sticas?|informaci[oó]n)\s+(?:m[aá]s\s+)?(?:actual(?:es|izad[oa]s?)?|recientes?)\b|\b(?:en\s+la\s+actualidad|hoy\s+en\s+d[ií]a|este\s+a[nñ]o|al\s+d[ií]a\s+de\s+hoy)\b/i.test(mensaje)
 
