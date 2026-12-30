@@ -10,19 +10,26 @@
 //   - del mismo ordenamiento, solo la versión más reciente (no se mezclan
 //     versiones históricas con vigentes, salvo que se pida la comparación);
 //   - primero el publicador o compilador oficial, luego portales secundarios;
-//   - título descriptivo tomado del propio documento, no de la búsqueda.
+//   - título descriptivo tomado del propio documento, no de la búsqueda;
+//   - identidad documental comprobable: dos URL con el MISMO archivo (huella
+//     SHA-256 de sus bytes) son un solo documento y se muestra una vez; un
+//     avance preliminar se distingue de la edición definitiva y no se muestra
+//     junto a ella (salvo que se pida la comparación). Sin huella común, dos
+//     documentos nunca se fusionan.
 
+import { createHash } from 'node:crypto'
 import { extraerPaginas, htmlATexto } from '../vigilancia/textoOficial'
 import { sinAcentos } from '../vigilancia/prefiltro'
 import { FUENTES_OFICIALES } from '../vigilancia/fuentes'
-import { tituloCanonicoDeUrl } from '../vigilancia/referencias/catalogo'
+import { CATALOGO_REFERENCIAS, tituloCanonicoDeUrl } from '../vigilancia/referencias/catalogo'
 import { esDominioOficial, type FuenteOficialExterna } from './fuentesConfirmadas'
 
 export type Formato = 'pdf' | 'html' | 'doc' | 'otro'
 // legible: el texto extraído antes de normalizar (con su puntuación), SOLO en
 // memoria del turno: localiza la oración que contiene un pasaje (evidencia
 // candidata, lib/acervo/anclas.ts). Nunca se persiste ni se registra.
-export type Inspeccion = { url: string; formato: Formato; titulo: string | null; ultimaReforma: string | null; texto: string; legible?: string }
+// huella: SHA-256 de los bytes descargados (identidad del archivo).
+export type Inspeccion = { url: string; formato: Formato; titulo: string | null; ultimaReforma: string | null; texto: string; legible?: string; huella?: string }
 
 const MAX_BYTES = 8_000_000
 const MESES: Record<string, string> = { enero: '01', febrero: '02', marzo: '03', abril: '04', mayo: '05', junio: '06', julio: '07', agosto: '08', septiembre: '09', octubre: '10', noviembre: '11', diciembre: '12' }
@@ -68,7 +75,7 @@ export async function inspeccionDeCuerpo(url: string, cuerpo: Buffer, tipo: stri
     const charset = (tipo.match(/charset=([\w-]+)/i)?.[1] ?? cuerpo.subarray(0, 2_000).toString('latin1').match(/charset=["']?([\w-]+)/i)?.[1] ?? 'utf-8').toLowerCase()
     texto = htmlATexto(cuerpo.toString(/8859|latin|1252/.test(charset) ? 'latin1' : 'utf-8'))
   }
-  return { url, formato, titulo: tituloDeDocumento(texto), ultimaReforma: ultimaReformaDe(texto), texto: normal(texto), legible: texto }
+  return { url, formato, titulo: tituloDeDocumento(texto), ultimaReforma: ultimaReformaDe(texto), texto: normal(texto), legible: texto, huella: createHash('sha256').update(cuerpo).digest('hex') }
 }
 
 export async function inspeccionarFuente(url: string, señal: AbortSignal): Promise<Inspeccion> {
@@ -155,7 +162,21 @@ const tituloCanonico = tituloCanonicoDeUrl
 const fechaVisible = (f: string) => f.split('-').reverse().join('-')
 const claveOrdenamiento = (t: string) => sinAcentos(t).replace(/\b(texto vigente|pdf|doc|descargar|version|vigente|ultima reforma.*)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').slice(0, 7).join(' ')
 
-export type SeleccionExterna = { fuentes: FuenteOficialExterna[]; descartadas: { host: string; motivo: string }[]; versionFuente: string | null; versionRespuesta: string | null; aviso: string | null }
+// Edición de un documento de referencia: un avance preliminar lo declara en su
+// propio inicio o en el nombre de su archivo («Avance del contenido del
+// Programa sintético de la Fase 4»). La referencia (programa o plan del
+// catálogo) se reconoce por su URL canónico o por su nombre en ese mismo inicio.
+const AVANCE = /\bavance\b/
+export function edicionDeDocumento(url: string, i: Inspeccion | null): { referencia: string | null; avance: boolean } {
+  const inicio = i ? normal((i.legible ?? i.texto).slice(0, 600)) : ' '
+  const archivo = normal(nombreDeArchivo(url) ?? '')
+  const avance = AVANCE.test(inicio.slice(0, 120)) || AVANCE.test(archivo)
+  const porUrl = CATALOGO_REFERENCIAS.find((e) => e.url === url)
+  const porNombre = CATALOGO_REFERENCIAS.filter((e) => e.tipoActo === 'programa' || e.tipoActo === 'plan').find((e) => e.nombres.some((n) => { const k = normal(n); return inicio.includes(k) || archivo.includes(k) }))
+  return { referencia: (porUrl ?? porNombre)?.identidad ?? null, avance }
+}
+
+export type SeleccionExterna = { fuentes: FuenteOficialExterna[]; descartadas: { host: string; motivo: string }[]; versionFuente: string | null; versionRespuesta: string | null; aviso: string | null; equivalentes: Map<string, string> }
 export function seleccionarFuentesExternas(p: { resultados: Map<string, string>; citadas: Set<string>; inspecciones: Map<string, Inspeccion>; respuesta: string; historico: boolean; consultadoEn: string }): SeleccionExterna {
   const descartadas: SeleccionExterna['descartadas'] = []
   const host = (u: string) => { try { return new URL(u).hostname } catch { return u } }
@@ -174,6 +195,30 @@ export function seleccionarFuentesExternas(p: { resultados: Map<string, string>;
   if (usadas.some((c) => (c.soporte ?? 0) >= UMBRAL_SOPORTE)) {
     for (const c of usadas.filter((x) => x.soporte === null)) descartadas.push({ host: host(c.url), motivo: 'no_verificable' })
     usadas.splice(0, usadas.length, ...usadas.filter((x) => x.soporte !== null))
+  }
+  // Un documento, una fuente: las URL con el mismo archivo (huella) se reúnen
+  // en la mejor (más soporte, rango, citada); sus citas pasan a ella.
+  const equivalentes = new Map<string, string>()
+  const mejor = (a: (typeof usadas)[number], b: (typeof usadas)[number]) => (b.soporte ?? 0) - (a.soporte ?? 0) || b.rango - a.rango || Number(b.citada) - Number(a.citada) || Number(!!tituloCanonico(b.url)) - Number(!!tituloCanonico(a.url))
+  for (const g of Map.groupBy(usadas.filter((c) => c.i?.huella), (c) => c.i!.huella!).values()) {
+    if (g.length < 2) continue
+    const [conservada, ...repetidas] = [...g].sort(mejor)
+    for (const r of repetidas) {
+      equivalentes.set(r.url, conservada.url)
+      descartadas.push({ host: host(r.url), motivo: 'mismo_documento' })
+      if (r.citada) conservada.citada = true
+      if (!conservada.titulo && r.titulo) conservada.titulo = r.titulo
+    }
+    usadas.splice(0, usadas.length, ...usadas.filter((c) => !repetidas.includes(c)))
+  }
+  // Avance preliminar y edición definitiva de la misma referencia: solo la
+  // definitiva (salvo que se pida la comparación); un avance solo se muestra
+  // rotulado como tal.
+  const ediciones = new Map(usadas.map((c) => [c.url, edicionDeDocumento(c.url, c.i)]))
+  const definitivas = new Set(usadas.flatMap((c) => { const e = ediciones.get(c.url)!; return e.referencia && !e.avance ? [e.referencia] : [] }))
+  if (!p.historico) {
+    for (const c of usadas.filter((x) => { const e = ediciones.get(x.url)!; return e.avance && !!e.referencia && definitivas.has(e.referencia) })) descartadas.push({ host: host(c.url), motivo: 'avance_con_edicion_definitiva' })
+    usadas.splice(0, usadas.length, ...usadas.filter((x) => { const e = ediciones.get(x.url)!; return !(e.avance && e.referencia && definitivas.has(e.referencia)) }))
   }
   // Un ordenamiento, una versión: la más reciente entre las fuentes usadas.
   const grupos = new Map<string, typeof usadas>()
@@ -200,7 +245,8 @@ export function seleccionarFuentesExternas(p: { resultados: Map<string, string>;
     const formato = c.i?.formato === 'pdf' ? ' (PDF)' : c.i?.formato === 'doc' ? ' (Word)' : ''
     const version = c.i?.ultimaReforma && !p.historico ? `, última reforma DOF ${fechaVisible(c.i.ultimaReforma)}` : ''
     const base = c.titulo ?? institucionDe(c.url)
-    const titulo = `${base}${c.titulo ? ` — ${institucionDe(c.url)}` : ''}${version}${formato}`.slice(0, 400)
+    const avance = ediciones.get(c.url)?.avance ? ' — avance preliminar, no es la edición definitiva' : ''
+    const titulo = `${base}${c.titulo ? ` — ${institucionDe(c.url)}` : ''}${avance}${version}${formato}`.slice(0, 400)
     return { tipo: 'oficial_externa', titulo, url: c.url, consultadoEn: p.consultadoEn }
   })
   // La respuesta dice una «última reforma» distinta de la verificada.
@@ -208,7 +254,7 @@ export function seleccionarFuentesExternas(p: { resultados: Map<string, string>;
   const versionRespuesta = m ? (m[1] ? iso(m[1], m[2], m[3]) : iso(m[4], m[5], m[6])) : null
   const aviso = versionRespuesta && versionFuente && versionRespuesta !== versionFuente && !p.historico
     ? `Nota: el texto vigente consultado registra como última reforma la publicada el ${fechaVisible(versionFuente)}.` : null
-  return { fuentes, descartadas, versionFuente, versionRespuesta, aviso }
+  return { fuentes, descartadas, versionFuente, versionRespuesta, aviso, equivalentes }
 }
 
 // Pide comparar versiones o el texto histórico.

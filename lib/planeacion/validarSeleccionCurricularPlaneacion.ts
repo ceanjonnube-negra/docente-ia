@@ -71,32 +71,67 @@ export function validarPdaDeItemCurricular(item: CandidatoCurricularPlaneacion, 
   return { aceptados, rechazados }
 }
 
-// Reconocimiento POR TEXTO de lo que un borrador tomó del catálogo: el
-// modelo nunca escribe identificadores; copia los textos. Una entrada
-// cuenta como del catálogo solo si su texto normalizado (sin acentos,
-// mayúsculas ni puntuación) es IGUAL al de un contenido de
-// `candidatos` — nunca por parecido. Los PDA cuentan solo si son PDA
-// reales de un contenido reconocido. Puro, 0 I/O; `candidatos` siempre
-// sale de la base de datos (cargarCandidatosCurricularesGrupo), nunca del
-// texto ni del cliente.
+// Reconocimiento de lo que un borrador tomó del catálogo: el modelo nunca
+// escribe identificadores; copia los textos. Cada texto se resuelve al
+// IDENTIFICADOR de la fila del catálogo cuyo texto normalizado (sin acentos,
+// mayúsculas ni puntuación) es IGUAL — nunca por parecido — y la selección
+// se hace por identificador (los PDA con validarPdaDeItemCurricular): un PDA
+// cuenta solo si es un PDA real del contenido aceptado. Lo visible sale de esas filas (títulos oficiales
+// íntegros). Puro, 0 I/O; `candidatos` siempre sale de la base de datos
+// (cargarCandidatosCurricularesGrupo / cargarCandidatosCurricularesIdentidad:
+// un solo nivel, grado, fase y versión curricular), nunca del texto ni del
+// cliente.
 export type EntradaCurricular = { tipo: 'contenido' | 'pda'; texto: string }
 
-export function reconocerCandidatosPorTexto(candidatos: CandidatoCurricularPlaneacion[], entradas: EntradaCurricular[]): { aceptados: CandidatoCurricularPlaneacion[]; noReconocidas: EntradaCurricular[] } {
-  const porTexto = new Map<string, CandidatoCurricularPlaneacion>()
-  for (const c of candidatos) {
-    for (const t of [c.tituloContenido, c.textoContextualizado, c.textoLocal]) {
-      const n = t ? normalizarTexto(t) : ''
-      if (n && !porTexto.has(n)) porTexto.set(n, c)
+export function textosDeContenido(c: CandidatoCurricularPlaneacion): string[] {
+  return [c.tituloContenido, c.textoContextualizado, c.textoLocal].filter((t): t is string => !!t)
+}
+
+// Textos normalizados del catálogo, por tipo (para unir fragmentos).
+export function textosConocidos(candidatos: CandidatoCurricularPlaneacion[]): { contenido: Set<string>; pda: Set<string> } {
+  return {
+    contenido: new Set(candidatos.flatMap(textosDeContenido).map(normalizarTexto).filter(Boolean)),
+    pda: new Set(candidatos.flatMap((c) => c.pda.map((p) => normalizarTexto(p.texto))).filter(Boolean)),
+  }
+}
+
+// Elementos de una lista escrita con separador («;»): un texto oficial que
+// contiene el separador llega partido, así que los fragmentos consecutivos
+// se vuelven a unir cuando, juntos, son EXACTAMENTE un texto del catálogo
+// (la unión más larga). La puntuación no decide la identidad: lo que no es
+// del catálogo conserva sus elementos tal como se escribieron.
+export function unirFragmentosDelCatalogo(fragmentos: string[], conocidos: ReadonlySet<string>): string[] {
+  const salida: string[] = []
+  for (let i = 0; i < fragmentos.length; ) {
+    let fin = i
+    for (let j = fragmentos.length - 1; j > i; j--) {
+      if (conocidos.has(normalizarTexto(fragmentos.slice(i, j + 1).join(' ')))) { fin = j; break }
     }
+    salida.push(fragmentos.slice(i, fin + 1).join('; '))
+    i = fin + 1
   }
-  const aceptados: CandidatoCurricularPlaneacion[] = []
-  const pendientes: EntradaCurricular[] = []
-  for (const e of entradas) {
-    const c = e.tipo === 'contenido' ? porTexto.get(normalizarTexto(e.texto)) : undefined
-    if (c) {
-      if (!aceptados.includes(c)) aceptados.push(c)
-    } else pendientes.push(e)
+  return salida
+}
+
+export type ReconocimientoCurricular = {
+  aceptados: CandidatoCurricularPlaneacion[]
+  // PDA elegidos de cada contenido aceptado (por su id), validados contra sus PDA reales.
+  pdaElegidos: Map<string, PdaCandidatoPlaneacion[]>
+  noReconocidas: EntradaCurricular[]
+}
+
+export function reconocerCandidatosPorTexto(candidatos: CandidatoCurricularPlaneacion[], entradas: EntradaCurricular[]): ReconocimientoCurricular {
+  const idPorTexto = new Map<string, string>()
+  for (const c of candidatos) {
+    for (const n of textosDeContenido(c).map(normalizarTexto)) if (n && !idPorTexto.has(n)) idPorTexto.set(n, c.id)
   }
-  const pdaReconocidos = new Set(aceptados.flatMap((c) => c.pda.map((p) => normalizarTexto(p.texto))))
-  return { aceptados, noReconocidas: pendientes.filter((e) => !(e.tipo === 'pda' && pdaReconocidos.has(normalizarTexto(e.texto)))) }
+  // Selección por identificador, en el orden escrito y sin repetidos.
+  const porId = new Map(candidatos.map((c) => [c.id, c]))
+  const ids = [...new Set(entradas.flatMap((e) => (e.tipo === 'contenido' ? [idPorTexto.get(normalizarTexto(e.texto)) ?? ''] : [])).filter(Boolean))]
+  const aceptados = ids.map((id) => porId.get(id)!)
+  const pdaEscritos = new Set(entradas.filter((e) => e.tipo === 'pda').map((e) => normalizarTexto(e.texto)))
+  const pdaElegidos = new Map(aceptados.map((c) => [c.id, validarPdaDeItemCurricular(c, c.pda.filter((p) => pdaEscritos.has(normalizarTexto(p.texto))).map((p) => p.id)).aceptados]))
+  const pdaReconocidos = new Set([...pdaElegidos.values()].flat().map((p) => normalizarTexto(p.texto)))
+  const noReconocidas = entradas.filter((e) => (e.tipo === 'contenido' ? !idPorTexto.has(normalizarTexto(e.texto)) : !pdaReconocidos.has(normalizarTexto(e.texto))))
+  return { aceptados, pdaElegidos, noReconocidas }
 }

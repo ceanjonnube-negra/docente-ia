@@ -79,7 +79,7 @@ import type { MensajeConversacion } from '@/lib/asistente/tipos'
 import type { VersionSolicitada } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
-import { instruccionComplementoOficial, lineaPoliticaFuentes, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
+import { instruccionComplementoOficial, lineaPoliticaFuentes, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaCurricularDelAcervo, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
 import { agruparClavesDelExamen, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { LIMITES_INTEGRAL, cantidadDeElementos, lineasTrazaIntegral, ensamblarEdicion, textoDeVista, nombreNaturalDeUnidad, opcionPendienteDeAlcance, resolverReferencia, resumenDeElementos, type Unidad, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
@@ -2007,6 +2007,8 @@ ${partes.claves}` : partes.reactivos
     if (inspeccionesEnCurso.length) await Promise.race([Promise.allSettled(inspeccionesEnCurso), new Promise((r) => setTimeout(r, 4_000))])
     const seleccion = seleccionarFuentesExternas({ resultados: resultadosOficiales, citadas: citadasOficiales, inspecciones, respuesta, historico: pideHistorico(String(mensaje ?? '')), consultadoEn })
     console.log(`[FUENTES_EXTERNAS] resultados=${resultadosOficiales.size} citadas=${citadasOficiales.size} inspeccionadas=${inspecciones.size}/${inspeccionesEnCurso.length} espera_ms=${Date.now() - inicioEspera} mostradas=${seleccion.fuentes.length} version_fuente=${seleccion.versionFuente ?? '-'} version_respuesta=${seleccion.versionRespuesta ?? '-'} descartadas=${seleccion.descartadas.map((d) => `${d.motivo}:${d.host}`).join(',') || '-'}`)
+    // Las citas de una URL con el mismo archivo que otra respaldan a la que se muestra.
+    for (const b of bloquesWeb.values()) for (const c of b.citas) c.url = seleccion.equivalentes.get(c.url) ?? c.url
     fuentesDelTurno = [...fuentesDelTurno, ...seleccion.fuentes]
     return seleccion.aviso
   }
@@ -3198,6 +3200,14 @@ ${partes.claves}` : partes.reactivos
           // Cobertura parcial: la consulta oficial complementa solo los subtemas que faltan.
           if (p.motivo === 'acervo_parcial') complementoOficial = instruccionComplementoOficial(evidenciaAcervo?.pertinencia?.faltantes ?? [])
           console.log(`${lineaPoliticaFuentes(p, entrada, 'acervo')}${p.motivo === 'acervo_parcial' ? ` faltantes=${evidenciaAcervo?.pertinencia?.faltantes?.join('+') || '-'}` : ''}`)
+        } else if (acervoConsultado && clasificacion.intencion_principal === 'planeacion_generar' && clasificacion.consulta_normativa !== true) {
+          // Planeación: con la referencia curricular oficial de su fase en el
+          // acervo, la búsqueda externa del mismo programa es redundante; sin
+          // ella, la consulta oficial sigue como la decidió la intención.
+          const entrada = { material: false, planeacion: true, explicita: solicitaFuentesOficiales(String(mensaje ?? '')), vigencia: requiereVigencia(String(mensaje ?? '')), normativa: false, nivel0: requiereConsultaOficial, acervo: suficienciaCurricularDelAcervo(evidenciaAcervo) }
+          const p = politicaDeRecuperacion(entrada)
+          requiereConsultaOficial = p.externa
+          console.log(lineaPoliticaFuentes(p, entrada, 'acervo'))
         }
       }
       // La asistencia siempre se vuelve a consultar con su periodo (nuevo o

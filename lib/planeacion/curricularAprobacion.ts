@@ -6,7 +6,8 @@
 // RECARGADO de la base de datos con la sesión del docente (RLS):
 //   - un contenido cuenta como del catálogo solo si su texto coincide
 //     exactamente con el de un contenido del catálogo del grupo (su grado,
-//     fase, versión curricular o Programa Analítico vigente);
+//     fase, versión curricular o Programa Analítico vigente): se selecciona
+//     por el identificador de esa fila, sin depender de su puntuación;
 //   - de sus PDA, solo cuentan los que el docente REVISÓ en el borrador
 //     (la línea "PDA de referencia" de la sección del servidor, o la línea
 //     "PDA:" del resumen en borradores anteriores): nunca se añade ni se
@@ -91,15 +92,14 @@ export function decidirCurricularAprobacion(
   textosDocente: string[]
 ): CurricularAprobado {
   const revisados = pdaRevisadosEnSeccion(contenidoBorrador)
-  const entradasResumen = entradasCurricularesDelResumen(resumen.contenidos, resumen.pda)
+  const candidatos = carga.ok ? carga.candidatos : []
+  const entradasResumen = entradasCurricularesDelResumen(resumen.contenidos, resumen.pda, candidatos)
   const entradasPda: EntradaCurricular[] = revisados === null ? [] : revisados.map((texto) => ({ tipo: 'pda' as const, texto }))
   const entradas = [...entradasResumen, ...entradasPda.filter((e) => !entradasResumen.some((r) => r.tipo === 'pda' && normalizarTexto(r.texto) === normalizarTexto(e.texto)))]
 
-  const candidatos = carga.ok ? carga.candidatos : []
-  const { aceptados, noReconocidas } = reconocerCandidatosPorTexto(candidatos, entradas)
-  // Solo los PDA del catálogo que el docente revisó.
-  const pdaVistos = new Set(entradas.filter((e) => e.tipo === 'pda').map((e) => normalizarTexto(e.texto)))
-  const validados = aceptados.map((c) => ({ ...c, pda: c.pda.filter((p) => pdaVistos.has(normalizarTexto(p.texto))) }))
+  const { aceptados, pdaElegidos, noReconocidas } = reconocerCandidatosPorTexto(candidatos, entradas)
+  // Solo los PDA del catálogo que el docente revisó, por su identificador.
+  const validados = aceptados.map((c) => ({ ...c, pda: pdaElegidos.get(c.id) ?? [] }))
   const { delDocente, propuestas } = clasificarNoReconocidas(noReconocidas, textosDocente)
   const identidad = construirIdentidadCurricularVisible(validados, delDocente, propuestas)
 

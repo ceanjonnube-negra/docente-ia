@@ -1,0 +1,114 @@
+📋 PLANEACIÓN DIDÁCTICA
+Proyecto Didáctico: Detectives de sombras, el misterio de los eclipses
+Grupo: 4.º de primaria
+Fase: 4
+Campo Formativo: Saberes y Pensamiento Científico
+Ejes Articuladores: Pensamiento Crítico; Interculturalidad Crítica
+Duración: 3 sesiones de 60 minutos (supuesto: una por día de clase; las fechas quedan pendientes de programación porque no hay calendario definido para este grado)
+Periodo de evaluación: sin periodo configurado
+
+📖 FUNDAMENTO CURRICULAR
+
+🎯 PROPÓSITO GENERAL
+Que las niñas y los niños expliquen con modelos cómo se forman los eclipses de Sol y de Luna, los comparen, valoren distintas formas de interpretarlos y reconozcan cómo observarlos con seguridad.
+
+🧭 METODOLOGÍA
+Indagación científica en equipos de cuatro, con roles rotativos: quien ilumina, quien mueve los astros, quien registra y quien explica.
+
+🧰 MATERIALES
+- Por equipo: lámpara de mano o linterna de celular, una esfera de 8 cm (Tierra), una de 2 cm (Luna), dos palitos, plastilina y cinta métrica
+- Tres tarjetas de cartón perforadas al centro
+- Una moneda y un círculo de cartulina amarilla
+- Cajas o cartulinas, papel aluminio, alfiler, hoja blanca y cinta adhesiva
+- Cuaderno, colores y tarjetas de salida
+
+⚠️ CUIDADO DE LA VISTA
+Nunca se debe mirar directamente al Sol, ni con lentes oscuros, radiografías o vidrios ahumados. La observación directa requiere filtros certificados para eclipses (norma ISO 12312-2) y supervisión adulta. En los experimentos tampoco se apunta la lámpara a los ojos.
+
+📅 SESIÓN 1 — La luz deja pistas
+
+🔹 Inicio (15 min)
+Caso detonador: "A mediodía el cielo se oscureció durante unos minutos. ¿Qué pudo pasar?". Cada alumno dibuja su explicación y la conserva para revisarla al final. Preguntar: ¿qué astros participan?, ¿la Luna cambia de fase por la misma razón que ocurre un eclipse?
+
+🔸 Desarrollo (35 min)
+Experimento 1, el camino de la luz: alinear las tres tarjetas perforadas frente a la lámpara y observar si la luz llega a la pared. Después mover una tarjeta. Predecir, probar y explicar que en este experimento la luz viaja en línea recta.
+
+Experimento 2, el gran tapador: pegar el círculo amarillo en la pared. Con un ojo cerrado, acercar y alejar la moneda hasta que lo cubra por completo. Comparar lo que ve quien sostiene la moneda con lo que ve un compañero a un lado.
+
+Relacionar: el Sol mide cerca de 400 veces más que la Luna de diámetro y está cerca de 400 veces más lejos, por eso ambos se ven de tamaño parecido desde la Tierra.
+
+🔻 Cierre (10 min)
+Completar: "Un objeto pequeño puede tapar uno grande cuando...".
+
+📌 Evaluación: observar si predice, registra lo que ocurrió y usa la trayectoria de la luz para explicar la sombra. Retroalimentar con la pregunta: "¿Qué parte del experimento lo demuestra?".
+
+📅 SESIÓN 2 — Construimos dos eclipses
+
+🔹 Inicio (10 min)
+Recordar cómo se mueven los astros: la Tierra gira y se traslada alrededor del Sol, y la Luna se mueve alrededor de la Tierra.
+
+🔸 Desarrollo (40 min)
+Experimento 3: en el salón oscurecido, la linterna representa la luz del Sol. Montar las esferas en los palitos.
+
+Eclipse de Sol: colocar la Luna entre la linterna y la Tierra. Observar dónde cae su sombra.
+
+Eclipse de Luna: colocar la Tierra entre la linterna y la Luna. Observar cómo la sombra terrestre la cubre.
+
+Reto de escala: separar la Tierra y la Luna 2.4 metros. Explicar que la linterna no representa el tamaño ni la distancia reales del Sol.
+
+Reto de inclinación: en el eclipse de Sol, subir la Luna unos 20 cm y observar que su sombra ya no toca la Tierra. Concluir que no hay eclipses cada mes porque la órbita de la Luna está inclinada respecto de la órbita terrestre.
+
+Cada equipo dibuja ambos modelos con flechas de luz y escribe una semejanza y dos diferencias.
+
+🔻 Cierre (10 min)
+Juego "¿Quién está en medio?": tres alumnos representan Sol, Tierra y Luna. El grupo da la instrucción para formar cada eclipse.
+
+📌 Evaluación: preguntar a cada equipo qué astro produce la sombra, cuál la recibe y desde dónde se observa. Respuestas esperadas: en el de Sol, la Luna proyecta sombra sobre una parte de la Tierra (Luna nueva); en el de Luna, la Tierra proyecta sombra sobre la Luna (Luna llena). Corregir con el modelo en la mano.
+
+📅 SESIÓN 3 — Voces del cielo y noticiero de eclipses
+
+🔹 Inicio (10 min)
+Compartir lo que las familias cuentan sobre los eclipses. Si no hay relatos, usar estos dos datos: en náhuatl, el eclipse solar se nombraba tonatiuh qualo, "el Sol es comido"; el Códice de Dresde muestra que los mayas llevaban cálculos para anticipar eclipses.
+
+🔸 Desarrollo (35 min)
+Distinguir en los relatos qué se observó, cómo se interpretó y qué se puede comprobar con un modelo, siempre con respeto.
+
+Actividad creativa: cada equipo prepara un noticiero de dos minutos, "Última hora en el cielo", con un reportero, un científico que usa el modelo, una persona que comparte un relato y un guardián de la vista.
+
+Como apoyo, construir un proyector estenopeico: perforar con alfiler el aluminio colocado sobre una ventana de la cartulina y proyectar la luz en la hoja blanca. Probarlo en el salón con la linterna. Con el Sol real se usa de espaldas a él y sin mirar por el orificio.
+
+🔻 Cierre (15 min)
+Presentar los noticieros. Volver al dibujo inicial, corregirlo o completarlo y responder en la tarjeta de salida: "Antes pensaba... ahora sé... porque...".
+
+📌 Evaluación: coevaluación con una fortaleza y una sugerencia por equipo, además de la comparación entre el dibujo inicial y el final.
+
+🎓 PRODUCTO FINAL
+Noticiero de eclipses con modelo, comparación de ambos fenómenos, un relato cultural y una recomendación para cuidar la vista.
+
+📂 EVIDENCIAS
+Dibujo inicial y corregido, registros de los experimentos, esquemas de los dos eclipses, noticiero y tarjeta de salida.
+
+🗓️ AJUSTES DE CALENDARIO
+Las tres sesiones van numeradas. Las fechas, suspensiones y días inhábiles se deberán considerar al programarlas.
+
+📝 HOJA DE EVALUACIÓN
+El proyecto incluye una hoja de evaluación final con cinco indicadores derivados de estas actividades.
+
+📎 RESUMEN PARA GUARDAR
+Nombre: Detectives de sombras, el misterio de los eclipses
+Grupo: 4.º de primaria
+Periodo de evaluación: sin periodo configurado
+Fecha de inicio: pendiente de programación
+Fecha de fin: pendiente de programación
+Duración: 3 días efectivos
+Propósito: Explicar con modelos la formación de los eclipses de Sol y de Luna, compararlos, valorar distintas interpretaciones y reconocer cómo observarlos con seguridad
+Campos formativos: Saberes y Pensamiento Científico
+Contenidos: Sistema Tierra-Luna-Sol: interacciones, cambios y regularidades; diversas explicaciones acerca del movimiento de estos astros y su relación con algunos fenómenos naturales.
+PDA: Reconoce que hay diversas maneras de explicar los fenómenos naturales, al recuperar narraciones y descripciones desde otras perspectivas culturales, alrededor de las causas y consecuencias de la formación de eclipses.; Indaga la formación de eclipses de Sol y de Luna, y describe las similitudes y diferencias entre ellos.; Describe y representa con modelos, la formación de eclipses solares y lunares, en los que considera los movimientos de la Tierra y la Luna con respecto al Sol, los tamaños de los cuerpos celestes, las distancias a las que se encuentran, las propiedades de la luz, en particular su propagación rectilínea, así como el punto de referencia del observador.
+Ejes articuladores: Pensamiento Crítico; Interculturalidad Crítica
+Metodología: Indagación científica con experimentos y modelos en equipos
+Producto final: Noticiero de eclipses con modelo, comparación, relato cultural y recomendación de cuidado visual
+Secuencia didáctica: Día 1: experimentos sobre la trayectoria de la luz y el tamaño aparente; Día 2: modelos de eclipses de Sol y de Luna, escala e inclinación; Día 3: relatos culturales, proyector estenopeico y noticiero de eclipses
+Recursos: linternas; esferas de 8 cm y 2 cm; tarjetas perforadas; moneda; cartulina; papel aluminio; cinta métrica
+Evidencias: dibujo inicial y corregido; registros de experimentos; esquemas de eclipses; noticiero; tarjeta de salida
+Indicadores de evaluación: Explica con un experimento que la trayectoria recta de la luz permite formar sombras; Representa con un modelo la posición del Sol, la Tierra y la Luna en cada tipo de eclipse; Describe una semejanza y dos diferencias entre los eclipses de Sol y de Luna; Explica cómo el tamaño, la distancia o el lugar del observador influyen en lo que se ve durante un eclipse; Distingue en un relato cultural la interpretación que ofrece de lo que puede comprobarse con un modelo

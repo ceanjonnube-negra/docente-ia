@@ -23,6 +23,7 @@ import { esBorradorPlaneacion, esConfirmacionDePlaneacionGuardada, PREFIJO_VERSI
 import { detectarAprobarPlaneacion } from './detectarAprobarPlaneacion'
 import { documentoDeEdicion, instruccionDeEdicion } from '../asistente/documentos'
 import { CAMPOS_FORMATIVOS_VALIDOS, MENSAJE_NO_PERSISTIDO, construirProyecto, estructuraDeVersion, hojaEntregable, leerHoja, resolverIdentidadBorrador, type HojaAprobacion } from './aprobarBorrador'
+import { normalizarTexto } from './resolverCurricularPlaneacion'
 import { resolverCurricularAprobacion, type CurricularAprobado, type TrazabilidadCurricularAprobada } from './curricularAprobacion'
 import { validarContenidoBorrador } from './validarContenidoBorrador'
 import { ETIQUETA_AJUSTE, ajustePublicable, baseDeVersion, huellaBorrador, marcarAjustePublicado, separarResumen, type AjusteRegistrado, type BaseAjuste } from './modificarPlaneacion'
@@ -130,8 +131,10 @@ async function hojaDeVersion(sb: SupabaseClient, docenteId: string, planeacionId
   return { hoja: fila ? await hojaEntregable(sb, hojaId, fila) : null, aviso: '' }
 }
 
+// Mismos textos, en el mismo orden, sin depender de la puntuación: un título
+// oficial con «;» se lee partido en el resumen y se guarda íntegro.
 const iguales = (a: string[] | null | undefined, b: string[] | null | undefined) =>
-  JSON.stringify((a ?? []).map((x) => x.trim().toLowerCase())) === JSON.stringify((b ?? []).map((x) => x.trim().toLowerCase()))
+  normalizarTexto((a ?? []).join(' ')) === normalizarTexto((b ?? []).join(' '))
 
 // Curricular de la versión: si contenidos, PDA y campos son los de la base,
 // se conserva su trazabilidad tal cual (no se recalcula la selección); si

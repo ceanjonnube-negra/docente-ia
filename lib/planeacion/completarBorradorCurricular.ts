@@ -8,9 +8,10 @@
 // identificadores: solo copia, en las líneas "Contenidos:" y "PDA:" del
 // bloque de resumen, los textos del catálogo que eligió (y lo que indicó
 // el docente). Aquí:
-//   1. cada entrada se reconoce POR TEXTO EXACTO contra el catálogo del
-//      grupo cargado de la base de datos (reconocerCandidatosPorTexto) —
-//      nunca por un identificador escrito por el modelo o el cliente;
+//   1. cada entrada se resuelve, POR TEXTO EXACTO, al identificador de su
+//      fila del catálogo cargado de la base de datos
+//      (reconocerCandidatosPorTexto) — nunca por un identificador escrito
+//      por el modelo o el cliente, ni partida por su puntuación;
 //   2. lo no reconocido se clasifica: indicado por el docente (aparece
 //      literal en sus mensajes) o propuesta no verificada — nunca se
 //      sustituye ni se descarta lo que dijo el docente;
@@ -25,8 +26,8 @@
 // texto o del cliente es autoridad sobre qué está verificado.
 
 import { extraerResumenBorrador, ETIQUETA_INICIO_BLOQUE } from './extraerBorrador'
-import { normalizarTexto, type ReferenciaDocente, type ResultadoContextoCurricularPlaneacion } from './resolverCurricularPlaneacion'
-import { reconocerCandidatosPorTexto, type EntradaCurricular } from './validarSeleccionCurricularPlaneacion'
+import { normalizarTexto, type CandidatoCurricularPlaneacion, type ReferenciaDocente, type ResultadoContextoCurricularPlaneacion } from './resolverCurricularPlaneacion'
+import { reconocerCandidatosPorTexto, textosConocidos, unirFragmentosDelCatalogo, type EntradaCurricular } from './validarSeleccionCurricularPlaneacion'
 import {
   construirIdentidadCurricularVisible,
   normalizarSeccionCurricular,
@@ -67,12 +68,16 @@ export function textosPropiosDelDocente(mensajes: string[]): string {
 }
 
 // Entradas de las líneas "Contenidos:" y "PDA:" del resumen, sin las
-// etiquetas que el modelo pudiera añadir ni los valores vacíos.
-export function entradasCurricularesDelResumen(contenidos: string[], pda: string[]): EntradaCurricular[] {
+// etiquetas que el modelo pudiera añadir ni los valores vacíos. Con el
+// catálogo, un texto oficial que contiene «;» (partido al leer la línea) se
+// vuelve a unir (unirFragmentosDelCatalogo): la puntuación nunca parte una
+// entidad curricular.
+export function entradasCurricularesDelResumen(contenidos: string[], pda: string[], candidatos: CandidatoCurricularPlaneacion[] = []): EntradaCurricular[] {
+  const conocidos = textosConocidos(candidatos)
   const entradas: EntradaCurricular[] = []
   for (const [tipo, lista] of [['contenido', contenidos], ['pda', pda]] as const) {
-    for (const texto of lista) {
-      const limpio = texto.replace(ETIQUETAS_ENTRADA, '').trim()
+    const limpios = lista.map((texto) => texto.replace(ETIQUETAS_ENTRADA, '').trim())
+    for (const limpio of unirFragmentosDelCatalogo(limpios, conocidos[tipo])) {
       const n = normalizarTexto(limpio)
       if (n && !ENTRADAS_VACIAS.has(n)) entradas.push({ tipo, texto: limpio })
     }
@@ -106,7 +111,7 @@ export function completarBorradorCurricular(entrada: EntradaCompletarBorrador): 
   const resumen = extraerResumenBorrador([{ role: 'assistant', content: entrada.textoModelo }])
   if (!resumen) return null // sin borrador completo (p. ej. conflicto de fechas): nada que añadir
 
-  const entradas = entradasCurricularesDelResumen(resumen.contenidos, resumen.pda)
+  const entradas = entradasCurricularesDelResumen(resumen.contenidos, resumen.pda, entrada.curricular.candidatosGrupo)
   const { aceptados, noReconocidas } = reconocerCandidatosPorTexto(entrada.curricular.candidatosGrupo, entradas)
   const { delDocente, propuestas } = clasificarNoReconocidas(noReconocidas, entrada.textosDocente)
   const identidad = construirIdentidadCurricularVisible(aceptados, [...entrada.curricular.paraPrompt.referenciasDocente, ...delDocente], propuestas)
