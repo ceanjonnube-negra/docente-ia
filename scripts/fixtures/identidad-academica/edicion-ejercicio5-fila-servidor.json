@@ -1,0 +1,44 @@
+{
+  "nota": "Fila mensajes_chat que escribió completar_turno_chat para la edición real del ejercicio 5 (E2E, 2026-12-29 22:18): la fila actual sin las claves que agregó el cliente (turnoServidor, documentoRaizId) y con la identidad de su copia autoritativa en turnos_chat. URLs firmadas sin token; host, docente y conversación sustituidos por valores de prueba.",
+  "texto": "Listo, actualicé tu actividad: ahora tiene 2 ejercicios. Te dejé el Word.",
+  "contenido": {
+    "archivo": {
+      "url": "https://prueba.supabase.co/storage/v1/object/sign/documentos-generados-ia/00000000-0000-4000-8000-0000000000d1/1798604307825-e4-ACTIVIDAD.docx?token=firma&download=ACTIVIDAD.docx",
+      "tipo": "word",
+      "nombre": "ACTIVIDAD.docx",
+      "archivoId": "02176221-6400-498a-b30a-f1dd671419de",
+      "tamanoBytes": 15140,
+      "grupoAcademico": {
+        "grado": "4°",
+        "grupo": ""
+      }
+    },
+    "turnoId": "8330ef84-8821-49b4-b110-b8e2fcd3b221",
+    "archivos": [
+      {
+        "url": "https://prueba.supabase.co/storage/v1/object/sign/documentos-generados-ia/00000000-0000-4000-8000-0000000000d1/1798604307825-e4-ACTIVIDAD.docx?token=firma&download=ACTIVIDAD.docx",
+        "tipo": "word",
+        "nombre": "ACTIVIDAD.docx",
+        "archivoId": "02176221-6400-498a-b30a-f1dd671419de",
+        "tamanoBytes": 15140,
+        "grupoAcademico": {
+          "grado": "4°",
+          "grupo": ""
+        }
+      }
+    ],
+    "requestId": "msg-1798604297588-4-3q56052g",
+    "versionDe": "turno-d316b46d-0ddd-4776-b3f2-1e43d52cd8be",
+    "mensajeUsuarioId": "00000000-0000-4000-8000-00000000c0c0:msg-1798604297588-4-3q56052g",
+    "contenidoDocumento": "📝 ACTIVIDAD\nFase: 4\nGrado: 4.º\nCampo Formativo: Saberes y Pensamiento Científico\nTema: El ciclo del agua\nFecha: _______________\nNombre del alumno: _________________________________\n\n🎯 PROPÓSITO\nReconocer los cambios que experimenta el agua y explicar cómo circula en la naturaleza, a partir de la observación y el registro.\n\n📋 INSTRUCCIONES\nLee con atención y realiza cada ejercicio. Explica tus ideas con tus propias palabras.\n\n✏️ EJERCICIOS\n\n1. RELACIONA\nEscribe en cada línea la letra de la descripción que corresponde.\n\n_____ Evaporación\n_____ Condensación\n_____ Precipitación\n_____ Infiltración\n_____ Escurrimiento\n\nA) El agua penetra en el suelo.\nB) El agua cae de las nubes, por ejemplo, como lluvia, nieve o granizo.\nC) El agua líquida pasa a estado gaseoso.\nD) El agua se desplaza sobre la superficie del terreno.\nE) El vapor de agua se enfría y pasa a estado líquido.\n\n2. COMPLETA\nUsa las palabras del recuadro.\n\n[ nubes   Sol   vapor   ríos ]\n\nEl __________ calienta el agua de mares, lagos y otros lugares. Una parte se transforma en __________ de agua y sube. Al enfriarse, puede formar pequeñas gotas que, al juntarse en grandes cantidades, forman las __________. Cuando llueve, parte del agua llega a los __________.\n\n3. ORDENA EL RECORRIDO\nNumera del 1 al 4. Comienza cuando el Sol calienta el agua del mar.\n\n_____ El vapor de agua se enfría y forma gotitas en las nubes.\n_____ El agua que cayó en la montaña escurre hacia un río y regresa al mar.\n_____ El agua del mar se evapora.\n_____ Las gotas crecen y caen como lluvia sobre una montaña.\n\n4. VERDADERO O FALSO\nEscribe V o F. Después, corrige en tu cuaderno las oraciones falsas.\n\n_____ El agua puede evaporarse sin necesidad de hervir.\n_____ Las nubes están formadas solamente por vapor de agua.\n_____ La lluvia es la única forma de precipitación.\n_____ Una parte del agua de lluvia puede llegar al subsuelo.\n\n5. DETECTIVES DEL AGUA: EL CASO DE LOS CHARCOS DESAPARECIDOS\nDespués de una lluvia aparecieron dos charcos: uno en el patio de cemento y otro en la tierra del jardín. Imagina que eres detective y que dentro de cada charco hay una gotita viajera. ¿A dónde podría ir cada una? Escribe tus pistas, explica en qué se parecen y en qué se diferencian los dos viajes y di por qué lo piensas.\n\nGotita del patio de cemento:\n\n______________________________________________________________\n\n______________________________________________________________\n\nGotita del jardín:\n\n______________________________________________________________\n\n______________________________________________________________\n\nConclusión del detective:\n\n______________________________________________________________\n\n______________________________________________________________\n\n🔎 TABLA DE OBSERVACIÓN\n\nCon ayuda de un adulto, coloca un poco de agua caliente, sin que esté hirviendo, en un vaso transparente resistente al calor. Cubre el vaso con plástico y pon hielo encima, dentro de una bolsa cerrada. Observa sin mover el vaso y registra lo que ocurre.\n\nMomento|¿Qué observo en las paredes del vaso?|¿Qué observo debajo del plástico?\nAl inicio|____________________|____________________\nA los 3 minutos|____________________|____________________\nA los 8 minutos|____________________|____________________\n\n¿Qué cambios del agua ocurrieron en el experimento? ¿Qué función tuvo el hielo?\n\n______________________________________________________________\n\n______________________________________________________________\n\n🧰 MATERIALES\nVaso transparente resistente al calor, agua caliente, plástico para cubrir, bolsa con hielo, lápiz, colores y una hoja.\n\n🎨 ACTIVIDAD CREATIVA DE CIERRE\nEL VIAJE DE GOTITA\n\nCrea en una hoja una historieta de cuatro viñetas sobre el viaje de una gota de agua. Incluye dibujos, diálogos y al menos tres procesos del ciclo del agua. Ponle un título y, en la última viñeta, haz que Gotita explique por qué es importante cuidar el agua.",
+    "destinoAcademico": {
+      "nivel": "primaria",
+      "grado": 4,
+      "fase": 4,
+      "grupo": null,
+      "ciclo": "2026-2027",
+      "procedencia": "solicitud",
+      "desde": "turno-d316b46d-0ddd-4776-b3f2-1e43d52cd8be"
+    }
+  }
+}

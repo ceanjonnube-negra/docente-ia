@@ -335,8 +335,11 @@ type Mensaje = { id: string; rol: 'usuario' | 'asistente'; texto: string; creado
     const ACTIVIDAD = '📝 ACTIVIDAD\nFase: 4\n\n📋 INSTRUCCIONES\n1. Lee con atención.\n\n✏️ EJERCICIOS\n1. Uno\n2. Dos\n3. Tres\n\n💬 CIERRE\nComparte.'
     verificar(c.tipoDelDocumento(EXAMEN) === 'examen' && c.tipoDelDocumento(ACTIVIDAD) === 'actividad' && c.tipoDelDocumento('📝 PLANEACIÓN DIDÁCTICA') === 'planeacion' && c.tipoDelDocumento('Hola') === 'documento',
       'F1. El tipo sale del título canónico del propio documento')
-    verificar(c.cantidadConfirmada(EXAMEN, 'examen') === 3 && c.cantidadConfirmada(ACTIVIDAD, 'actividad') === 3 && c.cantidadConfirmada(REINICIA, 'examen') === null && c.cantidadConfirmada('📝 CITATORIO\n1. x', 'citatorio') === null,
-      'F2. Cantidades solo si la numeración es inequívoca (la clave y las instrucciones no cuentan; reinicios → sin cantidad)')
+    const { cantidadDeElementos } = await import('../lib/chat/edicionParcial')
+    const ACTIVIDAD_SIMPLE = '📝 ACTIVIDAD\nFase: 4\n\n📋 INSTRUCCIONES\nLee con atención.\n\n✏️ EJERCICIOS\n1. Uno\n2. Dos\n3. Tres\n\n💬 CIERRE\nComparte.'
+    verificar(cantidadDeElementos(EXAMEN) === 3 && cantidadDeElementos(ACTIVIDAD_SIMPLE) === 3 && cantidadDeElementos(ACTIVIDAD) === null && cantidadDeElementos(REINICIA) === null
+      && c.confirmacionFinalOperacion({ resultado: 'nuevo', formato: 'word', documento: 'citatorio', cantidad: 1 }) === 'Listo, preparé tu citatorio en Word.',
+      'F2. Cantidades solo con el lector estructural confiable (la clave no cuenta; instrucciones numeradas o reinicios → sin cantidad; un citatorio nunca la menciona)')
     const version = c.confirmacionFinalOperacion({ resultado: 'version', formato: 'pdf', documento: 'examen', cantidad: 20 })
     const nuevo = c.confirmacionFinalOperacion({ resultado: 'nuevo', formato: 'word', documento: 'actividad', cantidad: null })
     const entrega = c.confirmacionFinalOperacion({ resultado: 'entrega', formato: 'word', documento: 'examen' })

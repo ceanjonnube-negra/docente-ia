@@ -459,11 +459,15 @@ export type FilaMensajeRemoto = {
   contenido: Record<string, unknown>
   creado_en: string
 }
-type MensajePendiente = { localId: string; fila: FilaMensajeRemoto; huella: string }
+// base: huellas por campo de la fila que escribió el SERVIDOR, tal como el
+// cliente la adoptó (registrarMensajeDelServidor). Con base, la actualización
+// envía solo lo que el cliente cambió sobre ella (fusionarConFilaDelServidor).
+type MensajePendiente = { localId: string; fila: FilaMensajeRemoto; huella: string; base?: HuellasPorCampo }
 // soloInsercion: mensajes descargados de Supabase (etapa 3A). Ya existen
 // remotos y los escribió otro dispositivo: un cambio local nunca los
 // sobrescribe (hasta tener versiones atómicas, etapa 4).
-type EstadoSincronizacion = { desde: number; pendientes: MensajePendiente[]; huellas: Record<string, string>; soloInsercion?: Record<string, true> }
+// bases: huellas por campo de las filas creadas por el servidor (ver arriba).
+type EstadoSincronizacion = { desde: number; pendientes: MensajePendiente[]; huellas: Record<string, string>; soloInsercion?: Record<string, true>; bases?: Record<string, HuellasPorCampo> }
 
 export function idMensajeRemoto(conversacionRemotaId: string, mensajeId: string): string {
   return `${conversacionRemotaId}:${mensajeId}`
@@ -494,13 +498,42 @@ export function mensajeAFilaRemota(conversacionRemotaId: string, docenteId: stri
 
 // FNV-1a de 32 bits: solo detecta cambios, no es seguridad.
 function huellaDe(fila: FilaMensajeRemoto): string {
-  const texto = JSON.stringify(fila)
+  return huellaDeTexto(JSON.stringify(fila))
+}
+function huellaDeTexto(texto: string): string {
   let h = 0x811c9dc5
   for (let i = 0; i < texto.length; i++) {
     h ^= texto.charCodeAt(i)
     h = Math.imul(h, 0x01000193)
   }
   return `${(h >>> 0).toString(36)}-${texto.length.toString(36)}`
+}
+
+// Fila creada por el servidor y actualizada después por el cliente (p. ej. el
+// vínculo de versión de una edición): el contrato de actualización es la
+// MODIFICACIÓN del cliente, nunca la fila completa que él conoce. Cada campo
+// (el texto y cada clave de contenido) se compara con la base adoptada: lo que
+// el cliente no cambió conserva el valor de la fila remota, incluidos los
+// metadatos estructurados que solo escribe el servidor y el cliente nunca
+// recibió (identidad académica, procedencia, calidad…); lo que cambió o quitó
+// se aplica. La autoridad de esos metadatos sigue en el servidor (turnos_chat):
+// el cliente no los infiere ni los reescribe.
+export type HuellasPorCampo = Record<string, string>
+const CAMPO_TEXTO = '@texto'
+export function huellasPorCampo(fila: FilaMensajeRemoto): HuellasPorCampo {
+  const huellas: HuellasPorCampo = { [CAMPO_TEXTO]: huellaDeTexto(fila.texto) }
+  for (const [clave, valor] of Object.entries(fila.contenido)) huellas[clave] = huellaDeTexto(canonico(valor))
+  return huellas
+}
+export function fusionarConFilaDelServidor(local: FilaMensajeRemoto, base: HuellasPorCampo, remota: { texto: string; contenido: Record<string, unknown> | null }): FilaMensajeRemoto {
+  const actuales = huellasPorCampo(local)
+  const contenido = sinCamposDelServidor({ ...(remota.contenido ?? {}) })
+  for (const clave of new Set([...Object.keys(local.contenido), ...Object.keys(base)])) {
+    if (clave === CAMPO_TEXTO || actuales[clave] === base[clave]) continue
+    if (clave in local.contenido) contenido[clave] = local.contenido[clave]
+    else delete contenido[clave]
+  }
+  return { ...local, texto: actuales[CAMPO_TEXTO] === base[CAMPO_TEXTO] ? remota.texto : local.texto, contenido }
 }
 
 function leerEstadoSincronizacion(docenteId: string): EstadoSincronizacion {
@@ -520,6 +553,8 @@ function leerEstadoSincronizacion(docenteId: string): EstadoSincronizacion {
 function escribirEstadoSincronizacion(docenteId: string, estado: EstadoSincronizacion) {
   const huellas = Object.entries(estado.huellas)
   if (huellas.length > TOPE_HUELLAS) estado.huellas = Object.fromEntries(huellas.slice(-TOPE_HUELLAS))
+  const bases = Object.entries(estado.bases ?? {})
+  if (bases.length > TOPE_HUELLAS) estado.bases = Object.fromEntries(bases.slice(-TOPE_HUELLAS))
   const soloInsercion = Object.keys(estado.soloInsercion ?? {})
   if (soloInsercion.length > TOPE_SOLO_INSERCION) estado.soloInsercion = Object.fromEntries(soloInsercion.slice(-TOPE_SOLO_INSERCION).map((id) => [id, true]))
   if (estado.pendientes.length > TOPE_PENDIENTES) {
@@ -546,7 +581,8 @@ export async function guardarMensajesRemotos(localId: string, docenteId: string,
     const huella = huellaDe(fila)
     if (estado.huellas[fila.id] === huella) continue
     if (estado.soloInsercion?.[fila.id]) continue
-    nuevos.push({ localId, fila, huella })
+    const base = estado.bases?.[fila.id]
+    nuevos.push({ localId, fila, huella, ...(base ? { base } : {}) })
   }
   if (nuevos.length > 0) {
     const ids = new Set(nuevos.map((p) => p.fila.id))
@@ -565,6 +601,7 @@ export function registrarMensajeDelServidor(docenteId: string, conversacionRemot
   const estado = leerEstadoSincronizacion(docenteId)
   const fila = mensajeAFilaRemota(conversacionRemotaId, docenteId, mensaje)
   estado.huellas[fila.id] = huellaDe(fila)
+  estado.bases = { ...(estado.bases ?? {}), [fila.id]: huellasPorCampo(fila) }
   estado.pendientes = estado.pendientes.filter((p) => p.fila.id !== fila.id)
   escribirEstadoSincronizacion(docenteId, estado)
 }
@@ -620,15 +657,21 @@ async function enviarPendientes(docenteId: string): Promise<void> {
     for (const p of pendientes) porConversacion.set(p.fila.conversacion_id, [...(porConversacion.get(p.fila.conversacion_id) ?? []), p])
 
     for (const [conversacionRemotaId, grupo] of porConversacion) {
-      const filas = grupo.map((p) => p.fila)
       // Defensa: cada fila es de ESTA conversación y de este docente.
-      if (filas.some((f) => f.docente_id !== docenteId || !f.id.startsWith(`${conversacionRemotaId}:`))) {
+      if (grupo.some((p) => p.fila.docente_id !== docenteId || !p.fila.id.startsWith(`${conversacionRemotaId}:`))) {
         console.error('[MENSAJES_REMOTOS] fila_inconsistente descartada')
         confirmar(docenteId, grupo, new Set(), true)
         continue
       }
       const id = await asegurarConversacionRemota(grupo[0].localId, docenteId)
       if (id !== conversacionRemotaId) {
+        fallo = true
+        continue
+      }
+      // Filas del servidor: solo la modificación del cliente sobre la fila
+      // remota vigente (sin leerla, nada se envía: la cola espera).
+      const filas = await filasParaEnviar(grupo)
+      if (!filas) {
         fallo = true
         continue
       }
@@ -657,6 +700,21 @@ async function enviarPendientes(docenteId: string): Promise<void> {
   programarReintento(docenteId, fallo)
 }
 
+async function filasParaEnviar(grupo: MensajePendiente[]): Promise<FilaMensajeRemoto[] | null> {
+  const conBase = grupo.filter((p) => p.base)
+  if (!conBase.length) return grupo.map((p) => p.fila)
+  const { data, error } = await supabase.from('mensajes_chat').select('id, texto, contenido').in('id', conBase.map((p) => p.fila.id))
+  if (error) {
+    console.error('[MENSAJES_REMOTOS] lectura_previa=false', error.code ?? error.message)
+    return null
+  }
+  const remotas = new Map(((data ?? []) as { id: string; texto: string; contenido: Record<string, unknown> | null }[]).map((f) => [f.id, f]))
+  return grupo.map((p) => {
+    const remota = p.base ? remotas.get(p.fila.id) : undefined
+    return remota ? fusionarConFilaDelServidor(p.fila, p.base!, remota) : p.fila
+  })
+}
+
 // Marca como sincronizado solo lo confirmado, y solo si en la cola
 // sigue la MISMA versión que se envió (una más nueva queda pendiente).
 function confirmar(docenteId: string, enviados: MensajePendiente[], confirmados: Set<string>, descartar: boolean) {
@@ -669,6 +727,8 @@ function confirmar(docenteId: string, enviados: MensajePendiente[], confirmados:
       delete estado.huellas[id]
       estado.huellas[id] = huella
     }
+    // La modificación confirmada pasa a ser la base de la siguiente.
+    for (const p of enviados) if (p.base && estado.bases?.[p.fila.id] && resueltos.get(p.fila.id) === p.huella) estado.bases[p.fila.id] = huellasPorCampo(p.fila)
   }
   escribirEstadoSincronizacion(docenteId, estado)
 }

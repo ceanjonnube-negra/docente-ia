@@ -1434,6 +1434,17 @@ export function resumenDeElementos(mapa: MapaDocumento): string {
   if (reactivos.every((u) => u.forma === 'ejercicio')) return ` El documento tiene ${n} ${n === 1 ? 'ejercicio' : 'ejercicios'}.`
   return ` El documento tiene ${n} ${n === 1 ? 'elemento numerado' : 'elementos numerados'}.`
 }
+// Cantidad de elementos que confirma una operación documental, leída por el
+// lector estructural canónico: solo con una lectura confiable y UNA numeración
+// principal 1..N (incisos, casillas, tablas, instrucciones sin número,
+// secciones y claves de respuestas no son elementos). Con numeración por
+// ámbitos (p. ej. instrucciones numeradas y ejercicios) o cualquier duda:
+// null, y la confirmación no menciona ninguna cantidad.
+export function cantidadDeElementos(texto: string): number | null {
+  const e = estructuraDe(texto)
+  if (!e.confiable || !e.reactivos.length || e.reactivos.some((r, i) => r.numero !== i + 1)) return null
+  return e.reactivos.length
+}
 // Resolución de una referencia contra el mapa canónico: candidatos con ese
 // número visible, acotados por la sección que nombró el docente (comparación de
 // títulos del lector) y, solo si deja exactamente uno, por el tipo de elemento.

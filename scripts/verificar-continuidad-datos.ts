@@ -232,6 +232,49 @@ const almacen = new Map<string, string>()
   verificar(servicio.includes('const { fuentesConfirmadas: _procedencia, ...sinProcedencia } = mensaje') && servicio.includes('const delServidor = pendiente.fuentesGuardadas ? mensaje : sinProcedencia') && pers.includes(".from('mensajes_chat').upsert(filas, { onConflict: 'id' })"),
     '9d. Sin segunda fila: la sincronización es upsert por id sobre la fila canónica del servidor (si el servidor ya guardó la procedencia, se registra completa, sin escritura extra)')
 
+  // 9e–9g. Fila del SERVIDOR que el cliente actualiza después (la edición real
+  // del ejercicio 5, E2E 2026-12-29): solo viaja la modificación del cliente;
+  // los metadatos estructurados del servidor que él nunca recibió se conservan.
+  {
+    const { supabase } = await import('../lib/supabaseClient')
+    ;(supabase.auth as unknown as { getSession: () => Promise<unknown> }).getSession = async () => ({ data: { session: { user: { id: D } } }, error: null })
+    const real = JSON.parse(readFileSync('scripts/fixtures/identidad-academica/edicion-ejercicio5-fila-servidor.json', 'utf-8')) as { texto: string; contenido: Record<string, unknown> }
+    const LOCAL = 'conv-local-ejercicio5'
+    const CONV_R = await persistencia.idRemotoDe(D, LOCAL)
+    const ID = 'turno-8330ef84-8821-49b4-b110-b8e2fcd3b221'
+    const RAIZ = 'turno-d316b46d-0ddd-4776-b3f2-1e43d52cd8be'
+    const creado = Date.now() + 60_000
+    const { destinoAcademico: identidad, ...adoptable } = real.contenido
+    TABLAS.mensajes_chat = [{ id: `${CONV_R}:${ID}`, conversacion_id: CONV_R, docente_id: D, rol: 'asistente', texto: real.texto, contenido: real.contenido, creado_en: new Date(creado).toISOString() }]
+    // Lo que el cliente adoptó del stream: todo menos la identidad (nunca la recibe).
+    const adoptado = { id: ID, rol: 'asistente', texto: real.texto, creadoEn: creado, ...adoptable, turnoServidor: { requestId: String(adoptable.requestId), estado: 'guardado' } } as unknown as Parameters<typeof persistencia.registrarMensajeDelServidor>[2]
+    persistencia.registrarMensajeDelServidor(D, CONV_R, adoptado)
+    const subidas = () => llamadas.filter((l) => l.metodo === 'POST' && l.url.includes('/rest/v1/mensajes_chat')).flatMap((l) => JSON.parse(l.cuerpo) as { id: string; texto: string; contenido: Record<string, unknown> }[])
+    const posicion = (metodo: string) => llamadas.findIndex((l) => l.metodo === metodo && l.url.includes('/rest/v1/mensajes_chat'))
+    llamadas = []
+    // El cambio que solo conoce el cliente: el vínculo con la raíz del documento.
+    const vinculado = { ...adoptado, documentoRaizId: RAIZ }
+    await persistencia.guardarMensajesRemotos(LOCAL, D, [vinculado])
+    const [fila] = subidas()
+    verificar(!!fila && posicion('GET') !== -1 && posicion('GET') < posicion('POST') && JSON.stringify(fila.contenido.destinoAcademico) === JSON.stringify(identidad) && fila.contenido.documentoRaizId === RAIZ
+      && fila.contenido.contenidoDocumento === real.contenido.contenidoDocumento && fila.contenido.versionDe === real.contenido.versionDe && JSON.stringify(fila.contenido.archivo) === JSON.stringify(real.contenido.archivo) && fila.texto === real.texto,
+      '9e. Actualización de una fila del servidor (edición real del ejercicio 5): viaja solo la modificación del cliente (documentoRaizId) y se conservan la identidad académica, el documento, el vínculo y el archivo que escribió el servidor')
+    // 9f. Segunda modificación (procedencia que el servidor no guardó, contrato 9c),
+    // sobre la fila remota vigente: lo que el servidor escribió entretanto prevalece.
+    TABLAS.mensajes_chat[0].contenido = { ...fila.contenido, calidad: { estado: 'revisada' } }
+    llamadas = []
+    await persistencia.guardarMensajesRemotos(LOCAL, D, [{ ...vinculado, fuentesConfirmadas: [f1!] }])
+    const [segunda] = subidas()
+    verificar(!!segunda && JSON.stringify(segunda.contenido.destinoAcademico) === JSON.stringify(identidad) && JSON.stringify(segunda.contenido.calidad) === JSON.stringify({ estado: 'revisada' })
+      && JSON.stringify(segunda.contenido.fuentesConfirmadas) === JSON.stringify([f1]) && segunda.contenido.documentoRaizId === RAIZ,
+      '9f. Una segunda modificación parte de la primera: conserva la identidad y la calidad del servidor (el cliente nunca las tuvo) y aplica solo su cambio')
+    // 9g. Mensaje que solo escribió el cliente (sin base del servidor): upsert completo de siempre, sin lectura previa.
+    llamadas = []
+    await persistencia.guardarMensajesRemotos(LOCAL, D, [{ id: 'msg-propio-1', rol: 'usuario', texto: 'Hola', creadoEn: creado + 1 }])
+    verificar(subidas().some((f) => f.id === `${CONV_R}:msg-propio-1` && f.texto === 'Hola') && posicion('GET') === -1,
+      '9g. Un mensaje que solo escribió el cliente se sube como siempre, sin lectura previa')
+  }
+
   // 10. Reintento: el referente es el del mensaje reintentado, nunca otro.
   const a1 = { id: 'a1', rol: 'asistente' as const, texto: 'x', creadoEn: 1, fuentesConfirmadas: [f1!] }
   const u2 = { id: 'u2', rol: 'usuario' as const, texto: '¿por qué?', creadoEn: 2 }

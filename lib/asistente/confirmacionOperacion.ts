@@ -4,8 +4,9 @@
 // servidor), armados solo con lo que la operación ya confirmó — sin IA:
 // - el tipo de documento sale de su propio título canónico (📝 EXAMEN,
 //   📝 ACTIVIDAD…), nunca de lo que el docente dijo;
-// - una cantidad (reactivos, ejercicios) solo se menciona si la numeración
-//   del resultado es inequívoca (1..N sin saltos); si no, se omite;
+// - una cantidad (reactivos, ejercicios) solo se menciona si el servidor la
+//   confirmó con el lector estructural (cantidadDeElementos, en
+//   lib/chat/edicionParcial.ts) y el tipo la admite; si no, se omite;
 // - la confirmación final solo existe cuando el archivo ya está disponible
 //   (la arma el servidor después de generarlo).
 
@@ -38,30 +39,8 @@ export function tipoDelDocumento(texto: string): TipoDocumentoOperacion {
   return 'documento'
 }
 
-// Reactivos de un examen o ejercicios de una actividad, solo si su
-// numeración es 1..N sin saltos ni reinicios (la clave de respuestas no
-// cuenta). Cualquier duda: null (no se menciona ninguna cantidad).
-export function cantidadConfirmada(texto: string, tipo: TipoDocumentoOperacion): number | null {
-  if (tipo !== 'examen' && tipo !== 'actividad' && tipo !== 'cuestionario') return null
-  let lineas = texto.split('\n')
-  if (tipo === 'actividad') {
-    const inicio = lineas.findIndex((l) => /EJERCICIOS/i.test(l))
-    if (inicio === -1) return null
-    const resto = lineas.slice(inicio + 1)
-    const fin = resto.findIndex((l) => /^\s*[^\s\w¿¡(]/u.test(l) && !/^\s*\d/.test(l))
-    lineas = fin === -1 ? resto : resto.slice(0, fin)
-  }
-  const numeros: number[] = []
-  for (const linea of lineas) {
-    if (/\b(CLAVE|RESPUESTAS)\b/i.test(linea) && !/^\s*\d/.test(linea)) break
-    const m = linea.match(/^\s*(\d{1,3})[.)]\s+\S/)
-    if (m) numeros.push(Number(m[1]))
-  }
-  if (!numeros.length || numeros.some((n, i) => n !== i + 1)) return null
-  return numeros.length
-}
-
 const tu = (tipo: TipoDocumentoOperacion) => `tu ${NOMBRE_TIPO[tipo]}`
+const CON_CANTIDAD: readonly TipoDocumentoOperacion[] = ['examen', 'actividad', 'cuestionario']
 const unidad = (tipo: TipoDocumentoOperacion, n: number) => tipo === 'examen' ? (n === 1 ? 'reactivo' : 'reactivos') : tipo === 'cuestionario' ? (n === 1 ? 'pregunta' : 'preguntas') : (n === 1 ? 'ejercicio' : 'ejercicios')
 
 // Aviso al comenzar una operación larga (redacción + archivo). Solo con lo
@@ -81,7 +60,7 @@ export type ResultadoOperacion = 'version' | 'sin_cambios' | 'nuevo' | 'entrega'
 export function confirmacionFinalOperacion(r: { resultado: ResultadoOperacion; formato: string; documento: TipoDocumentoOperacion; cantidad?: number | null }): string {
   const f = (NOMBRE_FORMATO as Record<string, string | undefined>)[r.formato]
   if (!f) return 'Documento generado correctamente.'
-  const n = r.cantidad ?? null
+  const n = CON_CANTIDAD.includes(r.documento) ? r.cantidad ?? null : null
   switch (r.resultado) {
     case 'version':
       return n ? `Listo, actualicé ${tu(r.documento)}: ahora tiene ${n} ${unidad(r.documento, n)}. Te dejé el ${f}.` : `Listo, actualicé ${tu(r.documento)} y te dejé el ${f}.`

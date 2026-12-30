@@ -80,6 +80,8 @@ let siguienteTurno = 0
 // Base que rechaza la clave destinoAcademico (identidad inválida o sin 0005: contenido_invalido).
 let rechazarDestino = false
 let completados: Record<string, unknown>[] = []
+// Fragmentos que devuelve buscar_acervo (vacío salvo en la planeación real, §5).
+let filasAcervo: unknown[] = []
 const clasif = (o: Record<string, unknown>) => JSON.stringify({ nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, ...o })
 function contenidoAceptado(c: Record<string, unknown> | null): boolean {
   if (!c) return true
@@ -156,6 +158,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
         if (args.p_materializar) mensajes.push({ id: `${CONV}:turno-${t.id}`, rol: 'asistente', texto: String(args.p_texto_final ?? ''), contenido: contenido ?? {}, creado_en: ahora() })
         return json({ resultado: 'completado', turno: { id: t.id, estado: 'completed', mensaje_asistente_id: `${CONV}:turno-${t.id}` } })
       }
+      if (tabla === 'buscar_acervo') return json(filasAcervo)
       if (tabla === 'fallar_turno_chat') { const t = turnos.find((x) => x.id === args.p_turno_id); if (t) t.estado = 'failed'; return json({ resultado: 'fallido' }) }
       return json(null)
     }
@@ -232,11 +235,11 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       historial: previo.map((f) => ({ role: f.rol === 'usuario' ? 'user' : 'assistant', content: f.texto })), accessToken: 'valido', userId: USUARIO, conversacionId: CONV, mensaje, zonaHoraria: 'America/Mexico_City',
       requestId: `req-ident-${String(n).padStart(4, '0')}`, mensajeUsuarioId: idUsuario, protocoloTurno: 1, ...(referente ? { documentoReferente: referente } : {}),
     }) }) as never)
-    await r.text()
+    const crudo = await r.text()
     const t = turnos[turnos.length - 1]
     const guardado = mensajes.find((m) => m.id === `${CONV}:turno-${t?.id}`)
     const encabezados = await Promise.all(subidos.map(async (b) => { try { const z = await JSZip.loadAsync(b); const xs = await Promise.all(Object.keys(z.files).filter((f) => /^word\/.*\.xml$/.test(f)).map((f) => z.file(f)!.async('string'))); return xs.join(' ').replace(/<[^>]+>/g, '') } catch { return '' } }))
-    return { guardado, identidad: d.identidadAcademicaValida(guardado?.contenido.destinoAcademico), autoritativa: d.identidadAcademicaValida((await import('../lib/asistente/textoFinalChat')).extraerDestinoAcademico(t?.texto_crudo ?? '').destinoAcademico), word: encabezados.join(' '), fallido: rpc.some((x) => x.nombre === 'fallar_turno_chat') }
+    return { crudo, guardado, identidad: d.identidadAcademicaValida(guardado?.contenido.destinoAcademico), autoritativa: d.identidadAcademicaValida((await import('../lib/asistente/textoFinalChat')).extraerDestinoAcademico(t?.texto_crudo ?? '').destinoAcademico), word: encabezados.join(' '), fallido: rpc.some((x) => x.nombre === 'fallar_turno_chat') }
   }
   const NUEVO = clasif({ intencion_principal: 'conversacion_general', solicita_documento: true })
   const DERIVA = clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'deriva', solicita_documento: true })
@@ -402,6 +405,65 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const t = turnos[turnos.length - 1]
     verificar(completados.length >= 1 && completados.every((c) => 'destinoAcademico' in c) && !r.guardado && t.estado === 'failed' && r.fallido,
       '4a. Identidad rechazada (contenido_invalido): ningún reintento sin ella; el turno falla y no se guarda ningún mensaje')
+  }
+
+  // ---------- 5. Documentos reales del iPhone (E2E 2026-12-29) ----------
+  {
+    const { cantidadDeElementos } = await import('../lib/chat/edicionParcial')
+    const { confirmacionFinalOperacion } = await import('../lib/asistente/confirmacionOperacion')
+    const { extraerFuentesConfirmadas } = await import('../lib/asistente/textoFinalChat')
+    const { gunzipSync } = await import('node:zlib')
+    const REAL = (f: string) => readFileSync(join(__dirname, 'fixtures/identidad-academica', f), 'utf8')
+    const ACTIVIDAD_REAL = REAL('actividad-ciclo-agua.txt').replace(/\n$/, '')
+    const EDITADA_REAL = REAL('actividad-ciclo-agua-ejercicio5.txt').replace(/\n$/, '')
+    const EXAMEN_REAL = REAL('examen-ciclo-agua.txt').replace(/\n$/, '')
+    verificar(cantidadDeElementos(ACTIVIDAD_REAL) === 5 && cantidadDeElementos(EDITADA_REAL) === 5 && cantidadDeElementos(EXAMEN_REAL) === 5,
+      '5a. Lector estructural: la actividad real (con recuadro de palabras, casillas y tabla), su versión editada y el examen real tienen 5 elementos (la clave de respuestas no cuenta)')
+    const INCISOS = '📝 ACTIVIDAD\n\n✏️ EJERCICIOS\n\n1. RESUELVE\nContesta:\na) 2 + 2 = ____\nb) 3 + 3 = ____\nc) 4 + 4 = ____\n\n2. ESCRIBE\nEscribe tres oraciones sobre el agua.\n____________________\n\n3. DIBUJA\n[espacio para dibujar]\n'
+    const AMBITOS = '📝 EXAMEN\n\nPARTE 1: LECTURA\n1. ¿Qué es el ciclo del agua?\na) Un río\nb) Un proceso\n2. ¿Qué forma las nubes?\na) El vapor\nb) La arena\n\nPARTE 2: CÁLCULO\n1. ¿Cuánto es 2 + 2?\na) 3\nb) 4\n2. ¿Cuánto es 3 + 3?\na) 6\nb) 5\n'
+    const INSTRUCCIONES = '📝 ACTIVIDAD\n\n📋 INSTRUCCIONES\n1. Lee con atención.\n2. Trabaja en silencio.\n\n✏️ EJERCICIOS\n1. Uno\n2. Dos\n3. Tres\n'
+    const sinCantidad = (t: string, d: 'actividad' | 'examen') => confirmacionFinalOperacion({ resultado: 'nuevo', formato: 'word', documento: d, cantidad: cantidadDeElementos(t) })
+    verificar(cantidadDeElementos(INCISOS) === 3 && cantidadDeElementos(AMBITOS) === null && cantidadDeElementos(INSTRUCCIONES) === null
+      && sinCantidad(AMBITOS, 'examen') === 'Listo, preparé tu examen en Word.' && sinCantidad(INSTRUCCIONES, 'actividad') === 'Listo, preparé tu actividad en Word.',
+      '5b. Incisos, renglones y recuadros no son ejercicios (3); numeración por ámbitos o instrucciones numeradas: sin conteo fiable → confirmación natural sin cantidad')
+
+    // 5c. Ruta real: actividad nueva para 4.º con grupo activo 3.º A.
+    reiniciar(); grupo = { grado: '3', grupo: 'A' }
+    nivel0 = [NUEVO]; generado = ACTIVIDAD_REAL
+    const act = await enviar('Elabórame una hoja de actividades para cuarto grado de primaria sobre el ciclo del agua. Incluye cinco ejercicios variados, una tabla de observación y una actividad creativa. Entrégamela en Word.', null)
+    verificar(act.guardado?.texto === 'Listo, preparé tu actividad de 5 ejercicios en Word.' && act.identidad?.grado === 4 && act.identidad.grupo === null && JSON.stringify(act.autoritativa) === JSON.stringify(act.identidad),
+      `5c. La actividad real confirma «5 ejercicios» (antes «2») y guarda 4.º con su copia autoritativa («${act.guardado?.texto ?? '-'}»)`)
+    const idAct = act.guardado!.id.slice(CONV.length + 1)
+    nivel0 = [DERIVA]; generado = EXAMEN_REAL
+    const ex = await enviar('Crea un examen de cinco preguntas de opción múltiple basado en esta actividad del ciclo del agua, con cuatro opciones y clave de respuestas, en Word.', { id: idAct, texto: ACTIVIDAD_REAL })
+    verificar(ex.guardado?.texto === 'Listo, preparé tu examen de 5 reactivos en Word.' && ex.identidad?.grado === 4 && ex.identidad.desde === idAct && ex.identidad.procedencia === 'solicitud' && JSON.stringify(ex.autoritativa) === JSON.stringify(ex.identidad),
+      `5d. El examen derivado conserva sus 5 reactivos y hereda la identidad con su linaje (desde la actividad, procedencia intacta) («${ex.guardado?.texto ?? '-'}»)`)
+
+    // 5e. Planeación real con la cita [C1] del acervo curricular.
+    reiniciar(); grupo = { grado: '3', grupo: 'A' }
+    filasAcervo = [JSON.parse(REAL('fragmento-c1-programa-fase-4.json')).fila]
+    nivel0 = [clasif({ intencion_principal: 'planeacion_generar', nivel_ejecucion: 4, tema_planeacion: 'El ciclo del agua', duracion_dias_planeacion: 3 })]
+    generado = REAL('planeacion-ciclo-agua-modelo.txt').replace(/\n$/, '')
+    process.env.ACERVO_EDUCATIVO = '1'
+    const plan = await enviar('Elabórame una planeación de tres sesiones para cuarto grado de primaria, del campo formativo Saberes y Pensamiento Científico, sobre el ciclo del agua.', null)
+    delete process.env.ACERVO_EDUCATIVO
+    filasAcervo = []
+    const final = plan.crudo.match(/\[\[TEXTO_FINAL:([^\]]*)\]\]/)?.[1]
+    const textoFinal = final ? Buffer.from(final, 'base64').toString('utf-8') : ''
+    // Lo transmitido que ve el docente: el stream sin los marcadores del protocolo.
+    const visible = plan.crudo.replace(/\[\[[A-Z_]+(?::[^\]]*)?\]\]/g, '')
+    const tarjetas = [...plan.crudo.matchAll(/\[\[DOCUMENTO_ARCHIVO:([^\]]*)\]\]/g)].map((m) => JSON.parse(Buffer.from(m[1], 'base64').toString('utf-8')) as { url: string })
+    const datos = tarjetas.map((t) => JSON.parse(gunzipSync(Buffer.from(new URL(t.url, 'http://x').searchParams.get('datos') ?? '', 'base64url')).toString('utf-8')) as { texto: string; turnoId?: string })
+    const huerfana = /\[(?:[EC]\d{1,2})(?:\s*[,;]\s*[EC]\d{1,2})*\]/
+    const fuentes = extraerFuentesConfirmadas(plan.crudo).fuentesConfirmadas ?? []
+    const PROPOSITO = 'Que las niñas y los niños expliquen y representen el ciclo del agua a partir de experimentos, relacionando la evaporación, la condensación y la solidificación con los cambios de temperatura.'
+    verificar(!!textoFinal && !huerfana.test(textoFinal) && visible.includes(PROPOSITO) && !huerfana.test(visible) && tarjetas.length === 2 && datos.every((x) => !huerfana.test(x.texto) && x.texto.includes(PROPOSITO)) && !huerfana.test(plan.guardado?.texto ?? 'x'),
+      '5e. Planeación real: el texto visible, el texto final, el mensaje guardado y la vista previa Word/PDF no contienen la clave [C1] (el propósito queda íntegro)')
+    verificar(fuentes.some((f) => (f as { identidad?: string }).identidad === 'ref:sep:programa-sintetico-fase-4' && (f as { url?: string }).url === 'https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_4.pdf')
+      && registro.some((l) => /\[ACERVO\] citas=1 claves_validas=C1/.test(l)),
+      '5f. La fuente verificada se conserva: la cita C1 se valida y el Programa Sintético de la Fase 4 viaja con su enlace oficial')
+    verificar(plan.identidad?.grado === 4 && plan.identidad.grupo === null && JSON.stringify(plan.autoritativa) === JSON.stringify(plan.identidad) && datos.every((x) => x.turnoId === turnos[turnos.length - 1].id),
+      '5g. La identidad de la planeación (4.º, sin grupo) y su copia autoritativa siguen intactas; la vista previa referencia ese turno')
   }
 
   cerrarBase()

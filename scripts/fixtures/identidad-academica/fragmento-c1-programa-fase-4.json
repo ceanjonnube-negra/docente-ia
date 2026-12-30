@@ -1,0 +1,23 @@
+{
+  "nota": "Fragmento curricular C1 que respaldó el propósito de la planeación real (E2E fragmentos_acervo 4769, 2026-12-29 22:24), con la forma que devuelve buscar_acervo.",
+  "fila": {
+    "fragmento_id": 4769,
+    "identidad": "ref:sep:programa-sintetico-fase-4",
+    "titulo": "Programa de Estudio para la Educación Primaria: Programa Sintético de la Fase 4",
+    "institucion": "Secretaría de Educación Pública (Dirección General de Desarrollo Curricular)",
+    "autoridad": "curricular",
+    "ciclo": null,
+    "pagina": null,
+    "encabezado": "Programa Sintético de la Fase 4 · Saberes y Pensamiento Científico · Contenido: Propiedades de los materiales: masa y longitud; relación entre estados físicos y la temperatura",
+    "texto": "Fase 4 (3° y 4° de primaria) · Campo formativo: Saberes y Pensamiento Científico\nContenido: Propiedades de los materiales: masa y longitud; relación entre estados físicos y la temperatura\nProcesos de desarrollo de aprendizaje de la fase: Describe la masa y la longitud como propiedades medibles de los materiales, a partir de experimentar con distintos objetos y materiales y el uso de instrumentos como balanza y regla, y establece relaciones entre el material, tamaño y forma. Reconoce al kilogramo (kg) como la unidad básica de medida de la masa, y al metro (m) como la unidad básica de medición de la longitud (distancia entre dos puntos), así como otras unidades que se utilizan en su comunidad para medir la masa y la longitud. Describe y representa los cambios físicos del ciclo del agua: evaporación, condensación, solidificación, y su relación con la variación de la temperatura. Indaga y describe los cambios de estado físico de los materiales, a partir de experimentar con la variación de la temperatura y sus efectos en diversos materiales (chocolate, mantequilla, agua, hielo, vela -cera-, alcohol, gelatina, otros). Reconoce los avances tecnológicos en el diseño de termómetros más precisos y su aplicación en la vida cotidiana, la industria, la medicina y la investigación.",
+    "url": "https://educacionbasica.sep.gob.mx/wp-content/uploads/2024/06/Programa_Sintetico_Fase_4.pdf",
+    "niveles": [
+      "primaria"
+    ],
+    "grados": [],
+    "fases": [
+      4
+    ],
+    "puntaje": 9
+  }
+}
