@@ -70,9 +70,9 @@ import { cargarPerfilEntrega, prepararConsultaNormativa } from '@/lib/vigilancia
 import { bloqueEvidencia, catalogoReferencias, enlaceDeReferente, evidenciaDeReferente, evidenciaLocalSuficiente, faseDelGrupo, refiereFuenteAnterior, fuenteMencionada, fuentesDeFragmentos, necesitaFundamentacion, recuperarEvidencia, resolverMenciones, soloPideEnlace, textoEnlaceOficial, type DocumentoReferencia } from '@/lib/vigilancia/referencias/consulta'
 import { clienteServidorArchivos } from '@/lib/documentGen/registroArchivos'
 import { marcadorAclaracionDocumento, marcadorAclaracionVersion, marcadorCalidad, marcadorComentario, marcadorConsultaVersion, marcadorDerivadoDe, marcadorFuentesConfirmadas, marcadorResiduales, marcadorRestauraVersion, marcadorResultadoDocumental, marcadorVersionDe, type ResultadoDocumental } from '@/lib/asistente/textoFinalChat'
-import { ACLARAR_DOCUMENTO_NOMBRADO, MENSAJE_ACLARACION_CANCELADA, MENSAJE_OPERACION_NO_VIGENTE, PREFIJOS_ACLARACION_SERVIDOR, MAX_OPCIONES_DOCUMENTO, opcionesParaAclarar, candidatosNombrados, cargarHistorialCanonico, confirmacionHistorica, MENSAJE_DOCUMENTO_NOMBRADO_MOSTRADO, MENSAJE_FUENTES_INCOMPLETAS, MENSAJE_HISTORIAL_INCOMPLETO, MENSAJE_VERSION_NO_DISPONIBLE, seleccionarVersionHistorica, sinDocumentoNombrado, textoAclaracionDocumento, tituloVisibleDe, versionNumeroDe, type MencionDocumento, type OpcionDocumento, type ResolucionNombrada } from '@/lib/asistente/versiones'
+import { ACLARAR_DOCUMENTO_NOMBRADO, MENSAJE_ACLARACION_CANCELADA, MENSAJE_OPERACION_NO_RECUPERABLE, MENSAJE_OPERACION_NO_VIGENTE, PREFIJOS_ACLARACION_SERVIDOR, MAX_OPCIONES_DOCUMENTO, opcionesParaAclarar, candidatosNombrados, cargarHistorialCanonico, confirmacionHistorica, MENSAJE_DOCUMENTO_NOMBRADO_MOSTRADO, MENSAJE_FUENTES_INCOMPLETAS, MENSAJE_HISTORIAL_INCOMPLETO, MENSAJE_VERSION_NO_DISPONIBLE, seleccionarVersionHistorica, sinDocumentoNombrado, textoAclaracionDocumento, tituloVisibleDe, versionNumeroDe, type MencionDocumento, type OpcionDocumento, type ResolucionNombrada } from '@/lib/asistente/versiones'
 import { contenidoDocumentoDe, documentoRaizDe, documentosDeConversacion } from '@/lib/asistente/persistencia'
-import { aclaracionDocumentoPendiente, documentoVigenteEs, FORMATOS_PENDIENTES, resolverDocumentoNombrado, type AclaracionDocumentoTurno, type AclaracionPendiente, type CambioPendiente } from '@/lib/chat/resolucionDocumental'
+import { contratoAclaracion, estadoAclaracionPendiente, documentoVigenteEs, FORMATOS_PENDIENTES, resolverDocumentoNombrado, type AclaracionDocumentoTurno, type AclaracionPendiente, type CambioPendiente } from '@/lib/chat/resolucionDocumental'
 import { detectarFormatoExplicito, destinoNombrado, identificadorDeDocumento, nombraDocumentoAcademico, nombraOtroDocumento, pideOperacionDocumento, respuestaAclaracionDocumento, tituloNombraTipo } from '@/lib/asistente/documentos'
 import type { MensajeConversacion } from '@/lib/asistente/tipos'
 import type { VersionSolicitada } from '@/lib/planeacion/detectarConsultaPlaneacion'
@@ -1848,7 +1848,7 @@ ${partes.claves}` : partes.reactivos
   // identificador contextual actual de la unidad, o el mensaje para el
   // docente (nada se ejecuta). Sin turno duradero no se continúa (fail-closed).
   const prepararEdicionPendiente = async (a: AclaracionPendiente, opcion: OpcionDocumento): Promise<{ objetivo: string } | string> => {
-    const op = a.operacion
+    const op = a.contrato.operacion
     const sb = supabaseUser
     const rechazo = (motivo: string) => { console.log(`[EDICION] operación pendiente no vigente motivo=${motivo}`); return MENSAJE_OPERACION_NO_VIGENTE }
     if (!op || !opcion.unidad || !referente || !sb) return rechazo('sin_operacion_o_referente')
@@ -1860,10 +1860,23 @@ ${partes.claves}` : partes.reactivos
     const unidad = mapaDelDocumento(referente.texto).unidades.find((u) => u.tipo === 'reactivo' && u.reactivoId === opcion.unidad)
     if (!unidad) return rechazo('unidad_inexistente')
     const registrada = diferirPrecondicionAlTurno(async () => {
-      const vigente = await aclaracionDocumentoPendiente(sb, conv)
-      return !!vigente && vigente.mensajeId === a.mensajeId && await documentoVigenteEs(sb, conv, op.documento)
+      const vigente = await estadoAclaracionPendiente(sb, conv)
+      return vigente.estado === 'pendiente' && vigente.mensajeId === a.mensajeId && await documentoVigenteEs(sb, conv, op.documento)
     })
     return registrada ? { objetivo: unidad.id } : rechazo('sin_turno_duradero')
+  }
+  // ÚNICA salida de una aclaración del servidor (crear, repetir o conservar):
+  // el contrato persistible se construye y valida en contratoAclaracion (solo
+  // campos autorizados, nunca metadatos de lectura) y se guarda con el turno;
+  // el marcador se serializa del MISMO contrato. Sin turno duradero: la
+  // pregunta sin opciones que continuar (fail-closed). Un contrato inválido no
+  // se ofrece: no hay opciones que no puedan guardarse.
+  const ofrecerAclaracion = (entrada: Parameters<typeof contratoAclaracion>[0], textoSinTurno?: (texto: string) => string): Response => {
+    const contrato = contratoAclaracion(entrada)
+    if (!contrato) { console.error('[ACLARACION] contrato inválido — no se ofrece'); return respuestaTexto(MENSAJE_OPERACION_NO_RECUPERABLE) }
+    const texto = textoAclaracionDocumento(contrato.opciones)
+    if (diferirAclaracionDocumentoAlTurno(contrato)) return respuestaTexto(`${texto}${marcadorAclaracionDocumento(contrato)}`)
+    return respuestaTexto(textoSinTurno ? textoSinTurno(texto) : texto)
   }
   // Aclaración ESTRUCTURADA sobre cuál parte editar: solo los candidatos reales
   // (nombre natural y sección), guardada con el turno con la instrucción
@@ -1873,17 +1886,14 @@ ${partes.claves}` : partes.reactivos
   const aclararEdicion = (candidatos: Unidad[], cambio: CambioSolicitado, mapa: ReturnType<typeof mapaDelDocumento>, instruccion: string, formatoNivel0: string | null): Response | null => {
     const doc = referente
     if (!doc || cambio.destino || candidatos.length < 2 || candidatos.length > 100 || candidatos.some((u) => !u.reactivoId)) return null
-    const { objetivo: _objetivo, referencia: _referencia, destino: _destino, ...resto } = cambio
-    const limpio = Object.fromEntries(Object.entries(resto).filter(([, v]) => v !== null && v !== undefined && !(Array.isArray(v) && !v.length))) as CambioPendiente
     const formato = formatoNivel0 ?? detectarFormatoExplicito(instruccion)
-    const aclaracion: AclaracionDocumentoTurno = {
+    const formatoPendiente = formato && (FORMATOS_PENDIENTES as readonly string[]).includes(formato) ? formato as (typeof FORMATOS_PENDIENTES)[number] : undefined
+    console.log(`[EDICION] via=aclaracion motivo=objetivo_ambiguo candidatos=${candidatos.length} operacion=${cambio.operacion} formato=${formatoPendiente ?? '-'}`)
+    return ofrecerAclaracion({
       instruccion: instruccion.slice(0, 2000),
       opciones: candidatos.map((u) => ({ fuente: 'conversacion' as const, id: doc.id, titulo: `${nombreNaturalDeUnidad(u, mapa)}: «${u.rotulo}»`.slice(0, 300), unidad: u.reactivoId! })),
-      operacion: { tipo: 'edicion', documento: { id: doc.id, huella: huellaDe(doc.texto) }, cambio: limpio, ...(formato && (FORMATOS_PENDIENTES as readonly string[]).includes(formato) ? { formato: formato as (typeof FORMATOS_PENDIENTES)[number] } : {}) },
-    }
-    console.log(`[EDICION] via=aclaracion motivo=objetivo_ambiguo candidatos=${candidatos.length} operacion=${cambio.operacion} formato=${aclaracion.operacion?.formato ?? '-'}`)
-    if (diferirAclaracionDocumentoAlTurno(aclaracion)) return respuestaTexto(`${textoAclaracionDocumento(aclaracion.opciones)}${marcadorAclaracionDocumento(aclaracion)}`)
-    return respuestaTexto(textoAclaracionDocumento(aclaracion.opciones).replace('Responde con el número de la opción o el nombre de la sección.', 'Dime cuál, con su sección.'))
+      operacion: { tipo: 'edicion', documento: { id: doc.id, huella: huellaDe(doc.texto) }, cambio: cambio as CambioPendiente, ...(formatoPendiente ? { formato: formatoPendiente } : {}) },
+    }, (t) => t.replace('Responde con el número de la opción o el nombre de la sección.', 'Dime cuál, con su sección.'))
   }
   const heredarFuentesDeEdicion = async (anterior: string, nuevo: string, ruta: string, plan: PlanEdicion | null = null) => {
     if (!edicionDelReferente || !referente) return
@@ -2132,34 +2142,46 @@ ${partes.claves}` : partes.reactivos
       // elige de forma inequívoca; la interpreta Nivel0 (sin otro clasificador).
       let edicionElegida: { aclaracion: AclaracionPendiente; opcion: OpcionDocumento; objetivo: string } | null = null
       let aclaracionSinElegir: AclaracionPendiente | null = null
-      // Solo se lee la copia canónica si el último turno que trae el cliente es esa
-      // pregunta (evita una lectura por mensaje; la autoridad sigue siendo la copia).
-      const ultimoDelCliente = historialMensajes[historialMensajes.length - 1]
-      const respondeAclaracion = ultimoDelCliente?.role === 'assistant' && PREFIJOS_ACLARACION_SERVIDOR.some((p) => String(ultimoDelCliente.content ?? '').includes(p))
+      // Solo se lee el estado autoritativo si el último mensaje del ASISTENTE que
+      // trae el cliente es esa pregunta (aunque después haya mensajes del docente
+      // de turnos fallidos); evita lecturas por mensaje. La autoridad es la base.
+      const ultimoDelAsistente = [...historialMensajes].reverse().find((h) => h.role === 'assistant')
+      const respondeAclaracion = !!ultimoDelAsistente && PREFIJOS_ACLARACION_SERVIDOR.some((p) => String(ultimoDelAsistente.content ?? '').includes(p))
       if (respondeAclaracion && !esEdicionDocumento && !finalizarArchivo && !formatoEntrega && supabaseUser && String(mensaje ?? '').trim().split(/\s+/).length <= 12 && !pideOperacionDocumento(String(mensaje ?? ''))) {
         const conversacionAclaracion = await conversacionPropia()
-        const pendiente = conversacionAclaracion ? await aclaracionDocumentoPendiente(supabaseUser, conversacionAclaracion) : null
-        const eleccion = pendiente ? respuestaAclaracionDocumento(String(mensaje ?? ''), pendiente.opciones.map((o) => o.titulo)) : null
-        if (pendiente && typeof eleccion === 'number') {
-          if (pendiente.operacion) {
-            const preparada = await prepararEdicionPendiente(pendiente, pendiente.opciones[eleccion])
+        // Estado AUTORITATIVO (turnos_chat), no un conteo de mensajes: una falla
+        // técnica de un turno no consume ni cancela la operación; si el estado no
+        // se puede recuperar con certeza, no se modifica nada ni se reconstruye
+        // la operación por inferencia.
+        const estado = conversacionAclaracion ? await estadoAclaracionPendiente(supabaseUser, conversacionAclaracion) : { estado: 'incierta' as const, motivo: 'sin_conversacion' }
+        if (estado.estado === 'incierta') {
+          console.log(`[ACLARACION] estado no recuperable motivo=${estado.motivo} — sin cambios ni inferencia`)
+          return respuestaTexto(MENSAJE_OPERACION_NO_RECUPERABLE)
+        }
+        const pendiente: AclaracionPendiente | null = estado.estado === 'pendiente' ? { contrato: estado.contrato, mensajeId: estado.mensajeId, turnoId: estado.turnoId } : null
+        const contrato = pendiente?.contrato
+        const eleccion = contrato ? respuestaAclaracionDocumento(String(mensaje ?? ''), contrato.opciones.map((o) => o.titulo)) : null
+        if (pendiente && contrato && typeof eleccion === 'number') {
+          if (contrato.operacion) {
+            const preparada = await prepararEdicionPendiente(pendiente, contrato.opciones[eleccion])
             if (typeof preparada === 'string') return respuestaTexto(preparada)
-            edicionElegida = { aclaracion: pendiente, opcion: pendiente.opciones[eleccion], objetivo: preparada.objetivo }
-            mensajeConDocumento = pendiente.instruccion
-            console.log(`[EDICION] operación pendiente continuada · via=eleccion opcion=${eleccion + 1}/${pendiente.opciones.length} operacion=${pendiente.operacion.cambio.operacion}`)
+            edicionElegida = { aclaracion: pendiente, opcion: contrato.opciones[eleccion], objetivo: preparada.objetivo }
+            mensajeConDocumento = contrato.instruccion
+            console.log(`[EDICION] operación pendiente continuada · via=eleccion opcion=${eleccion + 1}/${contrato.opciones.length} operacion=${contrato.operacion.cambio.operacion}`)
           } else {
-            documentoElegido = pendiente.opciones[eleccion]
-            console.log(`[DOCUMENTO] aclaración continuada · fuente=${documentoElegido.fuente} opcion=${eleccion + 1}/${pendiente.opciones.length}`)
+            const elegido = contrato.opciones[eleccion]
+            documentoElegido = elegido
+            console.log(`[DOCUMENTO] aclaración continuada · fuente=${elegido.fuente} opcion=${eleccion + 1}/${contrato.opciones.length}`)
           }
-          mensaje = pendiente.instruccion
-        } else if (pendiente && eleccion === 'imprecisa') {
-          // Elige más de una opción: se repite la misma pregunta.
-          if (diferirAclaracionDocumentoAlTurno(pendiente)) return respuestaTexto(`${textoAclaracionDocumento(pendiente.opciones)}${marcadorAclaracionDocumento(pendiente)}`)
-          return respuestaTexto(textoAclaracionDocumento(pendiente.opciones))
-        } else if (pendiente && respuestaAPropuesta(String(mensaje ?? '')) === 'cancelar') {
-          // Cancelación (la misma lectura de las propuestas pendientes): nada cambia
-          // y la aclaración deja de estar vigente con este mensaje.
-          console.log(`[${pendiente.operacion ? 'EDICION' : 'DOCUMENTO'}] aclaración cancelada por el docente`)
+          mensaje = contrato.instruccion
+        } else if (contrato && eleccion === 'imprecisa') {
+          // Elige más de una opción: se repite la misma pregunta (mismo contrato).
+          console.log(`[${contrato.operacion ? 'EDICION' : 'DOCUMENTO'}] aclaración sin elección (imprecisa) — se repite la pregunta`)
+          return ofrecerAclaracion(contrato)
+        } else if (contrato && respuestaAPropuesta(String(mensaje ?? '')) === 'cancelar') {
+          // Cancelación explícita (la misma lectura de las propuestas pendientes):
+          // nada cambia y la aclaración deja de estar vigente con este mensaje.
+          console.log(`[${contrato.operacion ? 'EDICION' : 'DOCUMENTO'}] aclaración cancelada por el docente`)
           return respuestaTexto(MENSAJE_ACLARACION_CANCELADA)
         } else if (pendiente) aclaracionSinElegir = pendiente
       }
@@ -2301,7 +2323,7 @@ ${partes.claves}` : partes.reactivos
       // está en los últimos turnos; la generación sigue usando el mensaje.
       const mensajeParaNivel0 = esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) ?? String(mensaje ?? '') : mensaje
       const clasificacionDelTurno = edicionElegida
-        ? clasificacionEdicionPendiente({ cambios: [{ ...edicionElegida.aclaracion.operacion!.cambio, objetivo: [edicionElegida.objetivo] }] }, edicionElegida.aclaracion.operacion!.formato ?? null)
+        ? clasificacionEdicionPendiente({ cambios: [{ ...edicionElegida.aclaracion.contrato.operacion!.cambio, objetivo: [edicionElegida.objetivo] }] }, edicionElegida.aclaracion.contrato.operacion!.formato ?? null)
         : ajusteDelTurno
         ? clasificacionAjustePlaneacion()
         : ordenAprobarPlaneacion
@@ -2339,25 +2361,25 @@ ${partes.claves}` : partes.reactivos
       // - cualquier otra solicitud sigue su camino (nunca queda atrapada).
       if (aclaracionSinElegir && !clasificacion.fallo_tecnico) {
         const c = clasificacion
-        const etiqueta = aclaracionSinElegir.operacion ? 'EDICION' : 'DOCUMENTO'
+        const contrato = aclaracionSinElegir.contrato
+        const etiqueta = contrato.operacion ? 'EDICION' : 'DOCUMENTO'
         const repetir = (motivo: string) => {
           console.log(`[${etiqueta}] aclaración sin elección (${motivo}) — se repite la pregunta`)
-          if (diferirAclaracionDocumentoAlTurno(aclaracionSinElegir!)) return respuestaTexto(`${textoAclaracionDocumento(aclaracionSinElegir!.opciones)}${marcadorAclaracionDocumento(aclaracionSinElegir!)}`)
-          return respuestaTexto(textoAclaracionDocumento(aclaracionSinElegir!.opciones))
+          return ofrecerAclaracion(contrato)
         }
-        const elegida = c.respuesta_aclaracion !== 'cancela' && c.respuesta_aclaracion !== 'duda' && aclaracionSinElegir.operacion && referente && c.relacion_documento_activo === 'modifica' ? opcionPendienteDeAlcance(aclaracionSinElegir.opciones, c.alcance_edicion ?? null, referente.texto) : null
+        const elegida = c.respuesta_aclaracion !== 'cancela' && c.respuesta_aclaracion !== 'duda' && contrato.operacion && referente && c.relacion_documento_activo === 'modifica' ? opcionPendienteDeAlcance(contrato.opciones, c.alcance_edicion ?? null, referente.texto) : null
         if (elegida) {
           const preparada = await prepararEdicionPendiente(aclaracionSinElegir, elegida)
           if (typeof preparada === 'string') return respuestaTexto(preparada)
           edicionElegida = { aclaracion: aclaracionSinElegir, opcion: elegida, objetivo: preparada.objetivo }
-          mensaje = mensajeConDocumento = aclaracionSinElegir.instruccion
-          clasificacion = clasificacionEdicionPendiente({ cambios: [{ ...aclaracionSinElegir.operacion!.cambio, objetivo: [preparada.objetivo] }] }, aclaracionSinElegir.operacion!.formato ?? null)
-          console.log(`[EDICION] operación pendiente continuada · via=nivel0 operacion=${aclaracionSinElegir.operacion!.cambio.operacion}`)
+          mensaje = mensajeConDocumento = contrato.instruccion
+          clasificacion = clasificacionEdicionPendiente({ cambios: [{ ...contrato.operacion!.cambio, objetivo: [preparada.objetivo] }] }, contrato.operacion!.formato ?? null)
+          console.log(`[EDICION] operación pendiente continuada · via=nivel0 operacion=${contrato.operacion!.cambio.operacion}`)
         } else if (c.respuesta_aclaracion === 'cancela') {
           console.log(`[${etiqueta}] aclaración cancelada (Nivel0)`)
           return respuestaTexto(MENSAJE_ACLARACION_CANCELADA)
         } else if (c.respuesta_aclaracion === 'duda') return repetir('duda')
-        else if (c.respuesta_aclaracion === 'elige' && aclaracionSinElegir.operacion) return repetir('eleccion_no_inequivoca')
+        else if (c.respuesta_aclaracion === 'elige' && contrato.operacion) return repetir('eleccion_no_inequivoca')
         else if (!c.respuesta_aclaracion && c.intencion_principal === 'conversacion_general' && (!c.relacion_documento_activo || c.relacion_documento_activo === 'sin_relacion') && !c.documento_referido && String(mensaje ?? '').trim().split(/\s+/).length <= 6) return repetir('sin_respuesta')
       }
       let ajustePorNivel0 = false
@@ -2400,10 +2422,8 @@ ${partes.claves}` : partes.reactivos
           if (resolucion.tipo === 'ambiguo') {
             // Todas las coincidencias (P3b); demasiadas no caben en una pregunta cerrada.
             if (resolucion.opciones.length > MAX_OPCIONES_DOCUMENTO) return respuestaTexto(`Encontré ${resolucion.opciones.length} documentos que coinciden. Dime su nombre completo para ubicarlo. No cambié nada.`)
-            const aclaracion = { instruccion: String(mensaje ?? '').slice(0, 2000), opciones: opcionesParaAclarar(resolucion.opciones, typeof zonaHoraria === 'string' ? zonaHoraria : undefined) }
             // Las opciones solo valen guardadas con el mensaje (fail-closed).
-            if (diferirAclaracionDocumentoAlTurno(aclaracion)) return respuestaTexto(`${textoAclaracionDocumento(aclaracion.opciones)}${marcadorAclaracionDocumento(aclaracion)}`)
-            return respuestaTexto(`${textoAclaracionDocumento(aclaracion.opciones).replace('Responde con el número.', 'Dime su nombre completo.')}`)
+            return ofrecerAclaracion({ instruccion: String(mensaje ?? '').slice(0, 2000), opciones: opcionesParaAclarar(resolucion.opciones, typeof zonaHoraria === 'string' ? zonaHoraria : undefined) }, (t) => t.replace('Responde con el número.', 'Dime su nombre completo.'))
           }
           const versionPedida = c.version_planeacion_consulta ?? candidatoPorNombre?.version ?? null
           const comoConsulta = c.intencion_principal === 'planeacion_consultar' || (!referido && !!candidatoPorNombre)

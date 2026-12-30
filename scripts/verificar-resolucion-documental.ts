@@ -104,7 +104,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
         return json(filas.slice(desde, desde + Number(u.searchParams.get('limit') ?? filas.length)))
       }
       // Últimos mensajes (aclaración pendiente).
-      if (u.searchParams.get('order')?.startsWith('creado_en.desc')) return json([...filas].reverse().slice(0, Number(u.searchParams.get('limit') ?? 3)))
+      if (u.searchParams.get('order')?.startsWith('creado_en.desc')) { const rol = u.searchParams.get('rol')?.replace(/^eq\./, ''); return json([...filas].filter((x) => !rol || x.rol === rol).reverse().slice(0, Number(u.searchParams.get('limit') ?? 3))) }
       const id = u.searchParams.get('id')?.replace(/^eq\./, '')
       const porId = id ? filas.find((x) => x.id === id) : undefined
       if (porId) return json(objeto ? porId : [porId])
@@ -125,8 +125,10 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     // texto crudo con su marcador, tal como lo escribe completar_turno_chat.
     if (tabla === 'turnos_chat' && metodo === 'GET') {
       const id = u.searchParams.get('id')?.replace(/^eq\./, '')
+      // Sin id: turnos posteriores (ninguno completado en estas conversaciones de prueba).
+      if (!id) return json([])
       const m = historial === 'falla' ? undefined : historial.find((x) => x.id === `${CONV}:turno-${id}`)
-      const t = m ? { id, estado: 'completed', texto_crudo: `${m.texto}${m.contenido.aclaracionDocumento ? `\n\n[[ACLARACION_DOCUMENTO:${Buffer.from(JSON.stringify(m.contenido.aclaracionDocumento), 'utf-8').toString('base64')}]]` : ''}` } : null
+      const t = m ? { id, estado: 'completed', creado_en: m.creado_en, texto_crudo: `${m.texto}${m.contenido.aclaracionDocumento ? `\n\n[[ACLARACION_DOCUMENTO:${Buffer.from(JSON.stringify(m.contenido.aclaracionDocumento), 'utf-8').toString('base64')}]]` : ''}` } : null
       return json(objeto ? t : t ? [t] : [])
     }
     if (tabla === 'archivos_generados') { const f = { id: 'archivo', clase: 'conservar', estado: 'activo' }; return json(objeto ? f : [f]) }

@@ -229,6 +229,7 @@ export function opcionesParaAclarar(opciones: (OpcionDocumento & { creadoEn?: nu
 export const ACLARAR_ELEMENTO = 'Hay más de un elemento que coincide con lo que pediste. ¿Cuál quieres cambiar?'
 export const MENSAJE_ACLARACION_CANCELADA = 'De acuerdo, lo dejo como está. No cambié nada.'
 export const MENSAJE_OPERACION_NO_VIGENTE = 'El documento cambió desde mi pregunta o esa pregunta ya no está vigente, así que no apliqué ningún cambio. Vuelve a pedirme el cambio, por favor.'
+export const MENSAJE_OPERACION_NO_RECUPERABLE = 'No pude recuperar con certeza la solicitud pendiente, así que no hice ningún cambio. Vuelve a pedírmelo, por favor.'
 export const PREFIJOS_ACLARACION_SERVIDOR = [ACLARAR_DOCUMENTO_NOMBRADO.slice(0, 40), ACLARAR_ELEMENTO.slice(0, 40)]
 export function textoAclaracionDocumento(opciones: OpcionDocumento[]): string {
   if (opciones.some((o) => o.unidad)) return `${ACLARAR_ELEMENTO}\n${opciones.map((o, i) => `${i + 1}. ${o.titulo.charAt(0).toUpperCase()}${o.titulo.slice(1)}`).join('\n')}\nResponde con el número de la opción o el nombre de la sección. No cambié nada.`

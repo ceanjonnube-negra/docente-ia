@@ -109,12 +109,16 @@ export function diferirComentarioAlTurno(comentario: string | null): boolean {
 // Aclaración sobre cuál documento (resolución documental del servidor).
 // Forma única del contrato (resolucionDocumental): aclaración de documento o de
 // la parte a editar (operación pendiente).
-export type { AclaracionDocumentoTurno } from './resolucionDocumental'
-import type { AclaracionDocumentoTurno } from './resolucionDocumental'
+export type { AclaracionDocumentoTurno } from './contratoAclaracion'
+import { contratoAclaracion, type AclaracionDocumentoTurno } from './contratoAclaracion'
+// Límite de persistencia: solo el contrato construido y validado por
+// contratoAclaracion (nunca metadatos de lectura); uno inválido no se guarda.
 export function diferirAclaracionDocumentoAlTurno(aclaracion: AclaracionDocumentoTurno): boolean {
   const contexto = almacen.getStore()
   if (!contexto) return false
-  contexto.aclaracionDocumento = aclaracion
+  const contrato = contratoAclaracion(aclaracion)
+  if (!contrato) return false
+  contexto.aclaracionDocumento = contrato
   return true
 }
 
