@@ -25,7 +25,7 @@ import {
 import { listarPlaneaciones } from './persistencia'
 import { calcularFechasPlaneacion, type DiaNoLaborable, type ResultadoCalculoFechas } from './calculoFechasHabiles'
 import type { SesionContexto } from '../sesionContexto'
-import { contextoSinCobertura, prepararContextoCurricularPlaneacion, type ContextoCurricularParaPrompt, type ResultadoContextoCurricularPlaneacion } from './resolverCurricularPlaneacion'
+import { contextoSinCobertura, prepararContextoCurricularPlaneacion, type ContextoCurricularParaPrompt, type ResultadoContextoCurricularPlaneacion, type SolicitudResolucionCurricular } from './resolverCurricularPlaneacion'
 import type { ContextoEducativo } from '../acervo/evidencia'
 
 export type SolicitudGeneracionPlaneacion = {
@@ -44,13 +44,21 @@ export type SolicitudGeneracionPlaneacion = {
   mensajeDocente?: string | null
   // Destino académico de la planeación (lib/planeacion/destinoAcademico.ts):
   // incompatible con el grupo activo → sin alumnos, calendario, periodos,
-  // planeaciones previas ni catálogo de ESE grupo.
-  destino?: { contexto: ContextoEducativo; compatible: boolean } | null
+  // planeaciones previas ni Programa Analítico de ESE grupo; su currículo se
+  // resuelve con la identidad académica canónica del documento (identidad:
+  // nivel y grado que resolvió el servidor; si falta, los del destino).
+  destino?: { contexto: ContextoEducativo; compatible: boolean; identidad?: { nivel: string | null; grado: number | null } | null } | null
   // Ajuste de un borrador NO guardado: su programación anterior (resumen) y si
   // sus fechas las indicó el docente. Mismo contrato que una generación: solo
   // se conservan fechas con respaldo (del docente, o confirmadas por el
   // calendario oficial sin conflicto); sin él, sesiones numeradas.
   heredado?: { fechaInicio: string | null; fechaFin: string | null; duracionDias: number | null; fechasDelDocente: boolean } | null
+}
+
+function curricularDelDestino(sb: SupabaseClient, destino: NonNullable<SolicitudGeneracionPlaneacion['destino']>, solicitud: SolicitudResolucionCurricular) {
+  const identidad = destino.identidad ?? { nivel: destino.contexto.nivel, grado: destino.contexto.grado }
+  if (!identidad.nivel || !identidad.grado) return Promise.resolve(contextoSinCobertura('DESTINO_DISTINTO', solicitud))
+  return prepararContextoCurricularPlaneacion(sb, { identidad }, solicitud)
 }
 
 export type ResumenPlaneacionPrevia = { nombre: string; periodo: string | null; fechaInicio: string | null; fechaFin: string | null }
@@ -200,8 +208,9 @@ export async function prepararContextoGeneracionPlaneacion(
     !ajeno && sesion.ciclo_escolar_id ? periodosEvaluacionDelCiclo(sb, sesion.ciclo_escolar_id) : Promise.resolve<PeriodoEvaluacion[]>([]),
     ajeno ? Promise.resolve(null) : listarPlaneaciones({ supabase: sb }, { grupo_id: grupoId }),
     // Un fallo del catálogo nunca impide el borrador: se genera como
-    // propuesta no verificada.
-    ajeno ? Promise.resolve(contextoSinCobertura('DESTINO_DISTINTO', solicitudCurricular)) : prepararContextoCurricularPlaneacion(sb, grupoId, solicitudCurricular).catch((e) => {
+    // propuesta no verificada. Destino ajeno: el catálogo público de su
+    // nivel y grado (sin ningún dato del grupo); sin nivel o grado, sin catálogo.
+    (ajeno ? curricularDelDestino(sb, solicitud.destino!, solicitudCurricular) : prepararContextoCurricularPlaneacion(sb, grupoId, solicitudCurricular)).catch((e) => {
       console.error('[PLANEACION_GENERAR] fallo cargando el contexto curricular:', e)
       return contextoSinCobertura('CARGA_FALLIDA', solicitudCurricular)
     }),

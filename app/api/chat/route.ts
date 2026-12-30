@@ -28,6 +28,7 @@ import { instruccionVisual } from '@/lib/presentacion/instruccionesModelo'
 import { acervoActivo, bloqueEvidenciaAcervo, contextoDeDestino, contextoDelGrupo, declararGradoDelMaterial, generaContenidoEducativo, textoContextoDestino, INSTRUCCION_PRECISION_EDUCATIVA, prepararEvidenciaAcervo, type ContextoDestino, type ContextoEducativo, type EvidenciaAcervo } from '@/lib/acervo/evidencia'
 import { FiltroCitasAcervo, FiltroMarcasCitaWeb, fuentesDeCitas, quitarCitasAcervo, quitarMarcasCitaWeb, respaldoDeDatos, type Cita, type MarcasCitaWeb } from '@/lib/acervo/citas'
 import { anclasPorFuente, combinarFuentes, datosLocalizados, evaluarEvidencias, evidenciasDeInspeccion, evidenciasWeb, heredarFuentes, limitarFuentes, resumenDeEvidencias, type BloqueCitado, type EvidenciaCitada } from '@/lib/acervo/anclas'
+import { procedenciaDeVersion, procedenciaParaContenido } from '@/lib/planeacion/procedenciaPlaneacion'
 import { lineaSeleccionConceptual, seleccionConceptual } from '@/lib/verificacion/seleccionConceptual'
 import { analizarRiesgo, lineaPrecision, metricasPrecision } from '@/lib/acervo/riesgo'
 import { observacionActiva, observarVerificacion, type SolicitudObservacion } from '@/lib/verificacion/observacion'
@@ -3388,9 +3389,9 @@ ${partes.claves}` : partes.reactivos
           const vinculoAprobacion = await vinculoConversacionPromise
           const conversacionAprobacion = vinculoAprobacion.estado === 'con_grupo' || vinculoAprobacion.estado === 'sin_grupo' || vinculoAprobacion.estado === 'antigua' ? vinculoAprobacion.id : null
           // Hito 2 (3b): un borrador de ajuste se publica como versión N+1.
-          const aprobacionAjuste = await aprobarAjusteSiCorresponde(supabaseUser, sesion, historialMensajes, esEdicionDocumento ? '' : String(mensaje ?? ''), conversacionAprobacion, undefined, zonaHoraria)
+          const aprobacionAjuste = await aprobarAjusteSiCorresponde(supabaseUser, sesion, historialMensajes, esEdicionDocumento ? '' : String(mensaje ?? ''), conversacionAprobacion, undefined, zonaHoraria, supabaseRAG)
           if (aprobacionAjuste) return respuestaTexto(`${aprobacionAjuste.mensaje}${avisoHojaReemplazada(aprobacionAjuste.hoja)}${aprobacionAjuste.hoja ? `\n${marcadorHoja(aprobacionAjuste.hoja)}` : ''}${await archivoPedidoConAjuste(aprobacionAjuste, { servidor: supabaseRAG, sb: supabaseUser, docenteId: userId, zonaHoraria: zonaHoraria ?? null })}`)
-          const resultado = await aprobarBorradorPlaneacion(supabaseUser, sesion, historialMensajes, esEdicionDocumento ? '' : String(mensaje ?? ''), conversacionAprobacion)
+          const resultado = await aprobarBorradorPlaneacion(supabaseUser, sesion, historialMensajes, esEdicionDocumento ? '' : String(mensaje ?? ''), conversacionAprobacion, supabaseRAG)
           if (!resultado.ok) {
             console.log(`[NIVEL0] planeacion_generar — aprobación no completada (${resultado.codigo}): ${resultado.mensaje}`)
             return respuestaTexto(resultado.mensaje)
@@ -3554,8 +3555,9 @@ ${partes.claves}` : partes.reactivos
             // duración (alcance global: se calculan como siempre).
             const ajusteGlobal = ajusteDelTurno ? alcanceDeInstruccion(ajusteDelTurno.instruccion) === 'global' : false
             const datosBase = (ajusteDelTurno?.referencia?.estructura ?? ajusteDelTurno?.base.estructura)?.planeacion
-            // Destino académico: la resolución única del turno (arriba).
-            const destinoDePlaneacion = destinoAjenoDelTurno ? { contexto: destinoAjenoDelTurno, compatible: false } : null
+            // Destino académico: la resolución única del turno (arriba); su
+            // currículo, con la identidad académica canónica del documento.
+            const destinoDePlaneacion = destinoAjenoDelTurno ? { contexto: destinoAjenoDelTurno, compatible: false, identidad: identidadAcademicaDelTurno ? { nivel: identidadAcademicaDelTurno.nivel, grado: identidadAcademicaDelTurno.grado } : null } : null
             // Ajuste del borrador activo (no guardado): su programación anterior,
             // con el mismo contrato de fechas que una generación. Sus fechas solo
             // cuentan como del docente si él las indicó en el linaje.
@@ -3580,7 +3582,9 @@ ${partes.claves}` : partes.reactivos
             if (cambioProgramacion === 'fechas_sin_respaldo') avisosDelServidor.push(resultadoGeneracion.programacion === 'pendiente'
               ? 'Ajusté la programación: las fechas anteriores eran estimadas y no hay un calendario escolar confirmado, así que las sesiones quedan numeradas con fechas pendientes de programación.'
               : 'Ajusté las fechas: las anteriores no se sostenían con el calendario escolar registrado, así que las recalculé.')
-            if (resumenReferente && referente!.texto.includes(ROTULO_PENDIENTE_VALIDACION) && curricularServidor.paraPrompt.disponible === false && curricularServidor.paraPrompt.motivo === 'DESTINO_DISTINTO')
+            // Borrador anterior con sección del catálogo para un destino de otro grado que
+            // ahora no tiene catálogo propio: su sección queda como propuesta (se informa).
+            if (resumenReferente && destinoDePlaneacion && referente!.texto.includes(ROTULO_PENDIENTE_VALIDACION) && curricularServidor.paraPrompt.disponible === false)
               avisosDelServidor.push('Actualicé la sección de contenidos y PDA: la anterior tomaba el catálogo del grupo activo, que no corresponde al grado de esta planeación, así que ahora queda como propuesta no verificada.')
             contextoEnriquecido += `\n\nCONTEXTO REAL PARA GENERAR LA PLANEACIÓN (usa estos datos, no inventes otros):\n${JSON.stringify(resultadoGeneracion)}`
             contextoEnriquecido += `\n\n${INSTRUCCIONES_PLANEACION_GENERAR}`
@@ -4714,6 +4718,14 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // Procedencia de esta respuesta (metadata del mensaje, nunca visible).
         anclarFuentesWeb(textoEntregado)
         observarPrecision(textoEntregado, citasDefinitivas(filtroCitas?.citas ?? []), filtroCitas ? presentarCitasAcervo(citasDefinitivas(filtroCitas.citas), textoEntregado) : new Set(), 'chat', edicionDelReferente && referente ? referente.texto : null)
+        }
+        // Borrador de ajuste de una planeación guardada: también las fuentes
+        // SELLADAS de su versión base que siguen correspondiendo al contenido
+        // nuevo (mismo contrato que al publicarla; las demás no se heredan).
+        if (!edicionDescartada && ajusteDelTurno && esTurnoDeBorradorPlaneacion) {
+          const deLaBase = supabaseUser && userId ? await procedenciaDeVersion(supabaseUser, userId, { planeacionId: ajusteDelTurno.base.planeacion.id, numero: ajusteDelTurno.base.numero }) : null
+          const heredadas = deLaBase ? (procedenciaParaContenido([{ procedencia: deLaBase, texto: ajusteDelTurno.base.contenido, delTurno: false }], textoBorradorAcumulado)?.fuentes ?? []).filter(conEvidencia) : []
+          if (heredadas.length) fuentesDelTurno = [...fuentesDelTurno.filter((f) => !conEvidencia(f)), ...combinarFuentes(fuentesDelTurno.filter(conEvidencia), heredadas).fuentes]
         }
         if (fuentesDelTurno.length) controller.enqueue(encoder.encode(marcarFuentesDelTurno(fuentesDelTurno)))
         if (!edicionDescartada) { const marcaCalidad = marcarCalidadDelTurno(fuentesDelTurno, textoEntregado); if (marcaCalidad) controller.enqueue(encoder.encode(marcaCalidad)) }

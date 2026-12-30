@@ -142,8 +142,8 @@ function registrar(bd: ReturnType<typeof crearBD>, texto: string, opciones: { gr
   if (opciones.persistir !== false) bd.t.mensajes_chat.push({ id: `${CONV}:${opciones.id ?? 'm9'}`, conversacion_id: CONV, rol: 'asistente', texto })
 }
 const historialCon = (texto: string) => [{ role: 'user', content: 'Cámbiale la sesión 2' }, { role: 'assistant', content: texto }]
-const aprobar = (bd: ReturnType<typeof crearBD>, texto: string, completar?: (ps: string) => Promise<boolean>, sesion = SESION) =>
-  aprobarAjusteSiCorresponde(bd.sb, sesion, historialCon(texto), 'Apruébala', CONV, completar ?? (async () => true))
+const aprobar = (bd: ReturnType<typeof crearBD>, texto: string, completar?: (ps: string) => Promise<boolean>, sesion = SESION, servidor: SupabaseClient | null = null) =>
+  aprobarAjusteSiCorresponde(bd.sb, sesion, historialCon(texto), 'Apruébala', CONV, completar ?? (async () => true), null, servidor)
 
 async function main() {
   // 1. Publicación N+1 sobre la misma planeación, conservando las versiones anteriores.
@@ -185,6 +185,56 @@ async function main() {
     bd.t.planeaciones[0].version = 4
     const r = await aprobar(bd, texto)
     verificar(r?.codigo === 'VERSION_YA_PUBLICADA' && r.numero === 4 && bd.llamadasRpc.length === 0, '2b. Ya publicada aunque la vigente avanzó: se reconoce por su clave, nunca como conflicto')
+  }
+
+  // 11. Procedencia de la versión N+1, autónoma: la SELLADA de su versión base
+  // (sin turno ni Chat de la base) y la del turno del ajuste; de la base solo
+  // las fuentes cuyas anclas siguen intactas; ni referencias ni calidad heredadas.
+  {
+    const { createHash } = await import('node:crypto')
+    const { renglonesDe } = await import('../lib/acervo/anclas')
+    const { marcadorFuentesConfirmadas, marcadorCalidad } = await import('../lib/asistente/textoFinalChat')
+    const { procedenciaDeVersion, correspondeAlEvaluado } = await import('../lib/planeacion/procedenciaPlaneacion')
+    const { servidorDeSellado } = await import('./apoyo-sellado-procedencia')
+    const TURNO = '7e000000-0000-4000-8000-0000000000a4'
+    const texto = borradorAjuste()
+    const huella = (t: string, linea: string) => renglonesDe(t).find((r) => r.normal === linea)?.huella ?? null
+    const intacta = huella(BASE_TEXTO, 'Que el grupo escriba cuentos propios.')
+    const nueva = huella(texto, '📌 Evaluación: plan escrito.')
+    const fuente = (url: string, anclas: (string | null)[]) => ({ tipo: 'oficial_externa', titulo: `Fuente ${url}`, url: `https://educacionbasica.sep.gob.mx/${url}.pdf`, consultadoEn: '2026-12-29T00:00:00Z', anclas })
+    const bd = crearBD()
+    const v3 = bd.t.planeacion_versiones.find((v) => v.numero === 3)!
+    const selladaBase = { fuentes: [fuente('intacta', [intacta]), fuente('solo-consultada', [])], calidad: { revision: 'no_realizada' } }
+    Object.assign(v3, { procedencia: selladaBase, procedencia_huella: createHash('sha256').update(String(v3.contenido), 'utf8').digest('hex') })
+    ;(bd.t.turnos_chat ??= []).push(
+      { id: TURNO, conversacion_id: CONV, docente_id: DOCENTE, estado: 'completed', texto_final: texto, texto_crudo: `${texto}${marcadorFuentesConfirmadas([fuente('del-ajuste', [nueva])] as never)}${marcadorCalidad({ revision: 'no_realizada' })}` },
+    )
+    registrar(bd, texto, { id: `turno-${TURNO}` })
+    const sello = servidorDeSellado(() => bd.t.planeacion_versiones)
+    const r = await aprobar(bd, texto, undefined, SESION, sello.servidor)
+    const v4 = bd.t.planeacion_versiones.find((v) => v.numero === 4)!
+    const deLaBase = await procedenciaDeVersion(bd.sb, DOCENTE, { planeacionId: PL, numero: 3 })
+    const pr = await procedenciaDeVersion(bd.sb, DOCENTE, { planeacionId: PL, numero: 4 })
+    const por = (p: typeof pr, u: string) => p?.fuentes.find((f) => (f as { url?: string }).url?.endsWith(`/${u}.pdf`)) as { anclas?: string[]; heredada?: true } | undefined
+    const evaluado = correspondeAlEvaluado(texto, String(v4.contenido))
+    verificar(!!intacta && !!nueva && r?.codigo === 'VERSION_PUBLICADA' && JSON.stringify(sello.llamadas) === '["sellada"]' && !('procedencia' in (v4.estructura as object))
+      && v4.procedencia_huella === createHash('sha256').update(String(v4.contenido), 'utf8').digest('hex')
+      && !!por(deLaBase, 'solo-consultada') && JSON.stringify(deLaBase?.calidad) === JSON.stringify({ revision: 'no_realizada' })
+      && JSON.stringify(por(pr, 'intacta')?.anclas) === JSON.stringify([intacta]) && por(pr, 'intacta')?.heredada === true
+      && !por(pr, 'solo-consultada') && JSON.stringify(por(pr, 'del-ajuste')?.anclas) === JSON.stringify([nueva]) && !por(pr, 'del-ajuste')?.heredada
+      && evaluado && JSON.stringify(pr?.calidad) === JSON.stringify({ revision: 'no_realizada' }),
+      `11. Ajuste: la versión 4 sella su snapshot desde la procedencia SELLADA de la 3 (sin turno de la base) y el turno del ajuste: hereda la fuente del renglón intacto (heredada), no la referencia sin anclas ni la calidad de la 3, suma la del ajuste y conserva la calidad del turno del ajuste (su contenido es exactamente el evaluado)`)
+    // Reintento del mismo ajuste: la misma versión, sin otro sello.
+    const r2 = await aprobar(bd, texto, undefined, SESION, sello.servidor)
+    verificar(r2?.codigo === 'VERSION_YA_PUBLICADA' && bd.t.planeacion_versiones.filter((v) => v.numero === 4).length === 1 && JSON.stringify(await procedenciaDeVersion(bd.sb, DOCENTE, { planeacionId: PL, numero: 4 })) === JSON.stringify(pr),
+      '11b. Reintento del ajuste: la misma versión 4 y su snapshot sin cambios')
+    // Sin sello de la base, el ajuste no hereda nada de ella (nunca la reconstruye desde el Chat).
+    const bd2 = crearBD()
+    ;(bd2.t.turnos_chat ??= []).push({ id: TURNO, conversacion_id: CONV, docente_id: DOCENTE, estado: 'completed', texto_final: texto, texto_crudo: `${texto}${marcadorFuentesConfirmadas([fuente('del-ajuste', [nueva])] as never)}` })
+    registrar(bd2, texto, { id: `turno-${TURNO}` })
+    await aprobar(bd2, texto, undefined, SESION, servidorDeSellado(() => bd2.t.planeacion_versiones).servidor)
+    const pr2 = await procedenciaDeVersion(bd2.sb, DOCENTE, { planeacionId: PL, numero: 4 })
+    verificar(pr2?.fuentes.length === 1 && !!por(pr2, 'del-ajuste') && !por(pr2, 'intacta'), '11c. Base sin sello: la versión 4 solo lleva la procedencia del turno del ajuste')
   }
 
   // 3. Conflicto: la versión base dejó de ser la vigente.

@@ -183,6 +183,29 @@ async function main() {
   const html = renderToStaticMarkup(<DetallePlaneacion detalle={detalle} version={detalle.versiones[0]} onSeleccionarVersion={() => {}} estadosHoja={{}} evaluacionDistinta={null} onArchivoGenerado={() => {}} onContinuarEnChat={async () => null} />)
   verificar(html.includes('Continuar en el Chat IA') && html.includes('Versión histórica'), '4e. Acción discreta en el detalle, también en una versión histórica')
 
+  console.log('== 5. Fuentes de la versión en el documento activo')
+  {
+    const { createHash } = await import('node:crypto')
+    const { renglonesDe } = await import('../lib/acervo/anclas')
+    const ancla = renglonesDe(CONTENIDO(1)).find((r) => r.normal === 'Que escriban cuentos propios (versión 1).')!.huella!
+    const FUENTE = { tipo: 'oficial_externa', titulo: 'Programa Sintético de la Fase 4 — SEP', url: 'https://educacionbasica.sep.gob.mx/fase4.pdf', consultadoEn: '2026-12-29T00:00:00Z', anclas: [ancla] }
+    const sellarV1 = (e: ReturnType<typeof escenario>) => {
+      const v1 = e.bd.planeacion_versiones.find((x) => x.id === V(1))!
+      Object.assign(v1, { procedencia: { fuentes: [FUENTE], calidad: null }, procedencia_huella: createHash('sha256').update(String(v1.contenido), 'utf8').digest('hex') })
+    }
+    const e = escenario()
+    sellarV1(e)
+    await e.pedir(V(1), { conversacionId: C(1), modo: 'abrir', zonaHoraria: 'America/Hermosillo' })
+    const msg = e.bd.mensajes_chat.find((m) => m.conversacion_id === C(1))!
+    // La versión 2 no tiene sello propio: no toma el de la versión 1.
+    const e2 = escenario()
+    sellarV1(e2)
+    await e2.pedir(V(2), { conversacionId: C(1), modo: 'abrir', zonaHoraria: 'America/Hermosillo' })
+    const msg2 = e2.bd.mensajes_chat.find((m) => m.conversacion_id === C(1))
+    verificar(JSON.stringify((msg.contenido as Fila).fuentesConfirmadas) === JSON.stringify([FUENTE]) && !!msg2 && !('fuentesConfirmadas' in (msg2.contenido as Fila)),
+      '5a. Continuar en el Chat: el documento activo conserva las fuentes SELLADAS de ESA versión (sin turno ni Chat de origen); otra versión no toma su sello')
+  }
+
   console.log(`\n${total - fallos}/${total} pruebas pasaron.`)
   if (fallos) process.exit(1)
 }

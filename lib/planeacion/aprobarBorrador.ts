@@ -49,6 +49,7 @@ import { ajusteDelBorrador, ETIQUETA_AJUSTE, MENSAJE_AJUSTE_SIN_APROBACION } fro
 import { generarYGuardarHojaSeguimiento } from '../seguimiento/generarYGuardarHoja'
 import { CAMPOS_FORMATIVOS, CANTIDAD_INDICADORES_HOJA, type IndicadorProyecto } from '../seguimiento/tipos'
 import { ejecutarHerramientaDocumento } from '../documentGen/herramientas'
+import { origenDelBorrador, procedenciaParaContenido, sellarProcedenciaVersion } from './procedenciaPlaneacion'
 import { perfilConGrupoAcademico } from '../documentGen/encabezadoDocumento'
 import type { Planeacion } from './tipos'
 import { compatibilidadDestino, destinoDelBorrador, destinoDelLinaje, identidadDelGrupo, mensajeDestinoNoVinculable } from './destinoAcademico'
@@ -412,7 +413,9 @@ export async function aprobarBorradorPlaneacion(
   mensajeDocente = '',
   // Conversación del docente ya validada (RLS) — para la identidad del
   // borrador. null sin conversación remota.
-  conversacionId: string | null = null
+  conversacionId: string | null = null,
+  // Cliente de servidor (service_role): sella la procedencia de la versión 1.
+  servidor: SupabaseClient | null = null
 ): Promise<ResultadoAprobacion> {
   if (!sesion.grupo_activo_id) {
     return { ok: false, codigo: 'GRUPO_NO_DISPONIBLE', mensaje: mensajeGrupoNoDisponible(sesion) ?? 'No tengo un grupo activo configurado para guardar la planeación.' }
@@ -665,6 +668,11 @@ export async function aprobarBorradorPlaneacion(
       canonico = coincide ? { trazabilidad: curricular.trazabilidad, textoDefinitivo: curricular.textoDefinitivo } : null
       if (!coincide) console.warn('[PLANEACION_GENERAR][aprobar] sin identidad curricular canónica para este reintento — no se generan formatos faltantes ni se escribe trazabilidad')
     }
+    // Procedencia del texto definitivo (fuentes y calidad del turno del
+    // borrador, solo la que corresponde a ese texto): anexo de sus archivos y
+    // snapshot sellado de la versión 1 al publicarla.
+    const origenBorrador = canonico ? await origenDelBorrador(sb, sesion.docente_id, clave) : null
+    const procedencia = canonico && origenBorrador ? procedenciaParaContenido([origenBorrador], canonico.textoDefinitivo) : null
 
     // Fase 3: proyectos_seguimiento del proyecto de ESTA planeación
     // (planeacion_proyecto_id, único) — nunca por nombre y fechas.
@@ -794,13 +802,13 @@ export async function aprobarBorradorPlaneacion(
         const textoCompleto = canonico?.textoDefinitivo ?? ''
         if (textoCompleto) {
           if (!documentoWord) {
-            const generado = await ejecutarHerramientaDocumento('word', textoCompleto, perfil, null, sb, sesion.docente_id)
+            const generado = await ejecutarHerramientaDocumento('word', textoCompleto, perfil, null, sb, sesion.docente_id, { procedencia })
             documentoWord = { nombre: generado.nombre, url: generado.url, tamano_bytes: generado.tamanoBytes, archivo_id: generado.archivoId, grupo_academico: generado.grupoAcademico }
             const detener = await guardarFormato('documento_word', documentoWord)
             if (detener) return detener
           }
           if (!documentoPdf) {
-            const generado = await ejecutarHerramientaDocumento('pdf', textoCompleto, perfil, null, sb, sesion.docente_id)
+            const generado = await ejecutarHerramientaDocumento('pdf', textoCompleto, perfil, null, sb, sesion.docente_id, { procedencia })
             documentoPdf = { nombre: generado.nombre, url: generado.url, tamano_bytes: generado.tamanoBytes, url_ver: generado.urlVer, archivo_id: generado.archivoId, grupo_academico: generado.grupoAcademico }
             const detener = await guardarFormato('documento_pdf', documentoPdf)
             if (detener) return detener
@@ -865,6 +873,19 @@ export async function aprobarBorradorPlaneacion(
         return fallar()
       }
       if (estado === 'conflicto') return sinConcesion(planeacionId)
+      // Snapshot de la versión: la MISMA procedencia del anexo, sellada (un
+      // reintento idéntico se reconoce). Si no se sella, la versión no
+      // presenta fuentes ni calidad al leerla.
+      // LIMITACIÓN EXCEPCIONAL (decidida 2026-12-30): el Word y el PDF de la
+      // versión 1 se generaron arriba, antes de publicar, con la procedencia
+      // verificada en el turno. Si los tres intentos de sellado fallan, la
+      // planeación y sus archivos se conservan (sin duplicar nada), su anexo
+      // es procedencia del turno, NO sellada en la versión, y las lecturas
+      // posteriores fallan cerradas. Queda para una recuperación controlada
+      // futura (registro [PROCEDENCIA_VERSION] con la versión); sin reparación
+      // automática.
+      const versionId = (publicacion as { version_id?: string } | null)?.version_id
+      if (versionId) await sellarProcedenciaVersion(servidor, { docenteId: sesion.docente_id, versionId, contenido: contenidoDefinitivoFinal, procedencia })
       const { data: publicada } = await sb.from('planeaciones').select(COLUMNAS_PLANEACION_APROBADA).eq('id', planeacionId).maybeSingle()
       confirmada = (publicada as Planeacion | null) ?? undefined
       if (!confirmada) return fallar()

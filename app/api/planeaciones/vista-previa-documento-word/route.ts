@@ -5,6 +5,8 @@ import { generarWordBuffer, nombreArchivoWordServidor } from '@/lib/documentGen/
 import { extraerTitulo } from '@/lib/documentGen/parseContenido'
 import { perfilConGrupoAcademico } from '@/lib/documentGen/encabezadoDocumento'
 import { encabezadoDeIdentidad, identidadHistorica, type IdentidadAcademica } from '@/lib/planeacion/destinoAcademico'
+import { anexoDocente, type AnexoDocente } from '@/lib/documentGen/anexoDocente'
+import { procedenciaParaContenido } from '@/lib/planeacion/procedenciaPlaneacion'
 import { identidadDelTurnoPersistido } from '@/lib/chat/referenteDocumento'
 
 export const runtime = 'nodejs'
@@ -84,6 +86,10 @@ export async function POST(req: NextRequest) {
     // Enlaces anteriores sin referencia: solo lo que el texto declara
     // explícitamente (nunca el grupo activo ni el perfil).
     let identidad: IdentidadAcademica
+    // Procedencia del MISMO turno (fuentes y calidad que guardó el servidor),
+    // solo la que corresponde al texto de esta vista previa: el anexo de
+    // fuentes y avisos, igual que en los demás documentos.
+    let anexo: AnexoDocente | null = null
     if (turno) {
       const r = await identidadDelTurnoPersistido(supabase, docenteId, turno.conversacionId, turno.turnoId)
       if (r.estado !== 'ok') {
@@ -93,6 +99,7 @@ export async function POST(req: NextRequest) {
           : respuestaErrorNavegacion('No se pudo verificar el documento.', 500)
       }
       identidad = r.identidad
+      anexo = anexoDocente(procedenciaParaContenido([{ procedencia: r.procedencia, texto: r.texto, delTurno: true }], texto))
     } else {
       identidad = identidadHistorica(null, texto)
     }
@@ -103,7 +110,7 @@ export async function POST(req: NextRequest) {
     // vista previa PDF, como una línea más del documento.
     const textoConMarca = `${texto}\n\n${IDENTIFICADOR_VISTA_PREVIA}`
 
-    const bufferWord = await generarWordBuffer(textoConMarca, perfil, zonaHoraria)
+    const bufferWord = await generarWordBuffer(textoConMarca, perfil, zonaHoraria, { anexo })
     const nombreSugerido = nombreArchivoWordServidor(extraerTitulo(texto))
 
     return new NextResponse(new Uint8Array(bufferWord), {

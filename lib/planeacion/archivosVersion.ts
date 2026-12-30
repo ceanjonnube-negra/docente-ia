@@ -18,6 +18,7 @@
 //   capturas o resultados con criterios distintos a los de la versión, el
 //   documento lo dice en una nota discreta.
 
+import { leerProcedenciaSellada } from './procedenciaPlaneacion'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ejecutarHerramientaDocumento } from '../documentGen/herramientas'
 import { perfilConGrupoAcademico } from '../documentGen/encabezadoDocumento'
@@ -45,12 +46,14 @@ type VersionCompleta = {
   hoja_id: string | null
   documento_word_archivo_id: string | null
   documento_pdf_archivo_id: string | null
+  procedencia: unknown
+  procedencia_huella: string | null
 }
 
 async function leerVersion(sb: SupabaseClient, versionId: string): Promise<VersionCompleta | null> {
   const { data } = await sb
     .from('planeacion_versiones')
-    .select('id, planeacion_id, grupo_id, numero, contenido, estructura, hoja_id, documento_word_archivo_id, documento_pdf_archivo_id')
+    .select('id, planeacion_id, grupo_id, numero, contenido, estructura, hoja_id, documento_word_archivo_id, documento_pdf_archivo_id, procedencia, procedencia_huella')
     .eq('id', versionId)
     .maybeSingle()
   return (data as VersionCompleta | null) ?? null
@@ -127,6 +130,8 @@ export async function obtenerArchivoDeVersion(
     generado = await deps.generar(formato, texto, perfilConGrupoAcademico(perfil, (grupo as { grado: string | null; grupo: string | null } | null) ?? { grado: null, grupo: null }), entrada.zonaHoraria, sb, docenteId, {
       registro: { clase: 'conservar' },
       sufijoNombre: sufijoNombreVersion(numero),
+      // Fuentes y avisos de ESTA versión: su procedencia sellada (snapshot), su anexo.
+      procedencia: leerProcedenciaSellada(version),
       // Identidad exacta de esta ejecución: la base la exige al ligar.
       origenVersion: { versionId, formato, ejecucionId: ejecucion },
     })

@@ -25,7 +25,7 @@
 // datos ni depende del flujo de generación o aprobación.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { resolverContextoCurricularGrupo, type ContextoCurricularGrupo, type ErrorContextoCurricular } from '../curriculo/resolverContextoCurricularGrupo'
+import { resolverContextoCurricular, resolverContextoCurricularGrupo, type ContextoCurricular, type ContextoCurricularGrupo, type ErrorContextoCurricular } from '../curriculo/resolverContextoCurricularGrupo'
 import { recuperarCatalogoCurricularCerrado } from '../curriculo/catalogoCurricular'
 import { rotuloFuenteCurricular, ROTULO_PROPUESTA_NO_VERIFICADA } from './identidadCurricularVisibleBorrador'
 
@@ -112,7 +112,8 @@ export type MotivoProgramaAnaliticoNoUsado =
   | 'PROGRAMA_ANALITICO_SIN_CONTENIDOS_VALIDOS'
 
 // DESTINO_DISTINTO: la planeación es para otro grado o nivel que el del grupo
-// activo; su catálogo no aplica.
+// activo y su identidad no trae nivel y grado para resolver su propio catálogo
+// (con ellos, se resuelve por la identidad: cargarCandidatosCurricularesIdentidad).
 export type MotivoSinCatalogo = ErrorContextoCurricular | 'CATALOGO_VACIO' | 'CARGA_FALLIDA' | 'DESTINO_DISTINTO'
 
 // ============================================================
@@ -303,7 +304,7 @@ export function resolverCandidatosCurricularesPuro(candidatosBase: CandidatoCurr
 // 5. Carga real (I/O, RLS) — siempre el cliente del docente.
 // ============================================================
 
-function estadoDeVersion(contexto: ContextoCurricularGrupo): EstadoVerificacionCurricular {
+function estadoDeVersion(contexto: ContextoCurricular): EstadoVerificacionCurricular {
   return contexto.fallbackBorrador ? 'pendiente_validacion_oficial' : 'oficial_vigente'
 }
 
@@ -437,8 +438,8 @@ export async function cargarCandidatosProgramaAnaliticoVigente(
   return { ok: true, programaAnaliticoId, programaAnaliticoVersionId, candidatos }
 }
 
-// Catálogo de la app para el grado y la fase del grupo.
-export async function cargarCandidatosCatalogo(sb: SupabaseClient, contexto: ContextoCurricularGrupo): Promise<CandidatoCurricularPlaneacion[]> {
+// Catálogo de la app para el grado y la fase del contexto (del grupo o de la identidad del documento).
+export async function cargarCandidatosCatalogo(sb: SupabaseClient, contexto: ContextoCurricular): Promise<CandidatoCurricularPlaneacion[]> {
   const catalogo = await recuperarCatalogoCurricularCerrado(sb, contexto)
   const campoPorId = new Map(catalogo.campos.map((c) => [c.id, c]))
   const estado = estadoDeVersion(contexto)
@@ -465,6 +466,21 @@ export type CargaCurricularGrupo =
       candidatos: CandidatoCurricularPlaneacion[]
     }
   | { ok: false; motivo: MotivoSinCatalogo }
+
+// Origen del currículo de una planeación: el grupo autorizado (su Programa
+// Analítico y su grado registrado: datos escolares, solo con un destino
+// compatible) o la identidad académica canónica del documento (solo el
+// catálogo público: ningún dato de ningún grupo).
+export type OrigenCurricular = string | { identidad: { nivel: string | null; grado: number | null } }
+
+// Identidad del documento → catálogo de su nivel y grado (sin Programa Analítico).
+export async function cargarCandidatosCurricularesIdentidad(sb: SupabaseClient, identidad: { nivel: string | null; grado: number | null }): Promise<Exclude<CargaCurricularGrupo, { ok: true }> | (Omit<Extract<CargaCurricularGrupo, { ok: true }>, 'contexto'> & { contexto: ContextoCurricular })> {
+  const resuelto = await resolverContextoCurricular(sb, identidad)
+  if (!resuelto.ok) return { ok: false, motivo: resuelto.error }
+  const candidatos = await cargarCandidatosCatalogo(sb, resuelto.contexto)
+  if (candidatos.length === 0) return { ok: false, motivo: 'CATALOGO_VACIO' }
+  return { ok: true, fuente: 'catalogo_app', estadoVerificacion: estadoDeVersion(resuelto.contexto) as 'oficial_vigente' | 'pendiente_validacion_oficial', contexto: resuelto.contexto, programaAnalitico: null, programaAnaliticoNoUsado: null, candidatos }
+}
 
 // PA publicado y compatible → PA; si no, catálogo; si no, motivo.
 export async function cargarCandidatosCurricularesGrupo(sb: SupabaseClient, grupoId: string): Promise<CargaCurricularGrupo> {
@@ -591,8 +607,8 @@ export function contextoSinCobertura(motivo: MotivoSinCatalogo, solicitud: Solic
   }
 }
 
-export async function prepararContextoCurricularPlaneacion(sb: SupabaseClient, grupoId: string, solicitud: SolicitudResolucionCurricular): Promise<ResultadoContextoCurricularPlaneacion> {
-  const carga = await cargarCandidatosCurricularesGrupo(sb, grupoId)
+export async function prepararContextoCurricularPlaneacion(sb: SupabaseClient, origen: OrigenCurricular, solicitud: SolicitudResolucionCurricular): Promise<ResultadoContextoCurricularPlaneacion> {
+  const carga = typeof origen === 'string' ? await cargarCandidatosCurricularesGrupo(sb, origen) : await cargarCandidatosCurricularesIdentidad(sb, origen.identidad)
   // Sin catálogo, todo lo que el docente indicó se conserva literal.
   if (!carga.ok) return contextoSinCobertura(carga.motivo, solicitud)
 

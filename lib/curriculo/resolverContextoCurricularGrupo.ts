@@ -2,8 +2,14 @@
 //
 // Resuelve, con 0 IA / 0 embeddings / 0 fuzzy matching, la cadena:
 //
-//   grupo → nivel/grado → curriculo_grado → curriculo_fase →
+//   nivel/grado → curriculo_grado → curriculo_fase →
 //   curriculo_version → cobertura → campos disponibles
+//
+// El nivel y el grado salen de la identidad académica canónica del documento
+// (resolverContextoCurricular) o, para el grupo autorizado, de su registro
+// (resolverContextoCurricularGrupo). El currículo es un catálogo público
+// (tablas curriculo_*, lectura autenticada): resolverlo para otro grado nunca
+// lee datos de ningún grupo.
 //
 // Recuperado de test/images-v1 (PA-2C) para Planeación (Hito 1). La
 // cadena no supone ningún nivel: preescolar, primaria o secundaria
@@ -25,6 +31,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 export type ErrorContextoCurricular =
+  | 'IDENTIDAD_SIN_NIVEL'
+  | 'IDENTIDAD_SIN_GRADO'
   | 'GRUPO_NO_ENCONTRADO'
   | 'GRUPO_SIN_GRADO'
   | 'GRUPO_SIN_NIVEL'
@@ -37,11 +45,10 @@ export type ErrorContextoCurricular =
 
 export type CampoConCobertura = { id: string; clave: string; nombre: string }
 
-export type ContextoCurricularGrupo = {
-  grupoId: string
-  cicloEscolarId: string
+// Contexto curricular de un nivel y grado (sin ningún dato de grupo).
+export type ContextoCurricular = {
   nivelEducativo: string
-  gradoGrupo: string
+  gradoClave: string
   curriculoGradoId: string
   curriculoFaseId: string
   curriculoFaseClave: string
@@ -53,9 +60,14 @@ export type ContextoCurricularGrupo = {
   fallbackBorrador: boolean
   camposConCobertura: CampoConCobertura[]
 }
+// El mismo contexto, resuelto para el grupo autorizado (su grado registrado).
+export type ContextoCurricularGrupo = ContextoCurricular & { grupoId: string; cicloEscolarId: string; gradoGrupo: string }
 
 export type ResultadoResolverContexto =
   | { ok: true; contexto: ContextoCurricularGrupo }
+  | { ok: false; error: ErrorContextoCurricular }
+export type ResultadoContextoCurricular =
+  | { ok: true; contexto: ContextoCurricular }
   | { ok: false; error: ErrorContextoCurricular }
 
 // ============================================================
@@ -152,6 +164,7 @@ export function claveGradoCurricular(grado: string | number | null | undefined):
   return numero ? String(Number(numero[0])) : null
 }
 
+// Grupo autorizado (RLS): su nivel y grado registrados, con la misma cadena.
 export async function resolverContextoCurricularGrupo(
   sb: SupabaseClient,
   grupoId: string
@@ -166,11 +179,29 @@ export async function resolverContextoCurricularGrupo(
   const claveGrado = claveGradoCurricular(grupo.grado)
   if (!claveGrado) return { ok: false, error: 'GRUPO_SIN_GRADO' }
   if (!grupo.nivel_educativo) return { ok: false, error: 'GRUPO_SIN_NIVEL' }
+  const r = await contextoDeNivelYGrado(sb, grupo.nivel_educativo as string, claveGrado)
+  if (!r.ok) return r
+  return { ok: true, contexto: { ...r.contexto, grupoId: grupo.id as string, cicloEscolarId: grupo.ciclo_escolar_id as string, gradoGrupo: claveGrado } }
+}
 
+// Identidad académica canónica del documento (nivel y grado): solo el
+// catálogo público. Preescolar, primaria y secundaria siguen la misma cadena;
+// un grado sin catálogo da su error explícito (nunca un currículo parcial).
+export async function resolverContextoCurricular(
+  sb: SupabaseClient,
+  identidad: { nivel: string | null; grado: number | string | null }
+): Promise<ResultadoContextoCurricular> {
+  if (!identidad.nivel) return { ok: false, error: 'IDENTIDAD_SIN_NIVEL' }
+  const claveGrado = claveGradoCurricular(identidad.grado)
+  if (!claveGrado) return { ok: false, error: 'IDENTIDAD_SIN_GRADO' }
+  return contextoDeNivelYGrado(sb, identidad.nivel, claveGrado)
+}
+
+async function contextoDeNivelYGrado(sb: SupabaseClient, nivelEducativo: string, claveGrado: string): Promise<ResultadoContextoCurricular> {
   const { data: curriculoGrado } = await sb
     .from('curriculo_grado')
     .select('id')
-    .eq('nivel_educativo', grupo.nivel_educativo)
+    .eq('nivel_educativo', nivelEducativo)
     .eq('clave', claveGrado)
     .maybeSingle()
 
@@ -228,10 +259,8 @@ export async function resolverContextoCurricularGrupo(
   return {
     ok: true,
     contexto: {
-      grupoId: grupo.id as string,
-      cicloEscolarId: grupo.ciclo_escolar_id as string,
-      nivelEducativo: grupo.nivel_educativo as string,
-      gradoGrupo: claveGrado,
+      nivelEducativo,
+      gradoClave: claveGrado,
       curriculoGradoId: curriculoGrado.id as string,
       curriculoFaseId: faseId,
       curriculoFaseClave: faseClave,

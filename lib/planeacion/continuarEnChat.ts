@@ -16,6 +16,7 @@
 // Una versión histórica conserva su identidad (para consultarla); los
 // ajustes siguen las reglas de siempre (parten de la vigente).
 
+import { procedenciaDeVersion } from './procedenciaPlaneacion'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Planeacion } from './tipos'
 import { leerVinculoConversacion } from '../vinculoConversacion'
@@ -101,6 +102,10 @@ export async function atenderContinuarEnChat(
     const mensaje = mensajeDeRespuesta(`${texto}\n${MARCADOR_DOCUMENTO_RECUPERADO}`)
     if (!mensaje) return { estado: 'error' }
     const { texto: visible, ...contenido } = mensaje
+    // Fuentes de ESTA versión (su procedencia sellada): el documento activo
+    // las conserva en el Chat y en sus conversiones.
+    const fuentesVersion = (await procedenciaDeVersion(sb, docenteId, { planeacionId: version.planeacion_id, numero: version.numero }))?.fuentes ?? []
+    if (fuentesVersion.length) Object.assign(contenido, { fuentesConfirmadas: fuentesVersion })
     await guardarReferenciaPlaneacion(sb, conversacionId, { planeacionId: planeacion.id, numero: version.numero, opciones: [] })
     const { error } = await sb.from('mensajes_chat').insert({ id: idRemoto, conversacion_id: conversacionId, docente_id: docenteId, rol: 'asistente', texto: visible, contenido })
     if (error && error.code !== '23505') return { estado: 'error' }

@@ -27,6 +27,7 @@ import { resolverCurricularAprobacion, type CurricularAprobado, type Trazabilida
 import { validarContenidoBorrador } from './validarContenidoBorrador'
 import { ETIQUETA_AJUSTE, ajustePublicable, baseDeVersion, huellaBorrador, marcarAjustePublicado, separarResumen, type AjusteRegistrado, type BaseAjuste } from './modificarPlaneacion'
 import { avisoEvaluacionDeVersion, completarHojaConGenerador, publicarVersionPlaneacion, type CompletarHoja } from './publicarVersion'
+import { origenDelBorrador, origenDeVersion, procedenciaParaContenido, sellarProcedenciaVersion, type OrigenProcedencia } from './procedenciaPlaneacion'
 import { guardarReferenciaPlaneacion } from './consultaPlaneaciones'
 import { perfilConGrupoAcademico } from '../documentGen/encabezadoDocumento'
 
@@ -151,7 +152,9 @@ export async function aprobarAjusteSiCorresponde(
   mensajeDocente: string,
   conversacionId: string | null,
   completarHoja?: CompletarHoja,
-  zonaHoraria: string | null = null
+  zonaHoraria: string | null = null,
+  // Cliente de servidor (service_role): sella la procedencia de la versión.
+  servidor: SupabaseClient | null = null
 ): Promise<ResultadoAprobacionAjuste | null> {
   const seleccion = seleccionarBorradorVigente(historial, mensajeDocente)
   if (seleccion.estado !== 'listo') return null
@@ -206,11 +209,12 @@ export async function aprobarAjusteSiCorresponde(
   const cuerpo = separarResumen(contenido).cuerpo
   const textosDocente = [...historial.filter((h) => h.role === 'user').map((h) => h.content), mensajeDocente]
   const curricular = await curricularDeVersion(sb, sesion.grupo_activo_id, base, contenido, cuerpo, resumen, textosDocente)
+  const contenidoVersion = curricular.textoDefinitivo || cuerpo
   const r = await publicarVersionPlaneacion(sb, {
     planeacionId: planeacion.id,
     versionBase: ajuste.versionBase,
     borradorClave: clave,
-    contenido: curricular.textoDefinitivo || cuerpo,
+    contenido: contenidoVersion,
     estructura: estructuraDeVersion(resumen, campoFormativo, construirProyecto(resumen, planeacion.id, curricular)),
     trazabilidad: curricular.trazabilidad ?? null,
     resumen,
@@ -224,6 +228,15 @@ export async function aprobarAjusteSiCorresponde(
   if (r.estado !== 'publicada' || !r.numero) {
     console.error(`[PLANEACION_VERSION] publicación no completada: ${r.estado}`)
     return { codigo: 'ERROR_GUARDADO', mensaje: MENSAJE_ERROR }
+  }
+  // Snapshot de la versión: la procedencia del turno del ajuste y la SELLADA
+  // de su versión base, solo la que corresponde a este contenido; se sella
+  // antes de que exista cualquier archivo de la versión (se generan después,
+  // al pedirlos, desde lo sellado). Sin sello, la versión no presenta fuentes.
+  if (r.versionId) {
+    const origenes = [await origenDelBorrador(sb, sesion.docente_id, clave), await origenDeVersion(sb, sesion.docente_id, { planeacionId: planeacion.id, numero: ajuste.versionBase })]
+      .filter((o): o is OrigenProcedencia => o !== null)
+    await sellarProcedenciaVersion(servidor, { docenteId: sesion.docente_id, versionId: r.versionId, contenido: contenidoVersion, procedencia: procedenciaParaContenido(origenes, contenidoVersion) })
   }
   // La conversación queda referida a la versión recién publicada; el
   // borrador conserva su identidad marcado como publicado (ya no es un

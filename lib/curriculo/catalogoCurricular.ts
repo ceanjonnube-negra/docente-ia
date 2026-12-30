@@ -12,7 +12,7 @@
 // Selects deterministas y acotados por FK; sin embeddings ni RAG.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { ContextoCurricularGrupo } from './resolverContextoCurricularGrupo'
+import type { ContextoCurricular } from './resolverContextoCurricularGrupo'
 
 export type CampoCandidato = { id: string; clave: string; nombre: string }
 export type ContenidoCandidato = { id: string; titulo: string; campoFormativoId: string }
@@ -26,7 +26,7 @@ export type CatalogoCurricularCerrado = {
 
 export async function recuperarCatalogoCurricularCerrado(
   sb: SupabaseClient,
-  contexto: ContextoCurricularGrupo
+  contexto: ContextoCurricular
 ): Promise<CatalogoCurricularCerrado> {
   const campos: CampoCandidato[] = contexto.camposConCobertura.map((c) => ({ id: c.id, clave: c.clave, nombre: c.nombre }))
   const idsCampo = new Set(campos.map((c) => c.id))

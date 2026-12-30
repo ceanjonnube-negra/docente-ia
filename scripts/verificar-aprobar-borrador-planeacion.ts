@@ -290,7 +290,7 @@ class ClienteSupabaseFalso {
   _publicarVersion(a: { p_planeacion_id: string; p_version_base: number; p_borrador_clave: string; p_contenido: string; p_estructura: Record<string, unknown>; p_trazabilidad: unknown; p_documento_word: string | null; p_documento_pdf: string | null; p_token: string }) {
     const versiones = this._tabla('planeacion_versiones')
     const previa = versiones.find((v) => v.borrador_clave === a.p_borrador_clave)
-    if (previa) return { data: { estado: previa.planeacion_id === a.p_planeacion_id ? 'ya_publicada' : 'conflicto', numero: previa.numero }, error: null }
+    if (previa) return { data: { estado: previa.planeacion_id === a.p_planeacion_id ? 'ya_publicada' : 'conflicto', numero: previa.numero, version_id: previa.id }, error: null }
     const pl = this._tabla('planeaciones').find((f) => f.id === a.p_planeacion_id && f.docente_id === this.usuario?.id)
     if (!pl) return { data: { estado: 'no_encontrada' }, error: null }
     if (a.p_version_base !== 0 || pl.version !== 0 || pl.aprobacion_token !== a.p_token || pl.borrador_clave !== a.p_borrador_clave) return { data: { estado: 'conflicto', numero: pl.version }, error: null }
@@ -305,7 +305,7 @@ class ClienteSupabaseFalso {
     this._registrarEscritura('planeacion_versiones', 'insert')
     Object.assign(pl, { version: 1, estado: 'publicada', aprobacion_token: null, aprobacion_expira_en: null, actualizado_en: new Date().toISOString() })
     this._registrarEscritura('planeaciones', 'update')
-    return { data: { estado: 'publicada', numero: 1 }, error: null }
+    return { data: { estado: 'publicada', numero: 1, version_id: versiones[versiones.length - 1].id }, error: null }
   }
 
   forzarErrorEn(tabla: string, operacion: 'insert' | 'update' | 'select') {
@@ -471,8 +471,8 @@ function persistirMensajesDePrueba(sb: SupabaseClient, historial: { role: string
     tabla.push({ id: idMensajePrueba(h.content), conversacion_id: CONV_PRUEBA, docente_id: 'd0000000-0000-4000-8000-000000000001', rol: 'asistente', texto: h.content, creado_en: new Date(Date.UTC(2026, 7, 10, 10, 0, n + tabla.length)).toISOString() })
   })
 }
-function aprobarBorradorPlaneacion(sb: SupabaseClient, s: SesionContexto, historial: { role: string; content: string }[], mensaje = '', conversacionId?: string | null) {
-  if (conversacionId !== undefined) return aprobarReal(sb, s, historial, mensaje, conversacionId)
+function aprobarBorradorPlaneacion(sb: SupabaseClient, s: SesionContexto, historial: { role: string; content: string }[], mensaje = '', conversacionId?: string | null, servidor: SupabaseClient | null = null) {
+  if (conversacionId !== undefined) return aprobarReal(sb, s, historial, mensaje, conversacionId, servidor)
   persistirMensajesDePrueba(sb, historial)
   return aprobarReal(sb, s, historial, mensaje, CONV_PRUEBA)
 }
@@ -1334,6 +1334,109 @@ async function main() {
         const r2 = await aprobar(sb, CONV_A)
         verificar(r2.ok && r2.planeacion.id === (r1.ok ? r1.planeacion.id : '') && interno._tabla('planeacion_versiones').length === 1, 'VC. El reintento recupera la misma planeación sin otra versión')
       }
+      // VP. Procedencia del borrador (turno duradero): la versión 1 y sus Word/PDF
+      // presentan las fuentes y la calidad que guardó el servidor en el turno, solo
+      // las que corresponden al texto definitivo; la versión las conserva SELLADAS
+      // (snapshot ligado a la huella de su contenido), independientes del Chat.
+      {
+        const { createHash } = await import('node:crypto')
+        const { renglonesDe } = await import('../lib/acervo/anclas')
+        const { marcadorFuentesConfirmadas, marcadorCalidad } = await import('../lib/asistente/textoFinalChat')
+        const { procedenciaDeVersion, INTENTOS_SELLADO } = await import('../lib/planeacion/procedenciaPlaneacion')
+        const { servidorDeSellado } = await import('./apoyo-sellado-procedencia')
+        const TURNO = '7e000000-0000-4000-8000-0000000000f1'
+        // El borrador real ya trae su sección curricular (la que la aprobación reproduce idéntica).
+        const previa = datosBase()
+        ;(previa as Record<string, Fila[]>).mensajes_chat = [mensajeChat(CONV_A, 'msg-1', '2026-08-10T10:00:00Z')]
+        const p0 = await aprobar(clienteFalso(DOCENTE_1, previa).sb, CONV_A)
+        const definitivo = p0.ok ? p0.documentoPlaneacion?.contenidoDefinitivo ?? '' : ''
+        const BORRADOR = `${definitivo}\n\n${MSG.slice(MSG.indexOf('📎 RESUMEN PARA GUARDAR'))}`
+        const enDefinitivo = new Set(renglonesDe(definitivo).map((r) => r.huella).filter(Boolean))
+        const vigente = renglonesDe(BORRADOR).find((r) => r.huella && enDefinitivo.has(r.huella))?.huella
+        const retirado = renglonesDe(BORRADOR).find((r) => r.huella && !enDefinitivo.has(r.huella))?.huella
+        const FA = { tipo: 'oficial_externa', titulo: 'Programa Sintético de la Fase 4 — SEP', url: 'https://educacionbasica.sep.gob.mx/fase4.pdf', consultadoEn: '2026-12-29T00:00:00Z', anclas: [vigente!], respaldo: 'datos' }
+        const FB = { tipo: 'oficial_externa', titulo: 'Avance del Programa Sintético — SEP', url: 'https://educacionbasica.sep.gob.mx/avance.pdf', consultadoEn: '2026-12-29T00:00:00Z', anclas: [retirado!], respaldo: 'datos' }
+        const FX = { tipo: 'oficial_externa', titulo: 'Fuente INVENTADA', url: 'https://malicioso.example/x', consultadoEn: '2026-12-29T00:00:00Z', anclas: [vigente!], respaldo: 'datos' }
+        const conTurno = (borrador: string) => {
+          const datos = datosBase()
+          ;(datos as Record<string, Fila[]>).mensajes_chat = [{ ...mensajeChat(CONV_A, `turno-${TURNO}`, '2026-08-10T10:00:00Z'), texto: borrador }]
+          ;(datos as Record<string, Fila[]>).turnos_chat = [
+            { id: TURNO, conversacion_id: CONV_A, docente_id: DOCENTE_1.id, estado: 'completed', texto_final: borrador, texto_crudo: `${borrador}${marcadorFuentesConfirmadas([FA, FB] as never)}${marcadorCalidad({ revision: 'no_realizada' })}` },
+          ]
+          return clienteFalso(DOCENTE_1, datos)
+        }
+        const { sb, interno } = conTurno(BORRADOR)
+        const versiones = () => interno._tabla('planeacion_versiones') as Fila[]
+        const sello = servidorDeSellado(versiones)
+        const r = await aprobarBorradorPlaneacion(sb, sesion(), [{ role: 'assistant', content: BORRADOR }], 'Apruébala', CONV_A, sello.servidor)
+        const v = versiones()[0] as { planeacion_id: string; contenido: string; estructura: Record<string, unknown>; borrador_clave: string; procedencia: unknown; procedencia_huella: string | null }
+        const leer = () => procedenciaDeVersion(sb, DOCENTE_1.id, { planeacionId: v.planeacion_id, numero: 1 })
+        const pr = await leer()
+        const a = pr?.fuentes.find((f) => (f as { url?: string }).url === FA.url) as { anclas?: string[]; respaldo?: string; heredada?: true } | undefined
+        const b = pr?.fuentes.find((f) => (f as { url?: string }).url === FB.url) as { anclas?: string[]; respaldo?: string } | undefined
+        verificar(!!vigente && !!retirado && r.ok && v?.contenido === definitivo && !('procedencia' in v.estructura) && JSON.stringify(sello.llamadas) === '["sellada"]'
+          && v.procedencia_huella === createHash('sha256').update(definitivo, 'utf8').digest('hex') && JSON.stringify(pr) === JSON.stringify(v.procedencia)
+          && JSON.stringify(a?.anclas) === JSON.stringify([vigente]) && a?.respaldo === 'datos' && !a?.heredada
+          && !!b && b.anclas?.length === 0 && b.respaldo === undefined && JSON.stringify(pr?.calidad) === JSON.stringify({ revision: 'no_realizada' }),
+          'VP1. Aprobación: la versión 1 SELLA su procedencia (huella SHA-256 de su contenido) y se lee directamente de su fila: anclas vigentes con su respaldo; la fuente cuyo renglón no quedó, solo referencia; y la calidad del contenido evaluado')
+        const textos = await Promise.all([...(interno as unknown as { archivosStorage: Map<string, Buffer> }).archivosStorage.entries()].map(async ([ruta, b]) => /\.docx$/.test(ruta) ? (await Promise.all(Object.values((await JSZip.loadAsync(b)).files).filter((f) => /^word\/.*\.(xml|rels)$/.test(f.name)).map((f) => f.async('string')))).join(' ').replace(/<[^>]+>/g, '') : ''))
+        const word = textos.find((t) => t.includes('FUENTES Y AVISOS')) ?? ''
+        verificar(word.includes('Fuentes consultadas') && word.includes(`${FA.titulo}Enlace oficial — un dato concreto del contenido aparece en esta fuente`) && word.includes(`${FB.titulo}Enlace oficial — referencia consultada`) && word.includes('Avisos de exactitud pendientes'),
+          'VP2. El Word definitivo lleva el anexo «Fuentes y avisos» con la MISMA procedencia que se selló: el respaldo de un dato vigente se distingue de la referencia consultada, con el aviso de calidad')
+        // Reintento de la aprobación: la misma publicación, el sello no cambia.
+        const r2 = await aprobarBorradorPlaneacion(sb, sesion(), [{ role: 'assistant', content: BORRADOR }], 'Apruébala', CONV_A, sello.servidor)
+        verificar(r2.ok && versiones().length === 1 && sello.llamadas.every((x) => x === 'sellada' || x === 'ya_sellada') && JSON.stringify(await leer()) === JSON.stringify(pr),
+          `VP3. Reintento de la aprobación: una sola versión y el sello existente intacto (${sello.llamadas.join(', ')})`)
+        // Lo que no sea el sello del servidor ligado al contenido nunca se presenta.
+        const sellada = v.procedencia
+        v.estructura = { ...v.estructura, procedencia: { fuentes: [FX], calidad: null } }
+        const conEstructuraFalsa = await leer()
+        v.contenido = `${definitivo}\nRenglón agregado después.`
+        const contenidoDistinto = await leer()
+        v.contenido = definitivo
+        Object.assign(v, { procedencia_huella: null })
+        const sinHuella = await leer()
+        Object.assign(v, { procedencia: sellada, procedencia_huella: createHash('sha256').update(definitivo, 'utf8').digest('hex') })
+        verificar(JSON.stringify(conEstructuraFalsa) === JSON.stringify(pr) && contenidoDistinto === null && sinHuella === null,
+          'VP4. La procedencia escrita en la estructura se ignora; un sello sin huella o cuya huella no es la del contenido no se presenta (sustituir el sello lo impide la base: pruebas SQL 1d, 3c, 3d)')
+        // Independencia del Chat: sin el turno ni la conversación, el snapshot sigue.
+        ;(interno._tabla('turnos_chat') as Fila[]).length = 0
+        ;(interno._tabla('mensajes_chat') as Fila[]).length = 0
+        const sinChat = await leer()
+        verificar(JSON.stringify(sinChat) === JSON.stringify(pr), 'VP5. Eliminada la conversación de origen (turnos y mensajes), la versión conserva y presenta su procedencia sellada')
+        const sinVersion = await procedenciaDeVersion(sb, DOCENTE_1.id, { planeacionId: 'inexistente', numero: 1 })
+        verificar(sinVersion === null, 'VP6. Sin versión legible, ninguna procedencia inventada')
+        // Fallos de sellado: transitorios → reintento acotado; persistentes → sin procedencia.
+        {
+          const c = conTurno(BORRADOR)
+          const s = servidorDeSellado(() => c.interno._tabla('planeacion_versiones') as Fila[], { fallos: INTENTOS_SELLADO - 1 })
+          const rt = await aprobarBorradorPlaneacion(c.sb, sesion(), [{ role: 'assistant', content: BORRADOR }], 'Apruébala', CONV_A, s.servidor)
+          const vt = (c.interno._tabla('planeacion_versiones') as Fila[])
+          verificar(rt.ok && vt.length === 1 && JSON.stringify(s.llamadas) === JSON.stringify([...Array(INTENTOS_SELLADO - 1).fill('error'), 'sellada']) && vt[0].procedencia != null,
+            `VP7. Fallo transitorio del sellado: reintento acotado (${s.llamadas.join(', ')}) y la versión queda sellada`)
+        }
+        {
+          const c = conTurno(BORRADOR)
+          const s = servidorDeSellado(() => c.interno._tabla('planeacion_versiones') as Fila[], { fallos: 99 })
+          const errores: string[] = []
+          const original = console.error
+          console.error = (...m: unknown[]) => { errores.push(m.map(String).join(' ')) }
+          const rf = await aprobarBorradorPlaneacion(c.sb, sesion(), [{ role: 'assistant', content: BORRADOR }], 'Apruébala', CONV_A, s.servidor)
+          console.error = original
+          const vf = (c.interno._tabla('planeacion_versiones') as Fila[])
+          const leida = vf[0] ? await procedenciaDeVersion(c.sb, DOCENTE_1.id, { planeacionId: String(vf[0].planeacion_id), numero: 1 }) : 'sin versión'
+          verificar(rf.ok && vf.length === 1 && s.llamadas.length === INTENTOS_SELLADO && vf[0].procedencia == null && leida === null && errores.some((e) => e.includes('[PROCEDENCIA_VERSION] sellado no completado')),
+            'VP8. Sellado imposible: una sola publicación, intentos acotados, fallo técnico registrado y la versión NO presenta fuentes ni calidad como verificadas')
+        }
+        // Sin cliente de servidor (configuración incompleta): tampoco se presenta procedencia.
+        {
+          const c = conTurno(BORRADOR)
+          const rs = await aprobarBorradorPlaneacion(c.sb, sesion(), [{ role: 'assistant', content: BORRADOR }], 'Apruébala', CONV_A)
+          const vs = (c.interno._tabla('planeacion_versiones') as Fila[])
+          verificar(rs.ok && vs.length === 1 && vs[0].procedencia == null, 'VP9. Sin cliente de servidor no hay sello ni procedencia presentada')
+        }
+      }
+
       {
         // Concesión perdida antes de confirmar: ni confirma ni publica versión.
         const datos = datosBase()
@@ -1456,7 +1559,7 @@ async function main() {
       const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
       const motor = readFileSync(join(__dirname, '..', 'lib', 'asistente', 'motores', 'motorTextoClaude.ts'), 'utf-8')
       const aprobarCodigo = readFileSync(join(__dirname, '..', 'lib', 'planeacion', 'aprobarBorrador.ts'), 'utf-8')
-      verificar(ruta.includes("aprobarBorradorPlaneacion(supabaseUser, sesion, historialMensajes, esEdicionDocumento ? '' : String(mensaje ?? ''), conversacionAprobacion)")
+      verificar(ruta.includes("aprobarBorradorPlaneacion(supabaseUser, sesion, historialMensajes, esEdicionDocumento ? '' : String(mensaje ?? ''), conversacionAprobacion, supabaseRAG)")
         && !/buscarPorHuella|eq\('nombre', resumen\.nombre\)|claveDeTextoBorrador|txt:/.test(aprobarCodigo) && motor.includes("error.code !== '23505'"),
         'I7. La ruta pasa la conversación validada; ya no hay identidad por nombre y fechas; un registro de Historial repetido (índice único) no es un error')
     }

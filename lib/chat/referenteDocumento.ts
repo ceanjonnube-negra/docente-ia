@@ -33,7 +33,7 @@ import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } f
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { conEvidencia, leerFuentesConfirmadas, type FuenteConEvidencia, type FuenteConfirmada } from '../asistente/fuentesConfirmadas'
 import { leerCalidad, type CalidadEntrega } from '../verificacion/avisosCalidad'
-import { extraerDestinoAcademico, extraerFuentesConfirmadas } from '../asistente/textoFinalChat'
+import { extraerCalidad, extraerDestinoAcademico, extraerFuentesConfirmadas } from '../asistente/textoFinalChat'
 import { identidadAcademicaValida, identidadHistorica, type IdentidadAcademica } from '../planeacion/destinoAcademico'
 import { iguales, racionalDeLectura, escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, corresponderReactivos, numeroUnicoEnDocumento, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 import { aplicarParches } from './parches'
@@ -129,18 +129,26 @@ function documentoDeFila(fila: { rol?: string; texto?: string | null; contenido?
 // Turno completado sin copia: solo lo que su texto (del servidor) declara
 // explícitamente, nunca el grupo activo. Turno aún en curso o fallido: sin
 // documento persistido → pendiente / fallido (falla cerrada, nunca lo que
-// envíe el cliente).
-export type IdentidadDeTurno = { estado: 'ok'; identidad: IdentidadAcademica } | { estado: 'pendiente' | 'fallido' | 'ajeno' | 'error' }
+// envíe el cliente). En la MISMA lectura, su procedencia (fuentes y estado
+// de calidad que guardó el servidor) y el texto al que corresponde, para el
+// anexo de sus archivos (lib/planeacion/procedenciaPlaneacion.ts).
+export type IdentidadDeTurno = { estado: 'ok'; identidad: IdentidadAcademica; procedencia: { fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null }; texto: string } | { estado: 'pendiente' | 'fallido' | 'ajeno' | 'error' }
 export async function identidadDelTurnoPersistido(sb: SupabaseClient, docenteId: string, conversacionId: string, turnoId: string): Promise<IdentidadDeTurno> {
   try {
-    const { data, error } = await sb.from('turnos_chat').select('estado, texto_crudo').eq('id', turnoId).eq('conversacion_id', conversacionId).eq('docente_id', docenteId).maybeSingle()
+    const { data, error } = await sb.from('turnos_chat').select('estado, texto_crudo, texto_final').eq('id', turnoId).eq('conversacion_id', conversacionId).eq('docente_id', docenteId).maybeSingle()
     if (error) return { estado: 'error' }
-    const t = data as { estado?: string; texto_crudo?: string | null } | null
+    const t = data as { estado?: string; texto_crudo?: string | null; texto_final?: string | null } | null
     if (!t) return { estado: 'ajeno' }
     if (t.estado === 'generating') return { estado: 'pendiente' }
     if (t.estado !== 'completed') return { estado: 'fallido' }
     const crudo = t.texto_crudo ?? ''
-    return { estado: 'ok', identidad: identidadAcademicaValida(extraerDestinoAcademico(crudo).destinoAcademico) ?? identidadHistorica(null, crudo) }
+    const inicioMarcadores = crudo.indexOf('\n\n[[')
+    return {
+      estado: 'ok',
+      identidad: identidadAcademicaValida(extraerDestinoAcademico(crudo).destinoAcademico) ?? identidadHistorica(null, crudo),
+      procedencia: { fuentes: extraerFuentesConfirmadas(crudo).fuentesConfirmadas ?? [], calidad: leerCalidad(extraerCalidad(crudo).calidad) },
+      texto: t.texto_final ?? (inicioMarcadores === -1 ? crudo : crudo.slice(0, inicioMarcadores)),
+    }
   } catch {
     return { estado: 'error' }
   }

@@ -344,6 +344,35 @@ async function main() {
   const modulo = leer('lib/planeacion/archivosVersion.ts')
   verificar(!/anthropic|motorTexto|generateText|streamText|openai/i.test(modulo), '6f. El módulo no importa ningún motor de IA')
 
+  console.log('== 7. Procedencia de la versión en sus archivos')
+  {
+    const { createHash } = await import('node:crypto')
+    const { renglonesDe } = await import('../lib/acervo/anclas')
+    const ancla = renglonesDe(CONTENIDO).find((r) => r.normal === 'Inicio: ronda de cuentos.')!.huella!
+    const FUENTE = { tipo: 'oficial_externa', titulo: 'Programa Sintético de la Fase 4 — SEP', url: 'https://educacionbasica.sep.gob.mx/fase4.pdf', consultadoEn: '2026-12-29T00:00:00Z', anclas: [ancla] }
+    const sellar = (e: ReturnType<typeof escenario>) => {
+      const v4 = e.bd.planeacion_versiones.find((v) => v.id === 'v4')!
+      Object.assign(v4, { procedencia: { fuentes: [FUENTE], calidad: { revision: 'no_realizada' } }, procedencia_huella: createHash('sha256').update(String(v4.contenido), 'utf8').digest('hex') })
+      // Lo que el cliente pudiera escribir en la estructura: nunca se presenta.
+      v4.estructura = { ...(v4.estructura as object), procedencia: { fuentes: [{ ...FUENTE, titulo: 'INVENTADA', url: 'https://malicioso.example/x' }], calidad: null } }
+      // Sin Chat: ni turnos ni conversación de origen.
+      ;(e.bd as unknown as Record<string, Fila[]>).turnos_chat = []
+    }
+    const e = escenario()
+    sellar(e)
+    await e.pedir('v4', 'word')
+    const sin = escenario()
+    await sin.pedir('v4', 'pdf')
+    const otra = escenario()
+    sellar(otra)
+    Object.assign(otra.bd.planeacion_versiones.find((v) => v.id === 'v4')!, { procedencia_huella: 'f'.repeat(64) })
+    await otra.pedir('v4', 'pdf')
+    const p = e.generados[0]?.opciones.procedencia as { fuentes: unknown[]; calidad: unknown } | null
+    verificar(JSON.stringify(p?.fuentes) === JSON.stringify([FUENTE]) && JSON.stringify(p?.calidad) === JSON.stringify({ revision: 'no_realizada' }) && !JSON.stringify(p).includes('INVENTADA')
+      && sin.generados[0]?.opciones.procedencia === null && otra.generados[0]?.opciones.procedencia === null,
+      '7a. Regenerar el Word/PDF de una versión lee directamente su procedencia SELLADA (sin Chat; la escrita en la estructura se ignora); sin sello o con una huella que no es la de su contenido, ningún anexo')
+  }
+
   console.log(`\n${total - fallos}/${total} pruebas pasaron.`)
   if (fallos) process.exit(1)
 }

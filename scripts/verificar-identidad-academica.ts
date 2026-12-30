@@ -16,6 +16,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'servicio-prueba'
 process.env.ANTHROPIC_API_KEY = 'prueba-sin-red'
 process.env.OPENAI_API_KEY = 'prueba-sin-red'
 
+import { servidorDeSellado } from './apoyo-sellado-procedencia'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -99,7 +100,10 @@ function documentoDelServidor(id: string, texto: string, contenido: Record<strin
   mensajes.push({ id: `${CONV}:${id}`, rol: 'asistente', texto, contenido: { ...contenido, ...(identidad ? { destinoAcademico: identidad } : {}) }, creado_en: creado })
 }
 const usuario = (id: string, texto: string) => mensajes.push({ id: `${CONV}:${id}`, rol: 'usuario', texto, contenido: {}, creado_en: ahora() })
-const reiniciar = () => { reloj = 0; turnos = []; mensajes = []; subidos = []; siguienteTurno = 0 }
+// Planeaciones guardadas y referencia de la conversación (§6; vacías por omisión).
+let planeacionActiva: unknown = null
+let tablasPlaneacion: Record<'planeaciones' | 'planeacion_versiones', Record<string, unknown>[]> = { planeaciones: [], planeacion_versiones: [] }
+const reiniciar = () => { reloj = 0; turnos = []; mensajes = []; subidos = []; siguienteTurno = 0; planeacionActiva = null; tablasPlaneacion = { planeaciones: [], planeacion_versiones: [] } }
 
 globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof entrada === 'string' ? entrada : entrada instanceof URL ? entrada.href : entrada.url
@@ -156,13 +160,38 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
         if (d?.desde && ((vinculo && d.desde !== vinculo) || !mensajes.some((m) => m.id === `${CONV}:${d.desde}` && m.rol === 'asistente'))) return json({ code: 'P0001', message: 'destino_invalido', details: null, hint: null }, 400)
         t.estado = 'completed'; t.texto_crudo = String(args.p_texto_crudo ?? ''); t.mensaje_asistente_id = `${CONV}:turno-${t.id}`
         if (args.p_materializar) mensajes.push({ id: `${CONV}:turno-${t.id}`, rol: 'asistente', texto: String(args.p_texto_final ?? ''), contenido: contenido ?? {}, creado_en: ahora() })
+        // Registro del ajuste en la misma transacción (como la RPC real): la referencia de la conversación.
+        const aj = args.p_ajuste as Record<string, unknown> | null | undefined
+        if (aj && planeacionActiva && typeof planeacionActiva === 'object') {
+          const ref = planeacionActiva as { ajustes?: Record<string, unknown>[] }
+          planeacionActiva = { ...ref, ajustes: [...(ref.ajustes ?? []).filter((a) => a.huella !== aj.huella), { ...aj, creadoEn: ahora(), turnoId: t.id, mensajeId: `${CONV}:turno-${t.id}` }] }
+        }
         return json({ resultado: 'completado', turno: { id: t.id, estado: 'completed', mensaje_asistente_id: `${CONV}:turno-${t.id}` } })
       }
       if (tabla === 'buscar_acervo') return json(filasAcervo)
+      if (tabla === 'publicar_version_planeacion') {
+        const pl = tablasPlaneacion.planeaciones.find((x) => x.id === args.p_planeacion_id)
+        if (!pl || pl.version !== args.p_version_base) return json({ estado: 'conflicto', numero: pl?.version })
+        const numero = Number(pl.version) + 1
+        tablasPlaneacion.planeacion_versiones.push({ id: `version-${numero}`, planeacion_id: pl.id, docente_id: USUARIO, grupo_id: pl.grupo_id, numero, origen: 'modificacion', borrador_clave: args.p_borrador_clave, contenido: args.p_contenido, estructura: args.p_estructura, trazabilidad_curricular: args.p_trazabilidad, hoja_id: null })
+        pl.version = numero
+        return json({ estado: 'publicada', numero, version_id: `version-${numero}`, hoja: { estado: 'sin_hoja', id: null } })
+      }
+      if (tabla === 'sellar_procedencia_version') return json((await servidorDeSellado(() => tablasPlaneacion.planeacion_versiones).servidor.rpc('sellar_procedencia_version', args as never)).data)
       if (tabla === 'fallar_turno_chat') { const t = turnos.find((x) => x.id === args.p_turno_id); if (t) t.estado = 'failed'; return json({ resultado: 'fallido' }) }
       return json(null)
     }
-    if (tabla === 'conversaciones_chat') { const f = { id: CONV, docente_id: USUARIO, grupo_contexto_version: 0, grupo_id: GRUPO, eliminada_en: null, documento_activo: null, planeacion_activa: null, accion_pendiente: null }; return json(objeto ? f : [f]) }
+    if (tabla === 'conversaciones_chat') {
+      if (metodo === 'PATCH') { const cambios = JSON.parse(String(init?.body ?? '{}')) as { planeacion_activa?: unknown }; if ('planeacion_activa' in cambios) planeacionActiva = cambios.planeacion_activa; return json([{ id: CONV }]) }
+      const f = { id: CONV, docente_id: USUARIO, grupo_contexto_version: 0, grupo_id: GRUPO, eliminada_en: null, documento_activo: null, planeacion_activa: planeacionActiva, accion_pendiente: null }; return json(objeto ? f : [f])
+    }
+    if (tabla === 'planeaciones' || tabla === 'planeacion_versiones') {
+      const filas = tablasPlaneacion[tabla].filter((f) => [...u.searchParams].every(([c, v]) => !v.startsWith('eq.') || String(f[c]) === v.slice(3)))
+      if (metodo === 'PATCH') { const cambios = JSON.parse(String(init?.body ?? '{}')); filas.forEach((f) => Object.assign(f, cambios)); return json(filas) }
+      const orden = u.searchParams.get('order')?.split('.')[0]
+      const lista = orden ? [...filas].sort((a, b) => Number(a[orden] ?? 0) - Number(b[orden] ?? 0)) : filas
+      return json(objeto ? lista[0] ?? null : lista)
+    }
     if (tabla === 'grupos') { const f = { id: GRUPO, nombre_grupo: `${grupo.grado}° ${grupo.grupo}`, institucion_id: null, docente_id: USUARIO, ciclo_escolar_id: CICLO, creado_en: '2026-08-01T00:00:00Z', grado: grupo.grado, grupo: grupo.grupo, nivel_educativo: 'primaria', ciclos_escolares: { activo: true } }; return json(objeto ? f : [f]) }
     if (tabla === 'turnos_chat' && metodo === 'GET') {
       const id = eq('id'), asistente = eq('mensaje_asistente_id')
@@ -393,6 +422,58 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const ruta = readFileSync(join(RAIZ, 'app/api/chat/route.ts'), 'utf8')
     verificar(!!mensajeDeRespuesta(`Aquí está tu planeación.\n\n${PLANEACION}\n\n${tarjeta}`)?.archivo && /const datosDocumento = \{ texto: textoCompleto, zonaHoraria: zonaHoraria \?\? null, \.\.\.\(identidadTurno && conversacionIdSolicitada \? \{ conversacionId: conversacionIdSolicitada, turnoId: identidadTurno\.turnoId \} : \{\}\) \}/.test(ruta),
       '3f. El turno del borrador guarda su identidad (lleva tarjeta de archivo) y el enlace de la vista previa referencia ese turno')
+
+    // 3g–3j. Procedencia: la planeación real del sistema solar (E2E 2026-12-29 22:37).
+    const { marcadorFuentesConfirmadas, marcadorCalidad } = await import('../lib/asistente/textoFinalChat')
+    const { procedenciaParaContenido, correspondeAlEvaluado } = await import('../lib/planeacion/procedenciaPlaneacion')
+    const SOLAR = JSON.parse(readFileSync(join(__dirname, 'fixtures/identidad-academica/planeacion-sistema-solar-procedencia.json'), 'utf8')) as { textoTurno: string; textoVistaPrevia: string; fuentes: { url: string; titulo: string; anclas: string[] }[] }
+    const TURNO_S = '00000000-0000-4000-8000-00000000ab05'
+    reiniciar(); grupo = { grado: '3', grupo: 'A' }
+    turnos.push({ id: TURNO_S, estado: 'completed', texto_crudo: `${SOLAR.textoTurno}${marcadorFuentesConfirmadas(SOLAR.fuentes as never)}\n\n[[DESTINO_ACADEMICO:${Buffer.from(JSON.stringify({ nivel: 'primaria', grado: 4, fase: 4, grupo: null, ciclo: '2026-2027', procedencia: 'solicitud' })).toString('base64')}]]`, creado_en: ahora(), mensaje_usuario_id: null, mensaje_asistente_id: `${CONV}:turno-${TURNO_S}` })
+    const refS = { conversacionId: CONV, turnoId: TURNO_S }
+    const sPdf = await vistaPrevia('pdf', { texto: SOLAR.textoVistaPrevia, zonaHoraria: 'America/Mexico_City', ...refS })
+    const sWord = await vistaPrevia('word', { texto: SOLAR.textoVistaPrevia, zonaHoraria: 'America/Mexico_City', ...refS })
+    const titulos = SOLAR.fuentes.map((f) => f.titulo.split(' — ')[0].slice(0, 25))
+    const conAnexo = (t: string) => /FUENTES Y AVISOS/.test(t) && /Fuentes consultadas/.test(t)
+    verificar(sPdf.status === 200 && sWord.status === 200 && conAnexo(sPdf.texto) && conAnexo(sWord.texto) && titulos.every((t) => sWord.texto.includes(t)),
+      '3g. Vista previa Word y PDF de la planeación real: el anexo «Fuentes y avisos» con las 4 fuentes verificadas que guardó el turno (las mismas del Chat)')
+    const inyectada = await vistaPrevia('word', { texto: SOLAR.textoVistaPrevia, zonaHoraria: 'America/Mexico_City', ...refS, fuentes: [{ tipo: 'oficial_externa', titulo: 'Fuente INYECTADA', url: 'https://malicioso.example/x', consultadoEn: '2026-12-29T00:00:00Z', anclas: [] }] })
+    const sinTurno = await vistaPrevia('word', { texto: SOLAR.textoVistaPrevia, zonaHoraria: 'America/Mexico_City' })
+    turnos.push({ id: '00000000-0000-4000-8000-00000000ab06', estado: 'completed', texto_crudo: SOLAR.textoTurno, creado_en: ahora(), mensaje_usuario_id: null })
+    const turnoSinFuentes = await vistaPrevia('word', { texto: SOLAR.textoVistaPrevia, zonaHoraria: 'America/Mexico_City', conversacionId: CONV, turnoId: '00000000-0000-4000-8000-00000000ab06' })
+    verificar(inyectada.status === 200 && !inyectada.texto.includes('INYECTADA') && conAnexo(inyectada.texto) && sinTurno.status === 200 && !conAnexo(sinTurno.texto) && turnoSinFuentes.status === 200 && !conAnexo(turnoSinFuentes.texto),
+      '3h. Las fuentes salen solo del turno autoritativo: las que envíe el cliente se ignoran; un enlace sin turno o un turno sin fuentes no lleva anexo')
+    const enVista = procedenciaParaContenido([{ procedencia: { fuentes: SOLAR.fuentes as never, calidad: null }, texto: SOLAR.textoTurno, delTurno: true }], SOLAR.textoVistaPrevia)
+    const entreVersiones = procedenciaParaContenido([{ procedencia: { fuentes: SOLAR.fuentes as never, calidad: { revision: 'no_realizada' } }, texto: SOLAR.textoTurno, delTurno: false }], 'Planeación distinta sobre fracciones equivalentes y repartos.\nSesión 1. Repartimos tortillas en partes iguales.')
+    const mismaBase = procedenciaParaContenido([{ procedencia: { fuentes: SOLAR.fuentes as never, calidad: null }, texto: SOLAR.textoTurno, delTurno: false }], SOLAR.textoTurno)
+    verificar(enVista?.fuentes.length === 4 && enVista.fuentes.every((f) => !(f as { heredada?: true }).heredada) && entreVersiones === null && mismaBase?.fuentes.length === 4 && mismaBase.fuentes.every((f) => (f as { heredada?: true }).heredada),
+      '3i. La procedencia corresponde al contenido: el mismo turno conserva sus 4 fuentes; otra versión con contenido distinto no hereda ninguna (ni el estado de calidad); con el mismo contenido se heredan marcadas como heredadas')
+    // 3j. Calidad: solo del contenido que se evaluó (normalización de las anclas).
+    const conCalidad = { procedencia: { fuentes: SOLAR.fuentes as never, calidad: { revision: 'no_realizada' as const } }, texto: SOLAR.textoTurno, delTurno: true }
+    const formato = SOLAR.textoVistaPrevia.split('\n').map((l) => `  ${l.replace(/ /g, '  ')}  `).join('\n')
+    const textoAlterado = SOLAR.textoVistaPrevia.replace('Duración: 3 sesiones', 'Duración: 3 sesiones\nIncluye además una visita al planetario con evaluación sumativa.')
+    const pFormato = procedenciaParaContenido([conCalidad], formato)
+    const pAlterado = procedenciaParaContenido([conCalidad], textoAlterado)
+    verificar(correspondeAlEvaluado(SOLAR.textoTurno, SOLAR.textoVistaPrevia) && JSON.stringify(procedenciaParaContenido([conCalidad], SOLAR.textoVistaPrevia)?.calidad) === JSON.stringify({ revision: 'no_realizada' }) && JSON.stringify(pFormato?.calidad) === JSON.stringify({ revision: 'no_realizada' })
+      && !correspondeAlEvaluado(SOLAR.textoTurno, textoAlterado) && pAlterado?.calidad === null && (pAlterado?.fuentes ?? []).every((f) => ((f as { anclas?: string[] }).anclas ?? []).length > 0) && (pAlterado?.fuentes.length ?? 0) > 0,
+      '3j. Calidad del turno solo para el contenido evaluado: omitir el resumen o cambiar espacios la conserva; un renglón agregado la retira (y las referencias sin anclas), conservando solo las fuentes con anclas vigentes')
+    // 3l. Eliminar o reordenar contenido pedagógico no es formato: sin calidad.
+    const renglonesVista = SOLAR.textoVistaPrevia.split('\n')
+    const conTexto = renglonesVista.map((l, i) => ({ l, i })).filter((x) => x.l.trim().split(/\s+/).length >= 4)
+    const sinUno = renglonesVista.filter((_, i) => i !== conTexto[Math.floor(conTexto.length / 2)].i).join('\n')
+    const [x1, x2] = [conTexto[conTexto.length - 3].i, conTexto[conTexto.length - 2].i]
+    const reordenado = renglonesVista.map((l, i) => (i === x1 ? renglonesVista[x2] : i === x2 ? renglonesVista[x1] : l)).join('\n')
+    const pSinUno = procedenciaParaContenido([conCalidad], sinUno)
+    const pReordenado = procedenciaParaContenido([conCalidad], reordenado)
+    verificar(!correspondeAlEvaluado(SOLAR.textoTurno, sinUno) && pSinUno?.calidad === null && !correspondeAlEvaluado(SOLAR.textoTurno, reordenado) && pReordenado?.calidad === null
+      && (pReordenado?.fuentes ?? []).every((f) => ((f as { anclas?: string[] }).anclas ?? []).length > 0),
+      '3l. Eliminar un renglón o reordenar dos del documento evaluado no es un cambio de formato: se retira la calidad (y las referencias sin anclas); las fuentes conservan solo sus anclas intactas')
+    turnos.push({ id: '00000000-0000-4000-8000-00000000ab07', estado: 'completed', texto_crudo: `${SOLAR.textoTurno}${marcadorFuentesConfirmadas(SOLAR.fuentes as never)}${marcadorCalidad({ revision: 'no_realizada' })}`, creado_en: ahora(), mensaje_usuario_id: null })
+    const refC = { conversacionId: CONV, turnoId: '00000000-0000-4000-8000-00000000ab07' }
+    const vpIntacta = await vistaPrevia('word', { texto: SOLAR.textoVistaPrevia, zonaHoraria: 'America/Mexico_City', ...refC })
+    const vpAlterada = await vistaPrevia('word', { texto: textoAlterado, zonaHoraria: 'America/Mexico_City', ...refC })
+    verificar(/Avisos de exactitud pendientes/.test(vpIntacta.texto) && conAnexo(vpAlterada.texto) && !/Avisos de exactitud pendientes/.test(vpAlterada.texto),
+      '3k. Vista previa: con el texto evaluado lleva el aviso de calidad del turno; con un renglón alterado por el cliente, el aviso ya no se presenta')
   }
 
   // ---------- 4. Persistencia: un rechazo de la identidad nunca se evade ----------
@@ -464,6 +545,83 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
       '5f. La fuente verificada se conserva: la cita C1 se valida y el Programa Sintético de la Fase 4 viaja con su enlace oficial')
     verificar(plan.identidad?.grado === 4 && plan.identidad.grupo === null && JSON.stringify(plan.autoritativa) === JSON.stringify(plan.identidad) && datos.every((x) => x.turnoId === turnos[turnos.length - 1].id),
       '5g. La identidad de la planeación (4.º, sin grupo) y su copia autoritativa siguen intactas; la vista previa referencia ese turno')
+  }
+
+  // ---------- 6. Ajuste de una planeación guardada desde la ruta real del Chat ----------
+  // La versión 1 (aprobada) tiene su procedencia SELLADA (sin turno de origen en
+  // el Chat): una fuente de un renglón que el ajuste NO toca, otra de un renglón
+  // de la sesión 2 que el ajuste cambia, una referencia sin anclas y un aviso de
+  // calidad. El docente pide cambiar la sesión 2 (IA simulada) y la aprueba.
+  {
+    const { renglonesDe } = await import('../lib/acervo/anclas')
+    const { createHash } = await import('node:crypto')
+    const { extraerFuentesConfirmadas, extraerCalidad } = await import('../lib/asistente/textoFinalChat')
+    const { procedenciaDeVersion } = await import('../lib/planeacion/procedenciaPlaneacion')
+    const { createClient } = await import('@supabase/supabase-js')
+    const PL = '00000000-0000-4000-8000-0000000000p1'.replace('p1', 'f1')
+    const TB = '00000000-0000-4000-8000-0000000000b1'
+    const SESION_2 = 'Construimos un modelo a escala con pelotas de distintos tamaños para comparar planetas.'
+    const SESION_2_NUEVA = 'Construimos maquetas del sistema solar en equipos con material reciclado y las presentamos.'
+    const BASE = ['📋 PLANEACIÓN DIDÁCTICA', 'Fase: 4', 'Campo Formativo: Saberes y Pensamiento Científico', 'Proyecto Didáctico: Exploradores del sistema solar', 'Duración: 3 días', '',
+      '🎯 PROPÓSITO GENERAL', 'Que las niñas y los niños ubiquen la Tierra en el sistema solar y expliquen el día y la noche.', '',
+      '📅 DÍA 1 — Nuestro lugar en el espacio', '🔹 Inicio (15 min)', 'Observamos imágenes del Sol y los planetas y comentamos lo que sabemos.', '📌 Evaluación: dibujo inicial del sistema solar.', '',
+      '📅 DÍA 2 — Tamaños y distancias', '🔹 Inicio (15 min)', SESION_2, '📌 Evaluación: registro de comparaciones.', '',
+      '📅 DÍA 3 — El día y la noche', '🔹 Inicio (15 min)', 'Simulamos la rotación de la Tierra con una lámpara y un globo terráqueo.', '📌 Evaluación: explicación oral del día y la noche.', '',
+      '🎓 PRODUCTO FINAL', 'Cartel del sistema solar con explicaciones.'].join('\n')
+    const RESUMEN = ['📎 RESUMEN PARA GUARDAR', 'Nombre: Exploradores del sistema solar', 'Fecha de inicio: 2027-01-11', 'Fecha de fin: 2027-01-13', 'Duración: 3 días',
+      'Propósito: Que las niñas y los niños ubiquen la Tierra en el sistema solar y expliquen el día y la noche.', 'Campos formativos: Saberes y Pensamiento Científico', 'Contenidos: Sistema Tierra-Luna-Sol', 'PDA: Describe el movimiento de rotación',
+      'Ejes articuladores: Pensamiento Crítico', 'Metodología: Indagación', 'Producto final: Cartel del sistema solar con explicaciones.', 'Secuencia didáctica: Día 1: Nuestro lugar; Día 2: Tamaños; Día 3: Día y noche',
+      'Recursos: lámpara; globo terráqueo', 'Evidencias: dibujo; registro; explicación', 'Indicadores de evaluación: Ubica la Tierra; Compara tamaños; Explica el día y la noche'].join('\n')
+    const huella = (t: string, l: string) => renglonesDe(t).find((r) => r.normal === l)?.huella ?? null
+    const fuente = (nombre: string, anclas: (string | null)[]) => ({ tipo: 'oficial_externa', titulo: `Fuente ${nombre} — SEP`, url: `https://educacionbasica.sep.gob.mx/${nombre}.pdf`, consultadoEn: '2026-12-29T00:00:00Z', anclas, ...(anclas.length ? { respaldo: 'datos' } : {}) })
+    const FI = fuente('intacta', [huella(BASE, 'Simulamos la rotación de la Tierra con una lámpara y un globo terráqueo.')])
+    const FO = fuente('obsoleta', [huella(BASE, SESION_2)])
+    const FR = fuente('consultada', [])
+    reiniciar(); grupo = { grado: '3', grupo: 'A' }
+    tablasPlaneacion.planeaciones.push({ id: PL, docente_id: USUARIO, grupo_id: GRUPO, ciclo_escolar_id: CICLO, nombre: 'Exploradores del sistema solar', proposito: null, fecha_inicio: '2027-01-11', fecha_fin: '2027-01-13', estado: 'publicada', version: 1, creado_en: '2026-12-20T00:00:00Z', actualizado_en: '2026-12-20T00:00:00Z' })
+    tablasPlaneacion.planeacion_versiones.push({ id: 'version-1', planeacion_id: PL, docente_id: USUARIO, grupo_id: GRUPO, numero: 1, origen: 'aprobacion', borrador_clave: `msg:${CONV}:turno-${TB}`, contenido: BASE,
+      estructura: { planeacion: { nombre: 'Exploradores del sistema solar', proposito: null, fecha_inicio: '2027-01-11', fecha_fin: '2027-01-13', campo_formativo: 'Saberes y Pensamiento Científico' }, proyecto: { indicadores: ['Ubica la Tierra', 'Compara tamaños', 'Explica el día y la noche'], duracion_dias: 3 } }, trazabilidad_curricular: null, hoja_id: null, creada_en: '2026-12-20T00:00:00Z' })
+    Object.assign(tablasPlaneacion.planeacion_versiones[tablasPlaneacion.planeacion_versiones.length - 1], { procedencia: { fuentes: [FI, FO, FR], calidad: { revision: 'no_realizada' } }, procedencia_huella: createHash('sha256').update(BASE, 'utf8').digest('hex') })
+    planeacionActiva = { esquema: 'referencia-planeacion-v1', planeacionId: PL, numero: 1, opciones: [] }
+    const sb = createClient('https://prueba.supabase.co', 'anon-prueba', { global: { headers: { Authorization: 'Bearer valido' } } })
+    const deLaV1 = await procedenciaDeVersion(sb, USUARIO, { planeacionId: PL, numero: 1 })
+    const urls = (fs: unknown[] | undefined) => (fs ?? []).map((f) => (f as { url: string }).url.split('/').pop()).sort().join(',')
+
+    // 6a. Borrador del ajuste (ruta real): fuentes del Chat.
+    nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica' })]
+    generado = `${BASE.replace(SESION_2, SESION_2_NUEVA)}\n\n${RESUMEN}`
+    const vista = `${BASE}\n\n_Versión 1 de 1 (vigente) · guardada el 20 de diciembre de 2026_`
+    const ajuste = await enviar('Cambia la sesión 2 para que construyan maquetas del sistema solar en equipos.', { id: 'contexto-version-1', texto: vista })
+    const fuentesBorrador = extraerFuentesConfirmadas(ajuste.crudo).fuentesConfirmadas ?? []
+    const turnoAjuste = turnos[turnos.length - 1]
+    const crudoAjuste = turnoAjuste.texto_crudo ?? ''
+    const fi = fuentesBorrador.find((f) => (f as { url: string }).url.endsWith('/intacta.pdf')) as { anclas?: string[]; heredada?: true } | undefined
+    verificar(urls(deLaV1?.fuentes) === 'consultada.pdf,intacta.pdf,obsoleta.pdf' && JSON.stringify(deLaV1?.calidad) === JSON.stringify({ revision: 'no_realizada' })
+      && registro.some((l) => l.includes('[PLANEACION_AJUSTE]')) && turnoAjuste.estado === 'completed' && !!ajuste.guardado?.texto.includes(SESION_2_NUEVA)
+      && urls(fuentesBorrador) === 'intacta.pdf' && fi?.heredada === true && JSON.stringify(fi.anclas) === JSON.stringify(FI.anclas) && !extraerCalidad(crudoAjuste).calidad,
+      `6a. Borrador del ajuste por la ruta real: en el Chat solo la fuente del renglón intacto (heredada, con su ancla); ni la del renglón cambiado, ni la referencia sin anclas, ni el aviso de calidad de la versión 1 (${urls(fuentesBorrador) || '-'})`)
+
+    // 6b. Aprobación por la ruta real: versión 2 publicada con su procedencia SELLADA.
+    nivel0 = []
+    const aprobada = await enviar('Apruébala', null)
+    const v2 = tablasPlaneacion.planeacion_versiones.find((v) => v.numero === 2)
+    const deLaV2 = await procedenciaDeVersion(sb, USUARIO, { planeacionId: PL, numero: 2 })
+    const clave = (fs: unknown[] | undefined) => JSON.stringify((fs ?? []).map((f) => [(f as { url: string }).url, (f as { anclas?: string[] }).anclas, !!(f as { heredada?: true }).heredada]))
+    verificar(!!v2 && v2.borrador_clave === `msg:${CONV}:turno-${turnoAjuste.id}` && String(v2.contenido).includes(SESION_2_NUEVA) && !String(v2.contenido).includes(SESION_2) && !('procedencia' in (v2.estructura as object))
+      && v2.procedencia_huella === createHash('sha256').update(String(v2.contenido), 'utf8').digest('hex') && JSON.stringify(deLaV2) === JSON.stringify(v2.procedencia)
+      && clave(deLaV2?.fuentes) === clave(fuentesBorrador) && deLaV2?.calidad === null,
+      `6b. Aprobación por la ruta real: la versión 2 SELLA exactamente las fuentes del borrador (mismo contrato: URL, anclas, heredada), sin respaldos obsoletos ni la calidad de la versión 1 (${aprobada.guardado?.texto.slice(0, 50) ?? '-'})`)
+
+    // 6c. Lo que un cliente escriba en la estructura de la versión no se presenta.
+    ;(v2!.estructura as Record<string, unknown>).procedencia = { fuentes: [fuente('INVENTADA', FO.anclas)], calidad: { revision: 'no_realizada' } }
+    const forzada = await procedenciaDeVersion(sb, USUARIO, { planeacionId: PL, numero: 2 })
+    verificar(clave(forzada?.fuentes) === clave(fuentesBorrador) && forzada?.calidad === null, '6c. La procedencia escrita por un cliente en la estructura de la versión se ignora: se presenta solo el sello del servidor')
+
+    // 6d. Eliminada la conversación (sus turnos), ambas versiones conservan su snapshot.
+    turnos.length = 0
+    const v1Sin = await procedenciaDeVersion(sb, USUARIO, { planeacionId: PL, numero: 1 })
+    const v2Sin = await procedenciaDeVersion(sb, USUARIO, { planeacionId: PL, numero: 2 })
+    verificar(JSON.stringify(v1Sin) === JSON.stringify(deLaV1) && JSON.stringify(v2Sin) === JSON.stringify(deLaV2), '6d. Sin los turnos de la conversación de origen, la versión 1 y la 2 presentan la misma procedencia sellada')
   }
 
   cerrarBase()

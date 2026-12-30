@@ -186,6 +186,61 @@ async function main() {
   verificar(completarBorradorCurricular({ textoModelo: 'Hay un conflicto de fechas: ¿qué día prefieres?', curricular: ctxA, textosDocente: [] }) === null, 'C6. Sin borrador completo (conflicto): nada que normalizar')
   verificar(construirIdentidadCurricularVisible([], [], []) === null, 'C7. Sin datos curriculares no hay sección')
 
+  // ---------- D. Currículo por la identidad académica canónica (sin grupo) ----------
+  {
+    const { prepararContextoGeneracionPlaneacion } = await import('../lib/planeacion/generarBorrador')
+    // Cliente que registra cada tabla leída y acepta cualquier filtro (lo no curricular devuelve vacío).
+    const rastreado = (tablas: Record<string, Fila[]>, leidas: string[]) => ({
+      from: (t: string) => {
+        leidas.push(t)
+        const c = new Consulta(tablas, t)
+        const p: unknown = new Proxy(c, { get: (o, k) => {
+          if (!(k in o)) return () => p
+          const v = (o as never)[k] as unknown
+          return typeof v === 'function' ? (...a: unknown[]) => { const r = (v as (...x: unknown[]) => unknown).apply(o, a); return r === o ? p : r } : v
+        } })
+        return p
+      },
+      rpc: () => Promise.resolve({ data: null, error: null }),
+      auth: { getUser: () => Promise.resolve({ data: { user: { id: 'docente' } }, error: null }) },
+    }) as unknown as SupabaseClient
+    const ids = (c: { candidatosGrupo: { id: string }[] }) => c.candidatosGrupo.map((x) => x.id).sort().join(',')
+    const leidas: string[] = []
+    const porIdentidad = await prepararContextoCurricularPlaneacion(rastreado(conProgramaAnalitico(base), leidas), { identidad: { nivel: 'primaria', grado: 4 } }, { tema: 'historias del barrio' })
+    const delGrupo = await prepararContextoCurricularPlaneacion(sb(base), 'grupo-4b', { tema: 'historias del barrio' })
+    verificar(porIdentidad.paraPrompt.disponible && porIdentidad.paraPrompt.fuente === 'catalogo_app' && ids(porIdentidad) === ids(delGrupo) && porIdentidad.programaAnalitico === null
+      && leidas.length > 0 && leidas.every((t) => t.startsWith('curriculo_')),
+      `D1. Identidad primaria 4.º: el MISMO catálogo que un grupo de 4.º, sin Programa Analítico y leyendo solo tablas curriculo_* (${[...new Set(leidas)].join(', ')})`)
+    const pre = await prepararContextoCurricularPlaneacion(sb(base), { identidad: { nivel: 'preescolar', grado: 2 } }, { tema: 'colores' })
+    const sec = await prepararContextoCurricularPlaneacion(sb(base), { identidad: { nivel: 'secundaria', grado: 1 } }, { tema: 'fracciones' })
+    const sinGrado = await prepararContextoCurricularPlaneacion(sb(base), { identidad: { nivel: 'primaria', grado: null } }, { tema: 'agua' })
+    const motivo = (c: typeof pre) => (c.paraPrompt.disponible ? 'disponible' : c.paraPrompt.motivo)
+    verificar(motivo(pre) === 'GRADO_CURRICULAR_NO_ENCONTRADO' && motivo(sec) === 'GRADO_CURRICULAR_NO_ENCONTRADO' && motivo(sinGrado) === 'IDENTIDAD_SIN_GRADO'
+      && !pre.paraPrompt.disponible && pre.paraPrompt.rotuloFuente === ROTULO_PROPUESTA_NO_VERIFICADA,
+      'D2. Preescolar y secundaria siguen la misma cadena: sin catálogo de ese grado (o sin grado) → propuesta no verificada con su motivo, nunca otro grado')
+    const sinCatalogo = completarBorradorCurricular({ textoModelo: `${cuerpoLeyendas('')}\n\n${resumen('Fracciones equivalentes', 'Compara fracciones')}`, curricular: sec, textosDocente: [] })!
+    const conCatalogo = completarBorradorCurricular({ textoModelo: `${cuerpoLeyendas('')}\n\n${resumen('Leyendas y mitos de la comunidad; Robótica espacial', 'Compara leyendas de distintas comunidades (solo 4.º).')}`, curricular: porIdentidad, textosDocente: [] })!
+    const rotuloCatalogo = porIdentidad.paraPrompt.rotuloFuente
+    const pendiente = await prepararContextoCurricularPlaneacion(sb(baseCurricular('borrador')), { identidad: { nivel: 'primaria', grado: 4 } }, { tema: 'leyendas' })
+    verificar(sinCatalogo.textoFinal.includes(ROTULO_PROPUESTA_NO_VERIFICADA) && !sinCatalogo.textoFinal.includes(rotuloCatalogo)
+      && conCatalogo.textoFinal.includes(rotuloCatalogo) && conCatalogo.textoFinal.includes('Leyendas y mitos de la comunidad') && conCatalogo.textoFinal.includes(`${ROTULO_PROPUESTA_NO_VERIFICADA}:\nContenidos propuestos:\n- Robótica espacial`)
+      && pendiente.paraPrompt.rotuloFuente === ROTULO_PENDIENTE_VALIDACION,
+      'D3. La sección separa el contenido reconocido en el catálogo de 4.º (con su rótulo; «pendiente de validación oficial» si la versión es borrador) de la propuesta no verificada')
+    // D4. Destino ajeno (4.º con grupo activo 3.º A): su catálogo, ningún dato escolar del grupo.
+    const leidasAjeno: string[] = []
+    const SIN_FECHAS = { fechaInicio: null, fechaFin: null, duracionDias: null, duracionSemanas: null, momentoRelativo: null }
+    const sesion = { docente_id: 'docente', grupo_activo_id: 'grupo-3a', ciclo_escolar_id: 'ciclo', fecha_actual: '2026-12-29' } as never
+    const ajeno = await prepararContextoGeneracionPlaneacion(rastreado(conProgramaAnalitico(base), leidasAjeno), sesion, { ...SIN_FECHAS, tema: 'historias del barrio', destino: { contexto: { nivel: 'primaria', grado: 4, fase: 4 } as never, compatible: false, identidad: { nivel: 'primaria', grado: 4 } } })
+    const PROHIBIDAS = ['grupos', 'programa_analitico', 'programa_analitico_version', 'inscripciones', 'alumnos', 'asistencias', 'asistencia', 'evaluaciones', 'seguimiento_resultados', 'proyectos_seguimiento', 'periodos_evaluacion', 'calendario_eventos', 'planeaciones', 'necesidades_apoyo', 'incidencias']
+    verificar(ajeno.curricularServidor.paraPrompt.disponible && ajeno.curricularServidor.paraPrompt.fuente === 'catalogo_app' && ids(ajeno.curricularServidor) === ids(delGrupo)
+      && !leidasAjeno.some((t) => PROHIBIDAS.includes(t)),
+      `D4. Planeación de 4.º con grupo activo 3.º A: catálogo de 4.º y ninguna lectura de datos escolares del grupo (leídas: ${[...new Set(leidasAjeno)].join(', ')})`)
+    const leidasCompatible: string[] = []
+    const compatible = await prepararContextoGeneracionPlaneacion(rastreado(conProgramaAnalitico(base), leidasCompatible), { ...(sesion as object), grupo_activo_id: 'grupo-4b' } as never, { ...SIN_FECHAS, tema: 'historias del barrio' })
+    verificar(compatible.curricularServidor.paraPrompt.disponible && compatible.curricularServidor.paraPrompt.fuente === 'programa_analitico' && leidasCompatible.includes('programa_analitico'),
+      'D5. Destino del propio grupo: su Programa Analítico sigue vigente (dato escolar solo del grupo autorizado y compatible)')
+  }
+
   console.log(fallos === 0 ? '\nTODO OK' : `\n${fallos} verificación(es) fallaron`)
   process.exit(fallos === 0 ? 0 : 1)
 }
