@@ -2092,7 +2092,8 @@ class AsistenteServiceImpl {
             // aquí también o la tarjeta de descarga nunca aparecía y el
             // maestro solo veía el texto plano "Documento generado
             // correctamente."
-            this.mensajes = [...this.mensajes.slice(0, idx), { ...msg, archivo: evento.archivo, archivos: evento.archivos, ...(evento.contenidoOriginal ? { contenidoDocumento: evento.contenidoOriginal } : {}) }, ...this.mensajes.slice(idx + 1)]
+            const conArchivo = { ...msg, archivo: evento.archivo, archivos: evento.archivos, ...(evento.contenidoOriginal ? { contenidoDocumento: evento.contenidoOriginal } : {}) }
+            this.mensajes = [...this.mensajes.slice(0, idx), conArchivo, ...this.mensajes.slice(idx + 1)]
             // documentoActivo también se fija aquí (antes no pasaba) —
             // usando evento.contenidoOriginal (el texto real que Claude
             // redactó, ver route.ts CASO 3) en vez de msg.texto, que a
@@ -2100,7 +2101,12 @@ class AsistenteServiceImpl {
             // Sin esto, pedir después "ahora en PDF" no tenía ningún
             // documento activo del que partir y no había forma de
             // reutilizar el contenido sin volver a pedírselo a Claude.
-            this.actualizarDocumentoActivo(msg.id, evento.contenidoOriginal ?? msg.texto, evento.archivo)
+            // Solo si el mensaje CONTIENE su documento (la misma regla del
+            // historial, contenidoDocumentoDe): la tarjeta de un archivo sin
+            // contenido —la entrega de un documento guardado— es una
+            // representación de otro documento y nunca sustituye al activo.
+            const documento = contenidoDocumentoDe(conArchivo)
+            if (documento) this.actualizarDocumentoActivo(msg.id, documento, evento.archivo)
           } else if (msg && esDocumentoFormal(msg.texto)) {
             this.actualizarDocumentoActivo(msg.id, msg.texto)
           } else if (msg && evento.accionNavegacion) {

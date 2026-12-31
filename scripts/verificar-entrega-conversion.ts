@@ -321,15 +321,47 @@ async function main() {
 
   // ---- 7d-7f. Generación directa (CASO 3): "Documento generado correctamente." ----
   const { esAvisoTecnicoDeArchivo, AVISO_ARCHIVO_GENERADO, MENSAJE_ARCHIVO_SIN_SESION } = await import('../lib/asistente/documentos')
+  const AVISO_GENERADO9 = AVISO_ARCHIVO_GENERADO
   verificar(esAvisoTecnicoDeArchivo(AVISO_ARCHIVO_GENERADO) && esAvisoTecnicoDeArchivo(` ${LISTO}\n`) && esAvisoTecnicoDeArchivo(caso3.texto), '7d. Se reconocen los dos avisos técnicos exactos (incluido el del CASO 3)')
   verificar(!esAvisoTecnicoDeArchivo('Documento generado correctamente. Revisa la fecha antes de imprimir.') && !esAvisoTecnicoDeArchivo(MENSAJE_ARCHIVO_SIN_SESION) && !esAvisoTecnicoDeArchivo('No pude generar el archivo. Toca para reintentar.') && !esAvisoTecnicoDeArchivo('Claro, aquí está el resumen.') && !esAvisoTecnicoDeArchivo(''), '7e. Respuestas normales, avisos de sesión, errores y textos parecidos no se ocultan')
   const caso3EnPantalla = chat.mensajes.find((x) => x.id === caso3.id) ?? caso3
   verificar(caso3EnPantalla.texto === AVISO_ARCHIVO_GENERADO && !!caso3EnPantalla.archivo && textoParaCopiar(caso3EnPantalla as never) === AVISO && textoParaCopiar({ rol: 'asistente', texto: AVISO_ARCHIVO_GENERADO } as never) === null, '7f. CASO 3: el texto técnico sigue guardado; "Copiar" copia el documento real (nunca el aviso) y uno antiguo sin contenido no ofrece "Copiar"')
 
+  // ---- 9. Una tarjeta de archivo es una representación, nunca el documento activo ----
+  // El servidor entrega el archivo de un documento GUARDADO (p. ej. el Word de una
+  // versión de planeación) sin contenido propio: la respuesta solo trae la tarjeta.
+  const ANTES9 = { id: formal.id, texto: FORMAL }
+  chat.documentoActivo = { ...ANTES9 }
+  const tarjeta = archivo('word', 'docx', 'archivo-version-9')
+  responder = async (fin) => {
+    const texto = 'Aquí está el Word de la versión 2.'
+    const confirmacion = await confirmacionDelServidor(fin.local, fin.turno, texto, { archivo: tarjeta, archivos: [tarjeta] })
+    chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto })
+    chat.manejarEventoMotor({ tipo: 'respuesta-final', texto, archivo: tarjeta, archivos: [tarjeta], ...confirmacion })
+  }
+  await chat.enviarMensaje('Entrégame la planeación actualizada en Word.')
+  const ultima9 = chat.mensajes[chat.mensajes.length - 1]
+  verificar((ultima9.archivo as { archivoId?: string } | undefined)?.archivoId === 'archivo-version-9' && chat.documentoActivo?.id === ANTES9.id && chat.documentoActivo?.texto === ANTES9.texto && p.contenidoDocumentoDe(ultima9 as never) === null,
+    '9a. La tarjeta de un archivo sin contenido propio se muestra, pero NO sustituye al documento activo (el siguiente pedido sigue sobre el documento canónico)')
+  verificar(p.documentoVigente(chat.mensajes as never)?.id === ANTES9.id && p.elegirDocumentoActivo({ id: ultima9.id, texto: ultima9.texto } as never, p.documentoVigente(chat.mensajes as never))?.id === ANTES9.id,
+    '9b. Al recargar o reabrir: el vigente se reconstruye desde los mensajes (la tarjeta no es un evento documental) y un activo guardado contaminado con la tarjeta se descarta')
+  // Un documento NUEVO que sí trae su contenido (CASO 3) sigue siendo el activo.
+  const NUEVO9 = '📝 CUESTIONARIO DEL AGUA\n\nPregunta 1. Texto ficticio.'
+  const caso39 = archivo('word', 'docx', 'archivo-caso3-9')
+  responder = async (fin) => {
+    const confirmacion = await confirmacionDelServidor(fin.local, fin.turno, AVISO_GENERADO9, { archivo: caso39, archivos: [caso39], contenidoDocumento: NUEVO9 })
+    chat.manejarEventoMotor({ tipo: 'respuesta-parcial', texto: AVISO_GENERADO9 })
+    chat.manejarEventoMotor({ tipo: 'respuesta-final', texto: AVISO_GENERADO9, archivo: caso39, archivos: [caso39], contenidoOriginal: NUEVO9, ...confirmacion })
+  }
+  await chat.enviarMensaje('Hazme un cuestionario del agua en Word.')
+  const ultimo9 = chat.mensajes[chat.mensajes.length - 1]
+  verificar(chat.documentoActivo?.id === ultimo9.id && chat.documentoActivo?.texto === NUEVO9 && chat.documentoActivo?.ultimoFormatoGenerado === 'word',
+    '9c. Un documento nuevo que trae su contenido propio (CASO 3) sigue fijándose como documento activo, con su archivo')
+
   // ---- 8. Alcance ----
   const servicio = readFileSync('lib/asistente/AsistenteService.ts', 'utf8')
   const parcial = servicio.slice(servicio.indexOf("case 'respuesta-parcial': {"), servicio.indexOf("case 'respuesta-final': {"))
-  verificar(!/textoDocumentoFinalizando/.test(parcial) && /actualizarDocumentoActivo\(msg\.id, evento\.contenidoOriginal \?\? msg\.texto, evento\.archivo\)/.test(servicio), '8a. Durante la conversión no se reescribe el documento; la generación directa (CASO 3) no cambia')
+  verificar(!/textoDocumentoFinalizando/.test(parcial) && /const documento = contenidoDocumentoDe\(conArchivo\)\s+if \(documento\) this\.actualizarDocumentoActivo\(msg\.id, documento, evento\.archivo\)/.test(servicio), '8a. Durante la conversión no se reescribe el documento; la generación directa (CASO 3) no cambia')
 
   console.log('')
   if (fallos > 0) {

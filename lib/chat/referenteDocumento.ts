@@ -34,7 +34,7 @@ import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } f
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { conEvidencia, leerFuentesConfirmadas, type FuenteConEvidencia, type FuenteConfirmada } from '../asistente/fuentesConfirmadas'
 import { leerCalidad, type CalidadEntrega } from '../verificacion/avisosCalidad'
-import { extraerCalidad, extraerDestinoAcademico, extraerFuentesConfirmadas } from '../asistente/textoFinalChat'
+import { extraerArchivos, extraerCalidad, extraerDestinoAcademico, extraerFuentesConfirmadas } from '../asistente/textoFinalChat'
 import { identidadAcademicaValida, identidadHistorica, type IdentidadAcademica } from '../planeacion/destinoAcademico'
 import { iguales, racionalDeLectura, escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, corresponderReactivos, numeroUnicoEnDocumento, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 import { aplicarParches } from './parches'
@@ -229,6 +229,52 @@ export async function validarReferente(sb: SupabaseClient, conversacionSolicitad
     return 'valido'
   } catch {
     return 'error'
+  }
+}
+
+// DOCUMENTO REPRESENTADO por un referente que es solo la TARJETA de un archivo
+// (un mensaje del asistente sin documento propio, p. ej. la entrega del Word de
+// una versión que un cliente adoptó como documento activo). Un archivo es una
+// representación de su documento canónico, nunca un documento: se recupera ese
+// documento con evidencia del servidor, en este orden:
+//   1. el origen declarado del archivo (documentoOrigenId, vínculo del servidor);
+//   2. la versión de planeación de sus archivos (archivos_generados.version_id,
+//      leídos de la copia del turno, que solo escribe el servidor) y el mensaje de
+//      esta conversación con el vínculo canónico de esa versión (0007).
+// Sin un documento verificable: 'sin_documento' (el turno sigue sin documento
+// activo, nunca con la tarjeta). Un mensaje con documento propio, o que no se
+// pudo leer: 'documento' (lo valida validarReferente, con su falla cerrada).
+export type DocumentoRepresentado = { tipo: 'documento' } | { tipo: 'canonico'; referente: ReferenteDocumento; via: 'origen' | 'version' } | { tipo: 'sin_documento' }
+export async function documentoRepresentado(sb: SupabaseClient, conversacionId: string, id: string): Promise<DocumentoRepresentado> {
+  if (!ID_MENSAJE.test(id)) return { tipo: 'documento' }
+  try {
+    type Fila = { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null }
+    const leer = async (mensajeId: string) => (await sb.from('mensajes_chat').select('rol, texto, contenido').eq('id', `${conversacionId}:${mensajeId}`).maybeSingle()) as { data: Fila | null; error: unknown }
+    const { data, error } = await leer(id)
+    if (error || !data || data.rol !== 'asistente' || documentoDeFila(data) !== null) return { tipo: 'documento' }
+    const canonico = (mensajeId: string, fila: Fila | null, via: 'origen' | 'version'): DocumentoRepresentado | null => {
+      const documento = fila ? documentoDeFila(fila) : null
+      return documento ? { tipo: 'canonico', referente: { id: mensajeId, texto: documento }, via } : null
+    }
+    const origen = idDe(data.contenido?.documentoOrigenId)
+    if (origen && origen !== id) {
+      const r = canonico(origen, (await leer(origen)).data, 'origen')
+      if (r) return r
+    }
+    if (!/^turno-[0-9a-f-]{36}$/.test(id)) return { tipo: 'sin_documento' }
+    const turno = await sb.from('turnos_chat').select('texto_crudo').eq('mensaje_asistente_id', `${conversacionId}:${id}`).maybeSingle()
+    const archivos = turno.error || !turno.data ? [] : extraerArchivos(String((turno.data as { texto_crudo?: string | null }).texto_crudo ?? '')).archivos ?? []
+    const ids = [...new Set(archivos.flatMap((a) => (typeof a.archivoId === 'string' ? [a.archivoId] : [])))]
+    if (!ids.length) return { tipo: 'sin_documento' }
+    const registrados = await sb.from('archivos_generados').select('version_id').in('id', ids)
+    const versiones = [...new Set(((registrados.data ?? []) as { version_id?: string | null }[]).flatMap((f) => (f.version_id ? [f.version_id] : [])))]
+    if (registrados.error || versiones.length !== 1) return { tipo: 'sin_documento' }
+    const vinculado = await sb.from('mensajes_chat').select('id, rol, texto, contenido').eq('conversacion_id', conversacionId).eq('contenido->planeacionVersion->>versionId', versiones[0]).order('creado_en', { ascending: false }).limit(1)
+    const fila = ((vinculado.data ?? []) as (Fila & { id?: string })[])[0]
+    const mensajeId = fila?.id?.startsWith(`${conversacionId}:`) ? fila.id.slice(conversacionId.length + 1) : null
+    return (!vinculado.error && mensajeId && ID_MENSAJE.test(mensajeId) ? canonico(mensajeId, fila, 'version') : null) ?? { tipo: 'sin_documento' }
+  } catch {
+    return { tipo: 'documento' }
   }
 }
 

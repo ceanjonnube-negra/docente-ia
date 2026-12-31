@@ -81,7 +81,7 @@ import type { VersionSolicitada } from '@/lib/planeacion/detectarConsultaPlaneac
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
 import { instruccionComplementoOficial, lineaPoliticaFuentes, pideFuentesNuevas, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
-import { agruparClavesDelExamen, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente, lectorDeNodos } from '@/lib/chat/referenteDocumento'
+import { agruparClavesDelExamen, documentoRepresentado, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente, lectorDeNodos } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { LIMITES_INTEGRAL, cantidadDeElementos, lineasTrazaIntegral, ensamblarEdicion, textoDeVista, nombreNaturalDeUnidad, opcionPendienteDeAlcance, resolverReferencia, resumenDeElementos, type Unidad, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
@@ -748,6 +748,22 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     return v.estado === 'con_grupo' || v.estado === 'sin_grupo' || v.estado === 'antigua' ? v.id : null
   }
 
+  // Un referente que no trae un documento (la TARJETA de un archivo que un
+  // cliente adoptó como documento activo) se resuelve a su documento canónico
+  // con evidencia del servidor; sin uno verificable, el turno sigue sin
+  // documento activo (lib/chat/referenteDocumento.ts → documentoRepresentado).
+  if (referente && supabaseUser && conversacionIdSolicitada && !esDocumentoFormal(referente.texto)) {
+    const conversacion = await conversacionPropia()
+    const representado = conversacion ? await documentoRepresentado(supabaseUser, conversacion, referente.id) : null
+    if (representado?.tipo === 'canonico') {
+      console.log(`[REFERENTE] tarjeta de archivo como referente: se usa su documento canónico (via=${representado.via})`)
+      referente = representado.referente
+    } else if (representado?.tipo === 'sin_documento') {
+      console.log('[REFERENTE] tarjeta de archivo como referente sin documento canónico verificable: el turno sigue sin documento activo')
+      referente = null
+    }
+  }
+
   // Validación del referente contra su copia canónica (mensajes_chat, con
   // RLS), en paralelo.
   // Fuentes del acervo de la fila canónica del referente (misma lectura).
@@ -825,6 +841,27 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   let estadoReferenteDecidido: Awaited<typeof estadoReferentePromise> = null
   const vincularResultado = (vinculo: VinculoDocumental) => {
     if (estadoReferenteDecidido === 'valido') diferirVinculoAlTurno(typeof conversacionId === 'string' ? conversacionId : null, vinculo)
+  }
+  // ARCHIVO DE UNA VERSIÓN de planeación (Word o PDF; original, generado o
+  // reutilizado): una representación de su documento canónico, nunca un
+  // documento propio. Si el referente válido del turno ES esa versión (su
+  // identidad canónica, o la versión mostrada que el servidor ya cotejó), el
+  // archivo se declara derivado de él con el contrato de siempre
+  // (documentoOrigenId + [[DERIVADO_DE]]) y el documento activo no cambia. Si no
+  // lo es (pedida por nombre, otra versión, sin documento activo), no se asocia.
+  const respuestaArchivoDeVersion = async (archivo: Awaited<ReturnType<typeof obtenerArchivoDeVersion>>, versionId: string, mostradaEnReferente = false): Promise<Response> => {
+    let derivado = ''
+    if (referente && archivo.tipo === 'archivo') {
+      const estado = await estadoReferentePromise
+      const identidad = estado === 'valido' && !mostradaEnReferente ? await identidadDelActivo() : null
+      if (estado === 'valido' && (mostradaEnReferente || (resueltaComoPlaneacion(identidad) && identidad.versionId === versionId))) {
+        estadoReferenteDecidido = estado
+        vincularResultado({ documentoOrigenId: referente.id })
+        derivado = marcadorDerivadoDe(referente.id)
+      }
+    }
+    console.log(`[ARCHIVO_VERSION] representación de la versión: ${derivado ? 'derivada del documento activo' : 'sin asociar al documento activo'}`)
+    return respuestaTexto(`${respuestaArchivoVersion(archivo)}\n${MARCADOR_DOCUMENTO_RECUPERADO}${derivado}`)
   }
 
   // Planeación GUARDADA mostrada en esta conversación (Hito 2): su texto
@@ -926,7 +963,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
         // se genera una sola vez desde su snapshot canónico. Sin IA.
         const archivo = await obtenerArchivoDeVersion(dependenciasArchivoVersion(supabaseRAG), { sb: supabaseUser, docenteId: userId, versionId: consultada.id, formato: formatoOriginal, zonaHoraria: zonaHoraria ?? null })
         console.log(`[PLANEACION_CONSULTA] ${formatoOriginal} de la versión ${consultada.numero}: ${archivo.tipo}${archivo.tipo === 'archivo' ? (archivo.generado ? ' (generado)' : ' (original)') : ''} — sin IA`)
-        return respuestaTexto(`${respuestaArchivoVersion(archivo)}\n${MARCADOR_DOCUMENTO_RECUPERADO}`)
+        return respuestaArchivoDeVersion(archivo, consultada.id)
       }
     }
   }
@@ -965,7 +1002,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       if (resuelta?.tipo === 'version') {
         const archivo = await obtenerArchivoDeVersion(dependenciasArchivoVersion(supabaseRAG), { sb: supabaseUser, docenteId: userId, versionId: resuelta.version.id, formato: formatoOriginal, zonaHoraria: zonaHoraria ?? null })
         console.log(`[PLANEACION_ARCHIVO] ${formatoOriginal} de la versión ${resuelta.version.numero}: ${archivo.tipo}${archivo.tipo === 'archivo' ? (archivo.generado ? ' (generado)' : ' (original)') : ''} — sin IA`)
-        return respuestaTexto(`${respuestaArchivoVersion(archivo)}\n${MARCADOR_DOCUMENTO_RECUPERADO}`)
+        return respuestaArchivoDeVersion(archivo, resuelta.version.id)
       }
     }
   }
@@ -2741,7 +2778,7 @@ ${partes.claves}` : partes.reactivos
           if (nombrada.operacion === 'entrega') {
             const archivo = await obtenerArchivoDeVersion(dependenciasArchivoVersion(supabaseRAG), { sb: supabaseUser, docenteId: userId, versionId: vigente.versionId, formato: formato ?? 'word', zonaHoraria: zonaHoraria ?? null })
             console.log(`[PLANEACION_CONSULTA] ${formato ?? 'word'} de la versión ${vigente.numero}: ${archivo.tipo} — planeación nombrada, sin IA`)
-            return respuestaTexto(`${respuestaArchivoVersion(archivo)}\n${MARCADOR_DOCUMENTO_RECUPERADO}`)
+            return respuestaArchivoDeVersion(archivo, vigente.versionId)
           }
           // Recurso independiente: la versión guardada es solo su fuente.
           mensajeConDocumento = `${String(mensaje ?? '')}\n\n[Documento base indicado por el docente (versión ${vigente.numero} guardada de «${vigente.nombre}», solo como fuente; no se modifica):]\n${vigente.contenido}`
@@ -2820,7 +2857,7 @@ ${partes.claves}` : partes.reactivos
             if (entrega) {
               const archivo = await obtenerArchivoDeVersion(dependenciasArchivoVersion(supabaseRAG), { sb: supabaseUser, docenteId: userId, versionId: identidadReferente.versionId, formato: formato ?? 'word', zonaHoraria: zonaHoraria ?? null })
               console.log(`[PLANEACION_CONSULTA] ${formato ?? 'word'} de la versión ${identidadReferente.numero}: ${archivo.tipo} — identidad ${identidadReferente.estado}, sin IA`)
-              return respuestaTexto(`${respuestaArchivoVersion(archivo)}\n${MARCADOR_DOCUMENTO_RECUPERADO}`)
+              return respuestaArchivoDeVersion(archivo, identidadReferente.versionId)
             }
             if (modifica) {
               if (!identidadReferente.vigente) return respuestaTexto(mensajeVersionNoVigente(identidadReferente))
@@ -2837,7 +2874,7 @@ ${partes.claves}` : partes.reactivos
             if (entrega && mostrada) {
               const archivo = await obtenerArchivoDeVersion(dependenciasArchivoVersion(supabaseRAG), { sb: supabaseUser, docenteId: userId, versionId: consultada!.id, formato: formato ?? 'word', zonaHoraria: zonaHoraria ?? null })
               console.log(`[PLANEACION_CONSULTA] ${formato ?? 'word'} de la versión ${consultada!.numero}: ${archivo.tipo} — decidido por Nivel0, sin IA`)
-              return respuestaTexto(`${respuestaArchivoVersion(archivo)}\n${MARCADOR_DOCUMENTO_RECUPERADO}`)
+              return respuestaArchivoDeVersion(archivo, consultada!.id, true)
             }
             if (modifica) resolucion = mostrada
               ? await ajusteDesdeConsultada(supabaseUser, sesion.grupo_activo_id, conversacionAjuste, consultada!.planeacion_id, instruccion)

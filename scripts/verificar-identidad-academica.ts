@@ -47,7 +47,9 @@ const MIGRACION = readFileSync(join(RAIZ, 'supabase/migrations/20261231000005_id
 }
 const cerrarBase = () => { psql(`${SERVIDOR}/postgres`, `drop database if exists ${BASE_SQL} with (force);`) }
 const DEF = MIGRACION.slice(MIGRACION.indexOf('create or replace function public.completar_turno_chat'))
-const CLAVES_CONTENIDO = [...(DEF.match(/jsonb_object_keys\(p_contenido\) k where k not in \(([^)]*)\)/)?.[1] ?? '').matchAll(/'([A-Za-z]+)'/g)].map((m) => m[1])
+const clavesDe = (def: string) => [...(def.match(/jsonb_object_keys\(p_contenido\) k where k not in \(([^)]*)\)/)?.[1] ?? '').matchAll(/'([A-Za-z]+)'/g)].map((m) => m[1])
+// La lista cerrada vigente: la de la 0005 ampliada por la 0007 (planeacionVersion).
+const CLAVES_CONTENIDO = [...new Set([...clavesDe(DEF), ...clavesDe(readFileSync(join(RAIZ, 'supabase/migrations/20261231000007_vinculo_planeacion_mensaje.sql'), 'utf8'))])]
 const sqlVale = (fn: string, valor: unknown) => psql(`${SERVIDOR}/${BASE_SQL}`, `select coalesce(public.${fn}('${JSON.stringify(valor).replace(/'/g, "''")}'::jsonb)::text, 'NULL');`).stdout.trim() === 'true'
 
 const USUARIO = '00000000-0000-4000-8000-00000000000a'
@@ -83,6 +85,8 @@ let rechazarDestino = false
 let completados: Record<string, unknown>[] = []
 // Fragmentos que devuelve buscar_acervo (vacío salvo en la planeación real, §5).
 let filasAcervo: unknown[] = []
+// Archivos registrados por el servidor para una versión (archivos_generados.version_id).
+let archivosVersion: Record<string, string> = {}
 const clasif = (o: Record<string, unknown>) => JSON.stringify({ nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, ...o })
 function contenidoAceptado(c: Record<string, unknown> | null): boolean {
   if (!c) return true
@@ -103,7 +107,7 @@ const usuario = (id: string, texto: string) => mensajes.push({ id: `${CONV}:${id
 // Planeaciones guardadas y referencia de la conversación (§6; vacías por omisión).
 let planeacionActiva: unknown = null
 let tablasPlaneacion: Record<'planeaciones' | 'planeacion_versiones', Record<string, unknown>[]> = { planeaciones: [], planeacion_versiones: [] }
-const reiniciar = () => { reloj = 0; turnos = []; mensajes = []; subidos = []; siguienteTurno = 0; planeacionActiva = null; tablasPlaneacion = { planeaciones: [], planeacion_versiones: [] } }
+const reiniciar = () => { reloj = 0; turnos = []; mensajes = []; subidos = []; siguienteTurno = 0; planeacionActiva = null; tablasPlaneacion = { planeaciones: [], planeacion_versiones: [] }; archivosVersion = {} }
 
 globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof entrada === 'string' ? entrada : entrada instanceof URL ? entrada.href : entrada.url
@@ -173,9 +177,11 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
         const pl = tablasPlaneacion.planeaciones.find((x) => x.id === args.p_planeacion_id)
         if (!pl || pl.version !== args.p_version_base) return json({ estado: 'conflicto', numero: pl?.version })
         const numero = Number(pl.version) + 1
-        tablasPlaneacion.planeacion_versiones.push({ id: `version-${numero}`, planeacion_id: pl.id, docente_id: USUARIO, grupo_id: pl.grupo_id, numero, origen: 'modificacion', borrador_clave: args.p_borrador_clave, contenido: args.p_contenido, estructura: args.p_estructura, trazabilidad_curricular: args.p_trazabilidad, hoja_id: null })
+        // Identificador con la forma real (uuid): el vínculo de la 0007 lo valida.
+        const idVersion = `00000000-0000-4000-8000-${String(900 + numero).padStart(12, '0')}`
+        tablasPlaneacion.planeacion_versiones.push({ id: idVersion, planeacion_id: pl.id, docente_id: USUARIO, grupo_id: pl.grupo_id, numero, origen: 'modificacion', borrador_clave: args.p_borrador_clave, contenido: args.p_contenido, estructura: args.p_estructura, trazabilidad_curricular: args.p_trazabilidad, hoja_id: null })
         pl.version = numero
-        return json({ estado: 'publicada', numero, version_id: `version-${numero}`, hoja: { estado: 'sin_hoja', id: null } })
+        return json({ estado: 'publicada', numero, version_id: idVersion, hoja: { estado: 'sin_hoja', id: null } })
       }
       if (tabla === 'sellar_procedencia_version') return json((await servidorDeSellado(() => tablasPlaneacion.planeacion_versiones).servidor.rpc('sellar_procedencia_version', args as never)).data)
       if (tabla === 'fallar_turno_chat') { const t = turnos.find((x) => x.id === args.p_turno_id); if (t) t.estado = 'failed'; return json({ resultado: 'fallido' }) }
@@ -206,11 +212,15 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
         const desde = Number(u.searchParams.get('offset') ?? 0)
         return json(orden.slice(desde, desde + Number(u.searchParams.get('limit') ?? orden.length)))
       }
+      const vinculoVersion = u.searchParams.get('contenido->planeacionVersion->>versionId')?.replace(/^eq\./, '')
+      if (vinculoVersion) return json(orden.filter((x) => (x.contenido.planeacionVersion as { versionId?: string } | undefined)?.versionId === vinculoVersion).reverse().slice(0, 1))
       if (u.searchParams.get('order')?.startsWith('creado_en.desc')) { const rol = eq('rol'); return json(orden.filter((x) => !rol || x.rol === rol).reverse().slice(0, Number(u.searchParams.get('limit') ?? 3))) }
       const id = eq('id')
       const porId = id ? mensajes.find((x) => x.id === id) : undefined
       return json(objeto ? porId ?? null : porId ? [porId] : [])
     }
+    if (tabla === 'archivos_generados' && u.searchParams.get('id')?.startsWith('in.')) return json(u.searchParams.get('id')!.slice(4, -1).split(',').flatMap((id) => (archivosVersion[id] ? [{ version_id: archivosVersion[id] }] : [])))
+    if (tabla === 'archivos_generados' && eq('id') && archivosVersion[eq('id')!]) { const f = { id: eq('id'), docente_id: USUARIO, bucket: 'documentos-generados-ia', ruta: `${USUARIO}/planeacion-v2.docx`, nombre: 'PLANEACION_DIDACTICA_version_2.docx', estado: 'activo', clase: 'conservar' }; return json(objeto ? f : [f]) }
     if (tabla === 'archivos_generados') { const f = { id: 'archivo', clase: 'conservar', estado: 'activo' }; return json(objeto ? f : [f]) }
     if (tabla === 'perfiles_docentes') { const f = { id: USUARIO, nombre: 'Docente Prueba', escuela: 'Escuela Prueba', niveles: ['primaria'], nivel: 'primaria', grado: '3', grupo: 'A' }; return json(objeto ? f : [f]) }
     return json(objeto ? null : [])
@@ -725,6 +735,81 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     // Pedido inequívoco de archivo: se atiende antes de Nivel0 (el doble no modela su grupo; basta que no llame a la IA ni ajuste).
     const descargaSinIA = llamadas.length === 0 && !registro.some((l) => l.includes('[PLANEACION_AJUSTE]')) && !descarga.guardado?.texto.includes(SESION_2_NUEVA)
     verificar(aprobacionSinIA && descargaSinIA && porIdentidadLlamadas === 2, `7l. Sin llamadas nuevas: aprobar y descargar siguen sin IA; un ajuste que ya pasaba por Nivel0 conserva sus 2 llamadas (aprobación=${aprobacionSinIA} descarga=${descargaSinIA} identidad=${porIdentidadLlamadas})`)
+
+    // ---------- 8. Continuidad tras publicar: consultar, descargar y modificar la versión 2 ----------
+    // Un archivo descargable es una representación de su documento canónico: la
+    // entrega del Word de la versión 2 nunca sustituye a la versión 2 como referente.
+    const SESION_3 = 'Simulamos la rotación de la Tierra con una lámpara y un globo terráqueo.'
+    const SESION_3_NUEVA = 'Representamos la rotación de la Tierra con un teatro de sombras por equipos.'
+    sembrarVersion1()
+    nivel0 = [MODIFICA({ intencion_fuentes: ['conservar'] })]
+    generado = `${BASE.replace(SESION_2, SESION_2_NUEVA)}\n\n${RESUMEN}`
+    await enviar(INSTRUCCION, { id: 'contexto-version-1', texto: vista })
+    nivel0 = []
+    const publicacion = await enviar('Apruébala', null)
+    const v2Fila = tablasPlaneacion.planeacion_versiones.find((v) => v.numero === 2)!
+    const idPublicacion = publicacion.guardado!.id.slice(CONV.length + 1)
+    const P = { id: idPublicacion, texto: String(publicacion.guardado!.contenido.contenidoDocumento ?? '') }
+    const v2Intacta = () => tablasPlaneacion.planeacion_versiones.length === 2 && tablasPlaneacion.planeaciones[0].version === 2 && String(v2Fila.contenido).includes(SESION_2_NUEVA) && v1Intacta2()
+    const v1Original = JSON.stringify(tablasPlaneacion.planeacion_versiones[0])
+    const v1Intacta2 = () => JSON.stringify(tablasPlaneacion.planeacion_versiones[0]) === v1Original
+    verificar(!!v2Fila && P.texto === String(v2Fila.contenido) && (publicacion.guardado!.contenido.planeacionVersion as { versionId?: string } | undefined)?.versionId === v2Fila.id,
+      '8a. Publicación de la versión 2: su mensaje lleva el texto canónico y el vínculo de la 0007')
+    nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'consulta' })]
+    generado = 'La sesión 2 se desarrolla en equipos con dos misiones.'
+    await enviar('Desglósame la sesión 2 sin modificar la planeación.', P)
+    verificar(registro.some((l) => l.includes('[PLANEACION_CONSULTA] consulta sobre la versión 2')) && v2Intacta(), '8b. Consultar la versión 2: sobre su texto canónico, sin escrituras')
+    // Word ya ligado a la versión (archivo reutilizado; el generado sigue el mismo contrato).
+    const ARCH_V2 = '00000000-0000-4000-8000-0000000000f7'
+    archivosVersion[ARCH_V2] = String(v2Fila.id)
+    v2Fila.documento_word_archivo_id = ARCH_V2
+    nivel0 = [ENTREGA_WORD]
+    const descargaV2 = await enviar('Entrégame la planeación actualizada en Word.', P)
+    const idDescarga = descargaV2.guardado!.id.slice(CONV.length + 1)
+    verificar(descargaV2.crudo.includes(`[[DERIVADO_DE:${P.id}]]`) && descargaV2.guardado!.contenido.documentoOrigenId === P.id && !('contenidoDocumento' in descargaV2.guardado!.contenido) && llamadas.filter((c) => c.stream).length === 0 && v2Intacta(),
+      '8c. Descargar el Word de la versión 2: el archivo se declara DERIVADO de su documento (documentoOrigenId + [[DERIVADO_DE]]), sin redacción de IA ni versión nueva')
+    const ARCH_PDF = '00000000-0000-4000-8000-0000000000f8'
+    archivosVersion[ARCH_PDF] = String(v2Fila.id)
+    v2Fila.documento_pdf_archivo_id = ARCH_PDF
+    nivel0 = [clasif({ intencion_principal: 'entregar_documento_activo', nivel_ejecucion: 1, requiere_ia: false, relacion_documento_activo: 'entrega', formato_documento_activo: 'pdf' })]
+    const pdfV2 = await enviar('Ahora dámela en PDF.', P)
+    verificar(pdfV2.crudo.includes(`[[DERIVADO_DE:${P.id}]]`) && pdfV2.guardado?.contenido.documentoOrigenId === P.id && llamadas.filter((c) => c.stream).length === 0, '8c2. El PDF de la versión 2 sigue el MISMO contrato que el Word (derivado del documento, sin IA)')
+    const modificarSesion3 = async (referente: { id: string; texto: string } | null) => {
+      nivel0 = [MODIFICA({ intencion_fuentes: ['conservar'] })]
+      generado = `${String(v2Fila.contenido).replace(SESION_3, SESION_3_NUEVA)}\n\n${RESUMEN}`
+      const r = await enviar('Modifica únicamente la sesión 3 para que sea más creativa. Conserva intactas las demás sesiones y las fuentes oficiales.', referente)
+      const ajustes = ((planeacionActiva as { ajustes?: { versionBase?: number }[] } | null)?.ajustes ?? [])
+      return { r, sobreV2: registro.some((l) => l.includes('[PLANEACION_AJUSTE]') && l.includes('versión 2')) && ajustes.some((a) => a.versionBase === 2), sinDocumento: r.crudo.includes('No encuentro el contenido de ese documento'), via: registro.find((l) => l.includes('tarjeta de archivo como referente')) ?? '-' }
+    }
+    const tras = await modificarSesion3(P)
+    verificar(tras.sobreV2 && !tras.sinDocumento && !!tras.r.guardado?.texto.includes(SESION_3_NUEVA) && v2Intacta(), '8d. Modificar tras la descarga (el documento activo sigue siendo la versión 2): borrador de ajuste sobre la versión 2; la versión publicada queda intacta')
+    const contaminado = await modificarSesion3({ id: idDescarga, texto: 'Aquí está el Word de la versión 2.' })
+    verificar(contaminado.sobreV2 && !contaminado.sinDocumento && /via=origen/.test(contaminado.via), `8e. Cliente contaminado (envía la tarjeta del Word como referente): se recupera la versión 2 por el origen declarado del archivo (${contaminado.via})`)
+    // Descarga anterior a esta corrección (21:36): sin documentoOrigenId; su archivo está registrado para la versión 2.
+    const LEGADO = 'turno-00000000-0000-4000-8000-0000000000e2'
+    const marcadorArchivo = (archivoId: string) => `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify({ tipo: 'word', nombre: 'PLANEACION.docx', url: 'https://prueba/a.docx', archivoId, tipoDocumento: 'planeacion' }), 'utf-8').toString('base64')}]]`
+    const tarjetaLegada = (id: string, archivoId: string) => {
+      const creado = ahora()
+      turnos.push({ id: id.slice(6), estado: 'completed', texto_crudo: `Aquí está el Word de la versión 2.\n${marcadorArchivo(archivoId)}`, creado_en: creado, mensaje_usuario_id: null, mensaje_asistente_id: `${CONV}:${id}` })
+      mensajes.push({ id: `${CONV}:${id}`, rol: 'asistente', texto: 'Aquí está el Word de la versión 2.', contenido: { archivo: { tipo: 'word', archivoId } }, creado_en: creado })
+    }
+    archivosVersion[ARCH_V2] = String(v2Fila.id)
+    tarjetaLegada(LEGADO, ARCH_V2)
+    const legado = await modificarSesion3({ id: LEGADO, texto: 'Aquí está el Word de la versión 2.' })
+    verificar(legado.sobreV2 && !legado.sinDocumento && /via=version/.test(legado.via), `8f. Descarga anterior sin vínculo: se recupera la versión 2 por el registro del servidor de su archivo y el vínculo canónico de la 0007 (${legado.via})`)
+    const SIN = 'turno-00000000-0000-4000-8000-0000000000e3'
+    tarjetaLegada(SIN, 'arch-desconocido')
+    nivel0 = [clasif({ intencion_principal: 'conversacion_general' })]
+    generado = 'Claro.'
+    const sinDoc = await enviar('¿Qué me recomiendas para la sesión 3?', { id: SIN, texto: 'Aquí está el Word de la versión 2.' })
+    verificar(registro.some((l) => l.includes('sin documento canónico verificable')) && !sinDoc.crudo.includes('No encuentro el contenido') && !registro.some((l) => l.startsWith('[NIVEL0] relacion_documento=')),
+      '8g. Tarjeta sin documento verificable: el turno sigue SIN documento activo (nunca la tarjeta como documento ni una asociación falsa)')
+    // Otro documento activo y la planeación pedida por nombre: el archivo no se asocia al activo.
+    documentoDelServidor('turno-00000000-0000-4000-8000-0000000000a8', ACT, {}, null)
+    nivel0 = [clasif({ intencion_principal: 'entregar_documento_activo', nivel_ejecucion: 1, requiere_ia: false, relacion_documento_activo: 'entrega', formato_documento_activo: 'word', documento_referido: { tipo: 'planeacion', nombre: 'Exploradores del sistema solar', ordinal: null, origen: 'guardada' } })]
+    const porNombre = await enviar('Dame en Word la planeación Exploradores del sistema solar.', { id: 'turno-00000000-0000-4000-8000-0000000000a8', texto: ACT })
+    verificar(registro.some((l) => l.includes('[ARCHIVO_VERSION] representación de la versión: sin asociar')) && !porNombre.crudo.includes('[[DERIVADO_DE:') && !('documentoOrigenId' in (porNombre.guardado?.contenido ?? {})),
+      '8h. Descarga por nombre con OTRO documento activo: el Word de la versión no se declara derivado del activo (sin asociaciones falsas)')
 
     // Contrato de la adaptación: conserva las intenciones del docente; el enrutamiento lo recalcula el servidor.
     const { clasificacionAjustePlaneacion } = await import('../lib/clasificadorNivel0')
