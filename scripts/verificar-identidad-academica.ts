@@ -188,6 +188,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     if (tabla === 'planeaciones' || tabla === 'planeacion_versiones') {
       const filas = tablasPlaneacion[tabla].filter((f) => [...u.searchParams].every(([c, v]) => !v.startsWith('eq.') || String(f[c]) === v.slice(3)))
       if (metodo === 'PATCH') { const cambios = JSON.parse(String(init?.body ?? '{}')); filas.forEach((f) => Object.assign(f, cambios)); return json(filas) }
+      if (metodo === 'HEAD') return new Response(null, { status: 200, headers: { 'content-range': `*/${filas.length}` } })
       const orden = u.searchParams.get('order')?.split('.')[0]
       const lista = orden ? [...filas].sort((a, b) => Number(a[orden] ?? 0) - Number(b[orden] ?? 0)) : filas
       return json(objeto ? lista[0] ?? null : lista)
@@ -577,12 +578,16 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const FI = fuente('intacta', [huella(BASE, 'Simulamos la rotación de la Tierra con una lámpara y un globo terráqueo.')])
     const FO = fuente('obsoleta', [huella(BASE, SESION_2)])
     const FR = fuente('consultada', [])
+    // La versión 1 sellada (y su referencia en la conversación), como al iniciar §6.
+    const sembrarVersion1 = () => {
     reiniciar(); grupo = { grado: '3', grupo: 'A' }
     tablasPlaneacion.planeaciones.push({ id: PL, docente_id: USUARIO, grupo_id: GRUPO, ciclo_escolar_id: CICLO, nombre: 'Exploradores del sistema solar', proposito: null, fecha_inicio: '2027-01-11', fecha_fin: '2027-01-13', estado: 'publicada', version: 1, creado_en: '2026-12-20T00:00:00Z', actualizado_en: '2026-12-20T00:00:00Z' })
     tablasPlaneacion.planeacion_versiones.push({ id: 'version-1', planeacion_id: PL, docente_id: USUARIO, grupo_id: GRUPO, numero: 1, origen: 'aprobacion', borrador_clave: `msg:${CONV}:turno-${TB}`, contenido: BASE,
       estructura: { planeacion: { nombre: 'Exploradores del sistema solar', proposito: null, fecha_inicio: '2027-01-11', fecha_fin: '2027-01-13', campo_formativo: 'Saberes y Pensamiento Científico' }, proyecto: { indicadores: ['Ubica la Tierra', 'Compara tamaños', 'Explica el día y la noche'], duracion_dias: 3 } }, trazabilidad_curricular: null, hoja_id: null, creada_en: '2026-12-20T00:00:00Z' })
     Object.assign(tablasPlaneacion.planeacion_versiones[tablasPlaneacion.planeacion_versiones.length - 1], { procedencia: { fuentes: [FI, FO, FR], calidad: { revision: 'no_realizada' } }, procedencia_huella: createHash('sha256').update(BASE, 'utf8').digest('hex') })
     planeacionActiva = { esquema: 'referencia-planeacion-v1', planeacionId: PL, numero: 1, opciones: [] }
+    }
+    sembrarVersion1()
     const sb = createClient('https://prueba.supabase.co', 'anon-prueba', { global: { headers: { Authorization: 'Bearer valido' } } })
     const deLaV1 = await procedenciaDeVersion(sb, USUARIO, { planeacionId: PL, numero: 1 })
     const urls = (fs: unknown[] | undefined) => (fs ?? []).map((f) => (f as { url: string }).url.split('/').pop()).sort().join(',')
@@ -622,6 +627,115 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const v1Sin = await procedenciaDeVersion(sb, USUARIO, { planeacionId: PL, numero: 1 })
     const v2Sin = await procedenciaDeVersion(sb, USUARIO, { planeacionId: PL, numero: 2 })
     verificar(JSON.stringify(v1Sin) === JSON.stringify(deLaV1) && JSON.stringify(v2Sin) === JSON.stringify(deLaV2), '6d. Sin los turnos de la conversación de origen, la versión 1 y la 2 presentan la misma procedencia sellada')
+
+    // ---------- 7. Intención sobre fuentes: de Nivel0 a la política, por la ruta real ----------
+    // El servidor ADAPTA la clasificación de Nivel0 para ejecutar el ajuste
+    // (clasificacionAjustePlaneacion) por la identidad del documento, la planeación
+    // nombrada y el linaje: la intención del docente sobre fuentes llega intacta a
+    // la política de recuperación. El mensaje dice «las fuentes oficiales» (lo que
+    // la regla léxica de respaldo tomaría como pedido de fuentes nuevas, 19:41).
+    const INSTRUCCION = 'Cambia la sesión 2 para que construyan maquetas del sistema solar en equipos. Conserva el propósito y las fuentes oficiales.'
+    const politica = () => registro.find((l) => l.startsWith('[FUENTES_POLITICA] fase=intencion')) ?? '-'
+    const busca = () => llamadas.some((c) => c.stream && JSON.stringify((c as { tools?: unknown }).tools ?? []).includes('web_search'))
+    const v1Intacta = () => tablasPlaneacion.planeacion_versiones.length === 1 && tablasPlaneacion.planeaciones[0].version === 1 && JSON.stringify(tablasPlaneacion.planeacion_versiones[0].procedencia) === JSON.stringify({ fuentes: [FI, FO, FR], calidad: { revision: 'no_realizada' } })
+    const MODIFICA = (o: Record<string, unknown>) => clasif({ intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', ...o })
+    // Ajuste por la identidad del documento mostrado (la versión 1 en la vista).
+    async function porIdentidad(intencion: string[] | undefined) {
+      sembrarVersion1()
+      nivel0 = [MODIFICA(intencion ? { intencion_fuentes: intencion } : {})]
+      generado = `${BASE.replace(SESION_2, SESION_2_NUEVA)}\n\n${RESUMEN}`
+      const r = await enviar(INSTRUCCION, { id: 'contexto-version-1', texto: vista })
+      return { r, politica: politica(), busca: busca(), calidad: extraerCalidad(turnos[turnos.length - 1]?.texto_crudo ?? '').calidad?.fuentes ?? null, ajuste: registro.some((l) => l.includes('[PLANEACION_AJUSTE]')) }
+    }
+    const conservar = await porIdentidad(['conservar'])
+    const porIdentidadLlamadas = llamadas.length
+    verificar(conservar.ajuste && /explicita=no/.test(conservar.politica) && /externa=no/.test(conservar.politica) && !conservar.busca && conservar.calidad === null && v1Intacta(),
+      `7a. «Conserva … las fuentes oficiales» (conservar): sin búsqueda nueva, sin aviso de calidad y la versión 1 intacta (${conservar.politica.replace('[FUENTES_POLITICA] ', '')})`)
+    const vacia = await porIdentidad(undefined)
+    verificar(vacia.ajuste && /explicita=no/.test(vacia.politica) && !vacia.busca && vacia.calidad === null, `7b. Intención vacía válida de Nivel0 (no habla de fuentes): no reactiva la regla léxica (${vacia.politica.replace('[FUENTES_POLITICA] ', '')})`)
+    const agrega = await porIdentidad(['conservar', 'agregar'])
+    verificar(agrega.ajuste && /explicita=si/.test(agrega.politica) && /externa=si/.test(agrega.politica) && agrega.busca && v1Intacta(),
+      `7c. Conservar y agregar: habilita la búsqueda (${agrega.politica.replace('[FUENTES_POLITICA] ', '')})`)
+    const verifica = await porIdentidad(['verificar'])
+    const buscaNueva = await porIdentidad(['buscar'])
+    verificar(/explicita=si/.test(verifica.politica) && verifica.busca && /explicita=si/.test(buscaNueva.politica) && buscaNueva.busca, '7d. Verificar y buscar fuentes conservan su camino (consulta oficial habilitada)')
+
+    // Ajuste de la planeación NOMBRADA (origen guardada) con OTRO documento activo:
+    // Nivel0 la nombra y el servidor resuelve su versión vigente.
+    sembrarVersion1()
+    documentoDelServidor('turno-00000000-0000-4000-8000-0000000000a7', ACT, {}, null)
+    nivel0 = [MODIFICA({ intencion_fuentes: ['conservar'], documento_referido: { tipo: 'planeacion', nombre: 'Exploradores del sistema solar', ordinal: null, origen: 'guardada' } })]
+    generado = `${BASE.replace(SESION_2, SESION_2_NUEVA)}\n\n${RESUMEN}`
+    await enviar(`En la planeación Exploradores del sistema solar: ${INSTRUCCION}`, { id: 'turno-00000000-0000-4000-8000-0000000000a7', texto: ACT })
+    verificar(registro.some((l) => l.includes('[PLANEACION_NOMBRADA] operacion=modifica')) && /explicita=no/.test(politica()) && !busca() && !extraerCalidad(turnos[turnos.length - 1]?.texto_crudo ?? '').calidad && v1Intacta(),
+      `7e. Planeación nombrada (el caso de las 19:41): la intención «conservar» sobrevive a la adaptación (${politica().replace('[FUENTES_POLITICA] ', '')})`)
+
+    // Ajuste por LINAJE: borrador derivado de la versión 1 (aprobación ← borrador), sin registrar como ajuste.
+    async function porLinaje(intencion: string[]) {
+      sembrarVersion1()
+      documentoDelServidor(`turno-${TB}`, 'Listo: guardé «Exploradores del sistema solar» como planeación aprobada.', { contenidoDocumento: BASE, archivo: {} }, null)
+      const DERIVADO = 'turno-00000000-0000-4000-8000-0000000000d1'
+      const textoDerivado = BASE.replace('Observamos imágenes del Sol y los planetas y comentamos lo que sabemos.', 'Observamos un video corto del Sol y los planetas y comentamos lo que sabemos.')
+      documentoDelServidor(DERIVADO, textoDerivado, { versionDe: `turno-${TB}`, documentoRaizId: `turno-${TB}` }, null)
+      nivel0 = [MODIFICA({ intencion_fuentes: intencion })]
+      generado = `${textoDerivado.replace(SESION_2, SESION_2_NUEVA)}\n\n${RESUMEN}`
+      await enviar(INSTRUCCION, { id: DERIVADO, texto: textoDerivado })
+      return { derivado: registro.some((l) => l.includes('[PLANEACION_AJUSTE] borrador derivado')), politica: politica(), busca: busca() }
+    }
+    const linajeConserva = await porLinaje(['conservar'])
+    const linajeAgrega = await porLinaje(['agregar'])
+    verificar(linajeConserva.derivado && /explicita=no/.test(linajeConserva.politica) && !linajeConserva.busca && linajeAgrega.derivado && /explicita=si/.test(linajeAgrega.politica) && linajeAgrega.busca && v1Intacta(),
+      `7f. Borrador derivado (linaje): conservar no busca; agregar sí (${linajeConserva.derivado ? linajeConserva.politica.replace('[FUENTES_POLITICA] ', '') : 'sin ruta de linaje'})`)
+
+    // Sin documento activo: la solicitud LIBRE de modificar una planeación guardada
+    // la interpreta el mismo Nivel0 (una sola llamada), con la versión vigente
+    // resuelta por el servidor como documento activo.
+    const LIBRE = `En la planeación Exploradores del sistema solar, cambia la sesión 2 para que construyan maquetas del sistema solar en equipos. Conserva el propósito y las fuentes oficiales.`
+    const PROPOSITO = 'Que las niñas y los niños ubiquen la Tierra en el sistema solar y expliquen el día y la noche.'
+    async function sinActivo(o: Record<string, unknown>) {
+      sembrarVersion1()
+      planeacionActiva = null
+      nivel0 = [clasif(o)]
+      generado = `${BASE.replace(SESION_2, SESION_2_NUEVA)}\n\n${RESUMEN}`
+      const r = await enviar(LIBRE, null)
+      const clasificaciones = llamadas.filter((c) => !c.stream)
+      const ajustes = ((planeacionActiva as { ajustes?: { versionBase?: number; planeacionId?: string }[] } | null)?.ajustes ?? [])
+      return { r, politica: politica(), busca: busca(), nivel0: clasificaciones.length, generaciones: llamadas.filter((c) => c.stream).length, describeVersion: clasificaciones.some((c) => JSON.stringify(c.system).includes('DOCUMENTO ACTIVO') && JSON.stringify(c.system).includes('PLANEACIÓN DIDÁCTICA')), ajustes, decidio: registro.find((l) => l.includes('solicitud sin documento activo')) ?? '-', calidad: extraerCalidad(turnos[turnos.length - 1]?.texto_crudo ?? '').calidad?.fuentes ?? null }
+    }
+    const libre = await sinActivo({ intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', intencion_fuentes: ['conservar'] })
+    verificar(libre.nivel0 === 1 && libre.generaciones === 1 && libre.describeVersion && /decidió modifica/.test(libre.decidio) && /explicita=no/.test(libre.politica) && !libre.busca && libre.calidad === null,
+      `7h. Sin documento activo: la solicitud libre pasa por el MISMO Nivel0 (1 clasificación + 1 generación, con la versión vigente como documento activo); «conservar» no busca (${libre.politica.replace('[FUENTES_POLITICA] ', '')})`)
+    verificar(libre.ajustes.length === 1 && libre.ajustes[0].versionBase === 1 && libre.ajustes[0].planeacionId === PL && !!libre.r.guardado?.texto.includes(SESION_2_NUEVA) && !!libre.r.guardado?.texto.includes(PROPOSITO) && v1Intacta(),
+      '7i. El borrador de ajuste queda registrado (versión base 1, su planeación), cambia la sesión 2, conserva el propósito pedido y la versión 1 publicada sigue intacta')
+    const libreAgrega = await sinActivo({ intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', intencion_fuentes: ['conservar', 'agregar'] })
+    const libreVerifica = await sinActivo({ intencion_principal: 'planeacion_generar', accion_planeacion_generar: 'ajustar', nivel_ejecucion: 4, intencion_fuentes: ['verificar'] })
+    verificar(/explicita=si/.test(libreAgrega.politica) && libreAgrega.busca && libreAgrega.ajustes.length === 1 && /explicita=si/.test(libreVerifica.politica) && libreVerifica.busca && libreVerifica.ajustes.length === 1,
+      '7j. Sin documento activo: agregar o verificar fuentes habilita la búsqueda (también si Nivel0 lo expresa como ajuste de planeación)')
+    const noModifica = await sinActivo({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'consulta' })
+    verificar(noModifica.nivel0 === 1 && /conversacion_general \(sin ajuste\)/.test(noModifica.decidio) && noModifica.ajustes.length === 0 && !registro.some((l) => l.includes('[PLANEACION_AJUSTE] ajuste de la versión')) && v1Intacta(),
+      '7k. Si Nivel0 no lo interpreta como modificación, no hay ajuste ni registro: decide la interpretación, no el verbo')
+
+    // Operaciones deterministas protegidas: aprobar el ajuste y descargar la planeación siguen sin IA.
+    await sinActivo({ intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', intencion_fuentes: ['conservar'] })
+    nivel0 = []
+    await enviar('Apruébala', null)
+    const aprobacionSinIA = llamadas.length === 0 && tablasPlaneacion.planeacion_versiones.some((v) => v.numero === 2 && String(v.contenido).includes(SESION_2_NUEVA))
+    sembrarVersion1()
+    const descarga = await enviar('Dame en PDF la planeación Exploradores del sistema solar', null)
+    // Pedido inequívoco de archivo: se atiende antes de Nivel0 (el doble no modela su grupo; basta que no llame a la IA ni ajuste).
+    const descargaSinIA = llamadas.length === 0 && !registro.some((l) => l.includes('[PLANEACION_AJUSTE]')) && !descarga.guardado?.texto.includes(SESION_2_NUEVA)
+    verificar(aprobacionSinIA && descargaSinIA && porIdentidadLlamadas === 2, `7l. Sin llamadas nuevas: aprobar y descargar siguen sin IA; un ajuste que ya pasaba por Nivel0 conserva sus 2 llamadas (aprobación=${aprobacionSinIA} descarga=${descargaSinIA} identidad=${porIdentidadLlamadas})`)
+
+    // Contrato de la adaptación: conserva las intenciones del docente; el enrutamiento lo recalcula el servidor.
+    const { clasificacionAjustePlaneacion } = await import('../lib/clasificadorNivel0')
+    const deNivel0 = JSON.parse(MODIFICA({ intencion_fuentes: ['conservar'], requiere_consulta_oficial: true, solicita_documento: true, perfil_contenido: { tipos: ['planeacion'], riesgo: 'medio' }, documento_referido: { tipo: 'planeacion', nombre: 'X', ordinal: null, origen: 'guardada' }, version_objetivo: 'anterior', formato_documento_activo: 'pdf', consulta_normativa: true, alcance_edicion: { cambios: [] } }))
+    const adaptada = clasificacionAjustePlaneacion(deNivel0)
+    const sinNivel0 = clasificacionAjustePlaneacion()
+    const conFalla = clasificacionAjustePlaneacion({ ...deNivel0, fallo_tecnico: true })
+    verificar(JSON.stringify(adaptada.intencion_fuentes) === '["conservar"]' && adaptada.requiere_consulta_oficial && adaptada.solicita_documento === true && adaptada.perfil_contenido?.riesgo === 'medio'
+      && adaptada.intencion_principal === 'planeacion_generar' && adaptada.accion_planeacion_generar === 'ajustar' && adaptada.documento_referido === null && adaptada.version_objetivo === null && adaptada.formato_documento_activo === null && adaptada.consulta_normativa === false && adaptada.alcance_edicion === null && adaptada.relacion_documento_activo === null
+      && sinNivel0.intencion_fuentes === undefined && conFalla.intencion_fuentes === undefined,
+      '7g. Adaptación: conserva fuentes, consulta oficial, perfil y solicitud de documento; recalcula intención, documento referido, versión, formato, normativa y alcance; sin Nivel0 (o con falla técnica), la regla de respaldo de siempre')
   }
 
   cerrarBase()

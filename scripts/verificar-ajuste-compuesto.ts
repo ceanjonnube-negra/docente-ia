@@ -107,7 +107,7 @@ async function main() {
     verificar(ruta.includes('const origen = ajustePublicable(previoAjuste,') && ruta.includes('if (!origen) return respuestaTexto(MENSAJE_AJUSTE_SIN_IDENTIDAD)') && ruta.includes('mensajeConDocumento = continuacionAjuste.instruccion')
       && ruta.includes('referencia: { contenido: previo, estructura: estructuraDesdeResumen(resumenPrevio) }') && ruta.includes('formatoSolicitado: formatoAjuste'),
       '5d. Documento activo de un ajuste: identidad solo por metadata (si falta, no se continúa), el modelo recibe solo la instrucción y la metadata conserva el formato')
-    verificar(ruta.includes('if ((formatoDelAjuste || continuacionAjuste || ajusteDesdeEdicion) && !ajusteDelTurno) {'), '5e. Si el ajuste no se puede resolver, se dice (nunca cae en convertir el texto del cliente)')
+    verificar(ruta.includes('if ((formatoDelAjuste || continuacionAjuste || ajusteDesdeEdicion) && !ajusteDelTurno && !ajusteCandidato) {'), '5e. Si el ajuste no se puede resolver, se dice (nunca cae en convertir el texto del cliente)')
     verificar(ruta.includes('Este ajuste todavía no está guardado. Revísalo y, si está bien, dime «apruébala»') && !/etapa \d|etapa 4|en la etapa/i.test(ruta.slice(ruta.indexOf('Este ajuste todavía no está guardado'), ruta.indexOf('Este ajuste todavía no está guardado') + 250)),
       '5f. "Pásala a Word" de un ajuste no aprobado: pide aprobarlo, sin mencionar etapas técnicas')
   }

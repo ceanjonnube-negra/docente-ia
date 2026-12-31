@@ -195,7 +195,7 @@ async function main() {
   console.log('\n== 6. Ciclo de aprobación y continuidad')
   verificar(i('ajusteDesdeDerivado = referente!.id') > 0 && i('vincularResultado({ versionDe: ajusteDesdeDerivado })') > i('await registrarAjuste(supabaseUser!, ajusteDelTurno.conversacionId'), '6a. El ajuste se registra (huella) y continúa el linaje del borrador (versionDe declarado por el servidor)')
   const bloque = RUTA.slice(i("if (tipoReferente === 'derivada' && identidadReferente?.estado === 'derivada') {"), i("} else if (tipoReferente === 'borrador' && modifica) {"))
-  verificar(bloque.length > 0 && !/planeacion_versiones|publicarAjuste|aprobarAjuste\(/.test(bloque) && /clasificacionAjustePlaneacion\(\)/.test(bloque), '6b. La versión 1 no se toca antes de la aprobación: el borrador derivado solo produce un borrador de ajuste')
+  verificar(bloque.length > 0 && !/planeacion_versiones|publicarAjuste|aprobarAjuste\(/.test(bloque) && /clasificacionAjustePlaneacion\(c\)/.test(bloque), '6b. La versión 1 no se toca antes de la aprobación: el borrador derivado solo produce un borrador de ajuste')
   const tv2 = tablasBase()
   tv2.planeaciones[0].version = 2
   const contenidoV2 = caso.edicion1840

@@ -2161,6 +2161,11 @@ ${partes.claves}` : partes.reactivos
       // aclaración ya abierta); el detector de verbos queda para la vía
       // anterior y para los turnos sin documento activo.
       const decideNivel0 = !!referente && !esEdicionDocumento
+      // Solicitud LIBRE de modificar una planeación guardada sin documento activo:
+      // aquí solo se resuelve su IDENTIDAD (solo lectura; si hay que aclarar cuál,
+      // se pregunta sin IA). La instrucción la interpreta Nivel0 con esa versión
+      // vigente como documento activo, y el ajuste se ejecuta después.
+      let ajusteCandidato = null as { resolucion: Extract<ResolucionAjuste, { tipo: 'ajuste' }>; base: BaseAjuste } | null
       if (sesion.grupo_activo_id && !ordenAprobarPlaneacion) {
         const conversacionAjuste = await conversacionPropia()
         let resolucion: ResolucionAjuste | null = null
@@ -2170,7 +2175,10 @@ ${partes.claves}` : partes.reactivos
         } else if (ajusteDesdeEdicion) resolucion = await ajusteDesdeConsultada(supabaseUser, sesion.grupo_activo_id, conversacionAjuste, ajusteDesdeEdicion.planeacionId, ajusteDesdeEdicion.instruccion)
         else if (!esEdicionDocumento) {
           resolucion = await resolverAjustePendiente({ sb: supabaseUser, grupoId: sesion.grupo_activo_id, conversacionId: conversacionAjuste, mensaje: String(mensaje ?? ''), historial: historialMensajes, hoy: fechaISOHoy(zonaHoraria) })
-            ?? (!decideNivel0 && pideModificar(String(mensaje ?? '')) ? await resolverModificacionGuardada({ sb: supabaseUser, grupoId: sesion.grupo_activo_id, conversacionId: conversacionAjuste, historial: historialMensajes, mensaje: formatoDelAjuste ? sinPeticionDeFormato(String(mensaje ?? '')) : String(mensaje ?? ''), voz: channel === 'voice', zonaHoraria }) : null)
+          const libre = !resolucion && !decideNivel0 && pideModificar(String(mensaje ?? '')) ? await resolverModificacionGuardada({ sb: supabaseUser, grupoId: sesion.grupo_activo_id, conversacionId: conversacionAjuste, historial: historialMensajes, mensaje: formatoDelAjuste ? sinPeticionDeFormato(String(mensaje ?? '')) : String(mensaje ?? ''), voz: channel === 'voice', zonaHoraria }) : null
+          const baseLibre = libre?.tipo === 'ajuste' ? await baseVigente(supabaseUser, libre.planeacion) : null
+          if (libre?.tipo === 'ajuste' && baseLibre) ajusteCandidato = { resolucion: libre, base: baseLibre }
+          else resolucion = resolucion ?? libre
         }
         const r = await aplicarResolucionAjuste(resolucion, conversacionAjuste)
         if (r) return r
@@ -2178,7 +2186,7 @@ ${partes.claves}` : partes.reactivos
       // Solicitud compuesta o continuación de un ajuste que no se pudo
       // resolver (p. ej. sin grupo activo): se dice, nunca se cae en
       // convertir el texto del cliente ni en generar un archivo.
-      if ((formatoDelAjuste || continuacionAjuste || ajusteDesdeEdicion) && !ajusteDelTurno) {
+      if ((formatoDelAjuste || continuacionAjuste || ajusteDesdeEdicion) && !ajusteDelTurno && !ajusteCandidato) {
         return respuestaTexto(mensajeGrupoNoDisponible(sesion) ?? (continuacionAjuste || ajusteDesdeEdicion ? 'No pude preparar el ajuste de la planeación en este momento. Intenta de nuevo en unos segundos.' : 'No encontré esa planeación guardada en tu grupo activo. Dime su nombre como aparece en Planeación.'))
       }
 
@@ -2243,7 +2251,7 @@ ${partes.claves}` : partes.reactivos
       // fue esa pregunta; pedir otra versión, solo con una planeación en
       // contexto en esta conversación.
       const textoConsulta = consultaDesdeEdicion ?? (!esEdicionDocumento ? String(mensaje ?? '') : null)
-      let consultaPlaneacion = textoConsulta !== null && !ordenAprobarPlaneacion && !ajusteDelTurno ? detectarConsultaPlaneacion(textoConsulta, sesion.fecha_actual) : null
+      let consultaPlaneacion = textoConsulta !== null && !ordenAprobarPlaneacion && !ajusteDelTurno && !ajusteCandidato ? detectarConsultaPlaneacion(textoConsulta, sesion.fecha_actual) : null
       if (consultaPlaneacion?.tipo === 'seleccion' && !ultimaRespuestaEsPregunta(historialMensajes)) consultaPlaneacion = null
       if (consultaPlaneacion?.tipo === 'seleccion' || consultaPlaneacion?.tipo === 'version') {
         const referencia = await leerReferenciaPlaneacion(supabaseUser, await conversacionPropia())
@@ -2253,7 +2261,7 @@ ${partes.claves}` : partes.reactivos
       // Sin nombrarla ("Muéstrame la planeación", "Enséñamela"): la planeación
       // guardada de esta conversación (planeacion_activa), en su versión
       // vigente; con un ajuste realmente pendiente, se aclara. Sin IA.
-      if (!consultaPlaneacion && textoConsulta !== null && !ordenAprobarPlaneacion && !ajusteDelTurno && esConsultaDocumentoActual(textoConsulta)) {
+      if (!consultaPlaneacion && textoConsulta !== null && !ordenAprobarPlaneacion && !ajusteDelTurno && !ajusteCandidato && esConsultaDocumentoActual(textoConsulta)) {
         const contextual = await resolverConsultaContextual(supabaseUser, userId, await conversacionPropia(), historialMensajes)
         if (contextual?.tipo === 'aclaracion') return respuestaTexto(contextual.texto)
         if (contextual?.tipo === 'vigente') consultaPlaneacion = { tipo: 'version', version: 'vigente' }
@@ -2275,7 +2283,7 @@ ${partes.claves}` : partes.reactivos
       // Pregunta sobre el contenido de la planeación abierta (no es consulta
       // de planeaciones ni pide volver a mostrarla): el modelo recibe la
       // pregunta y el texto canónico de la versión, nunca el prompt de edición.
-      const preguntaContenido = !consultaPlaneacion && !ajusteDelTurno && !ordenAprobarPlaneacion ? preguntaSobreVersion : null
+      const preguntaContenido = !consultaPlaneacion && !ajusteDelTurno && !ajusteCandidato && !ordenAprobarPlaneacion ? preguntaSobreVersion : null
       if (preguntaContenido) {
         mensajeConDocumento = mensajeSobreVersion(preguntaContenido.pregunta, preguntaContenido.numero, preguntaContenido.contenido)
         console.log(`[PLANEACION_CONSULTA] pregunta sobre la versión ${preguntaContenido.numero} — sin clasificador`)
@@ -2285,7 +2293,7 @@ ${partes.claves}` : partes.reactivos
       // indica la cantidad, se resuelve sin clasificador (misma continuación
       // existente). Cualquier otra respuesta sigue el flujo normal.
       const continuacionAcademica = continuacionDeAclaracion(historialMensajes, esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) ?? '' : String(mensaje ?? ''))
-      const identidadContinuacion = continuacionAcademica?.operacion && !ajusteDelTurno && !ordenAprobarPlaneacion && !consultaPlaneacion && !preguntaContenido
+      const identidadContinuacion = continuacionAcademica?.operacion && !ajusteDelTurno && !ajusteCandidato && !ordenAprobarPlaneacion && !consultaPlaneacion && !preguntaContenido
         ? identidadDeAclaracion(historialMensajes[historialMensajes.length - 1]?.content ?? '', sesion.alumnos_del_grupo_activo)
         : null
       // Consulta canónica inequívoca (total de alumnos, incidencias de un
@@ -2295,7 +2303,7 @@ ${partes.claves}` : partes.reactivos
       // Asistencia de la respuesta anterior (procedencia confirmada), solo si
       // es del grupo activo: base de las continuaciones («¿y el mes pasado?»).
       const referenteAsistencia = referenteAnterior?.tipo === 'asistencia' && referenteAnterior.grupoId === sesion.grupo_activo_id ? referenteAnterior : null
-      const consultaCanonica = !ajusteDelTurno && !ordenAprobarPlaneacion && !consultaPlaneacion && !preguntaContenido && !identidadContinuacion
+      const consultaCanonica = !ajusteDelTurno && !ajusteCandidato && !ordenAprobarPlaneacion && !consultaPlaneacion && !preguntaContenido && !identidadContinuacion
         ? detectarConsultaCanonica(String(mensaje ?? ''), {
             alumnos: sesion.alumnos_del_grupo_activo,
             grupoActivo: Boolean(sesion.grupo_activo_id) && !sesion.grupo_no_disponible,
@@ -2391,7 +2399,7 @@ ${partes.claves}` : partes.reactivos
               ? clasificacionContinuacionAcademica(identidadContinuacion)
               : consultaCanonica
                 ? clasificacionConsultaCanonica(consultaCanonica)
-                : await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), medirCliente(client, telemetriaUso, 'clasificacion'), cancelacion.señal, referente ? describirDocumento(referente.texto) : undefined, candidatoMencionado ? describirDocumento(candidatoMencionado.texto) : undefined)
+                : await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), medirCliente(client, telemetriaUso, 'clasificacion'), cancelacion.señal, referente ? describirDocumento(referente.texto) : ajusteCandidato ? describirDocumento(ajusteCandidato.base.contenido) : undefined, candidatoMencionado ? describirDocumento(candidatoMencionado.texto) : undefined)
       // RESOLUCIÓN CONTEXTUAL del referente (documento activo autorizado):
       // Nivel0 ya decidió la relación (regla 24, con la prioridad de la regla
       // 4); el servidor elige el EJECUTOR especializado del tipo de documento.
@@ -2688,6 +2696,30 @@ ${partes.claves}` : partes.reactivos
       // Planeación GUARDADA nombrada por el docente (prevalece sobre el
       // documento activo): ajuste de su versión vigente, su archivo original o
       // su texto canónico como base de un recurso nuevo. Nunca el activo.
+      // Solicitud libre sin documento activo (ajusteCandidato): lo decide Nivel0.
+      // Modificarla → su ajuste, con la clasificación semántica conservada;
+      // descargarla o usarla de base → los flujos de la planeación nombrada;
+      // cualquier otra cosa → lo que decidió Nivel0, sin documento activo.
+      if (ajusteCandidato && !ajusteDelTurno && !planeacionNombrada && !clasificacion.fallo_tecnico) {
+        const c = clasificacion
+        const p = ajusteCandidato.resolucion.planeacion
+        const rel = c.relacion_documento_activo
+        const operacion = c.intencion_principal === 'editar_documento_activo' || rel === 'modifica' || (c.intencion_principal === 'planeacion_generar' && c.accion_planeacion_generar === 'ajustar') ? 'modifica' as const
+          : c.intencion_principal === 'entregar_documento_activo' || rel === 'entrega' ? 'entrega' as const
+          : rel === 'deriva' ? 'deriva' as const : null
+        console.log(`[PLANEACION_AJUSTE] solicitud sin documento activo: Nivel0 decidió ${operacion ?? `${c.intencion_principal} (sin ajuste)`}`)
+        if (operacion === 'modifica') {
+          const pendiente = await aplicarResolucionAjuste(ajusteCandidato.resolucion, await conversacionPropia())
+          if (pendiente) return pendiente
+          if (!ajusteDelTurno) return respuestaTexto('No encontré esa planeación guardada en tu grupo activo. Dime su nombre como aparece en Planeación.')
+          clasificacion = clasificacionAjustePlaneacion(c)
+          ajustePorNivel0 = true
+        } else {
+          formatoDelAjuste = null
+          if (operacion) planeacionNombrada = { id: p.id, nombre: p.nombre, operacion, aviso: null }
+          else clasificacion = { ...c, relacion_documento_activo: null, ...(c.intencion_principal === 'editar_documento_activo' || c.intencion_principal === 'entregar_documento_activo' ? { intencion_principal: 'conversacion_general' as const } : {}) }
+        }
+      }
       if (planeacionNombrada && !clasificacion.fallo_tecnico && supabaseUser && userId && !ajusteDelTurno) {
         const nombrada = planeacionNombrada
         const noEncontrada = 'No encontré esa planeación guardada en tu grupo activo. Dime su nombre como aparece en Planeación.'
@@ -2701,7 +2733,7 @@ ${partes.claves}` : partes.reactivos
           const pendiente = await aplicarResolucionAjuste(await ajusteDesdeConsultada(supabaseUser, sesion.grupo_activo_id, conversacionAjuste, nombrada.id, String(mensaje ?? '')), conversacionAjuste)
           if (pendiente) return pendiente
           if (!ajusteDelTurno) return respuestaTexto(noEncontrada)
-          clasificacion = clasificacionAjustePlaneacion()
+          clasificacion = clasificacionAjustePlaneacion(clasificacion)
           ajustePorNivel0 = true
         } else {
           const vigente = await versionVigenteDelGrupo(supabaseUser, userId, sesion.grupo_activo_id, nombrada.id)
@@ -2758,7 +2790,7 @@ ${partes.claves}` : partes.reactivos
             await guardarReferenciaPlaneacion(supabaseUser, conversacionAjuste, { planeacionId: d.planeacionId, numero: d.numero, opciones: [] })
             mensajeConDocumento = String(mensaje ?? '')
             ajusteDesdeDerivado = referente!.id
-            clasificacion = clasificacionAjustePlaneacion()
+            clasificacion = clasificacionAjustePlaneacion(c)
             ajustePorNivel0 = true
             console.log(`[PLANEACION_AJUSTE] borrador derivado (${d.saltos} saltos): ajuste de la versión ${d.numero} que conserva sus cambios`)
           }
@@ -2815,7 +2847,7 @@ ${partes.claves}` : partes.reactivos
             pendiente = pendiente ?? await aplicarResolucionAjuste(resolucion, conversacionAjuste)
             if (pendiente) return pendiente
             if (!ajusteDelTurno) return respuestaTexto('No encontré esa planeación guardada en tu grupo activo. Dime su nombre como aparece en Planeación.')
-            clasificacion = clasificacionAjustePlaneacion()
+            clasificacion = clasificacionAjustePlaneacion(c)
             ajustePorNivel0 = true
           }
         } else if (tipoReferente === 'guardada' && c.relacion_documento_activo === 'consulta') {

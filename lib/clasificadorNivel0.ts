@@ -409,8 +409,19 @@ export function clasificacionContinuacionAcademica(d: { documentoObjetivo: 'fich
   };
 }
 
-export function clasificacionAjustePlaneacion(): ClasificacionNivel0 {
-  return { ...FALLBACK, intencion_principal: 'planeacion_generar', nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, accion_planeacion_generar: 'ajustar', datos_faltantes: [], nivel_confianza: 1 };
+// Cuando el servidor ADAPTA la clasificación de Nivel0 del turno para ejecutar
+// el ajuste (planeación nombrada, identidad o linaje del documento activo), se
+// conservan las intenciones del docente que Nivel0 interpretó y que siguen
+// valiendo en el ajuste: qué pide sobre fuentes, la consulta oficial, el perfil
+// del contenido y si pide un documento. El enrutamiento (intención, nivel,
+// relación, documento referido, versión, alcance, formato, consulta normativa)
+// lo recalcula el servidor. Sin Nivel0 (resolución determinista previa o falla
+// técnica) no hay intención que conservar: intencion_fuentes queda ausente y
+// rige la regla de respaldo de siempre (pideFuentesNuevas).
+export function clasificacionAjustePlaneacion(nivel0?: ClasificacionNivel0): ClasificacionNivel0 {
+  const ajuste: ClasificacionNivel0 = { ...FALLBACK, intencion_principal: 'planeacion_generar', nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, accion_planeacion_generar: 'ajustar', datos_faltantes: [], nivel_confianza: 1 };
+  if (!nivel0 || nivel0.fallo_tecnico) return ajuste;
+  return { ...ajuste, intencion_fuentes: nivel0.intencion_fuentes, requiere_consulta_oficial: nivel0.requiere_consulta_oficial === true, perfil_contenido: nivel0.perfil_contenido ?? null, solicita_documento: nivel0.solicita_documento === true };
 }
 
 // Pregunta sobre la planeación guardada abierta (decidirEdicionGuardada →

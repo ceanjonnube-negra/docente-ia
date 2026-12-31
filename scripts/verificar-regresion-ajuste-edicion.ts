@@ -119,7 +119,7 @@ async function main() {
       '7a. En la edición de una planeación guardada confirmada, el ajuste no depende de pideModificar')
     verificar(guardia.includes("else if (decision === 'nuevo') return respuestaTexto(") && guardia.includes("else if (decision === 'otro_tema' || (decision === 'archivo' && !formatoOriginal)) return respuestaTexto("),
       '7b. Documento nuevo u otro tema sobre la planeación abierta: se aclara, nunca se edita como documento convencional')
-    verificar(ruta.includes('if ((formatoDelAjuste || continuacionAjuste || ajusteDesdeEdicion) && !ajusteDelTurno) {') && ruta.includes('if (!sesion && (ajusteDesdeEdicion || continuacionAjuste || formatoDelAjuste)) {'),
+    verificar(ruta.includes('if ((formatoDelAjuste || continuacionAjuste || ajusteDesdeEdicion) && !ajusteDelTurno && !ajusteCandidato) {') && ruta.includes('if (!sesion && (ajusteDesdeEdicion || continuacionAjuste || formatoDelAjuste)) {'),
       '7c. Si el ajuste no se puede resolver con seguridad (sin grupo, sin sesión, fuera del grupo), se dice: no cae en la edición convencional')
     verificar(/ajusteDelTurno\s*\n?\s*\? clasificacionAjustePlaneacion\(\)/.test(ruta) && ruta.includes('mensajeConDocumento = resolucion.instruccion') && ruta.includes('registrarAjuste(supabaseUser!, ajusteDelTurno.conversacionId'),
       '7d. El ajuste usa una sola generación (sin clasificador), el modelo recibe solo la instrucción y la metadata se registra en el servidor')
