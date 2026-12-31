@@ -328,7 +328,9 @@ async function main() {
   const iModelo = ruta.indexOf('const sesion = (supabaseUser && userId)')
   verificar(iEntrada1 > 0 && iEntrada1 < iEntrada2 && iEntrada2 < iPipeline && iPipeline < iModelo, '6c. Entradas 1 (consultada) y 2 (pedido directo) antes del camino de archivos y del modelo: cero IA')
   verificar(/\$\{await archivoPedidoConAjuste\(aprobacionAjuste, \{ servidor: supabaseRAG, sb: supabaseUser, docenteId: userId/.test(ruta) && /versionId: r\.versionId,\n\s+formatoSolicitado: ajuste\.formatoSolicitado/.test(leer('lib/planeacion/aprobarAjuste.ts')), '6d. Entrada 3: el formato pedido con el ajuste se entrega al aprobar, de la versión publicada')
-  verificar((ruta.match(/obtenerArchivoDeVersion\(dependenciasArchivoVersion\(supabaseRAG\)/g) ?? []).length === 2, '6e. Las tres entradas usan el mismo orquestador con la ejecución confiable (service_role)')
+  // Toda entrega de archivo de versión (consultada, pedido directo, nombrada, identidad, mostrada) usa el mismo orquestador con la ejecución confiable.
+  const usosOrquestador = ruta.match(/obtenerArchivoDeVersion\(/g) ?? []
+  verificar(usosOrquestador.length >= 2 && usosOrquestador.length === (ruta.match(/obtenerArchivoDeVersion\(dependenciasArchivoVersion\(supabaseRAG\)/g) ?? []).length, '6e. Todas las entradas usan el mismo orquestador con la ejecución confiable (service_role)')
   {
     const e = escenario()
     const sin = await archivoPedidoConAjuste({ codigo: 'VERSION_PUBLICADA', numero: 4, versionId: 'v4', formatoSolicitado: null }, { servidor: e.srv.cliente, sb: clienteDocente(e.bd, A), docenteId: A, zonaHoraria: null })

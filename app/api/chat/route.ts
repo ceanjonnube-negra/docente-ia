@@ -81,7 +81,7 @@ import type { VersionSolicitada } from '@/lib/planeacion/detectarConsultaPlaneac
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
 import { instruccionComplementoOficial, lineaPoliticaFuentes, pideFuentesNuevas, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
-import { agruparClavesDelExamen, documentoRepresentado, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente, lectorDeNodos } from '@/lib/chat/referenteDocumento'
+import { agruparClavesDelExamen, documentoRepresentado, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, acotadaPorNivel0, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente, lectorDeNodos } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { LIMITES_INTEGRAL, cantidadDeElementos, lineasTrazaIntegral, ensamblarEdicion, textoDeVista, nombreNaturalDeUnidad, opcionPendienteDeAlcance, resolverReferencia, resumenDeElementos, type Unidad, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
@@ -1677,17 +1677,18 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // ambigüedad del respaldo sobre una operación que Nivel0 ya resolvió no
   // invalida la petición; una contradicción real (el valor anterior no está en
   // el documento) sí pide aclaración.
-  const leerModificacionesDelTurno = (texto: string, cambios: CambioSolicitado[], objetivo: { reactivo?: number | null }): LecturaModificaciones => {
+  const leerModificacionesDelTurno = (texto: string, cambios: CambioSolicitado[], objetivo: { reactivo?: number | null; formato?: string | null }): LecturaModificaciones => {
     const deNivel0 = modificacionesDeNivel0(String(mensaje ?? ''), texto, cambios)
     if (deNivel0 && 'contradiccion' in deNivel0) { console.log(`[DOCENTE] origen=nivel0 contradiccion=${deNivel0.contradiccion}`); return { ambigua: deNivel0.contradiccion } }
-    const respaldo = modificacionesDelMensaje(String(mensaje ?? ''), texto, objetivo)
+    // El respaldo no sustituye lo que Nivel0 ya decidió (formato de entrega; objetivo con su alcance).
+    const respaldo = acotadaPorNivel0(modificacionesDelMensaje(String(mensaje ?? ''), texto, { reactivo: objetivo.reactivo }), { cambios, formato: objetivo.formato ?? null })
     if (!deNivel0) return respaldo
     const extra = respaldo && 'modificaciones' in respaldo ? respaldo.modificaciones.filter((x) => !deNivel0.unidades.has(x.unidad)) : []
     console.log(`[DOCENTE] origen=nivel0 modificaciones=${deNivel0.modificaciones.length} respaldo=${respaldo ? ('ambigua' in respaldo ? `ambigua_ignorada:${respaldo.ambigua}` : `extra:${extra.length}`) : '-'}`)
     return { modificaciones: [...deNivel0.modificaciones, ...extra], verificar: respaldo && 'verificar' in respaldo ? respaldo.verificar : [] }
   }
-  const combinarConAnexo = (texto: string, plan: NonNullable<ReturnType<typeof diagnosticoDeAnexo>['plan']>, cambios: CambioSolicitado[]): { base: string; plan: typeof plan } | { respuesta: Response } => {
-    const l = leerModificacionesDelTurno(texto, cambios, {})
+  const combinarConAnexo = (texto: string, plan: NonNullable<ReturnType<typeof diagnosticoDeAnexo>['plan']>, cambios: CambioSolicitado[], formato: string | null): { base: string; plan: typeof plan } | { respuesta: Response } => {
+    const l = leerModificacionesDelTurno(texto, cambios, { formato })
     if (!l) return { base: texto, plan }
     if ('ambigua' in l) { console.log(`[DOCENTE] ruta=anexo modificaciones rechazadas=1 motivo=${l.ambigua}`); return { respuesta: respuestaTexto(MENSAJE_MODIFICACION_AMBIGUA) } }
     const parches = l.modificaciones.map((x) => x.parche)
@@ -2946,7 +2947,7 @@ ${partes.claves}` : partes.reactivos
           // antes de confirmar la ampliación: contradicción → documento vigente.
           const contradiccion = totalDeAmpliacion(referente.texto, pedidoAnexo.cantidad, clasificacion.alcance_edicion?.cambios ?? [], solicitudPuntajeDelTurno, String(mensaje ?? ''))
           if (contradiccion) { console.log(lineaEdicion(contradiccion)); return respuestaTexto(mensajeDeDecision(contradiccion, mapaDelDocumento(referente.texto)) ?? MENSAJE_ANEXO_NO_SEGURO) }
-          const combinada = combinarConAnexo(referente.texto, planAnexo, clasificacion.alcance_edicion?.cambios ?? [])
+          const combinada = combinarConAnexo(referente.texto, planAnexo, clasificacion.alcance_edicion?.cambios ?? [], clasificacion.formato_documento_activo ?? null)
           if ('respuesta' in combinada) return combinada.respuesta
           anexoDelTurno = { plan: combinada.plan, cantidad: pedidoAnexo.cantidad }
           mensajeConDocumento = construirPromptAnexo(combinada.base, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: pedidoAnexo.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, puntajeCanonico: planAnexo.puntaje ? lineaPuntajeDeAmpliacion(referente.texto, pedidoAnexo.cantidad, clasificacion.alcance_edicion?.cambios ?? [], solicitudPuntajeDelTurno, String(mensaje ?? '')) : null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })
@@ -2988,7 +2989,7 @@ ${partes.claves}` : partes.reactivos
           // mensaje): prevalecen sobre cualquier reparación automática; Nivel0
           // solo corrobora el destino. Ambigüedad real → aclaración indispensable.
           const reactivosNivel0 = [...new Set((clasificacion.alcance_edicion?.cambios ?? []).flatMap((c) => c.objetivo).map((id) => Number(id.match(/^R(\d+)/)?.[1])).filter((x) => Number.isInteger(x)))]
-          const lecturaMods = leerModificacionesDelTurno(referente.texto, clasificacion.alcance_edicion?.cambios ?? [], { reactivo: reactivosNivel0.length === 1 ? reactivosNivel0[0] : null })
+          const lecturaMods = leerModificacionesDelTurno(referente.texto, clasificacion.alcance_edicion?.cambios ?? [], { reactivo: reactivosNivel0.length === 1 ? reactivosNivel0[0] : null, formato: clasificacion.formato_documento_activo ?? null })
           if (lecturaMods && 'ambigua' in lecturaMods) { console.log(`[DOCENTE] modificaciones solicitadas=1 aplicadas=0 rechazadas=1 motivo=${lecturaMods.ambigua}`); return respuestaTexto(MENSAJE_MODIFICACION_AMBIGUA) }
           modificacionesDelTurno = lecturaMods?.modificaciones ?? []
           valoresPorVerificar = lecturaMods?.verificar ?? []
@@ -3017,7 +3018,7 @@ ${partes.claves}` : partes.reactivos
           const aviso = mensajeDeDecision(decision, mapaDelDocumento(referente.texto))
           if (aviso) return respuestaTexto(aviso)
           if (decision.via === 'anexo' && planAnexo) {
-            const combinada = combinarConAnexo(referente.texto, planAnexo, clasificacion.alcance_edicion?.cambios ?? [])
+            const combinada = combinarConAnexo(referente.texto, planAnexo, clasificacion.alcance_edicion?.cambios ?? [], clasificacion.formato_documento_activo ?? null)
             if ('respuesta' in combinada) return combinada.respuesta
             anexoDelTurno = { plan: combinada.plan, cantidad: decision.cantidad }
             mensajeConDocumento = construirPromptAnexo(combinada.base, String(mensaje ?? ''), { existentes: planAnexo.existentes, cantidad: decision.cantidad, modo: planAnexo.modo, tituloClaves: planAnexo.claves?.titulo ?? null, puntajeCanonico: planAnexo.puntaje ? lineaPuntajeDeAmpliacion(referente.texto, decision.cantidad, clasificacion.alcance_edicion?.cambios ?? [], solicitudPuntajeDelTurno, String(mensaje ?? '')) : null, tituloPuntaje: planAnexo.puntaje?.titulo ?? null })

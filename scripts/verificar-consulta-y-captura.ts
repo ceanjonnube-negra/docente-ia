@@ -57,12 +57,14 @@ verificar(c.intencion_principal === 'conversacion_general' && c.requiere_ia && c
 const ruta = leer('app/api/chat/route.ts')
 verificar(/decision === 'consulta' && !formatoOriginal\) \{\n\s+consultaDesdeEdicion = instruccion\n\s+preguntaSobreVersion = \{ pregunta: instruccion, numero: consultada\.numero, contenido: consultada\.contenido \}/.test(ruta),
   '1f. La pregunta se ata a la versión consultada por el servidor (su texto canónico, no el del cliente)')
-const iPregunta = ruta.indexOf('const preguntaContenido = !consultaPlaneacion && !ajusteDelTurno && !ordenAprobarPlaneacion ? preguntaSobreVersion : null')
-const iClasif = ruta.indexOf('const clasificacion = ajusteDelTurno', iPregunta)
+const iPregunta = ruta.indexOf('const preguntaContenido = !consultaPlaneacion && !ajusteDelTurno && !ajusteCandidato && !ordenAprobarPlaneacion ? preguntaSobreVersion : null')
+const iClasif = ruta.indexOf('const clasificacionDelTurno = edicionElegida', iPregunta)
 verificar(iPregunta > 0 && iClasif > iPregunta && /: preguntaContenido\n\s+\? clasificacionPreguntaPlaneacion\(\)\n\s+: identidadContinuacion\n\s+\? clasificacionContinuacionAcademica\(identidadContinuacion\)\n\s+: consultaCanonica\n\s+\? clasificacionConsultaCanonica\(consultaCanonica\)\n\s+: await clasificarNivel0\(/.test(ruta),
   '1g. Ajuste, aprobación y consultas de planeaciones conservan su prioridad; la pregunta evita el clasificador')
 const bloque = ruta.slice(iPregunta, iClasif)
-verificar(/mensajeConDocumento = preguntaContenido\.contenido\?\.trim\(\)/.test(bloque) && /no la reescribas ni la modifiques/.test(bloque) && !/construirPromptEdicion/.test(bloque),
+// El texto canónico y la instrucción de no reescribirla viven en mensajeSobreVersion (compartido con la consulta de Nivel0).
+const sobreVersion = ruta.slice(ruta.indexOf('function mensajeSobreVersion('), ruta.indexOf('\n}\n', ruta.indexOf('function mensajeSobreVersion(')))
+verificar(/mensajeConDocumento = mensajeSobreVersion\(preguntaContenido\.pregunta, preguntaContenido\.numero, preguntaContenido\.contenido\)/.test(bloque) && /no la reescribas completa ni la modifiques/.test(sobreVersion) && /contenido\?\.trim\(\)/.test(sobreVersion) && !/construirPromptEdicion/.test(bloque + sobreVersion),
   '1h. El modelo recibe la pregunta y el texto canónico de la versión, nunca el prompt de edición')
 const preguntas = ['¿Cuál es el producto final de esta planeación?', '¿Cuántas sesiones tiene?', 'Dime cuál es el propósito', '¿De qué trata?', '¿Puedes explicarme el cierre del día 2?', 'Explícame la evaluación']
 verificar(preguntas.every((t) => detectarConsultaPlaneacion(t, '2026-11-26') === null && !esConsultaDocumentoActual(t) && decidir(t) === 'consulta'),

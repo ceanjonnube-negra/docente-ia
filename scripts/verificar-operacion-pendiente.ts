@@ -18,6 +18,7 @@ process.env.OPENAI_API_KEY = 'prueba-sin-red'
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { clavesContenidoVigentes } from './apoyo-contrato-vigente'
 import { spawnSync } from 'node:child_process'
 
 let fallos = 0
@@ -43,8 +44,7 @@ const RAIZ = join(__dirname, '..')
 }
 const cerrarBase = () => { psql(`${SERVIDOR}/postgres`, `drop database if exists ${BASE_SQL} with (force);`) }
 // Lista cerrada de claves y exclusividad de completar_turno_chat (su definición vigente).
-const DEF_COMPLETAR = readFileSync(join(RAIZ, 'supabase/migrations/20261231000002_turnos_chat_aclaracion_documento.sql'), 'utf8')
-const CLAVES_CONTENIDO = [...(DEF_COMPLETAR.match(/jsonb_object_keys\(p_contenido\) k where k not in \(([^)]*)\)/)?.[1] ?? '').matchAll(/'([A-Za-z]+)'/g)].map((m) => m[1])
+const CLAVES_CONTENIDO = clavesContenidoVigentes(RAIZ)
 const sqlVale = (fn: string, valor: unknown) => psql(`${SERVIDOR}/${BASE_SQL}`, `select coalesce(public.${fn}('${JSON.stringify(valor).replace(/'/g, "''")}'::jsonb)::text, 'NULL');`).stdout.trim() === 'true'
 function contenidoAceptado(c: Record<string, unknown> | null): boolean {
   if (!c) return true

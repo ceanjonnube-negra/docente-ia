@@ -123,7 +123,9 @@ const motor = readFileSync('lib/asistente/motores/motorTextoClaude.ts', 'utf8')
 // La edición con formato es una operación con progreso (CASO 3, lib/chat/operacionChat.ts):
 // ya no usa el límite largo; FINALIZAR ARCHIVO y varias imágenes lo conservan.
 verificar(/formatoEntrega: esEdicionDocumento && formatoEntrega \? formatoEntrega : null/.test(motor) && /finalizarArchivo \|\| esVariasImagenes \? TIMEOUT_FETCH_DOCUMENTO_MS : TIMEOUT_FETCH_MS/.test(motor) && !/formatoEntrega \|\| esVariasImagenes/.test(motor), '6e. Motor: formatoEntrega solo viaja con una edición; su espera la gobierna el progreso del servidor (el límite largo queda para FINALIZAR ARCHIVO y varias imágenes)')
-verificar(/if \(msg && evento\.archivo\) \{[\s\S]{0,1600}this\.actualizarDocumentoActivo\(msg\.id, evento\.contenidoOriginal \?\? msg\.texto, evento\.archivo\)/.test(servicio), '6f. Éxito: el documento activo pasa al texto editado confirmado (marcador de contenido), en el mensaje nuevo')
+// El texto editado confirmado (contenidoOriginal) queda como contenido del mensaje nuevo y como documento activo;
+// una tarjeta sin contenido propio no lo sustituye (comportamiento en verificar-entrega-conversion §9).
+verificar(/if \(msg && evento\.archivo\) \{[\s\S]{0,2200}const conArchivo = \{ \.\.\.msg, archivo: evento\.archivo, archivos: evento\.archivos, \.\.\.\(evento\.contenidoOriginal \? \{ contenidoDocumento: evento\.contenidoOriginal \} : \{\}\) \}[\s\S]{0,1600}const documento = contenidoDocumentoDe\(conArchivo\)\s+if \(documento\) this\.actualizarDocumentoActivo\(msg\.id, documento, evento\.archivo\)/.test(servicio), '6f. Éxito: el documento activo pasa al texto editado confirmado (marcador de contenido), en el mensaje nuevo')
 
 const bloqueError = servicio.slice(servicio.indexOf("      case 'error': {"), servicio.indexOf('      case ', servicio.indexOf("      case 'error': {") + 10))
 verificar(bloqueError.length > 100 && !bloqueError.includes('documentoActivo') && bloqueError.includes('this.editandoDocumentoId = null'), '6g. Falla (error de red, del modelo o del archivo): el documento activo anterior se conserva intacto')
@@ -133,13 +135,11 @@ verificar(bloqueError.length > 100 && !bloqueError.includes('documentoActivo') &
 // ANTES de la rama del documento activo (comportamiento probado en
 // verificar-documento-nombrado 10a-10b); si no lo nombra pero no es
 // compatible, trabajaSobreDocumentoActivo lo excluye y va al servidor.
-const iNombrado = servicio.indexOf('private async atenderDocumentoNombrado(')
-const nombrado = servicio.slice(iNombrado, servicio.indexOf('\n  }\n', iNombrado))
 const iPuerta = servicio.indexOf('private trabajaSobreDocumentoActivo(limpio: string): boolean {')
 const puerta = servicio.slice(iPuerta, servicio.indexOf('\n  }\n', iPuerta))
 verificar(/!\(esEdicionConFormato\(limpio\) && !referenciaCompatibleConDocumento\(limpio, documento\.texto\)\)/.test(puerta)
-  && servicio.indexOf('await this.atenderDocumentoNombrado(limpio') !== -1 && servicio.indexOf('await this.atenderDocumentoNombrado(limpio') < servicio.indexOf('if (this.documentoActivo && this.trabajaSobreDocumentoActivo(limpio)) {')
-  && /return this\.responderSinCambios\(limpio, adjunto, sinDocumentoDelTipo\(/.test(nombrado),
+  // El documento nombrado ya no tiene ruta local: la puerta lo excluye y el servidor lo identifica o pide aclaración.
+  && /!nombraOtroDocumento\(limpio, documento\.texto\)/.test(puerta) && !servicio.includes('atenderDocumentoNombrado(') && servicio.includes('if (this.documentoActivo && this.trabajaSobreDocumentoActivo(limpio)) {'),
   '7h. Cliente: editar y entregar un documento que no es el activo nunca edita el activo (P3a lo identifica o avisa antes; sin nombrarlo va al servidor, que pide aclaración)')
 verificar((servicio.match(/construirPromptEdicion\(this\.documentoActivo\.texto, limpio\)/g) ?? []).length === 2 && !/private construirPromptEdicion/.test(servicio), '7e. Con documento activo: la edición (con o sin formato) usa SU texto completo con el mismo prompt compartido')
 const ruta = readFileSync('app/api/chat/route.ts', 'utf8')

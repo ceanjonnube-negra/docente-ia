@@ -171,7 +171,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   const ruta = readFileSync('app/api/chat/route.ts', 'utf-8')
   verificar(sinClasificar.intencion === null && filas[0].intencion === 'consultar_incidencias_alumno' && filas[0].origen_clasificacion === 'determinista'
     && JSON.stringify(enMigracion) === JSON.stringify([...INTENCIONES_TELEMETRIA]) && /origen_clasificacion in \('modelo', 'determinista', 'fallback'\)/.test(mig) && /tipo = 'turno' and intencion is not null/.test(mig)
-    && /clasificacion\.fallo_tecnico \? 'fallback' : ajusteDelTurno \|\| ordenAprobarPlaneacion \|\| consultaPlaneacion \|\| preguntaContenido \|\| identidadContinuacion \|\| consultaCanonica \? 'determinista' : 'modelo'/.test(ruta),
+    && /clasificacion\.fallo_tecnico \? 'fallback' : ajustePorNivel0 \? 'modelo' : ajusteDelTurno \|\| ordenAprobarPlaneacion \|\| consultaPlaneacion \|\| preguntaContenido \|\| identidadContinuacion \|\| consultaCanonica \? 'determinista' : 'modelo'/.test(ruta),
     '3a. Intención de catálogo cerrado (texto libre rechazado), idéntico en código y migración; solo en la fila del turno; origen modelo / determinista / fallback')
 
   // Persistencia de un turno determinista (sin llamadas de IA).

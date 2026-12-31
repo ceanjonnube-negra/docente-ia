@@ -168,8 +168,9 @@ async function generar() {
   const ruta = readFileSync('app/api/chat/route.ts', 'utf8') + readFileSync('lib/asistente/sistemaChat.ts', 'utf8')
   verificar(!/Grado: \[grado\]|Escuela: \[escuela\]|Ciclo Escolar: \$\{cicloEscolar\}|\[nombre del maestro\]|Docente de \[grado\] grado grupo \[grupo\]/.test(ruta),
     '8b. Las plantillas del prompt ya no piden encabezado institucional ni firma')
-  verificar((ruta.match(/^Fase: \[fase según el grado, ver MARCO CURRICULAR VIGENTE\]$/gm) || []).length === 3 && ruta.includes('Estimado padre/madre de familia de: _______________') && ruta.includes('Grado y Grupo: [grado] [grupo]'),
-    '8c. Se conservan Fase (planeación, rúbrica, examen) y los campos del citatorio para el destinatario')
+  // Planeación, rúbrica, examen y actividad (plantilla propia de la actividad, que no es un examen).
+  verificar((ruta.match(/^Fase: \[fase según el grado, ver MARCO CURRICULAR VIGENTE\]$/gm) || []).length === 4 && ruta.includes('Estimado padre/madre de familia de: _______________') && ruta.includes('Grado y Grupo: [grado] [grupo]'),
+    '8c. Se conservan Fase (planeación, rúbrica, examen, actividad) y los campos del citatorio para el destinatario')
 
   // S. Firma automática: solo si el texto no termina con una firma propia (Word y PDF).
   const CUERPO = '📢 AVISO PARA FAMILIAS — LECTURA DIARIA EN CASA\n\nEstimadas familias:\nLes invitamos a leer cada día.'
@@ -269,7 +270,7 @@ Docente de 3° A`
     'P2. Cierre natural sin firma del maestro; campos del destinatario conservados')
   verificar(rutaP.includes('Estimado padre/madre de familia de: _______________\nGrado y Grupo: [grado] [grupo]'), 'P3. La plantilla del citatorio conserva los campos del destinatario')
   const sesionP = readFileSync('lib/sesionContexto.ts', 'utf8')
-  verificar(!sesionP.includes('(encabezado y cuerpo)') && sesionP.includes('la aplicación ya los imprime en el encabezado: no los repitas como encabezado ni en la firma'),
+  verificar(!sesionP.includes('(encabezado y cuerpo)') && sesionP.includes('la aplicación ya imprime el grado y grupo activos en el encabezado: no los repitas como encabezado ni en la firma'),
     'P4. El contexto de sesión ya no pide escribir el grupo en el encabezado')
 
   console.log(fallos === 0 ? '\nTODO OK' : `\n${fallos} verificación(es) fallaron`)

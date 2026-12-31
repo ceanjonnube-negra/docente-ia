@@ -14,6 +14,8 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'servicio-prueba'
 process.env.ANTHROPIC_API_KEY = 'prueba-sin-red'
 process.env.OPENAI_API_KEY = 'prueba-sin-red'
 
+import { rutaArchivoVigente } from './apoyo-contrato-vigente'
+
 let fallos = 0
 let total = 0
 function verificar(ok: boolean, nombre: string) {
@@ -87,7 +89,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     return json(objeto ? f : [f])
   }
   if (url.includes('/rest/v1/archivos_generados')) {
-    if (metodo === 'GET') { const f = { docente_id: propietarioArchivo, bucket: 'documentos-generados-ia', ruta: `${propietarioArchivo}/actividad.docx`, nombre: 'ACTIVIDAD.docx', estado: 'activo' }; return json(objeto ? f : [f]) }
+    if (metodo === 'GET') { const f = { docente_id: propietarioArchivo, bucket: 'documentos-generados-ia', ruta: rutaArchivoVigente(propietarioArchivo, 'actividad.docx'), nombre: 'ACTIVIDAD.docx', estado: 'activo' }; return json(objeto ? f : [f]) }
     return json([{ id: ARCH_NUEVO }])
   }
   if (url.includes('/storage/v1/object/documentos-generados-ia/') && metodo === 'POST') { subidas++; return json({ Key: 'k', Id: 'k' }) }
@@ -231,6 +233,23 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const o = await enviar({ mensaje: 'Cámbialo y pásalo a PDF', ...ref() })
     verificar(a.caso3 === 0 && !a.archivo && subidas === 0 && !a.versionDe && a.texto.startsWith('No encontré la pregunta 9') && o.caso3 === 0 && !o.archivo && !o.versionDe && o.texto.startsWith('¿Quieres que cambie todo el documento o solo una parte?'),
       '5f. Objetivo inexistente o alcance omitido con formato: aclaración sin modelo; ningún archivo ni versión')
+    // 5h–5j. El lector de respaldo no confunde el formato de entrega (decidido por
+    // Nivel0) con un valor del contenido; un valor explícito legítimo se conserva.
+    clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'word', alcance_edicion: { cambios: [{ operacion: 'sustituir', objetivo: ['R2'] }] } }
+    textoCaso3 = `@@ZONA:R2@@\n${R2}`
+    const w = await enviar({ mensaje: 'Cambia la pregunta 2 y pásalo a Word', ...ref() })
+    verificar(w.caso3 === 1 && w.archivo?.tipo === 'word' && w.contenido === esperado && w.versionDe === 'msg-7' && subidas === 1 && !registro.some((l) => l.includes('[EDICION] rechazado')),
+      '5h. «Cambia la pregunta 2 y pásalo a Word»: el formato de entrega no se exige como valor; Word de la versión nueva, solo la pregunta 2 cambia')
+    // Nivel0 copia el valor explícito literalmente (su contrato: valor_nuevo / valor_anterior).
+    clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'pdf', alcance_edicion: { cambios: [{ operacion: 'sustituir', objetivo: ['R2'], valor_anterior: '2/3', valor_nuevo: '3/5' }] } }
+    textoCaso3 = `@@ZONA:R2@@\n${R2}`
+    const legitimo = await enviar({ mensaje: 'Cambia 2/3 por 3/5 en la pregunta 2 y pásalo a PDF', ...ref() })
+    verificar(legitimo.archivo?.tipo === 'pdf' && legitimo.contenido === esperado && legitimo.versionDe === 'msg-7' && registro.some((l) => /\[DOCENTE\] modificaciones solicitadas=[1-9]/.test(l)),
+      '5i. Valor explícito legítimo con formato («2/3 por 3/5 … y pásalo a PDF»): la modificación del docente se conserva y se aplica exacta; el resto byte a byte')
+    textoCaso3 = `@@ZONA:R2@@\n2. Escribe una fracción equivalente a 4/7.`
+    const contradice = await enviar({ mensaje: 'Cambia 2/3 por 3/5 en la pregunta 2 y pásalo a PDF', ...ref() })
+    verificar(contradice.contenido === esperado && !contradice.contenido.includes('4/7') && contradice.archivo?.tipo === 'pdf' && contradice.versionDe === 'msg-7',
+      '5j. Aunque la generación escriba otro valor, prevalece el valor explícito del docente (3/5): la autoridad del docente se conserva con formato')
     textoCaso3 = DOC
   }
 

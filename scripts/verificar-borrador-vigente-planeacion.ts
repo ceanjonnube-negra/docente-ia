@@ -95,8 +95,8 @@ verificar(seleccionarBorradorVigente([a('📝 EXAMEN DE CIENCIAS\n\n1. …')]).e
   // texto del documento.
   verificar(/const ordenAprobarPlaneacion = esEdicionDocumento \? ordenAprobarEnEdicion : detectarAprobarPlaneacion\(/.test(ruta) && ruta.includes('const ordenAprobarEnEdicion = !!esEdicionDocumento && ordenAprobarDesdeEdicion('),
     '8a. El servidor usa el mismo detector que el cliente (en un prompt de edición, solo sobre la instrucción del docente)')
-  verificar(ruta.includes('? clasificacionAprobarPlaneacion()') && ruta.includes(': await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), medirCliente(client, telemetriaUso, \'clasificacion\'), cancelacion.señal, referente ? describirDocumento(referente.texto) : undefined)'), '8b. Con orden detectada no se llama al clasificador; sin ella, igual que antes')
-  verificar(ruta.includes("aprobarBorradorPlaneacion(supabaseUser, sesion, historialMensajes, esEdicionDocumento ? '' : String(mensaje ?? ''), conversacionAprobacion)"), '8c. La aprobación recibe el historial de esta conversación, el mensaje del docente y la conversación validada')
+  verificar(ruta.includes('? clasificacionAprobarPlaneacion()') && /: await clasificarNivel0\(mensajeParaNivel0, sesion, compactarHistorialConReferente\(historialMensajes\.slice\(-4\), referente\), medirCliente\(client, telemetriaUso, 'clasificacion'\), cancelacion\.señal, referente \? describirDocumento\(referente\.texto\)/.test(ruta), '8b. Con orden detectada no se llama al clasificador; sin ella, igual que antes')
+  verificar(ruta.includes("aprobarBorradorPlaneacion(supabaseUser, sesion, historialMensajes, esEdicionDocumento ? '' : String(mensaje ?? ''), conversacionAprobacion, supabaseRAG)"), '8c. La aprobación recibe el historial de esta conversación, el mensaje del docente y la conversación validada')
 }
 
 // 9. Un bloque antiguo no basta por sí solo.
@@ -131,7 +131,7 @@ verificar(seleccionarBorradorVigente([a('📝 EXAMEN DE CIENCIAS\n\n1. …')]).e
   const importacion = "import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'"
   verificar(ruta.includes(importacion) && servicio.includes(importacion), '11a. Servidor y cliente importan el mismo módulo del detector')
   verificar(!/apruebala|guardala/i.test(ruta + servicio), '11b. Ninguno de los dos define reglas propias de aprobación')
-  verificar(ruta.includes('esBorradorPlaneacion(h.content)') && servicio.includes('esBorradorPlaneacion(this.documentoActivo.texto)'), '11c. Ambos usan la misma definición de "borrador de planeación" (esBorradorPlaneacion)')
+  verificar(ruta.includes('esBorradorPlaneacion(h.content)') && /hayBorradorPlaneacion: esBorradorPlaneacion\(documento\.texto\)/.test(servicio) && /hayBorradorPlaneacion: this\.mensajes\.some\(\(m\) => m\.rol === 'asistente' && esBorradorPlaneacion\(m\.texto\)\)/.test(servicio), '11c. Ambos usan la misma definición de "borrador de planeación" (esBorradorPlaneacion)')
 }
 
 async function main() {

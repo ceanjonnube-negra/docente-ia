@@ -176,8 +176,8 @@ async function main() {
     const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
     verificar(ruta.includes('mensajeConDocumento = resolucion.instruccion') && ruta.includes('contextoParaAjuste(ajusteDelTurno.base, ajusteDelTurno.instruccion, ajusteDelTurno.referencia)') && /ajusteDelTurno\s*\n?\s*\? clasificacionAjustePlaneacion\(\)/.test(ruta),
       '10a. El modelo recibe solo la instrucción; la base canónica va en el contexto; sin clasificador')
-    verificar(ruta.includes('mencionaCurricular(ajusteDelTurno.instruccion) && curricularDelTurno') && ruta.includes('registrarAjuste(supabaseUser!, ajusteDelTurno.conversacionId'),
-      '10b. La sección curricular solo se recalcula si se pidió; la identidad del ajuste se registra en el servidor')
+    verificar(ruta.includes('if (curricularDelTurno && (mencionaCurricular(ajusteDelTurno.instruccion) || (!!resumenModelo && seleccionCurricularCambio(resumenModelo, ajusteDelTurno.base)))) {') && ruta.includes('registrarAjuste(supabaseUser!, ajusteDelTurno.conversacionId'),
+      '10b. La sección curricular solo se recalcula si se pidió o si cambió la selección curricular del resultado; la identidad del ajuste se registra en el servidor')
     verificar(!ruta.includes("rpc('publicar_version_planeacion'") && !ruta.includes('publicarVersionPlaneacion('), '10c. La subetapa 3a no publica versiones: la planeación aprobada no cambia')
   }
 

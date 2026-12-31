@@ -71,7 +71,8 @@ const puertaActivo = cuerpoDe('private trabajaSobreDocumentoActivo(limpio: strin
 const operarActivo = cuerpoDe('private async operarDocumentoActivo(limpio: string, adjunto?: AdjuntoImagen) {')
 verificar(/!esPedidoDocumentoNuevo\(limpio\)/.test(puertaActivo) && /!detectarAprobarPlaneacion\(limpio/.test(puertaActivo)
   && /if \(this\.documentoActivo && this\.trabajaSobreDocumentoActivo\(limpio\)\) \{[\s\S]{0,600}?await this\.operarDocumentoActivo\(limpio, adjunto\)/.test(servicio)
-  && /esPedidoDocumentoNuevo\(limpio\)[\s\S]{0,200}return null/.test(cuerpoDe('private async atenderDocumentoNombrado('))
+  // Un documento nombrado distinto del activo no es trabajo sobre el activo: lo resuelve el servidor (resolución documental unificada).
+  && /!nombraOtroDocumento\(limpio, documento\.texto\)/.test(puertaActivo) && !servicio.includes('atenderDocumentoNombrado(')
   && /await this\.ejecutarConversionFormato\(/.test(operarActivo) && (servicio.match(/await this\.ejecutarConversionFormato\(/g) ?? []).length === 1,
   '3a. Cliente con documentoActivo: un pedido nuevo con formato no entra a ejecutarConversionFormato ni a enviarComoEdicion (trabajaSobreDocumentoActivo lo excluye y P3a no lo intercepta)')
 verificar(/if \(esEdicionConFormato\(limpio\) && tipoResuelto !== 'imagen'[^\n]*\{\s*\n\s*await this\.enviarComoEdicion\(this\.documentoActivo\.id, limpio, construirPromptEdicion\(this\.documentoActivo\.texto, limpio\), adjunto, formatoExplicito \? tipoResuelto : undefined\)\s*\n\s*return\s*\n\s*\}\s*\n\s*await this\.ejecutarConversionFormato\(tipoResuelto, limpio\)/.test(servicio), "3c. Cliente: una edición con formato va a la edición con el texto real (y el formato), nunca a la conversión del texto anterior (ver verificar-edicion-con-formato)")

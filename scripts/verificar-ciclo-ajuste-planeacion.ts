@@ -118,10 +118,15 @@ async function main() {
   const detector = readFileSync(join(__dirname, '..', 'lib', 'planeacion', 'detectarConsultaPlaneacion.ts'), 'utf-8')
   const cliente = readFileSync(join(__dirname, '..', 'lib', 'asistente', 'AsistenteService.ts'), 'utf-8')
   const documentosMod = readFileSync(join(__dirname, '..', 'lib', 'asistente', 'documentos.ts'), 'utf-8')
-  verificar((detector.match(/^import .* from '(.*)'$/gm) ?? []).map((l) => l.replace(/^.* from /, '')).join(',') === "'../asistente/documentos','./extraerBorrador'" && !/^import /m.test(documentosMod),
+  verificar((detector.match(/^import .* from '(.*)'$/gm) ?? []).map((l) => l.replace(/^.* from /, '')).join(',') === "'../asistente/documentos','./extraerBorrador'"
+    // documentos solo importa confirmacionOperacion, que a su vez solo importa TIPOS (sin Supabase ni servidor).
+    && (documentosMod.match(/^import .* from '(.*)'$/gm) ?? []).join('\n') === "import { esConfirmacionDeArchivo } from './confirmacionOperacion'"
+    && (readFileSync(join(__dirname, '..', 'lib', 'asistente', 'confirmacionOperacion.ts'), 'utf-8').match(/^import .*$/gm) ?? []).every((l) => l.startsWith('import type ')),
     '5c. El detector compartido es puro: solo depende de documentos (sin imports) y extraerBorrador (sin Supabase ni servidor)')
   verificar(!/anthropic|messages\.create|clasificarNivel0/.test(detector + aprobar), '5d. Ciclo de vida y detección sin IA')
-  verificar(['if (!consultaGuardada && (solicitudVersion?.accion', 'if (solicitudVersion && !consultaGuardada)', 'if (!consultaGuardada && !(adjuntos && adjuntos.length > 1)', 'if (!consultaGuardada && this.documentoActivo && !this.documentoActivo.noRecuperado && !adjunto && esConsultaDocumentoActual(', 'if (this.esConsultaPlaneacionGuardada(limpio)) return false'].every((s) => cliente.includes(s)),
+  // Versiones y documento nombrado ya no tienen ruta local (las decide el servidor:
+  // resolución documental unificada); las dos rutas locales que quedan excluyen la consulta.
+  verificar(!/solicitudVersion/.test(cliente) && ['if (!consultaGuardada && this.documentoActivo && !this.documentoActivo.noRecuperado && !adjunto && !this.nombraOtroTipo(limpio) && esConsultaDocumentoActual(', 'if (this.esConsultaPlaneacionGuardada(limpio)) return false'].every((s) => cliente.includes(s)),
     '5e. Cliente: ninguna ruta local (versiones, documento nombrado, documento actual, edición) atiende una consulta de planeación guardada')
 
   // ============================================================
@@ -178,7 +183,7 @@ async function main() {
   verificar(!pendiente.consultas.some((c) => !['conversaciones_chat', 'planeaciones', 'planeacion_versiones', 'mensajes_chat'].includes(c)), '7h. Solo lecturas de referencia y versión canónica (sin escrituras ni IA)')
   const iDetector = ruta.indexOf('detectarConsultaPlaneacion(textoConsulta, sesion.fecha_actual)')
   const iContextual = ruta.indexOf('const contextual = await resolverConsultaContextual(supabaseUser, userId, await conversacionPropia(), historialMensajes)')
-  const iClasificacion = ruta.indexOf('const clasificacionDelTurno = ajusteDelTurno')
+  const iClasificacion = ruta.indexOf('const clasificacionDelTurno = edicionElegida')
   verificar(iDetector > 0 && iContextual > iDetector && iClasificacion > iContextual && ruta.includes("if (contextual?.tipo === 'vigente') consultaPlaneacion = { tipo: 'version', version: 'vigente' }") && ruta.includes("if (contextual?.tipo === 'aclaracion') return respuestaTexto(contextual.texto)"),
     '7i. Ruta: la consulta contextual reutiliza la consulta determinista de versiones, antes del clasificador')
 

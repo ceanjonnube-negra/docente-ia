@@ -1112,6 +1112,24 @@ export function modificacionesDeNivel0(mensaje: string, documento: string, cambi
   return salida.length ? { modificaciones: salida, unidades } : null
 }
 
+// Lectura de respaldo ACOTADA por lo que Nivel0 ya decidió. El respaldo lee los
+// valores explícitos del mensaje (Nivel0 los aporta cuando los copia), pero no
+// sustituye sus decisiones estructurales:
+//   - el formato de entrega que Nivel0 identificó (formato_documento_activo) es
+//     una instrucción de entrega, nunca un valor del contenido;
+//   - con el alcance de Nivel0 (sus cambios), la existencia del objetivo la decide
+//     la resolución canónica (su mensaje preciso), no la ambigüedad del respaldo.
+export function acotadaPorNivel0(lectura: LecturaModificaciones, nivel0: { cambios: unknown[]; formato?: string | null }): LecturaModificaciones {
+  if (!lectura) return lectura
+  if ('ambigua' in lectura) return nivel0.cambios.length && lectura.ambigua === 'reactivo_inexistente' ? null : lectura
+  const formato = nivel0.formato ? SIN_ACENTO(nivel0.formato) : null
+  if (!formato) return lectura
+  const esEntrega = (t: string) => SIN_ACENTO(t).replace(/[«»"“”\s]/g, '') === formato
+  const modificaciones = lectura.modificaciones.filter((m) => !esEntrega(m.parche.texto))
+  const verificar = lectura.verificar.filter((v) => !esEntrega(v.valor))
+  return modificaciones.length || verificar.length ? { modificaciones, verificar } : null
+}
+
 // ¿Un valor explícito quedó en el texto? (sin distinguir mayúsculas ni acentos)
 // Exacto (texto literal pedido): sin ninguna normalización de su escritura.
 export const contieneValor = (texto: string, v: ValorPorVerificar): boolean => (v.exacto ? texto.includes(v.valor.trim()) : SIN_ACENTO(texto).includes(SIN_ACENTO(v.valor.trim())))

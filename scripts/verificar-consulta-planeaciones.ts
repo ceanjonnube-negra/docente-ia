@@ -245,7 +245,7 @@ async function main() {
     const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
     const iDetecta = ruta.indexOf('detectarConsultaPlaneacion(textoConsulta')
     const iClasifica = ruta.indexOf('await clasificarNivel0(mensajeParaNivel0, sesion')
-    verificar(iDetecta > 0 && iDetecta < iClasifica && /consultaPlaneacion\s*\?\s*clasificacionConsultaPlaneacion\(consultaPlaneacion\)\s*:\s*preguntaContenido\s*\?\s*clasificacionPreguntaPlaneacion\(\)\s*:\s*await clasificarNivel0/.test(ruta),
+    verificar(iDetecta > 0 && iDetecta < iClasifica && /consultaPlaneacion\s*\?\s*clasificacionConsultaPlaneacion\(consultaPlaneacion\)\s*:\s*preguntaContenido\s*\?\s*clasificacionPreguntaPlaneacion\(\)\s*:\s*identidadContinuacion\s*\?\s*clasificacionContinuacionAcademica\(identidadContinuacion\)\s*:\s*consultaCanonica\s*\?\s*clasificacionConsultaCanonica\(consultaCanonica\)\s*:\s*await clasificarNivel0/.test(ruta),
       '8a. La consulta inequívoca se resuelve antes del clasificador (sin llamada de IA)')
     verificar(/ultimaRespuestaEsPregunta\(historialMensajes\)/.test(ruta) && /referencia\?\.opciones\.length/.test(ruta), '8b. "la 2" solo tras la pregunta de elegir y con opciones guardadas')
     const iGuard = ruta.indexOf('ajusteDesdeEdicion = { planeacionId: consultada.planeacion_id, instruccion: sinPeticionDeFormato(instruccion) || instruccion }')

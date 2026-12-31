@@ -50,7 +50,9 @@ verificar(herramientas.includes("const grupoAcademico = { grado: String(perfil?.
   '3a. El archivo devuelve el grupo del mismo perfil con el que se armó su encabezado')
 const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
 const llamadas = ruta.match(/ejecutarHerramientaDocumento\([^\n]*/g) ?? []
-verificar(llamadas.length === 3 && (ruta.match(/perfilConGrupoAcademico\(/g) ?? []).length >= 3
+// Cada perfil de generación se resuelve con perfilConGrupoAcademico (identidad académica del documento o grupo de la lista).
+const definicionesPerfil = ruta.match(/const perfil = [^\n]*/g) ?? []
+verificar(llamadas.length === 4 && definicionesPerfil.length >= 3 && definicionesPerfil.every((d) => d.startsWith('const perfil = perfilConGrupoAcademico(')) && (ruta.match(/perfilConGrupoAcademico\(/g) ?? []).length >= 4
   && llamadas.every((l) => /, (perfil|perfilConGrupoAcademico\(perfilLista[^)]*\)), zonaHoraria,/.test(l)),
   '3b. Todas las generaciones del Chat pasan el perfil ya resuelto con perfilConGrupoAcademico')
 const motor = readFileSync('lib/asistente/motores/motorTextoClaude.ts', 'utf8')

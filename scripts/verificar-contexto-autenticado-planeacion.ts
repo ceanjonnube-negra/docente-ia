@@ -313,7 +313,8 @@ Indicadores de evaluación: Identifica ideas principales; Cuenta colecciones; Si
   {
     const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
     verificar(ruta.includes("import { autenticarRequestApi } from '@/lib/server/authApi'"), '13. route.ts importa el mismo mecanismo de autenticación ya sancionado (autenticarRequestApi), en vez de confiar en el userId del cliente')
-    verificar(ruta.includes('autenticacion?.ok ? autenticacion.user.id : null'), '14. userId se resuelve contra la identidad verificada por el servidor (auth.getUser(accessToken)), no contra el valor sin verificar del cliente')
+    // Autenticación temprana (fail-closed): una sola validación del token antes de todo; el userId sale SOLO de ella.
+    verificar(ruta.includes('autenticarRequestApi(accessToken)') && ruta.includes('const userId = autenticacion.ok ? autenticacion.user.id : null') && ruta.includes('const supabaseUser = autenticacion.ok ? autenticacion.supabase : null'), '14. userId se resuelve contra la identidad verificada por el servidor (auth.getUser(accessToken)), no contra el valor sin verificar del cliente')
     verificar(ruta.includes('obtenerSesionContexto(supabaseUser, userId, zonaHoraria'), '15. La sesión de contexto (grupo activo, ciclo, alumnos) se construye con el userId ya verificado por el servidor')
     verificar(!ruta.includes('obtenerSesionContexto(supabaseUser, userIdCliente'), '15b. La sesión nunca se construye con el userId sin verificar que manda el cliente')
   }
@@ -329,7 +330,9 @@ Indicadores de evaluación: Identifica ideas principales; Cuenta colecciones; Si
     // Ningún console.log de este archivo interpola accessToken/token
     // directamente (solo lo usa para autenticar, nunca para registrar).
     const lineasLog = ruta.split('\n').filter((l) => l.includes('console.log') || l.includes('console.error'))
-    const lineaConToken = lineasLog.find((l) => /\$\{accessToken\}|\$\{.*token.*\}/i.test(l) && !/Bearer \$\{accessToken\}/.test(l))
+    // Cualquier interpolación de un secreto (accessToken, token, jwt, authorization…); un conteo como
+    // tokensEstimados no es un secreto.
+    const lineaConToken = lineasLog.find((l) => /\$\{[^}]*\b(?:access_?token|refresh_?token|token|jwt|authorization|apikey|api_key)\b[^}]*\}/i.test(l) && !/Bearer \$\{accessToken\}/.test(l))
     verificar(!lineaConToken, '19. Ningún console.log/console.error del archivo interpola el valor real de accessToken u otro token')
   }
 
@@ -365,7 +368,7 @@ Indicadores de evaluación: Identifica ideas principales; Cuenta colecciones; Si
     // importa es que TODOS los caminos de esta rama terminan en un
     // return respuestaTexto propio, nunca cayendo hacia Claude/streaming.
     const returnsRespuestaTexto = (bloqueAprobar.match(/return respuestaTexto/g) || []).length
-    verificar(construccionesMarcador >= 1 && construccionesMarcador <= 3 && returnsRespuestaTexto >= 1 && inicioBloqueAprobar - inicioRama < 1500 && ganchoAjuste.includes('if (aprobacionAjuste) return respuestaTexto(`${aprobacionAjuste.mensaje}'), '21. La rama de aprobación construye entre 1 y 3 descriptores (Word/PDF de planeación + hoja) y siempre hace return antes de llegar a Claude — nunca puede coexistir con los de vista previa en el mismo turno')
+    verificar(construccionesMarcador >= 1 && construccionesMarcador <= 3 && returnsRespuestaTexto >= 1 && !/accion_planeacion_generar ===|intencion_principal ===/.test(ganchoAjuste.slice(40)) && ganchoAjuste.includes('if (aprobacionAjuste) {') && ganchoAjuste.includes('return respuestaTexto(`${aprobacionAjuste.mensaje}'), '21. La rama de aprobación construye entre 1 y 3 descriptores (Word/PDF de planeación + hoja) y siempre hace return antes de llegar a Claude — nunca puede coexistir con los de vista previa en el mismo turno')
   }
 
   // 22. No preguntar de nuevo lo que ya existe — instrucciones

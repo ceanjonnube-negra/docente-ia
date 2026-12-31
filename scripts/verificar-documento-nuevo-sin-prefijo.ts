@@ -77,7 +77,8 @@ for (const mensaje of ['Convierte el citatorio a PDF', 'Agrega una conclusión y
 // 4. La ruta: la entrega del CASO 3 ya no depende del emoji, solo en el caso confirmado.
 const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
 verificar(ruta.includes("const documentoNuevoConfirmado = !esEdicionDocumento && esDocumentoNuevoConFormatoExplicito(mensaje || '')")
-  && /const esDocumento = documentoNuevoConfirmado\s*\?\s*esDocumentoNuevoEntregable\(texto, respuestaCompleta\.stop_reason\)\s*:\s*esDocumentoFormal\(texto\)/.test(ruta)
+  && // (Una edición parcial con formato ya viene ensamblada y validada por el servidor: parcialCaso3.)
+  /const esDocumento = parcialCaso3 \? true : documentoNuevoConfirmado\s*\?\s*esDocumentoNuevoEntregable\(texto, respuestaCompleta\.stop_reason\)\s*:\s*esDocumentoFormal\(texto\)/.test(ruta)
   && ruta.includes('if (texto && esDocumento) {'), '4a. CASO 3: documento nuevo confirmado → esDocumentoNuevoEntregable (con stop_reason de la API); en lo demás, esDocumentoFormal')
 const iGate = ruta.indexOf('if (texto && esDocumento) {')
 // La operación documental devuelve su resultado como texto (lib/chat/operacionChat.ts).

@@ -99,12 +99,12 @@ async function main() {
       '5a. Cambio + formato sobre la planeación consultada: ajuste antes de entregar el original (nunca el original ignorando el cambio)')
     const iTemprana = ruta.indexOf('if (!borradorNuevo && (mostrada || /\\bplaneaci[oó]n(es)?\\b/i.test(String(mensaje ?? \'\')))) formatoDelAjuste = formatoOriginal')
     const iPipeline = ruta.indexOf('if (supabaseUser && userId && tipoHerramientaSolicitado && !esEdicionDocumento && !formatoDelAjuste) {')
-    verificar(iTemprana > 0 && iPipeline > iTemprana && ruta.includes('if (supabaseUser && userId && tipoHerramientaSolicitado && !ajusteDelTurno && !formatoDelAjuste && !continuacionAjuste) {')
+    verificar(iTemprana > 0 && iPipeline > iTemprana && ruta.includes('if (supabaseUser && userId && tipoCaso3 && !ajusteDelTurno && !formatoDelAjuste && !continuacionAjuste) {')
       && ruta.includes('!esEdicionDocumento && !formatoDelAjuste && !continuacionAjuste &&'),
       '5b. Sin documento activo: la solicitud compuesta sobre una planeación guardada se reconoce antes del pipeline de archivos (sin IA ni sesión extra); ni conversión, ni CASO 3, ni lista generan archivo')
     verificar(ruta.includes('if (resolucion?.tipo === \'texto\' && formatoDelAjuste) await anotarFormatoPendiente(supabaseUser, conversacionAjuste, formatoDelAjuste)') && ruta.includes('mensaje: formatoDelAjuste ? sinPeticionDeFormato(String(mensaje ?? \'\')) : String(mensaje ?? \'\')') && ruta.includes('formato: formatoDelAjuste ?? resolucion.formato ?? null'),
       '5c. Si hay que aclarar la planeación, el formato queda pendiente junto con la instrucción')
-    verificar(ruta.includes('const origen = ajustePublicable(previoAjuste,') && ruta.includes('if (!origen) return respuestaTexto(MENSAJE_AJUSTE_SIN_IDENTIDAD)') && ruta.includes('mensajeConDocumento = continuacionAjuste.instruccion')
+    verificar(ruta.includes('const origen = ajustePublicable(previoAjuste,') && ruta.includes("if (!origen) return { tipo: 'respuesta', texto: MENSAJE_AJUSTE_SIN_IDENTIDAD }") && ruta.includes("if (ciclo.tipo === 'respuesta') return respuestaTexto(ciclo.texto)") && ruta.includes('mensajeConDocumento = continuacion.instruccion')
       && ruta.includes('referencia: { contenido: previo, estructura: estructuraDesdeResumen(resumenPrevio) }') && ruta.includes('formatoSolicitado: formatoAjuste'),
       '5d. Documento activo de un ajuste: identidad solo por metadata (si falta, no se continúa), el modelo recibe solo la instrucción y la metadata conserva el formato')
     verificar(ruta.includes('if ((formatoDelAjuste || continuacionAjuste || ajusteDesdeEdicion) && !ajusteDelTurno && !ajusteCandidato) {'), '5e. Si el ajuste no se puede resolver, se dice (nunca cae en convertir el texto del cliente)')

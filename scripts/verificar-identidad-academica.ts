@@ -17,6 +17,7 @@ process.env.ANTHROPIC_API_KEY = 'prueba-sin-red'
 process.env.OPENAI_API_KEY = 'prueba-sin-red'
 
 import { servidorDeSellado } from './apoyo-sellado-procedencia'
+import { clavesContenidoVigentes } from './apoyo-contrato-vigente'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -47,9 +48,8 @@ const MIGRACION = readFileSync(join(RAIZ, 'supabase/migrations/20261231000005_id
 }
 const cerrarBase = () => { psql(`${SERVIDOR}/postgres`, `drop database if exists ${BASE_SQL} with (force);`) }
 const DEF = MIGRACION.slice(MIGRACION.indexOf('create or replace function public.completar_turno_chat'))
-const clavesDe = (def: string) => [...(def.match(/jsonb_object_keys\(p_contenido\) k where k not in \(([^)]*)\)/)?.[1] ?? '').matchAll(/'([A-Za-z]+)'/g)].map((m) => m[1])
-// La lista cerrada vigente: la de la 0005 ampliada por la 0007 (planeacionVersion).
-const CLAVES_CONTENIDO = [...new Set([...clavesDe(DEF), ...clavesDe(readFileSync(join(RAIZ, 'supabase/migrations/20261231000007_vinculo_planeacion_mensaje.sql'), 'utf8'))])]
+// La lista cerrada vigente (la última definición de completar_turno_chat).
+const CLAVES_CONTENIDO = clavesContenidoVigentes(RAIZ)
 const sqlVale = (fn: string, valor: unknown) => psql(`${SERVIDOR}/${BASE_SQL}`, `select coalesce(public.${fn}('${JSON.stringify(valor).replace(/'/g, "''")}'::jsonb)::text, 'NULL');`).stdout.trim() === 'true'
 
 const USUARIO = '00000000-0000-4000-8000-00000000000a'

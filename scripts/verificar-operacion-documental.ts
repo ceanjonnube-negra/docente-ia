@@ -278,7 +278,7 @@ const decodificador = new TextDecoder()
     await e.terminar()
     const completar = e.servidor.find((x) => x.nombre === 'completar_turno_chat')?.args
     const contenido = completar?.p_contenido as { archivo?: { tipo?: string }; versionDe?: string } | null
-    verificar(!!completar && !String(completar.p_texto_crudo).includes('[[OPERACION') && !String(completar.p_texto_crudo).includes('[[LATIDO') && completar.p_texto_final === 'Listo, actualicé tu actividad y te dejé el PDF.' && contenido?.archivo?.tipo === 'pdf' && contenido.versionDe === 'msg-7',
+    verificar(!!completar && !String(completar.p_texto_crudo).includes('[[OPERACION') && !String(completar.p_texto_crudo).includes('[[LATIDO') && /^Listo, actualicé tu actividad: .+ Te dejé el PDF\.$/.test(String(completar.p_texto_final)) && prog.sinMarcadoresDeOperacion(texto).includes(String(completar.p_texto_final)) && contenido?.archivo?.tipo === 'pdf' && contenido.versionDe === 'msg-7',
       'B5. Turno duradero: se guarda el mensaje con su PDF y su vínculo, sin marcadores de progreso en texto_crudo ni en el texto')
     verificar(latidos(texto) >= 3 && texto.includes('[[TURNO:'), 'B6. …el cliente recibió el progreso por el stream y la confirmación de guardado al final')
   }
