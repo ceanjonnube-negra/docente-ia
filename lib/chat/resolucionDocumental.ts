@@ -55,8 +55,10 @@ export type ResultadoResolucion = { completo: false } | { completo: true; result
 
 export async function resolverDocumentoNombrado(sb: SupabaseClient, entrada: { conversacionId: string; grupoId: string | null; mencion: MencionDocumento; historial: { mensajes: MensajeConversacion[]; completo: boolean } }): Promise<ResultadoResolucion> {
   if (!entrada.historial.completo) return { completo: false }
-  const conversacion = candidatosNombrados(entrada.historial.mensajes, entrada.mencion)
-  const buscoGuardadas = buscaPlaneacionesGuardadas(entrada.mencion)
+  // La versión GUARDADA pedida expresamente: solo las planeaciones aprobadas;
+  // el BORRADOR pedido expresamente: solo los documentos de la conversación.
+  const conversacion = entrada.mencion.origen === 'guardada' ? [] : candidatosNombrados(entrada.historial.mensajes, entrada.mencion)
+  const buscoGuardadas = entrada.mencion.origen !== 'borrador' && buscaPlaneacionesGuardadas(entrada.mencion)
   let planeaciones: PlaneacionCandidata[] = []
   if (buscoGuardadas) {
     if (!entrada.grupoId) return { completo: false }

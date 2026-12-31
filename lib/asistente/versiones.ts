@@ -135,7 +135,9 @@ export async function cargarHistorialCanonico(sb: unknown, conversacionId: strin
 // ---------- Documentos nombrados (resolución documental unificada) ----------
 // Mención de un documento DISTINTO del activo, como la describió Nivel0
 // (regla 30) o como la extrajo un detector (solo parámetros de búsqueda).
-export type MencionDocumento = { tipo: string | null; nombre: string | null; ordinal: number | null }
+// origen (regla 30): la versión GUARDADA o el BORRADOR de una planeación
+// nombrada que puede ser también el documento activo; ausente si no lo distingue.
+export type MencionDocumento = { tipo: string | null; nombre: string | null; ordinal: number | null; origen?: 'guardada' | 'borrador' }
 export type DocumentoNombrado = { raiz: string; id: string; titulo: string; creadoEn?: number }
 // Tipos cuyo título los dice siempre (tituloNombraTipo); «actividad» se
 // reconoce por su título propio.

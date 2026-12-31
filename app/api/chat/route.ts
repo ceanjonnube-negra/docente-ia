@@ -6,10 +6,10 @@ import { createClient } from '@supabase/supabase-js'
 import { clasificacionEdicionPendiente, clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaCanonica, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico, RESPUESTA_SERVICIO_NO_DISPONIBLE, type PerfilContenido } from '@/lib/clasificadorNivel0'
 import { aprobarAjusteSiCorresponde, avisoAjustePublicado, cicloDelAjuste, mensajeAjusteObsoleto, ordenAprobarDesdeEdicion, seleccionCurricularCambio } from '@/lib/planeacion/aprobarAjuste'
 import { ajusteDesdeConsultada, anotarFormatoPendiente, decidirEdicionGuardada, guardarReferenciaPlaneacion, resolverAjustePendiente, resolverVersionPedida, type ResolucionAjuste } from '@/lib/planeacion/consultaPlaneaciones'
-import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesdeResumen, sinPeticionDeFormato, soloPideFormato, type AjusteRegistrado, type FormatoAjuste, type ReferenciaAjuste } from '@/lib/planeacion/modificarPlaneacion'
+import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesdeResumen, referenciaDesdeDerivado, sinPeticionDeFormato, soloPideFormato, type AjusteRegistrado, type FormatoAjuste, type ReferenciaAjuste } from '@/lib/planeacion/modificarPlaneacion'
 import { MENSAJE_AJUSTE_SIN_IDENTIDAD } from '@/lib/planeacion/aprobarAjuste'
 import { alcanceDeInstruccion, mencionaCurricular, baseVigente, construirBorradorAjustado, contextoParaAjuste, continuarAjuste, huellaBorrador, registrarAjuste, ETIQUETA_AJUSTE, type BaseAjuste } from '@/lib/planeacion/modificarPlaneacion'
-import { mensajeIdentidadNoModificable, mensajeVersionNoVigente, resolverPlaneacionDelReferente, resueltaComoPlaneacion, vinculoDeVersionPorId, vinculoDeVersionPublicada } from '@/lib/planeacion/identidadDocumentoPlaneacion'
+import { mensajeBaseNoVigente, mensajeDerivadoNoReconciliable, mensajeIdentidadNoModificable, mensajeVersionNoVigente, resolverLinajeDelReferente, resolverPlaneacionDelReferente, resueltaComoPlaneacion, versionVigenteDelGrupo, vinculoDeVersionPorId, vinculoDeVersionPublicada, type IdentidadPlaneacionReferente, type NodoDocumental } from '@/lib/planeacion/identidadDocumentoPlaneacion'
 import { contieneContenidoConsultado, detectarConsultaPlaneacion, leerReferenciaPlaneacion, pideModificar, resolverModificacionGuardada, ultimaRespuestaEsPregunta, versionConsultada } from '@/lib/planeacion/consultaPlaneaciones'
 import { autorizacionDeCorreccion, pideReproduccionLiteral, perfilDeMaterialSolicitado, detectarSolicitudVersion, referenciaDocumento, MARCADOR_DOCUMENTO_RECUPERADO, conIdentidadMaterial, documentoCanonicoDeMaterial, documentoDeEdicion, documentoTrasPreambulo, tipoMaterialDelTexto, tipoMaterialExplicito, tituloDeMaterialSolicitado, esConsultaDocumentoActual, evidenciaSolicitudArchivo } from '@/lib/asistente/documentos'
 import { resolverConsultaContextual } from '@/lib/planeacion/consultaContextual'
@@ -81,7 +81,7 @@ import type { VersionSolicitada } from '@/lib/planeacion/detectarConsultaPlaneac
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
 import { instruccionComplementoOficial, lineaPoliticaFuentes, pideFuentesNuevas, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
-import { agruparClavesDelExamen, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente } from '@/lib/chat/referenteDocumento'
+import { agruparClavesDelExamen, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente, lectorDeNodos } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { LIMITES_INTEGRAL, cantidadDeElementos, lineasTrazaIntegral, ensamblarEdicion, textoDeVista, nombreNaturalDeUnidad, opcionPendienteDeAlcance, resolverReferencia, resumenDeElementos, type Unidad, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
@@ -755,7 +755,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Residuales persistidos del documento vigente (misma lectura de validarReferente).
   const residualesDelReferente: Residual[] = []
   // Todas sus fuentes confirmadas y su estado de calidad (anexo de sus archivos).
-  const procedenciaDelReferente: { identidad?: IdentidadAcademica | null; fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null; documento?: string | null; planeacionVersion?: { presente: boolean; valor: unknown } } = { fuentes: [], calidad: null }
+  const procedenciaDelReferente: { identidad?: IdentidadAcademica | null; fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null; documento?: string | null; planeacionVersion?: { presente: boolean; valor: unknown }; nodo?: NodoDocumental } = { fuentes: [], calidad: null }
   let estadoReferentePromise = referente && supabaseUser
     ? (async () => validarReferente(supabaseUser, conversacionIdSolicitada, conversacionIdSolicitada ? await conversacionPropia() : null, referente, fuentesDelReferente, residualesDelReferente, procedenciaDelReferente))()
     : Promise.resolve(null)
@@ -774,6 +774,28 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     if (linaje.estado === 'falla') return null
     return identidadHistorica(linaje.estado === 'leido' ? linaje.destino : null, referente.texto)
   })()
+  // IDENTIDAD DE PLANEACIÓN del referente (una por referente y turno), sobre su
+  // fila canónica ya validada: el vínculo de la 0007 o la igualdad exacta
+  // histórica y, si el documento no tiene identidad propia, su LINAJE
+  // (versionDe) hasta la versión guardada de la que deriva
+  // (lib/planeacion/identidadDocumentoPlaneacion.ts). Solo lecturas con RLS;
+  // empieza en paralelo con Nivel0. null: sin referente válido.
+  let identidadDelActivoMemo: { id: string; valor: Promise<IdentidadPlaneacionReferente | null> } | null = null
+  const identidadDelActivo = (): Promise<IdentidadPlaneacionReferente | null> => {
+    const r = referente
+    if (!r || !supabaseUser || !userId) return Promise.resolve(null)
+    if (identidadDelActivoMemo?.id === r.id) return identidadDelActivoMemo.valor
+    const valor = (async () => {
+      if ((await estadoReferentePromise) !== 'valido') return null
+      const conversacion = await conversacionPropia()
+      const grupoActivoId = sesion?.grupo_activo_id ?? null
+      const directa = await resolverPlaneacionDelReferente(supabaseUser, { docenteId: userId, grupoActivoId, conversacionId: conversacion, documento: procedenciaDelReferente.documento ?? null, vinculo: procedenciaDelReferente.planeacionVersion ?? null })
+      if (directa.estado !== 'sin_identidad' || !conversacion || !procedenciaDelReferente.nodo) return directa
+      return resolverLinajeDelReferente(supabaseUser, { docenteId: userId, grupoActivoId, conversacionId: conversacion, inicio: procedenciaDelReferente.nodo, leerNodo: lectorDeNodos(supabaseUser, conversacion) })
+    })().catch(() => ({ estado: 'no_verificable' as const }))
+    identidadDelActivoMemo = { id: r.id, valor }
+    return valor
+  }
   // Edición del referente decidida por Nivel0: id del documento del que la
   // respuesta es versión ([[VERSION_DE]] al terminar bien).
   let edicionDelReferente: string | null = null
@@ -1273,6 +1295,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Ajuste del borrador de planeación que es el documento activo (regla 4):
   // al terminar bien, el servidor lo declara versión nueva del borrador.
   let ajusteDeBorradorActivo: string | null = null
+  // Ajuste desde un borrador DERIVADO de una versión guardada (su linaje): id
+  // del borrador, del que el ajuste es versión nueva ([[VERSION_DE]]).
+  let ajusteDesdeDerivado: string | null = null
   // Destino académico incompatible con el grupo activo (planeación de otro
   // grado o nivel): sus archivos no llevan el grupo ni su hoja de evaluación.
   let destinoAjenoDelTurno: ContextoEducativo | null = null
@@ -2342,6 +2367,9 @@ ${partes.claves}` : partes.reactivos
           }
         }
       }
+      // La identidad del documento activo (lecturas con RLS) se resuelve en
+      // paralelo con Nivel0; la usan la precedencia del referente y la ruta.
+      if (referente && !esEdicionDocumento) void identidadDelActivo()
       cancelacion.etapa('clasificacion')
       // Nivel0 clasifica lo que dijo el docente, nunca el prompt de
       // generación: en una edición, el mensaje es el prompt de edición
@@ -2419,6 +2447,11 @@ ${partes.claves}` : partes.reactivos
       // reportes) siguen su resolución canónica de siempre.
       let anclaNombrada: { id: string; texto: string } | null = null
       let versionNombrada: string | null = null
+      // Planeación GUARDADA nombrada por el docente como objeto de la operación
+      // (modificarla, descargarla o usarla de base): prevalece sobre un borrador
+      // homónimo activo. aviso: la base elegida, solo cuando aporta (había un
+      // borrador con cambios sin aprobar).
+      let planeacionNombrada: { id: string; nombre: string; operacion: 'modifica' | 'entrega' | 'deriva'; aviso: string | null } | null = null
       {
         const c = clasificacion
         const referido = c.documento_referido && c.documento_referido.tipo !== 'ficha' && c.documento_referido.tipo !== 'reporte' ? c.documento_referido : null
@@ -2445,6 +2478,76 @@ ${partes.claves}` : partes.reactivos
           }
           console.log(`[DOCUMENTO] resolución ${resolucion === 'incompleta' ? 'incompleta' : resolucion.tipo}${mencion ? ` tipo=${mencion.tipo ?? '-'} nombre=${mencion.nombre ? 'si' : 'no'} ordinal=${mencion.ordinal ?? '-'}` : ' (elegido)'} relacion=${c.relacion_documento_activo ?? '-'} intencion=${c.intencion_principal}`)
           if (resolucion === 'incompleta') return respuestaTexto(MENSAJE_FUENTES_INCOMPLETAS)
+          // PLANEACIÓN NOMBRADA que es la entidad del documento activo (regla 30,
+          // «origen»): la misma planeación (por identidad canónica o linaje) y, si
+          // aparece, el propio documento activo. Idéntico a su versión: es el
+          // activo. Borrador derivado con cambios sin aprobar: la versión GUARDADA
+          // si la pidió, el borrador si lo pidió y, si no lo distingue, se aclara
+          // con el mecanismo de siempre (nunca se elige una base en silencio).
+          let avisoDeBase: string | null = null
+          let mencionDelActivo = false
+          if (referido?.tipo === 'planeacion' && !referido.ordinal && referente && !documentoElegido && c.intencion_principal !== 'planeacion_consultar') {
+            const conversacionEntidad = await conversacionPropia()
+            // Entidad de planeación de un documento de la conversación: un borrador
+            // de AJUSTE, la de su registro del servidor (su huella; publicado, ya es
+            // la versión); cualquier otro, su identidad canónica o su linaje.
+            let registroAjustes: unknown
+            const ajusteDe = async (texto: string) => {
+              if (!esTextoDeAjuste(texto) || !conversacionEntidad) return null
+              registroAjustes ??= ((await supabaseUser.from('conversaciones_chat').select('planeacion_activa').eq('id', conversacionEntidad).maybeSingle()).data as { planeacion_activa?: unknown } | null)?.planeacion_activa ?? null
+              return ajustePublicable(texto, registroAjustes)
+            }
+            type Entidad = { planeacionId: string; conCambios: boolean; derivada: boolean; numero: number }
+            const entidadDe = (i: IdentidadPlaneacionReferente | null): Entidad | null => i && (i.estado === 'vinculada' || i.estado === 'historica' || i.estado === 'derivada') ? { planeacionId: i.planeacionId, conCambios: i.estado === 'derivada', derivada: i.estado === 'derivada', numero: i.numero } : null
+            const registradoActivo = await ajusteDe(referente.texto)
+            const delActivo: Entidad | null = registradoActivo ? { planeacionId: registradoActivo.planeacionId, conCambios: !registradoActivo.publicadoComo, derivada: false, numero: registradoActivo.versionBase } : esTextoDeAjuste(referente.texto) ? null : entidadDe(await identidadDelActivo())
+            const entidadDeMensaje = async (id: string): Promise<Entidad | null> => {
+              if (id === referente!.id) return delActivo
+              if (!conversacionEntidad || !userId) return null
+              const leer = lectorDeNodos(supabaseUser, conversacionEntidad)
+              const nodo = await leer(id)
+              if (!nodo || nodo === 'error' || !nodo.documento) return null
+              const registrado = await ajusteDe(nodo.documento)
+              if (registrado) return { planeacionId: registrado.planeacionId, conCambios: !registrado.publicadoComo, derivada: false, numero: registrado.versionBase }
+              const grupoActivoId = sesion.grupo_activo_id ?? null
+              const directa = await resolverPlaneacionDelReferente(supabaseUser, { docenteId: userId, grupoActivoId, conversacionId: conversacionEntidad, documento: nodo.documento, vinculo: nodo.vinculo })
+              return entidadDe(directa.estado === 'sin_identidad' ? await resolverLinajeDelReferente(supabaseUser, { docenteId: userId, grupoActivoId, conversacionId: conversacionEntidad, inicio: nodo, leerNodo: leer }) : directa)
+            }
+            const opciones: { fuente: string; id: string; titulo?: string }[] = resolucion.tipo === 'ambiguo' ? resolucion.opciones : resolucion.tipo === 'conversacion' ? [{ fuente: 'conversacion', id: resolucion.documento.id }] : resolucion.tipo === 'planeacion' ? [{ fuente: 'planeacion', id: resolucion.planeacion.id, titulo: resolucion.planeacion.nombre }] : []
+            const entidades = await Promise.all(opciones.map((o) => (o.fuente === 'planeacion' ? Promise.resolve({ planeacionId: o.id, conCambios: false, derivada: false, numero: 0 }) : entidadDeMensaje(o.id))))
+            const guardada = opciones.find((o) => o.fuente === 'planeacion')
+            // Todas las coincidencias son la MISMA planeación (sus versiones y sus
+            // borradores en la conversación, por identidad canónica o linaje).
+            const una = entidades.length > 0 && entidades.every((e) => !!e && e.planeacionId === entidades[0]!.planeacionId) ? entidades[0]!.planeacionId : null
+            const delPedido = delActivo && (una ? una === delActivo.planeacionId : !opciones.length && !referido.nombre && referido.origen === 'guardada') ? delActivo : null
+            const productiva = c.intencion_principal === 'editar_documento_activo' || c.intencion_principal === 'entregar_documento_activo' || (c.intencion_principal === 'planeacion_generar' && c.accion_planeacion_generar === 'ajustar') || ['modifica', 'entrega', 'deriva', 'nuevo'].includes(c.relacion_documento_activo ?? '')
+            const vigenteDe = async (planeacionId: string) => (sesion.grupo_activo_id && userId ? await versionVigenteDelGrupo(supabaseUser, userId, sesion.grupo_activo_id, planeacionId) : null)
+            if (delPedido) {
+              console.log(`[DOCUMENTO] planeación nombrada = documento activo cambios=${delPedido.conCambios ? 'si' : 'no'} origen=${referido.origen ?? '-'}`)
+              if (delPedido.conCambios && referido.origen === 'guardada') {
+                const vigente = await vigenteDe(delPedido.planeacionId)
+                if (!vigente) return respuestaTexto(sinDocumentoNombrado(mencion ?? { tipo: null, nombre: null, ordinal: null }, true))
+                resolucion = { tipo: 'planeacion', planeacion: { id: delPedido.planeacionId, nombre: vigente.nombre, claves: [] } }
+                avisoDeBase = `Partí de la versión ${vigente.numero} guardada; los cambios del borrador sin aprobar no se incluyen.`
+              } else if (delPedido.derivada && !referido.origen && productiva) {
+                // Ambigüedad MATERIAL: un borrador con cambios sin aprobar que nunca
+                // se registró como ajuste, y el docente no distingue la base.
+                const vigente = await vigenteDe(delPedido.planeacionId)
+                if (!vigente) return respuestaTexto(sinDocumentoNombrado(mencion ?? { tipo: null, nombre: null, ordinal: null }, true))
+                return ofrecerAclaracion({ instruccion: String(mensaje ?? '').slice(0, 2000), opciones: [
+                  { fuente: 'planeacion', id: delPedido.planeacionId, titulo: `«${vigente.nombre}», versión ${vigente.numero} guardada`.slice(0, 300) },
+                  { fuente: 'conversacion', id: referente.id, titulo: `El borrador con tus cambios sin aprobar sobre la versión ${delPedido.numero}`.slice(0, 300) },
+                ] }, (t) => t.replace('Responde con el número.', 'Dime cuál.'))
+              } else mencionDelActivo = true
+            } else if (una && guardada && referido.origen !== 'borrador') {
+              // El activo es otro documento: la planeación nombrada (sus borradores
+              // en la conversación son la misma entidad) en su versión guardada.
+              console.log('[DOCUMENTO] planeación nombrada: sus coincidencias son la misma planeación guardada')
+              resolucion = { tipo: 'planeacion', planeacion: { id: una, nombre: guardada.titulo ?? '', claves: [] } }
+            }
+          }
+          if (mencionDelActivo) clasificacion = { ...c, documento_referido: null }
+          else {
           if (resolucion.tipo === 'ninguno') return respuestaTexto(sinDocumentoNombrado(mencion ?? { tipo: null, nombre: null, ordinal: null }, buscoGuardadas))
           if (resolucion.tipo === 'ambiguo') {
             // Todas las coincidencias (P3b); demasiadas no caben en una pregunta cerrada.
@@ -2459,8 +2562,17 @@ ${partes.claves}` : partes.reactivos
             // pedida, garantías académicas). Modificarla, entregarla o derivar
             // de ella siguen sus flujos especializados.
             const nombre = resolucion.planeacion.nombre
+            const rel = c.relacion_documento_activo
             if (comoConsulta) clasificacion = { ...c, nombre_planeacion_consulta: nombre }
-            else if (c.relacion_documento_activo === 'consulta' || !c.relacion_documento_activo) clasificacion = clasificacionConsultaPlaneacion({ tipo: 'por_nombre', nombre, version: versionPedida ?? (c.version_objetivo === 'primera' ? 'original' : c.version_objetivo === 'anterior' ? 'anterior' : null) })
+            else if (rel === 'consulta' || !rel) clasificacion = clasificacionConsultaPlaneacion({ tipo: 'por_nombre', nombre, version: versionPedida ?? (c.version_objetivo === 'primera' ? 'original' : c.version_objetivo === 'anterior' ? 'anterior' : null) })
+            // Modificar (su ajuste), descargar o usar de base su versión VIGENTE:
+            // la guardada nombrada, nunca el documento activo en su lugar.
+            else if (versionPedida === null && !c.version_objetivo && rel !== 'restaura') {
+              const operacion = c.intencion_principal === 'editar_documento_activo' || rel === 'modifica' || (c.intencion_principal === 'planeacion_generar' && c.accion_planeacion_generar === 'ajustar') ? 'modifica' as const
+                : c.intencion_principal === 'entregar_documento_activo' || rel === 'entrega' ? 'entrega' as const
+                : rel === 'deriva' || rel === 'nuevo' ? 'deriva' as const : null
+              if (operacion) planeacionNombrada = { id: resolucion.planeacion.id, nombre, operacion, aviso: operacion === 'modifica' ? avisoDeBase : null }
+            }
           } else {
             const mensajeAncla = historialDocumental.mensajes.find((m) => m.id === resolucion.documento.id)
             const textoAncla = mensajeAncla ? contenidoDocumentoDe(mensajeAncla) : null
@@ -2478,6 +2590,7 @@ ${partes.claves}` : partes.reactivos
               const vo = versionPedida === 'original' || versionPedida === 1 ? 'primera' as const : versionPedida === 'anterior' ? 'anterior' as const : null
               clasificacion = { ...c, intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, relacion_documento_activo: 'consulta', mostrar_version: true, version_objetivo: versionNombrada ? null : vo, tipo_consulta_planeacion: null, nombre_planeacion_consulta: null, version_planeacion_consulta: null }
             }
+          }
           }
         }
       }
@@ -2569,21 +2682,54 @@ ${partes.claves}` : partes.reactivos
       // en mensajes históricos, igualdad exacta con evidencia de origen):
       // lib/planeacion/identidadDocumentoPlaneacion.ts. Nunca el formato del texto.
       // Sobre la fila canónica ya validada (validarReferente: una sola lectura).
-      const identidadReferente = decideNivel0 && referente && supabaseUser && userId && (await estadoReferentePromise) === 'valido'
-        ? await resolverPlaneacionDelReferente(supabaseUser, { docenteId: userId, grupoActivoId: sesion.grupo_activo_id ?? null, conversacionId: await conversacionPropia(), documento: procedenciaDelReferente.documento ?? null, vinculo: procedenciaDelReferente.planeacionVersion ?? null })
-        : null
-      if (identidadReferente && identidadReferente.estado !== 'sin_identidad') console.log(`[IDENTIDAD_PLANEACION] estado=${identidadReferente.estado}${'numero' in identidadReferente ? ` numero=${identidadReferente.numero}` : ''}${'vigente' in identidadReferente ? ` vigente=${identidadReferente.vigente ? 'si' : 'no'}` : ''}${identidadReferente.estado === 'invalida' ? ` motivo=${identidadReferente.motivo}` : ''}`)
+      // Con su LINAJE (versionDe) si el documento no tiene identidad propia.
+      const identidadReferente = decideNivel0 && referente && !planeacionNombrada ? await identidadDelActivo() : null
+      if (identidadReferente && identidadReferente.estado !== 'sin_identidad') console.log(`[IDENTIDAD_PLANEACION] estado=${identidadReferente.estado}${'numero' in identidadReferente ? ` numero=${identidadReferente.numero}` : ''}${'vigente' in identidadReferente ? ` vigente=${identidadReferente.vigente ? 'si' : 'no'}` : ''}${identidadReferente.estado === 'derivada' ? ` saltos=${identidadReferente.saltos}` : ''}${identidadReferente.estado === 'invalida' ? ` motivo=${identidadReferente.motivo}` : ''}`)
+      // Planeación GUARDADA nombrada por el docente (prevalece sobre el
+      // documento activo): ajuste de su versión vigente, su archivo original o
+      // su texto canónico como base de un recurso nuevo. Nunca el activo.
+      if (planeacionNombrada && !clasificacion.fallo_tecnico && supabaseUser && userId && !ajusteDelTurno) {
+        const nombrada = planeacionNombrada
+        const noEncontrada = 'No encontré esa planeación guardada en tu grupo activo. Dime su nombre como aparece en Planeación.'
+        if (!sesion.grupo_activo_id) return respuestaTexto(mensajeGrupoNoDisponible(sesion) ?? noEncontrada)
+        const formato = clasificacion.formato_documento_activo === 'word' || clasificacion.formato_documento_activo === 'pdf' ? clasificacion.formato_documento_activo : null
+        console.log(`[PLANEACION_NOMBRADA] operacion=${nombrada.operacion} aviso_base=${nombrada.aviso ? 'si' : 'no'}`)
+        if (nombrada.operacion === 'modifica') {
+          const conversacionAjuste = await conversacionPropia()
+          formatoDelAjuste = formato
+          avisoCicloAjuste = nombrada.aviso
+          const pendiente = await aplicarResolucionAjuste(await ajusteDesdeConsultada(supabaseUser, sesion.grupo_activo_id, conversacionAjuste, nombrada.id, String(mensaje ?? '')), conversacionAjuste)
+          if (pendiente) return pendiente
+          if (!ajusteDelTurno) return respuestaTexto(noEncontrada)
+          clasificacion = clasificacionAjustePlaneacion()
+          ajustePorNivel0 = true
+        } else {
+          const vigente = await versionVigenteDelGrupo(supabaseUser, userId, sesion.grupo_activo_id, nombrada.id)
+          if (!vigente) return respuestaTexto(noEncontrada)
+          if (nombrada.operacion === 'entrega') {
+            const archivo = await obtenerArchivoDeVersion(dependenciasArchivoVersion(supabaseRAG), { sb: supabaseUser, docenteId: userId, versionId: vigente.versionId, formato: formato ?? 'word', zonaHoraria: zonaHoraria ?? null })
+            console.log(`[PLANEACION_CONSULTA] ${formato ?? 'word'} de la versión ${vigente.numero}: ${archivo.tipo} — planeación nombrada, sin IA`)
+            return respuestaTexto(`${respuestaArchivoVersion(archivo)}\n${MARCADOR_DOCUMENTO_RECUPERADO}`)
+          }
+          // Recurso independiente: la versión guardada es solo su fuente.
+          mensajeConDocumento = `${String(mensaje ?? '')}\n\n[Documento base indicado por el docente (versión ${vigente.numero} guardada de «${vigente.nombre}», solo como fuente; no se modifica):]\n${vigente.contenido}`
+        }
+      }
       // Un documento de planeación que no se puede resolver con certeza nunca se
       // modifica como documento genérico: se dice por qué (sin IA).
       {
         const modificaReferente = !clasificacion.fallo_tecnico && (clasificacion.intencion_principal === 'editar_documento_activo' || (clasificacion.intencion_principal === 'planeacion_generar' && clasificacion.accion_planeacion_generar === 'ajustar'))
-        const noModificable = modificaReferente && identidadReferente ? mensajeIdentidadNoModificable(identidadReferente) : null
+        // Un borrador de AJUSTE tiene su identidad registrada (su ciclo decide).
+        const noModificable = modificaReferente && identidadReferente && !planeacionNombrada && !(referente && esTextoDeAjuste(referente.texto)) ? mensajeIdentidadNoModificable(identidadReferente) : null
         if (noModificable) return respuestaTexto(noModificable)
       }
-      const tipoReferente = decideNivel0 && referente
+      const tipoReferente = decideNivel0 && referente && !planeacionNombrada
         ? resueltaComoPlaneacion(identidadReferente) ? 'guardada' as const
           : esTextoDeAjuste(referente.texto) ? 'ajuste_guardada' as const
           : esVersionGuardadaMostrada(referente.texto) || esConfirmacionDePlaneacionGuardada(referente.texto) ? 'guardada' as const
+          // Borrador DERIVADO de una versión guardada (su linaje): sus cambios se
+          // atienden como ajuste de esa versión, nunca como edición genérica.
+          : identidadReferente?.estado === 'derivada' ? 'derivada' as const
           : esBorradorPlaneacion(referente.texto) ? 'borrador' as const : null
         : null
       if (tipoReferente && !clasificacion.fallo_tecnico) {
@@ -2592,14 +2738,38 @@ ${partes.claves}` : partes.reactivos
         const entrega = c.intencion_principal === 'entregar_documento_activo'
         const formato = c.formato_documento_activo === 'word' || c.formato_documento_activo === 'pdf' ? c.formato_documento_activo : null
         console.log(`[REFERENTE] resolución contextual tipo=${tipoReferente} relacion=${c.relacion_documento_activo ?? '-'} intencion=${c.intencion_principal}`)
-        if (tipoReferente === 'borrador' && modifica) {
+        if (tipoReferente === 'derivada' && identidadReferente?.estado === 'derivada') {
+          // Seguir corrigiendo el borrador: ajuste de su versión BASE que conserva
+          // sus cambios (referencia reconciliada con la base; si no se puede,
+          // falla cerrado). Entregarlo, consultarlo o derivar de él: el documento
+          // tal como está, por sus flujos de siempre.
+          if (modifica) {
+            const d = identidadReferente
+            if (!sesion.grupo_activo_id) return respuestaTexto(mensajeGrupoNoDisponible(sesion) ?? mensajeDerivadoNoReconciliable(d))
+            if (!d.vigente) return respuestaTexto(mensajeBaseNoVigente(d))
+            const base = await baseDeVersion(supabaseUser, d.planeacionId, sesion.grupo_activo_id, d.numero)
+            if (!base) return respuestaTexto(MENSAJE_AJUSTE_SIN_IDENTIDAD)
+            const referencia = referenciaDesdeDerivado(base, referente!.texto)
+            if (!referencia) { console.log(`[PLANEACION_AJUSTE] borrador derivado de la versión ${d.numero} no reconciliable con su base — sin cambios`); return respuestaTexto(mensajeDerivadoNoReconciliable(d)) }
+            const conversacionAjuste = await conversacionPropia()
+            estadoReferenteDecidido = await estadoReferentePromise
+            formatoDelAjuste = formato
+            ajusteDelTurno = { base, instruccion: String(mensaje ?? ''), avisoBase: `Partí del borrador que estabas editando, con sus cambios aún sin aprobar sobre la versión ${d.numero}.`, conversacionId: conversacionAjuste, referencia, formato }
+            await guardarReferenciaPlaneacion(supabaseUser, conversacionAjuste, { planeacionId: d.planeacionId, numero: d.numero, opciones: [] })
+            mensajeConDocumento = String(mensaje ?? '')
+            ajusteDesdeDerivado = referente!.id
+            clasificacion = clasificacionAjustePlaneacion()
+            ajustePorNivel0 = true
+            console.log(`[PLANEACION_AJUSTE] borrador derivado (${d.saltos} saltos): ajuste de la versión ${d.numero} que conserva sus cambios`)
+          }
+        } else if (tipoReferente === 'borrador' && modifica) {
           const estado = await estadoReferentePromise
           estadoReferenteDecidido = estado
           if (!referentePermiteEditar(estado)) return respuestaTexto(estado === 'invalido' ? MENSAJE_EDICION_SIN_DOCUMENTO : MENSAJE_REFERENTE_NO_VERIFICADO)
           clasificacion = { ...c, intencion_principal: 'planeacion_generar', accion_planeacion_generar: 'ajustar', nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, formato_documento_activo: null }
           ajusteDeBorradorActivo = referente!.id
           console.log('[REFERENTE] borrador de planeación: la modificación se atiende como ajuste del borrador')
-        } else if (tipoReferente !== 'borrador' && (modifica || entrega)) {
+        } else if (tipoReferente !== 'borrador' && tipoReferente !== 'derivada' && (modifica || entrega)) {
           if (!sesion.grupo_activo_id) return respuestaTexto(mensajeGrupoNoDisponible(sesion) ?? 'No encontré esa planeación guardada en tu grupo activo. Dime su nombre como aparece en Planeación.')
           const conversacionAjuste = await conversacionPropia()
           const instruccion = String(mensaje ?? '')
@@ -4454,6 +4624,12 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
               textoBorradorAcumulado = ajustado.textoFinal
               if (cotejoAjuste) fuenteCotejoDelTurno = fuenteDeCotejo(cotejoAjuste, ajustado.textoFinal, new Date().toISOString())
               await registrarAjuste(supabaseUser!, ajusteDelTurno.conversacionId, { planeacionId: ajusteDelTurno.base.planeacion.id, versionBase: ajusteDelTurno.base.numero, grupoId: ajusteDelTurno.base.planeacion.grupo_id, huella: huellaBorrador(ajustado.textoFinal), formatoSolicitado: formatoAjuste })
+              // Ajuste desde un borrador derivado: versión nueva de ESE borrador
+              // (su linaje continúa), declarada por el servidor.
+              if (ajusteDesdeDerivado) {
+                vincularResultado({ versionDe: ajusteDesdeDerivado })
+                controller.enqueue(encoder.encode(marcadorVersionDe(ajusteDesdeDerivado)))
+              }
               console.log(`[PLANEACION_AJUSTE] cambios=${ajustado.cambios.length} restauradas=${ajustado.restauradas.length} verificado=${ajustado.verificado}`)
             }
           } catch (e) {
@@ -4810,7 +4986,10 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // nuevo (mismo contrato que al publicarla; las demás no se heredan).
         if (!edicionDescartada && ajusteDelTurno && esTurnoDeBorradorPlaneacion) {
           const deLaBase = supabaseUser && userId ? await procedenciaDeVersion(supabaseUser, userId, { planeacionId: ajusteDelTurno.base.planeacion.id, numero: ajusteDelTurno.base.numero }) : null
-          const heredadas = deLaBase ? (procedenciaParaContenido([{ procedencia: deLaBase, texto: ajusteDelTurno.base.contenido, delTurno: false }], textoBorradorAcumulado)?.fuentes ?? []).filter(conEvidencia) : []
+          // Desde un borrador derivado, también las fuentes del borrador (con sus
+          // anclas) que siguen correspondiendo: solo por pertinencia, nunca su aviso.
+          const delBorrador = ajusteDesdeDerivado && referente ? [{ procedencia: { fuentes: procedenciaDelReferente.fuentes, calidad: null }, texto: referente.texto, delTurno: false }] : []
+          const heredadas = deLaBase || delBorrador.length ? (procedenciaParaContenido([...(deLaBase ? [{ procedencia: deLaBase, texto: ajusteDelTurno.base.contenido, delTurno: false }] : []), ...delBorrador], textoBorradorAcumulado)?.fuentes ?? []).filter(conEvidencia) : []
           if (heredadas.length) fuentesDelTurno = [...fuentesDelTurno.filter((f) => !conEvidencia(f)), ...combinarFuentes(fuentesDelTurno.filter(conEvidencia), heredadas).fuentes]
         }
         // Cotejo documental del borrador (servidor): no depende de una cita del modelo.

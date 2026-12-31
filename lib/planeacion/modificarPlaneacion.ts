@@ -207,6 +207,42 @@ export type AjusteCalculado = {
 // calcula SIEMPRE contra la versión base.
 export type ReferenciaAjuste = { contenido: string; estructura: EstructuraVersion }
 
+// Borrador DERIVADO de una versión guardada (su linaje la identifica, pero
+// nunca se registró como ajuste): referencia para seguir corrigiéndolo como
+// ajuste de esa versión, SOLO si su contenido, su estructura y su resumen se
+// corresponden con ella. Las mismas secciones en el mismo orden, y el
+// encabezado y la selección curricular (contenidos y PDA) idénticos a la base:
+// el resto puede traer los cambios aún sin aprobar del borrador. Con bloque de
+// resumen, su resumen debe coincidir con la base en lo académico; sin él, la
+// estructura de la base sin los campos de las secciones que el borrador cambió
+// (nunca se atribuyen al borrador datos de la base que ya no le corresponden).
+// null: no se puede reconciliar con seguridad (quien llama falla cerrado).
+export function referenciaDesdeDerivado(base: BaseAjuste, texto: string): ReferenciaAjuste | null {
+  const derivado = separarResumen(texto)
+  const secBase = seccionesDe(separarResumen(base.contenido).cuerpo)
+  const secDer = seccionesDe(derivado.cuerpo.slice(Math.max(0, derivado.cuerpo.indexOf('📋'))))
+  if (!secBase || !secDer || secBase.map((s) => s.clave).join('|') !== secDer.map((s) => s.clave).join('|')) return null
+  const cambio = (clave: string) => { const b = secBase.find((s) => s.clave === clave); const d = secDer.find((s) => s.clave === clave); return !!b && !!d && normal(b.texto) !== normal(d.texto) }
+  if (cambio('encabezado') || cambio('curricular')) return null
+  if (derivado.resumen) {
+    const r = extraerResumenBorrador([{ role: 'assistant', content: texto }])
+    if (!r) return null
+    const estructura = estructuraDesdeResumen(r)
+    const academicos = CAMPOS_RESUMEN.filter((c) => c.alcance === 'curricular' || c.etiqueta === 'Nombre')
+    if (academicos.some((c) => { const a = c.valor(base.estructura); const b = c.valor(estructura); return a !== null && (b === null || normal(a) !== normal(b)) })) return null
+    return { contenido: texto, estructura }
+  }
+  const e = base.estructura
+  const diaCambiado = secBase.some((s) => s.clave.startsWith('dia:') && cambio(s.clave))
+  return {
+    contenido: texto,
+    estructura: {
+      planeacion: e.planeacion ? { ...e.planeacion, ...(cambio('proposito') ? { proposito: null } : {}) } : e.planeacion,
+      proyecto: e.proyecto ? { ...e.proyecto, ...(cambio('materiales') ? { recursos: null } : {}), ...(cambio('producto') ? { producto_final: null } : {}), ...(diaCambiado ? { actividades: null } : {}) } : e.proyecto,
+    },
+  }
+}
+
 export function construirBorradorAjustado(entrada: { textoModelo: string; base: BaseAjuste; instruccion: string; avisoBase?: string | null; referencia?: ReferenciaAjuste; formato?: FormatoAjuste | null }): AjusteCalculado | null {
   const { base } = entrada
   const ref = entrada.referencia ?? base

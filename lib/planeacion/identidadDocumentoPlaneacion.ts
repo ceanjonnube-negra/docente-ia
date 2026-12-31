@@ -48,6 +48,11 @@ export type IdentidadPlaneacionReferente =
   | { estado: 'no_verificable' }
   // No es una planeación guardada (documento genérico o borrador).
   | { estado: 'sin_identidad' }
+  // Borrador DERIVADO de una versión guardada por su linaje (versionDe): la
+  // identidad (planeación y versión BASE) es la del ancestro; el contenido de
+  // trabajo sigue siendo el del borrador. Recupera identidad y contexto, nunca
+  // autoriza escribir: un cambio se atiende como ajuste (borrador + aprobación).
+  | { estado: 'derivada'; planeacionId: string; versionId: string; numero: number; vigente: boolean; versionVigente: number; nombre: string; contenido: string; ancestroId: string; saltos: number }
 
 type FilaVersion = { id: string; planeacion_id: string; numero: number; contenido: string | null; borrador_clave: string | null; grupo_id: string }
 type FilaPlaneacion = { id: string; grupo_id: string; version: number; nombre: string | null; docente_id: string }
@@ -58,6 +63,17 @@ export async function vinculoDeVersionPublicada(sb: SupabaseClient, docenteId: s
   const { data } = await sb.from('planeacion_versiones').select('id, contenido').eq('planeacion_id', planeacionId).eq('docente_id', docenteId).eq('numero', numero).maybeSingle()
   const v = data as { id: string; contenido: string | null } | null
   return v && v.contenido === contenidoDocumento ? { planeacionId, versionId: v.id, numero, operacion } : null
+}
+
+// Versión VIGENTE de una planeación del docente en el grupo activo (para
+// entregarla o usarla como base de un recurso nuevo), con su texto canónico.
+export async function versionVigenteDelGrupo(sb: SupabaseClient, docenteId: string, grupoId: string, planeacionId: string): Promise<{ versionId: string; numero: number; nombre: string; contenido: string } | null> {
+  const { data: p } = await sb.from('planeaciones').select('id, version, nombre, grupo_id, docente_id').eq('id', planeacionId).eq('grupo_id', grupoId).maybeSingle()
+  const planeacion = p as FilaPlaneacion | null
+  if (!planeacion || planeacion.docente_id !== docenteId) return null
+  const { data: v } = await sb.from('planeacion_versiones').select('id, contenido').eq('planeacion_id', planeacionId).eq('docente_id', docenteId).eq('numero', planeacion.version).maybeSingle()
+  const version = v as { id: string; contenido: string | null } | null
+  return version?.contenido ? { versionId: version.id, numero: planeacion.version, nombre: planeacion.nombre ?? '', contenido: version.contenido } : null
 }
 
 // Resolución sobre la fila CANÓNICA del referente ya leída y validada
@@ -123,16 +139,81 @@ export async function resolverPlaneacionDelReferente(sb: SupabaseClient, e: { do
   return identidad('historica', v, p)
 }
 
+// ------------------------------------------------------------------
+// Linaje documental (versionDe) de un documento sin identidad propia
+// ------------------------------------------------------------------
+// Nodo del linaje: la fila canónica de un mensaje del asistente de ESTA
+// conversación (con RLS), leída como validarReferente lee la del referente.
+export type NodoDocumental = { id: string; documento: string | null; versionDe: string | null; documentoOrigenId: string | null; documentoRaizId: string | null; vinculo: { presente: boolean; valor: unknown } }
+// null: el mensaje no existe (o no es del docente); 'error': no se pudo leer.
+export type LeerNodoDocumental = (id: string) => Promise<NodoDocumental | null | 'error'>
+export const MAX_SALTOS_LINAJE = 50
+
+// Sube por versionDe (o por documentoOrigenId, el archivo de una versión:
+// mismo documento, idéntico) hasta el ancestro con identidad: el vínculo de la
+// 0007 más cercano o, sin vínculo, la raíz por igualdad exacta histórica con su
+// evidencia de origen (resolverPlaneacionDelReferente, que revalida docente,
+// grupo, versión e integridad). Determinista y acotado: un ciclo, un tope
+// superado, un eslabón ausente, una raíz declarada fuera de la cadena o dos
+// planeaciones distintas en ella NUNCA se degradan a «sin identidad» (fallan
+// cerrados al modificar). Un recurso independiente derivado de la planeación
+// (sin versionDe) no tiene linaje: es su propia raíz.
+export async function resolverLinajeDelReferente(sb: SupabaseClient, e: { docenteId: string; grupoActivoId: string | null; conversacionId: string | null; inicio: NodoDocumental; leerNodo: LeerNodoDocumental }): Promise<IdentidadPlaneacionReferente> {
+  const siguiente = (n: NodoDocumental) => n.versionDe ?? n.documentoOrigenId
+  if (!e.conversacionId || !e.grupoActivoId || !e.inicio.documento || !siguiente(e.inicio)) return { estado: 'sin_identidad' }
+  // Sin versiones guardadas en el grupo activo, ningún linaje llega a una.
+  const { count, error } = await sb.from('planeacion_versiones').select('id', { count: 'exact', head: true }).eq('docente_id', e.docenteId).eq('grupo_id', e.grupoActivoId)
+  if (error) return { estado: 'no_verificable' }
+  if (!count) return { estado: 'sin_identidad' }
+  const cadena: NodoDocumental[] = [e.inicio]
+  const vistos = new Set([e.inicio.id])
+  for (let actual = e.inicio; siguiente(actual);) {
+    const id = siguiente(actual)!
+    if (vistos.has(id)) return { estado: 'invalida', motivo: 'linaje:ciclo' }
+    if (cadena.length > MAX_SALTOS_LINAJE) return { estado: 'invalida', motivo: 'linaje:limite' }
+    const nodo = await e.leerNodo(id)
+    if (nodo === 'error') return { estado: 'no_verificable' }
+    if (!nodo || nodo.documento === null) return { estado: 'invalida', motivo: 'linaje:eslabon' }
+    if (!actual.versionDe && nodo.documento !== actual.documento) return { estado: 'invalida', motivo: 'linaje:integridad' }
+    vistos.add(id)
+    cadena.push(nodo)
+    actual = nodo
+  }
+  // La raíz que declara cada versión (la escribe completar_turno_chat) es un
+  // eslabón de esta misma cadena.
+  if (cadena.some((n) => n.documentoRaizId !== null && !vistos.has(n.documentoRaizId))) return { estado: 'invalida', motivo: 'linaje:raiz' }
+  const vinculados = cadena.slice(1).filter((n) => n.vinculo.presente)
+  const leidos = vinculados.map((n) => leerPlaneacionVersionMensaje(n.vinculo.valor))
+  if (leidos.some((v) => !v)) return { estado: 'invalida', motivo: 'forma' }
+  if (new Set(leidos.map((v) => v!.planeacionId)).size > 1) return { estado: 'incierta' }
+  const ancestro = vinculados[0] ?? cadena[cadena.length - 1]
+  const r = await resolverPlaneacionDelReferente(sb, { docenteId: e.docenteId, grupoActivoId: e.grupoActivoId, conversacionId: e.conversacionId, documento: ancestro.documento, vinculo: ancestro.vinculo })
+  if (r.estado !== 'vinculada' && r.estado !== 'historica') return r
+  if (leidos.some((v) => v!.planeacionId !== r.planeacionId)) return { estado: 'incierta' }
+  // Idéntico a la versión (p. ej., el archivo de esa versión): es esa versión.
+  if (e.inicio.documento === r.contenido) return r
+  return { estado: 'derivada', planeacionId: r.planeacionId, versionId: r.versionId, numero: r.numero, vigente: r.vigente, versionVigente: r.versionVigente, nombre: r.nombre, contenido: r.contenido, ancestroId: ancestro.id, saltos: cadena.indexOf(ancestro) }
+}
+
 export const resueltaComoPlaneacion = (i: IdentidadPlaneacionReferente | null): i is Extract<IdentidadPlaneacionReferente, { estado: 'vinculada' | 'historica' }> => !!i && (i.estado === 'vinculada' || i.estado === 'historica')
 
 // Mensajes para el docente cuando un documento de planeación no se puede
 // modificar desde aquí (sin degradarlo a una edición genérica).
 export function mensajeIdentidadNoModificable(i: IdentidadPlaneacionReferente): string | null {
   if (i.estado === 'otro_grupo') return `Este documento es la versión ${i.numero} de «${i.nombre}», que pertenece a otro grupo. Cambia a ese grupo para ajustarla.`
+  if (i.estado === 'invalida' && i.motivo.startsWith('linaje:')) return 'No pude verificar el historial de este documento, así que no lo modifico. Si es una planeación guardada, pídeme el cambio con su nombre como aparece en Planeación.'
   if (i.estado === 'invalida') return 'No pude verificar a qué planeación guardada corresponde este documento, así que no lo modifico. Pídeme el cambio indicando el nombre de la planeación como aparece en Planeación.'
   if (i.estado === 'no_verificable') return 'No pude verificar este documento en este momento, así que no lo modifico. Intenta de nuevo en unos segundos.'
   if (i.estado === 'incierta') return 'Este documento coincide con una planeación guardada, pero no puedo confirmar cuál. Dime el nombre de la planeación como aparece en Planeación y aplico ahí el cambio.'
   return null
+}
+// Borrador derivado de una versión que ya no es la vigente.
+export function mensajeBaseNoVigente(i: Extract<IdentidadPlaneacionReferente, { estado: 'derivada' }>): string {
+  return `Este borrador parte de la versión ${i.numero} de «${i.nombre}», pero la vigente ya es la ${i.versionVigente}. No mezclo sus cambios con la versión vigente: pídeme el cambio sobre la versión ${i.versionVigente}.`
+}
+// Borrador derivado cuyo contenido no se puede reconciliar con su versión base.
+export function mensajeDerivadoNoReconciliable(i: Extract<IdentidadPlaneacionReferente, { estado: 'derivada' }>): string {
+  return `Este borrador parte de la versión ${i.numero} de «${i.nombre}», pero sus cambios no coinciden con la estructura de esa versión, así que no lo convierto en un ajuste. Pídeme el cambio sobre la planeación guardada «${i.nombre}» y lo preparo desde la versión ${i.numero}.`
 }
 export function mensajeVersionNoVigente(i: Extract<IdentidadPlaneacionReferente, { estado: 'vinculada' | 'historica' }>): string {
   return `Este documento es la versión ${i.numero} de «${i.nombre}»; la versión vigente es la ${i.versionVigente}. No ajusto una versión anterior sobre la vigente: pídeme el cambio sobre la versión ${i.versionVigente}.`

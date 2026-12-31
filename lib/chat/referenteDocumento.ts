@@ -26,6 +26,7 @@
 
 import { leerResiduales, type Residual } from '../verificacion/advertencia'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { LeerNodoDocumental, NodoDocumental } from '../planeacion/identidadDocumentoPlaneacion'
 import { formas, terminosDeConsulta } from '../acervo/recuperar'
 import { esDocumentoAcademicoReservado, esDocumentoFormal, LIMITE_CARACTERES_DOCUMENTO, marcaLiteral } from '../asistente/documentos'
 import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
@@ -116,6 +117,36 @@ function documentoDeFila(fila: { rol?: string; texto?: string | null; contenido?
   return typeof contenido === 'string' && contenido.trim() ? contenido : null
 }
 
+// Nodo del linaje documental (lib/planeacion/identidadDocumentoPlaneacion.ts)
+// a partir de la fila canónica: su documento y sus vínculos tal como los
+// guardó el servidor. Solo identificadores con la forma que valida la base.
+const idDe = (v: unknown) => (typeof v === 'string' && ID_MENSAJE.test(v) ? v : null)
+export function nodoDocumentalDeFila(id: string, fila: { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null }): NodoDocumental {
+  const c = fila.contenido ?? null
+  return {
+    id,
+    documento: documentoDeFila(fila),
+    versionDe: idDe(c?.versionDe),
+    documentoOrigenId: idDe(c?.documentoOrigenId),
+    documentoRaizId: idDe(c?.documentoRaizId),
+    vinculo: { presente: !!c && 'planeacionVersion' in c, valor: c?.planeacionVersion ?? null },
+  }
+}
+// Lector de eslabones del linaje: un mensaje de ESTA conversación (ya
+// confirmada como del docente), con RLS.
+export function lectorDeNodos(sb: SupabaseClient, conversacionId: string): LeerNodoDocumental {
+  return async (id) => {
+    if (!ID_MENSAJE.test(id)) return null
+    try {
+      const { data, error } = await sb.from('mensajes_chat').select('rol, texto, contenido').eq('id', `${conversacionId}:${id}`).maybeSingle()
+      if (error) return 'error'
+      return data ? nodoDocumentalDeFila(id, data as { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null }) : null
+    } catch {
+      return 'error'
+    }
+  }
+}
+
 // conversacionPropia: id de la conversación ya confirmada como del docente
 // (vínculo con RLS), o null si no lo está.
 // fuentes: si se da, recibe las fuentes con evidencia (acervo y web oficial) guardadas con la fila
@@ -154,7 +185,7 @@ export async function identidadDelTurnoPersistido(sb: SupabaseClient, docenteId:
   }
 }
 
-export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteConEvidencia[], residuales?: Residual[], procedenciaDelArchivo?: { identidad?: IdentidadAcademica | null; fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null; documento?: string | null; planeacionVersion?: { presente: boolean; valor: unknown } }): Promise<EstadoReferente> {
+export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteConEvidencia[], residuales?: Residual[], procedenciaDelArchivo?: { identidad?: IdentidadAcademica | null; fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null; documento?: string | null; planeacionVersion?: { presente: boolean; valor: unknown }; nodo?: NodoDocumental }): Promise<EstadoReferente> {
   if (!conversacionSolicitada) return 'sin_conversacion'
   if (!conversacionPropia) return 'conversacion_no_verificada'
   try {
@@ -190,6 +221,8 @@ export async function validarReferente(sb: SupabaseClient, conversacionSolicitad
       const contenidoFila = (data as { contenido?: Record<string, unknown> | null }).contenido ?? null
       procedenciaDelArchivo.documento = documento
       procedenciaDelArchivo.planeacionVersion = { presente: !!contenidoFila && 'planeacionVersion' in contenidoFila, valor: contenidoFila?.planeacionVersion ?? null }
+      // Su eslabón del linaje (versionDe, raíz): misma lectura.
+      procedenciaDelArchivo.nodo = nodoDocumentalDeFila(referente.id, data as { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null })
     }
     // Residuales persistidos del documento vigente (misma lectura).
     residuales?.push(...leerResiduales((data as { contenido?: { residuales?: unknown } | null }).contenido?.residuales ?? []))
