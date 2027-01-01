@@ -122,15 +122,22 @@ function reconocidosDelBorrador(entrada: Pick<EntradaCompletarBorrador, 'textoMo
 // reconocido con sus PDA reales), con sus identificadores: lo que el servidor
 // coteja antes de completar el borrador.
 export function elementosCotejablesDelBorrador(entrada: Pick<EntradaCompletarBorrador, 'textoModelo' | 'curricular'>): ElementoCurricular[] {
-  return elementosDeCandidatos(reconocidosDelBorrador(entrada)?.aceptados ?? [])
+  // Exactamente lo que la sección presenta: los contenidos aceptados con SOLO sus PDA seleccionados.
+  const r = reconocidosDelBorrador(entrada)
+  return elementosDeCandidatos((r?.aceptados ?? []).map((c) => ({ ...c, pda: r!.pdaElegidos.get(c.id) ?? [] })))
 }
 
 export function completarBorradorCurricular(entrada: EntradaCompletarBorrador): BorradorCompletado | null {
   const reconocidos = reconocidosDelBorrador(entrada)
   if (!reconocidos) return null
-  const { aceptados, noReconocidas } = reconocidos
+  const { aceptados, pdaElegidos, noReconocidas } = reconocidos
   const { delDocente, propuestas } = clasificarNoReconocidas(noReconocidas, entrada.textosDocente)
-  const construida = construirIdentidadCurricularVisible(aceptados, [...entrada.curricular.paraPrompt.referenciasDocente, ...delDocente], propuestas)
+  // Selección pedagógica: SOLO los PDA que la generación eligió para el
+  // propósito de esta planeación, validados por su texto canónico completo
+  // contra los PDA reales de cada contenido aceptado (identificador, grado y
+  // fase del catálogo ofrecido). Nunca todos los del contenido.
+  const seleccionados = aceptados.map((c) => ({ ...c, pda: pdaElegidos.get(c.id) ?? [] }))
+  const construida = construirIdentidadCurricularVisible(seleccionados, [...entrada.curricular.paraPrompt.referenciasDocente, ...delDocente], propuestas)
   const identidad = construida && entrada.cotejo ? { ...construida, cotejo: entrada.cotejo } : construida
 
   const normalizado = normalizarSeccionCurricular(entrada.textoModelo, identidad)

@@ -48,6 +48,8 @@ let clasificacion: Record<string, unknown> = { intencion_principal: 'conversacio
 let textoCaso3 = DOC
 let llamadas: Llamada[] = []
 let subidas = 0
+// Regla 32 (fallo parcial): la subida número N falla (0 = ninguna).
+let fallarSubida = 0
 // Evidencia canónica de archivos ya generados (consultas de archivosDerivadosCanonicos).
 type Fila = { id: string; creado_en: string; contenido: Record<string, unknown> }
 let contenidoPropio: Record<string, unknown> = {}
@@ -92,7 +94,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     if (metodo === 'GET') { const f = { docente_id: propietarioArchivo, bucket: 'documentos-generados-ia', ruta: rutaArchivoVigente(propietarioArchivo, 'actividad.docx'), nombre: 'ACTIVIDAD.docx', estado: 'activo' }; return json(objeto ? f : [f]) }
     return json([{ id: ARCH_NUEVO }])
   }
-  if (url.includes('/storage/v1/object/documentos-generados-ia/') && metodo === 'POST') { subidas++; return json({ Key: 'k', Id: 'k' }) }
+  if (url.includes('/storage/v1/object/documentos-generados-ia/') && metodo === 'POST') { subidas++; if (fallarSubida && subidas >= fallarSubida) return json({ error: 'falla simulada', message: 'falla simulada', statusCode: '500' }, 500); return json({ Key: 'k', Id: 'k' }) }
   if (url.includes('/storage/v1/object/sign/')) return metodo === 'HEAD' ? new Response(null, { status: 200 }) : json({ signedURL: '/object/sign/k?token=t' })
   if (url.includes('/storage/v1/')) return json({ id: 'documentos-generados-ia', name: 'documentos-generados-ia' })
   if (url.includes('prueba.supabase.co')) return json(objeto ? null : [])
@@ -110,10 +112,10 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const texto = r.status === 499 ? '' : await r.text()
     const { derivadoDe } = extraerDerivadoDe(texto)
     const { versionDe } = extraerVersionDe(texto)
-    const { archivo } = extraerArchivos(extraerDerivadoDe(extraerVersionDe(texto).texto).texto)
+    const { archivo, archivos } = extraerArchivos(extraerDerivadoDe(extraerVersionDe(texto).texto).texto)
     const contenido = extraerContenidoDocumento(extraerDerivadoDe(extraerVersionDe(texto).texto).texto).contenidoOriginal
     const n = (t: Llamada['tipo']) => llamadas.filter((l) => l.tipo === t).length
-    return { status: r.status, texto, derivadoDe, versionDe, archivo, contenido, nivel0: n('nivel0'), caso3: n('caso3'), stream: n('stream'), pipelineAntes: registro.some((l) => l.includes('[PIPELINE') && l.includes('fuenteContenido=')) }
+    return { status: r.status, texto, derivadoDe, versionDe, archivo, archivos: archivos ?? (archivo ? [archivo] : []), contenido, nivel0: n('nivel0'), caso3: n('caso3'), stream: n('stream'), pipelineAntes: registro.some((l) => l.includes('[PIPELINE') && l.includes('fuenteContenido=')) }
   }
   const ref = (extra: Record<string, unknown> = {}) => ({ documentoReferente: { id: 'msg-7', texto: DOC, ...extra } })
 
@@ -274,6 +276,35 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     disparador = { prefijo: '[NIVEL0_USO]', accion: () => ac.abort() }
     const r = await enviar({ mensaje: 'Pásalo a Word', ...ref() }, ac.signal)
     verificar(r.status === 499 && subidas === 0 && registro.some((l) => l.includes('observada etapa=antes_de_archivo')), '8. Cancelada tras clasificar: no se genera, registra ni sube ningún archivo')
+  }
+
+  // 9. Regla 32 — varios formatos del MISMO resultado: un solo contenido y una
+  //    sola versión; cada formato sale de ese texto, sin otra llamada al modelo.
+  {
+    const R2 = '2. Escribe una fracción equivalente a 3/5.'
+    const esperado = DOC.replace('2. Escribe una fracción equivalente a 2/3.', R2)
+    clasificacion = { intencion_principal: 'entregar_documento_activo', formato_documento_activo: 'word', formatos_documento: ['word', 'pdf'] }
+    const r = await enviar({ mensaje: 'Entrégamelo en Word y PDF, sin modificarlo', ...ref() })
+    verificar(r.archivos.map((a) => a.tipo).join() === 'word,pdf' && subidas === 2 && r.derivadoDe === 'msg-7' && !r.versionDe && !r.contenido && r.caso3 === 0 && r.stream === 0 && r.nivel0 === 1 && r.texto.includes('en Word y PDF'),
+      `9a. «En Word y PDF, sin modificarlo»: dos archivos derivados del mismo contenido, sin versión nueva ni modelo (${r.archivos.map((a) => a.nombre).join(', ')})`)
+    clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'pdf', formatos_documento: ['pdf', 'word'], alcance_edicion: { cambios: [{ operacion: 'sustituir', objetivo: ['R2'] }] } }
+    textoCaso3 = `@@ZONA:R2@@\n${R2}`
+    const e = await enviar({ mensaje: 'Cambia la pregunta 2 y entrégamelo en PDF y Word', ...ref() })
+    verificar(e.caso3 === 1 && e.archivos.map((a) => a.tipo).join() === 'pdf,word' && subidas === 2 && e.versionDe === 'msg-7' && e.contenido === esperado && /te dejé el PDF y el Word/i.test(e.texto),
+      '9b. Modificar la pregunta 2 y entregar en PDF y Word: UNA generación y UNA versión nueva; ambos archivos de ese mismo texto')
+    // Fallo parcial: el segundo formato no se sube; el primero se conserva y se informa.
+    fallarSubida = 2
+    const p = await enviar({ mensaje: 'Cambia la pregunta 2 y entrégamelo en PDF y Word', ...ref() })
+    fallarSubida = 0
+    verificar(p.caso3 === 1 && p.archivos.map((a) => a.tipo).join() === 'pdf' && p.versionDe === 'msg-7' && p.texto.includes('No pude preparar el Word'),
+      '9c. Fallo parcial: el PDF ya listo se conserva (sin regenerar ni repetir la edición) y se dice que el Word no se pudo preparar')
+    clasificacion = { intencion_principal: 'entregar_documento_activo', formato_documento_activo: 'word', formatos_documento: ['word', 'pdf'] }
+    fallarSubida = 2
+    const q = await enviar({ mensaje: 'Entrégamelo en Word y PDF', ...ref() })
+    fallarSubida = 0
+    verificar(q.archivos.map((a) => a.tipo).join() === 'word' && q.derivadoDe === 'msg-7' && q.texto.includes('No pude preparar el PDF'),
+      '9d. Entrega con fallo parcial: el Word se entrega y el PDF faltante se informa, nunca en silencio')
+    textoCaso3 = DOC
   }
 
   console.info(`\n${total - fallos}/${total} verificaciones correctas`)

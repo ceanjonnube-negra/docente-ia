@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import Anthropic from '@anthropic-ai/sdk'
 import { createClient } from '@supabase/supabase-js'
-import { clasificacionEdicionPendiente, clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaCanonica, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico, RESPUESTA_SERVICIO_NO_DISPONIBLE, type PerfilContenido } from '@/lib/clasificadorNivel0'
+import { clasificacionEdicionPendiente, clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaCanonica, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico, RESPUESTA_SERVICIO_NO_DISPONIBLE, formatosDelResultado, type ClasificacionNivel0, type PerfilContenido } from '@/lib/clasificadorNivel0'
 import { aprobarAjusteSiCorresponde, avisoAjustePublicado, cicloDelAjuste, mensajeAjusteObsoleto, ordenAprobarDesdeEdicion, seleccionCurricularCambio } from '@/lib/planeacion/aprobarAjuste'
 import { ajusteDesdeConsultada, anotarFormatoPendiente, decidirEdicionGuardada, guardarReferenciaPlaneacion, resolverAjustePendiente, resolverVersionPedida, type ResolucionAjuste } from '@/lib/planeacion/consultaPlaneaciones'
 import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesdeResumen, referenciaDesdeDerivado, sinPeticionDeFormato, soloPideFormato, type AjusteRegistrado, type FormatoAjuste, type ReferenciaAjuste } from '@/lib/planeacion/modificarPlaneacion'
@@ -46,14 +46,12 @@ import { estadoDeFuentes, type CalidadEntrega } from '@/lib/verificacion/avisosC
 import { presentacionesActivas, type Presentacion } from '@/lib/presentacion/contrato'
 import { enviarTelemetria, medirCliente, TelemetriaTurno } from '@/lib/asistente/telemetriaUso'
 import { crearControlCancelacion, CancelacionChat, esCancelacionChat, respuestaCancelada, type ControlCancelacion } from '@/lib/chat/cancelacionChat'
-import { archivoPedidoConAjuste, dependenciasArchivoVersion, obtenerArchivoDeVersion, respuestaArchivoVersion } from '@/lib/planeacion/archivosVersion'
+import { dependenciasArchivoVersion, documentosDeVersionAprobada, obtenerArchivoDeVersion, obtenerArchivosDeVersion, respuestaArchivosVersion, type FormatoVersion } from '@/lib/planeacion/archivosVersion'
 import { pedidoArchivoPlaneacion, rangoDeFechasEnTexto } from '@/lib/planeacion/detectarConsultaPlaneacion'
 import { mensajeGrupoNoDisponible, obtenerSesionContexto, textoGrupoAcademico } from '@/lib/sesionContexto'
 import { leerVinculoConversacion, MENSAJE_CONVERSACION_ELIMINADA, type VinculoConversacion } from '@/lib/vinculoConversacion'
 import { autenticarRequestApi } from '@/lib/server/authApi'
 import {
-  calendarioCicloCompleto,
-  categoriaEventoCalendario,
   construirTextoListaAlumnos,
   escribirAsistencia,
   registrarAsistenciaMasiva,
@@ -61,6 +59,7 @@ import {
   ejecutarRegistroEscolar,
   periodosEvaluacionDelCiclo,
 } from '@/lib/motorContexto'
+import { partesAdicionales, resolverAdicionales, textoDeAdicionales, bloqueAdicionalesParaModelo, type ResultadoAdicionales } from '@/lib/asistente/solicitudCompuesta'
 import { esIntencionDeModulo, reconstruirFuenteConfirmada, referenteCompatibleConIntencion, resolverHerramientaDeModulo, type ContextoEjecucionHerramienta } from '@/lib/asistente/herramientasModulo'
 import { bloqueDatosConfirmados, instruccionesOrientacion, reglaProcedenciaConfirmada, type PropositoOrientacion } from '@/lib/asistente/orientacionDatos'
 import { avisoEnlacesVerificados, desenlazarNoVerificadas, esDominioOficial, esFuenteDeModulo, FiltroBloqueFuentes, leerFuentesConfirmadas, seRefiereAlTurnoAnterior, conEvidencia, type FuenteAcervo, type FuenteConEvidencia, type FuenteConfirmada, type FuenteOficialExterna, type FuenteDeModulo, type FuenteReferenciaOficial } from '@/lib/asistente/fuentesConfirmadas'
@@ -90,7 +89,10 @@ import { fechaISOHoy, obtenerFechaHora } from '@/lib/tiempo/TimeService'
 import { separarDatosDocente, sistemaPorCapas, textoFechaHora } from '@/lib/asistente/sistemaChat'
 import { INSTRUCCIONES_PLANEACION_GENERAR } from '@/lib/asistente/instruccionesPlaneacionGenerar'
 import { instruccionesPresentacion, seccionesDePresentacion, tieneCantidadExplicita } from '@/lib/asistente/instruccionesPresentacion'
-import { duracionSolicitadaEnMensaje, prepararContextoGeneracionPlaneacion } from '@/lib/planeacion/generarBorrador'
+import { duracionSolicitadaEnMensaje, prepararContextoGeneracionPlaneacion, type ProgramacionServidor } from '@/lib/planeacion/generarBorrador'
+import { escribirProgramacion } from '@/lib/planeacion/programacionServidor'
+import { describirEvento, fechaLarga } from '@/lib/calendario/calendarioCanonico'
+import { cargarCalendarioCanonico } from '@/lib/calendario/calendarioServidor'
 import { compatibilidadDestino, construirIdentidad, destinoDelLinaje, encabezadoDeIdentidad, heredarIdentidad, identidadDelGrupo, identidadHistorica, instruccionDestinoAjeno, mensajesDelLinaje, resolverDestinoDelReferente, type Compatibilidad, type IdentidadAcademica } from '@/lib/planeacion/destinoAcademico'
 import { ROTULO_PENDIENTE_VALIDACION } from '@/lib/planeacion/identidadCurricularVisibleBorrador'
 import { aprobarBorradorPlaneacion, type HojaAprobacion } from '@/lib/planeacion/aprobarBorrador'
@@ -849,9 +851,12 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // archivo se declara derivado de él con el contrato de siempre
   // (documentoOrigenId + [[DERIVADO_DE]]) y el documento activo no cambia. Si no
   // lo es (pedida por nombre, otra versión, sin documento activo), no se asocia.
-  const respuestaArchivoDeVersion = async (archivo: Awaited<ReturnType<typeof obtenerArchivoDeVersion>>, versionId: string, mostradaEnReferente = false): Promise<Response> => {
+  // Varios formatos (regla 32): los archivos de la MISMA versión, en una sola
+  // respuesta; «extra», lo que el mismo mensaje pidió además (o no se hizo).
+  const respuestaArchivoDeVersion = async (resultado: Awaited<ReturnType<typeof obtenerArchivoDeVersion>> | Awaited<ReturnType<typeof obtenerArchivoDeVersion>>[], versionId: string, mostradaEnReferente = false, extra = ''): Promise<Response> => {
+    const archivos = Array.isArray(resultado) ? resultado : [resultado]
     let derivado = ''
-    if (referente && archivo.tipo === 'archivo') {
+    if (referente && archivos.some((a) => a.tipo === 'archivo')) {
       const estado = await estadoReferentePromise
       const identidad = estado === 'valido' && !mostradaEnReferente ? await identidadDelActivo() : null
       if (estado === 'valido' && (mostradaEnReferente || (resueltaComoPlaneacion(identidad) && identidad.versionId === versionId))) {
@@ -861,7 +866,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       }
     }
     console.log(`[ARCHIVO_VERSION] representación de la versión: ${derivado ? 'derivada del documento activo' : 'sin asociar al documento activo'}`)
-    return respuestaTexto(`${respuestaArchivoVersion(archivo)}\n${MARCADOR_DOCUMENTO_RECUPERADO}${derivado}`)
+    return respuestaTexto(`${respuestaArchivosVersion(archivos)}${extra ? `\n\n${extra}` : ''}\n${MARCADOR_DOCUMENTO_RECUPERADO}${derivado}`)
   }
 
   // Planeación GUARDADA mostrada en esta conversación (Hito 2): su texto
@@ -1298,6 +1303,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // para el marcador del Chat y para el anexo de un archivo del turno.
   // texto: el documento entregado (para medir la cobertura real del respaldo en
   // una edición de un documento que ya tenía aviso de fuentes).
+  // Ajuste de una planeación guardada: el aviso de fuentes SELLADO en su versión
+  // base (no un respaldo): se conserva mientras no haya cobertura real demostrada.
+  let avisoFuentesDeLaBase: CalidadEntrega['fuentes'] | null = null
   const calidadDelTurno = (fuentes: FuenteConfirmada[], texto?: string): CalidadEntrega | null => {
     // Respaldo: un dato concreto demostrado (no una coincidencia léxica) o una
     // referencia normativa u oficial canónica; si solo hay referencias de consulta,
@@ -1305,7 +1313,7 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     // Continuidad (estadoDeFuentes): la edición de un documento con aviso de
     // fuentes lo conserva salvo cobertura REAL de cada reactivo con un dato
     // localizado; sin aviso previo, la regla de siempre.
-    const heredado = edicionDelReferente && referente ? procedenciaDelReferente.calidad?.fuentes ?? null : null
+    const heredado = edicionDelReferente && referente ? procedenciaDelReferente.calidad?.fuentes ?? null : avisoFuentesDeLaBase
     const reactivos = heredado && texto ? reactivosDe(texto).map((r) => r.numero) : []
     const estado = estadoDeFuentes({ fuentes, solicitadas: pideFuentesNuevas(intencionFuentesDelTurno, String(mensaje ?? '')), heredado, reactivos })
     const calidad = { ...(revisionNoRealizadaDelTurno ? { revision: 'no_realizada' as const } : {}), ...(estado ? { fuentes: estado } : {}) }
@@ -1350,6 +1358,12 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // documento activo: el servidor la contrasta con lo que efectivamente se
   // produjo antes de declarar un resultado documental (nunca la sola etiqueta).
   let solicitaDocumentoDelTurno = false
+  // Regla 32: solicitudes adicionales de un turno que sigue a una elaboración
+  // (resueltas una vez) y los formatos extra del mismo resultado.
+  let adicionalesGenerativos: Promise<ResultadoAdicionales> | null = null
+  let formatosAdicionalesDelTurno: string[] = []
+  // Lo adicional que se informa al cerrar un documento (fuera de su texto).
+  let adicionalesDelCierre = ''
   let relacionDocumentoDelTurno: string | null = null
   // Perfil semántico del contenido declarado por Nivel0 (regla 27).
   let perfilContenidoDelTurno: PerfilContenido | null = null
@@ -1959,16 +1973,18 @@ ${partes.claves}` : partes.reactivos
   // original completa, el documento exacto, el cambio (alcance y restricciones)
   // y el formato pedido. Sin turno duradero: la misma pregunta sin opciones que
   // continuar (fail-closed). null si el cambio no admite una operación pendiente.
-  const aclararEdicion = (candidatos: Unidad[], cambio: CambioSolicitado, mapa: ReturnType<typeof mapaDelDocumento>, instruccion: string, formatoNivel0: string | null): Response | null => {
+  // formatosNivel0: todos los formatos pedidos del mismo resultado (regla 32); se guardan con la operación.
+  const aclararEdicion = (candidatos: Unidad[], cambio: CambioSolicitado, mapa: ReturnType<typeof mapaDelDocumento>, instruccion: string, formatoNivel0: string | null, formatosNivel0: readonly string[] = []): Response | null => {
     const doc = referente
     if (!doc || cambio.destino || candidatos.length < 2 || candidatos.length > 100 || candidatos.some((u) => !u.reactivoId)) return null
     const formato = formatoNivel0 ?? detectarFormatoExplicito(instruccion)
     const formatoPendiente = formato && (FORMATOS_PENDIENTES as readonly string[]).includes(formato) ? formato as (typeof FORMATOS_PENDIENTES)[number] : undefined
+    const formatosPendientes = formatoPendiente ? [...new Set([formatoPendiente, ...formatosNivel0.filter((f): f is (typeof FORMATOS_PENDIENTES)[number] => (FORMATOS_PENDIENTES as readonly string[]).includes(f))])] : []
     console.log(`[EDICION] via=aclaracion motivo=objetivo_ambiguo candidatos=${candidatos.length} operacion=${cambio.operacion} formato=${formatoPendiente ?? '-'}`)
     return ofrecerAclaracion({
       instruccion: instruccion.slice(0, 2000),
       opciones: candidatos.map((u) => ({ fuente: 'conversacion' as const, id: doc.id, titulo: `${nombreNaturalDeUnidad(u, mapa)}: «${u.rotulo}»`.slice(0, 300), unidad: u.reactivoId! })),
-      operacion: { tipo: 'edicion', documento: { id: doc.id, huella: huellaDe(doc.texto) }, cambio: cambio as CambioPendiente, ...(formatoPendiente ? { formato: formatoPendiente } : {}) },
+      operacion: { tipo: 'edicion', documento: { id: doc.id, huella: huellaDe(doc.texto) }, cambio: cambio as CambioPendiente, ...(formatoPendiente ? { formato: formatoPendiente } : {}), ...(formatosPendientes.length > 1 ? { formatos: formatosPendientes.slice(0, 4) } : {}) },
     }, (t) => t.replace('Responde con el número de la opción o el nombre de la sección.', 'Dime cuál, con su sección.'))
   }
   const heredarFuentesDeEdicion = async (anterior: string, nuevo: string, ruta: string, plan: PlanEdicion | null = null) => {
@@ -2123,9 +2139,13 @@ ${partes.claves}` : partes.reactivos
   type AjusteDelTurno = { base: BaseAjuste; instruccion: string; avisoBase: string | null; conversacionId: string | null; referencia?: ReferenciaAjuste; formato: FormatoAjuste | null; formatoHeredado?: FormatoAjuste | null }
   // Se asigna también desde los ejecutores de ajuste (cierres): sin estrechar a null.
   let ajusteDelTurno = null as AjusteDelTurno | null
+  // Regla 33 de Nivel 0: el ajuste cambia el propósito pedagógico (admite nueva selección curricular).
+  let cambiaPropositoDelTurno = false
   // Contexto curricular cargado en este turno (solo servidor): con él se
   // validan, al terminar el streaming, las referencias que citó el modelo.
   let curricularDelTurno: ResultadoContextoCurricularPlaneacion | null = null
+  // Programación que decidió el servidor (única autoridad sobre las fechas).
+  let programacionDelTurno: ProgramacionServidor | null = null
   // Cotejo documental de los contenidos y PDA del borrador contra el programa
   // oficial de su nivel y fase (lib/planeacion/cotejoCurricularServidor.ts).
   let fuenteCotejoDelTurno: FuenteAcervo | null = null
@@ -2424,7 +2444,7 @@ ${partes.claves}` : partes.reactivos
       // está en los últimos turnos; la generación sigue usando el mensaje.
       const mensajeParaNivel0 = esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) ?? String(mensaje ?? '') : mensaje
       const clasificacionDelTurno = edicionElegida
-        ? clasificacionEdicionPendiente({ cambios: [{ ...edicionElegida.aclaracion.contrato.operacion!.cambio, objetivo: [edicionElegida.objetivo] }] }, edicionElegida.aclaracion.contrato.operacion!.formato ?? null)
+        ? clasificacionEdicionPendiente({ cambios: [{ ...edicionElegida.aclaracion.contrato.operacion!.cambio, objetivo: [edicionElegida.objetivo] }] }, edicionElegida.aclaracion.contrato.operacion!.formato ?? null, edicionElegida.aclaracion.contrato.operacion!.formatos ?? [])
         : ajusteDelTurno
         ? clasificacionAjustePlaneacion()
         : ordenAprobarPlaneacion
@@ -2451,6 +2471,33 @@ ${partes.claves}` : partes.reactivos
       // - borrador de AJUSTE de una guardada: su ciclo de vida de Hito 2
       //   (publicado, pendiente u obsoleto).
       let clasificacion = clasificacionDelTurno
+      // Solicitudes ADICIONALES del mismo mensaje (regla 32, lib/asistente/
+      // solicitudCompuesta.ts): se resuelven UNA vez, al cerrar la respuesta
+      // (después de una escritura principal, las consultas ya ven su efecto).
+      // Cada consulta lee su periodo de sus propias palabras, no de la principal.
+      let adicionalesDelTurno: Promise<ResultadoAdicionales> | null = null
+      const hayAdicionales = () => !clasificacion.fallo_tecnico && ((clasificacion.solicitudes_adicionales?.length ?? 0) > 0 || (clasificacion.solicitudes_excedentes?.length ?? 0) > 0)
+      const resolverAdicionalesDelTurno = () => adicionalesDelTurno ??= resolverAdicionales(partesAdicionales(clasificacion), async (c, parte) => {
+        const r = await resolverHerramientaDeModulo(c, {
+          sb: supabaseUser, sesion, userId, zonaHoraria, canal: channel === 'voice' ? 'voice' : 'text',
+          conversacionId: c.intencion_principal === 'planeacion_consultar' ? await conversacionPropia() : null,
+          mensaje: parte.descripcion || String(mensaje ?? ''),
+          alumnoEnPantalla: alumnoEnPantallaDelGrupo(contexto, sesion.alumnos_del_grupo_activo),
+          periodoReferido: null,
+        })
+        return r ? { texto: r.texto, ...(r.fuente ? { fuente: r.fuente } : {}) } : null
+      }, clasificacion.solicitudes_excedentes ?? [])
+      // Texto de cierre con lo adicional (respuestas y lo que no se hizo).
+      const extraDeAdicionales = async () => (hayAdicionales() ? textoDeAdicionales(await resolverAdicionalesDelTurno()) : '')
+      const conAdicionales = async (texto: string) => { const extra = await extraDeAdicionales(); return extra ? `${texto}\n\n${extra}` : texto }
+      // Formatos de la MISMA versión de planeación (Word y/o PDF), sin IA.
+      const formatosDeVersion = (c: ClasificacionNivel0): FormatoVersion[] => {
+        const f = formatosDelResultado(c).filter((x): x is FormatoVersion => x === 'word' || x === 'pdf')
+        return f.length ? f : ['word']
+      }
+      // Motor documental de versión (archivosVersion.ts): el mismo snapshot, sin IA.
+      const archivosDeVersion = (versionId: string, formatos: FormatoVersion[]) =>
+        obtenerArchivosDeVersion(dependenciasArchivoVersion(supabaseRAG), { sb: supabaseUser, docenteId: userId, versionId, formatos, zonaHoraria: zonaHoraria ?? null })
       // Respuesta a una aclaración guardada que no eligió de forma inequívoca:
       // la interpretó Nivel0 en su llamada de siempre (regla 31):
       // - señala UNO de los candidatos de la operación pendiente → se continúa
@@ -2474,7 +2521,7 @@ ${partes.claves}` : partes.reactivos
           if (typeof preparada === 'string') return respuestaTexto(preparada)
           edicionElegida = { aclaracion: aclaracionSinElegir, opcion: elegida, objetivo: preparada.objetivo }
           mensaje = mensajeConDocumento = contrato.instruccion
-          clasificacion = clasificacionEdicionPendiente({ cambios: [{ ...contrato.operacion!.cambio, objetivo: [preparada.objetivo] }] }, contrato.operacion!.formato ?? null)
+          clasificacion = clasificacionEdicionPendiente({ cambios: [{ ...contrato.operacion!.cambio, objetivo: [preparada.objetivo] }] }, contrato.operacion!.formato ?? null, contrato.operacion!.formatos ?? [])
           console.log(`[EDICION] operación pendiente continuada · via=nivel0 operacion=${contrato.operacion!.cambio.operacion}`)
         } else if (c.respuesta_aclaracion === 'cancela') {
           console.log(`[${etiqueta}] aclaración cancelada (Nivel0)`)
@@ -2777,9 +2824,10 @@ ${partes.claves}` : partes.reactivos
           const vigente = await versionVigenteDelGrupo(supabaseUser, userId, sesion.grupo_activo_id, nombrada.id)
           if (!vigente) return respuestaTexto(noEncontrada)
           if (nombrada.operacion === 'entrega') {
-            const archivo = await obtenerArchivoDeVersion(dependenciasArchivoVersion(supabaseRAG), { sb: supabaseUser, docenteId: userId, versionId: vigente.versionId, formato: formato ?? 'word', zonaHoraria: zonaHoraria ?? null })
-            console.log(`[PLANEACION_CONSULTA] ${formato ?? 'word'} de la versión ${vigente.numero}: ${archivo.tipo} — planeación nombrada, sin IA`)
-            return respuestaArchivoDeVersion(archivo, vigente.versionId)
+            const formatos = formatosDeVersion(clasificacion)
+            const archivos = await archivosDeVersion(vigente.versionId, formatos)
+            console.log(`[PLANEACION_CONSULTA] ${formatos.join('+')} de la versión ${vigente.numero}: ${archivos.map((a) => a.tipo).join('+')} — planeación nombrada, sin IA`)
+            return respuestaArchivoDeVersion(archivos, vigente.versionId, false, await extraDeAdicionales())
           }
           // Recurso independiente: la versión guardada es solo su fuente.
           mensajeConDocumento = `${String(mensaje ?? '')}\n\n[Documento base indicado por el docente (versión ${vigente.numero} guardada de «${vigente.nombre}», solo como fuente; no se modifica):]\n${vigente.contenido}`
@@ -2856,9 +2904,10 @@ ${partes.claves}` : partes.reactivos
           // Identidad canónica del documento: su planeación y versión exactas.
           if (!resuelto && resueltaComoPlaneacion(identidadReferente)) {
             if (entrega) {
-              const archivo = await obtenerArchivoDeVersion(dependenciasArchivoVersion(supabaseRAG), { sb: supabaseUser, docenteId: userId, versionId: identidadReferente.versionId, formato: formato ?? 'word', zonaHoraria: zonaHoraria ?? null })
-              console.log(`[PLANEACION_CONSULTA] ${formato ?? 'word'} de la versión ${identidadReferente.numero}: ${archivo.tipo} — identidad ${identidadReferente.estado}, sin IA`)
-              return respuestaArchivoDeVersion(archivo, identidadReferente.versionId)
+              const formatos = formatosDeVersion(c)
+              const archivos = await archivosDeVersion(identidadReferente.versionId, formatos)
+              console.log(`[PLANEACION_CONSULTA] ${formatos.join('+')} de la versión ${identidadReferente.numero}: ${archivos.map((a) => a.tipo).join('+')} — identidad ${identidadReferente.estado}, sin IA`)
+              return respuestaArchivoDeVersion(archivos, identidadReferente.versionId, false, await extraDeAdicionales())
             }
             if (modifica) {
               if (!identidadReferente.vigente) return respuestaTexto(mensajeVersionNoVigente(identidadReferente))
@@ -2873,9 +2922,10 @@ ${partes.claves}` : partes.reactivos
             const consultada = await versionConsultada(supabaseUser, conversacionAjuste)
             const mostrada = !!consultada && contieneContenidoConsultado(referente!.texto, consultada)
             if (entrega && mostrada) {
-              const archivo = await obtenerArchivoDeVersion(dependenciasArchivoVersion(supabaseRAG), { sb: supabaseUser, docenteId: userId, versionId: consultada!.id, formato: formato ?? 'word', zonaHoraria: zonaHoraria ?? null })
-              console.log(`[PLANEACION_CONSULTA] ${formato ?? 'word'} de la versión ${consultada!.numero}: ${archivo.tipo} — decidido por Nivel0, sin IA`)
-              return respuestaArchivoDeVersion(archivo, consultada!.id, true)
+              const formatos = formatosDeVersion(c)
+              const archivos = await archivosDeVersion(consultada!.id, formatos)
+              console.log(`[PLANEACION_CONSULTA] ${formatos.join('+')} de la versión ${consultada!.numero}: ${archivos.map((a) => a.tipo).join('+')} — decidido por Nivel0, sin IA`)
+              return respuestaArchivoDeVersion(archivos, consultada!.id, true, await extraDeAdicionales())
             }
             if (modifica) resolucion = mostrada
               ? await ajusteDesdeConsultada(supabaseUser, sesion.grupo_activo_id, conversacionAjuste, consultada!.planeacion_id, instruccion)
@@ -2980,7 +3030,7 @@ ${partes.claves}` : partes.reactivos
               const r = resolverReferencia(mapaReferencia, c.referencia)
               console.log(`[EDICION] referencia numero=${c.referencia.numero ?? '-'} seccion=${c.referencia.seccion ? 'si' : 'no'} elemento=${c.referencia.elemento ?? '-'} resultado=${r.tipo}${r.tipo === 'ambiguo' ? `:${r.candidatos.length}` : ''}`)
               if (r.tipo === 'unico') { const { referencia: _r, ...sinReferencia } = c; resueltos.push({ ...sinReferencia, objetivo: [r.unidad.id] }); continue }
-              if (r.tipo === 'ambiguo' && clasificacion.alcance_edicion.cambios.length === 1) { const aclaracion = aclararEdicion(r.candidatos, c, mapaReferencia, instruccionDelTurno, clasificacion.formato_documento_activo ?? null); if (aclaracion) return aclaracion }
+              if (r.tipo === 'ambiguo' && clasificacion.alcance_edicion.cambios.length === 1) { const aclaracion = aclararEdicion(r.candidatos, c, mapaReferencia, instruccionDelTurno, clasificacion.formato_documento_activo ?? null, formatosDelResultado(clasificacion)); if (aclaracion) return aclaracion }
               return respuestaTexto(`No encontré ese elemento en el documento.${resumenDeElementos(mapaReferencia)} ¿Cuál quieres cambiar? No cambié nada.`)
             }
             clasificacion = { ...clasificacion, alcance_edicion: { ...clasificacion.alcance_edicion, cambios: resueltos } }
@@ -3012,7 +3062,7 @@ ${partes.claves}` : partes.reactivos
           // «R2» con un 2 en varias secciones: la misma aclaración estructurada.
           if (decision.via === 'aclaracion' && decision.motivo === 'identificador_ambiguo' && alcanceDelTurno?.cambios.length === 1) {
             const mapaAmbiguo = mapaDelDocumento(referente.texto)
-            const aclaracion = aclararEdicion(decision.objetivos.map((id) => mapaAmbiguo.unidades.find((u) => u.id === id)).filter((u): u is Unidad => !!u), alcanceDelTurno.cambios[0], mapaAmbiguo, String(mensajeParaNivel0 ?? mensaje ?? ''), clasificacion.formato_documento_activo ?? null)
+            const aclaracion = aclararEdicion(decision.objetivos.map((id) => mapaAmbiguo.unidades.find((u) => u.id === id)).filter((u): u is Unidad => !!u), alcanceDelTurno.cambios[0], mapaAmbiguo, String(mensajeParaNivel0 ?? mensaje ?? ''), clasificacion.formato_documento_activo ?? null, formatosDelResultado(clasificacion))
             if (aclaracion) return aclaracion
           }
           const aviso = mensajeDeDecision(decision, mapaDelDocumento(referente.texto))
@@ -3063,6 +3113,8 @@ ${partes.claves}` : partes.reactivos
         // nunca con ids del cliente. Un referente aún no guardado no tiene.
         const derivados = estado === 'valido' ? await archivosDerivadosCanonicos(supabaseUser, await conversacionPropia(), referente.id) : []
         const formato = clasificacion.formato_documento_activo ?? derivados[0]?.tipo ?? 'word'
+        // Todos los formatos pedidos (regla 32), del MISMO contenido canónico.
+        const formatosEntrega = formatosDelResultado(clasificacion).length ? formatosDelResultado(clasificacion) : [formato]
         if (!referentePermiteEditar(estado)) {
           console.log(`[REFERENTE] entrega decidida por Nivel0 · referente=${estado} — no se entrega`)
           return respuestaTexto(estado === 'invalido' ? MENSAJE_EDICION_SIN_DOCUMENTO : MENSAJE_REFERENTE_NO_VERIFICADO)
@@ -3082,15 +3134,19 @@ ${partes.claves}` : partes.reactivos
             // Solo se reutiliza con la versión editorial vigente; un archivo con
             // formato anterior se regenera desde el mismo contenido (sin IA) y el
             // anterior se conserva tal cual (versionEditorial.ts).
-            const existente = derivados.find((d) => d.tipo === formato)?.archivoId
-            const enlacesPrevios = existente ? await enlacesArchivoPropio(userId, existente) : null
-            const enlaces = enlacesPrevios && formatoEditorialVigente(enlacesPrevios.ruta) ? enlacesPrevios : null
-            if (enlacesPrevios && !enlaces) console.log(`[REFERENTE] archivo ${formato} con formato editorial anterior (v${versionEditorialDeRuta(enlacesPrevios.ruta) ?? '-'}) — se regenera`)
-            let archivo: { tipo: string; nombre: string; url: string; urlVer?: string; archivoId?: string }
-            if (existente && enlaces) {
-              archivo = { tipo: formato, nombre: enlaces.nombre, url: enlaces.url, urlVer: enlaces.urlVer, archivoId: existente }
-            } else {
-              const { data: perfilDocente } = await supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()
+            // Varios formatos: cada uno del MISMO texto canónico; un formato que
+            // falla no deshace ni repite los que ya quedaron listos.
+            // La fila del perfil del docente se lee una sola vez para todos los formatos.
+            let filaPerfilDocente: Promise<unknown> | null = null
+            const archivoDe = async (formato: (typeof formatosEntrega)[number]) => {
+              const f = formato
+              const existente = derivados.find((d) => d.tipo === f)?.archivoId
+              const enlacesPrevios = existente ? await enlacesArchivoPropio(userId, existente) : null
+              const enlaces = enlacesPrevios && formatoEditorialVigente(enlacesPrevios.ruta) ? enlacesPrevios : null
+              if (enlacesPrevios && !enlaces) console.log(`[REFERENTE] archivo ${f} con formato editorial anterior (v${versionEditorialDeRuta(enlacesPrevios.ruta) ?? '-'}) — se regenera`)
+              if (existente && enlaces) return { archivo: { tipo: f, nombre: enlaces.nombre, url: enlaces.url, urlVer: enlaces.urlVer, archivoId: existente } as { tipo: string; nombre: string; url: string; urlVer?: string; archivoId?: string }, reutilizado: true }
+              filaPerfilDocente ??= Promise.resolve(supabaseUser.from('perfiles_docentes').select('*').eq('id', userId).single()).then((r) => r.data)
+              const perfilDocente = await filaPerfilDocente as Parameters<typeof perfilConGrupoAcademico>[0]
               // La identidad académica del documento (canónica o histórica verificable).
               const perfil = perfilConGrupoAcademico(perfilDocente, encabezadoDeIdentidad(await identidadDelReferente()))
               // Fuentes y avisos canónicos del documento (validarReferente), en su anexo.
@@ -3098,12 +3154,28 @@ ${partes.claves}` : partes.reactivos
               // Borrador de planeación: el mismo texto de su vista previa, sin el
               // bloque interno «RESUMEN PARA GUARDAR» ni la pregunta de cierre.
               const textoEntrega = esBorradorPlaneacion(referente.texto) ? extraerTextoCompletoBorrador(referente.texto) : referente.texto
-              archivo = await conReintento(() => ejecutarHerramientaDocumento(formato, textoEntrega, perfil, zonaHoraria, supabaseRAG, userId, { procedencia }), 'generar-archivo-referente', cancelacion.señal)
+              return { archivo: await conReintento(() => ejecutarHerramientaDocumento(formato, textoEntrega, perfil, zonaHoraria, supabaseRAG, userId, { procedencia }), 'generar-archivo-referente', cancelacion.señal), reutilizado: false }
             }
-            console.log(`[REFERENTE] entrega decidida por Nivel0 · formato=${formato} · referente=${estado} · reutilizado=${Boolean(existente && enlaces)}`)
-            const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
+            const listos: { tipo: string; nombre: string; url: string; urlVer?: string; archivoId?: string }[] = []
+            const fallidos: string[] = []
+            for (const f of formatosEntrega) {
+              try {
+                const { archivo, reutilizado } = await archivoDe(f)
+                listos.push(archivo)
+                console.log(`[REFERENTE] entrega decidida por Nivel0 · formato=${f} · referente=${estado} · reutilizado=${reutilizado}`)
+              } catch (err) {
+                // Sin ningún archivo listo, el error es el de la operación completa.
+                if (esCancelacionChat(err) || !listos.length && f === formatosEntrega[formatosEntrega.length - 1]) throw err
+                console.error(`[REFERENTE] no se pudo preparar el ${f} (los demás formatos se conservan):`, err)
+                fallidos.push(f)
+              }
+            }
+            if (!listos.length) throw new ErrorOperacion(MENSAJE_ERROR_DOCUMENTO)
+            const marcadores = listos.map((a) => `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(a), 'utf-8').toString('base64')}]]`).join('\n')
             vincularResultado({ documentoOrigenId: referente.id })
-            return `${confirmacionFinalOperacion({ resultado: 'entrega', formato, documento: tipoDelDocumento(referente.texto) })}\n${marcador}${marcadorDerivadoDe(referente.id)}`
+            const noListos = fallidos.length ? `\n\nNo pude preparar ${fallidos.map((f) => `el ${f === 'word' ? 'Word' : f === 'pdf' ? 'PDF' : f === 'powerpoint' ? 'PowerPoint' : 'Excel'}`).join(' ni ')} en este momento; pídemelo de nuevo y lo preparo con el mismo contenido.` : ''
+            const extra = await extraDeAdicionales()
+            return `${confirmacionFinalOperacion({ resultado: 'entrega', formato: listos[0].tipo, formatos: listos.map((a) => a.tipo), documento: tipoDelDocumento(referente.texto) })}${noListos}${extra ? `\n\n${extra}` : ''}\n${marcadores}${marcadorDerivadoDe(referente.id)}`
           } catch (err) {
             if (esCancelacionChat(err)) throw err
             if (err instanceof HerramientaNoDisponibleError) throw new ErrorOperacion(err.message)
@@ -3259,8 +3331,9 @@ ${partes.claves}` : partes.reactivos
         canal: channel === 'voice' ? 'voice' : 'text',
         conversacionId: clasificacion.intencion_principal === 'planeacion_consultar' ? await conversacionPropia() : null,
         // Hito 3d: periodo/campo/proyecto se leen del texto; «este alumno»
-        // = el abierto en pantalla, solo si es del grupo activo.
-        mensaje: String(mensaje ?? ''),
+        // = el abierto en pantalla, solo si es del grupo activo. Con
+        // solicitudes adicionales (regla 32), solo las palabras de la principal.
+        mensaje: hayAdicionales() && clasificacion.descripcion_principal ? clasificacion.descripcion_principal : String(mensaje ?? ''),
         alumnoEnPantalla: alumnoEnPantallaDelGrupo(contexto, sesion.alumnos_del_grupo_activo),
         // Asistencia: una continuación sin periodo propio hereda el de la
         // respuesta anterior (mismo grupo); una consulta nueva, nunca.
@@ -3552,13 +3625,19 @@ ${partes.claves}` : partes.reactivos
         } else {
           // Consulta de planeaciones: contenido RECUPERADO, no generado —
           // nunca se guarda otra vez en Historial (ver documentoParaHistorial).
-          const marcaFuentes = resultadoDeModulo.fuente ? marcarFuentesDelTurno([resultadoDeModulo.fuente]) : ''
+          // Solicitudes adicionales (regla 32): sus respuestas y fuentes en el
+          // mismo mensaje, y lo que no se hizo, dicho (nunca en silencio).
+          const adicionales = hayAdicionales() ? await resolverAdicionalesDelTurno() : null
+          const fuentesRespuesta = [...(resultadoDeModulo.fuente ? [resultadoDeModulo.fuente] : []), ...(adicionales?.fuentes ?? [])]
+          const marcaFuentes = fuentesRespuesta.length ? marcarFuentesDelTurno(fuentesRespuesta) : ''
+          const textoAdicional = adicionales ? textoDeAdicionales(adicionales) : ''
+          const textoPrincipal = textoAdicional ? `${resultadoDeModulo.texto}\n\n${textoAdicional}` : resultadoDeModulo.texto
           // Visual de los mismos datos (MPI), con la procedencia que fijó el
           // servidor; va después de las fuentes, cuyos índices referencia.
           const marcaPresentacion = resultadoDeModulo.presentacion && userId
             ? await emitirPresentaciones(supabaseRAG, await propietarioDePresentaciones(userId), [resultadoDeModulo.presentacion], resultadoDeModulo.fuente ? [resultadoDeModulo.fuente] : [])
             : ''
-          return respuestaTexto(clasificacion.intencion_principal === 'planeacion_consultar' ? `${resultadoDeModulo.texto}\n${MARCADOR_DOCUMENTO_RECUPERADO}` : `${resultadoDeModulo.texto}${marcaFuentes}`, marcaPresentacion)
+          return respuestaTexto(clasificacion.intencion_principal === 'planeacion_consultar' ? `${textoPrincipal}\n${MARCADOR_DOCUMENTO_RECUPERADO}` : `${textoPrincipal}${marcaFuentes}`, marcaPresentacion)
         }
       }
 
@@ -3588,7 +3667,7 @@ ${partes.claves}` : partes.reactivos
             if (errorLegado) console.error('Error sincronizando asistencias (legado) desde el chat:', errorLegado)
           }
 
-          return respuestaTexto('Listo. Ya pasé lista — todos tus alumnos quedaron como presentes por default. Si alguien faltó o llegó tarde, dime su nombre y lo corrijo.')
+          return respuestaTexto(await conAdicionales('Listo. Ya pasé lista — todos tus alumnos quedaron como presentes por default. Si alguien faltó o llegó tarde, dime su nombre y lo corrijo.'))
         } catch (e) {
           // NUNCA dejar caer esto al flujo normal: si la escritura real
           // falló, Claude no debe tener oportunidad de responder algo
@@ -3596,7 +3675,7 @@ ${partes.claves}` : partes.reactivos
           // sin que haya pasado de verdad (ver CORRECCIÓN — nunca
           // confirmar una operación antes de verificarla).
           console.error('[NIVEL0] registrar_asistencia — la escritura falló, respondiendo con honestidad:', e)
-          return respuestaTexto('No fue posible pasar lista en este momento. Intenta de nuevo en unos segundos.')
+          return respuestaTexto(await conAdicionales('No fue posible pasar lista en este momento. Intenta de nuevo en unos segundos.'))
         }
       }
 
@@ -3615,20 +3694,20 @@ ${partes.claves}` : partes.reactivos
           console.log(`[NIVEL0] marcar_asistencia_individual sin alumno (${!!alumnoId}) o estado (${!!estado}) resuelto — cae al flujo normal`)
         } else if (clasificacion.requiere_confirmacion) {
           console.log(`[NIVEL0] marcar_asistencia_individual requiere confirmación (motivo=${clasificacion.motivo_confirmacion}) — todavía NO se escribió nada`)
-          return respuestaTexto(`¿Te refieres a ${nombreReal}? Confírmamelo y registro la asistencia.`)
+          return respuestaTexto(await conAdicionales(`¿Te refieres a ${nombreReal}? Confírmamelo y registro la asistencia.`))
         } else {
           try {
             const resultado = await escribirAsistencia(supabaseUser, [{ alumno_id: alumnoId, estado }], sesion.fecha_actual, sesion.grupo_activo_id)
             if (!resultado.exito) {
               console.error('[NIVEL0] marcar_asistencia_individual — Supabase rechazó la escritura:', resultado.error)
-              return respuestaTexto('No fue posible guardar la asistencia. Intenta de nuevo en unos segundos.')
+              return respuestaTexto(await conAdicionales('No fue posible guardar la asistencia. Intenta de nuevo en unos segundos.'))
             }
             const etiqueta = estado === 'presente' ? 'presente' : estado === 'falta' ? 'con falta' : 'con retardo'
             console.log(`[NIVEL0] marcar_asistencia_individual OK — estado=${estado}`)
-            return respuestaTexto(`Listo, ${nombreReal} quedó registrado ${etiqueta} el día de hoy.`)
+            return respuestaTexto(await conAdicionales(`Listo, ${nombreReal} quedó registrado ${etiqueta} el día de hoy.`))
           } catch (e) {
             console.error('[NIVEL0] marcar_asistencia_individual — excepción escribiendo:', e instanceof Error ? e.name : 'error')
-            return respuestaTexto('No fue posible guardar la asistencia. Intenta de nuevo en unos segundos.')
+            return respuestaTexto(await conAdicionales('No fue posible guardar la asistencia. Intenta de nuevo en unos segundos.'))
           }
         }
       }
@@ -3655,13 +3734,13 @@ ${partes.claves}` : partes.reactivos
             const resultado = await registrarIncidencia(supabaseUser, alumnoId, grupoId, userId, sesion.fecha_actual, tipo, descripcion)
             if (!resultado.exito) {
               console.error('[NIVEL0] registrar_incidencia — Supabase rechazó la escritura:', resultado.error)
-              return respuestaTexto('No fue posible registrar la incidencia. Intenta de nuevo en unos segundos.')
+              return respuestaTexto(await conAdicionales('No fue posible registrar la incidencia. Intenta de nuevo en unos segundos.'))
             }
             console.log(`[NIVEL0] registrar_incidencia OK — tipo=${tipo}`)
-            return respuestaTexto(`Listo. Registré la incidencia de ${nombreReal} (${tipo}).`)
+            return respuestaTexto(await conAdicionales(`Listo. Registré la incidencia de ${nombreReal} (${tipo}).`))
           } catch (e) {
             console.error('[NIVEL0] registrar_incidencia — excepción escribiendo:', e instanceof Error ? e.name : 'error')
-            return respuestaTexto('No fue posible registrar la incidencia. Intenta de nuevo en unos segundos.')
+            return respuestaTexto(await conAdicionales('No fue posible registrar la incidencia. Intenta de nuevo en unos segundos.'))
           }
         }
       }
@@ -3695,7 +3774,8 @@ ${partes.claves}` : partes.reactivos
             if (publicada) await guardarReferenciaPlaneacion(supabaseUser, conversacionAprobacion, { planeacionId: publicada.vinculo.planeacionId, numero: publicada.vinculo.numero, opciones: [] })
             console.log(`[IDENTIDAD_PLANEACION] publicación codigo=${aprobacionAjuste.codigo} version=${aprobacionAjuste.numero ?? '-'} vinculo=${publicada ? 'si' : 'no'}`)
             const documentoPublicado = publicada ? `\n[[DOCUMENTO_CONTENIDO:${Buffer.from(publicada.contenido, 'utf-8').toString('base64')}]]\n${MARCADOR_DOCUMENTO_RECUPERADO}` : ''
-            return respuestaTexto(`${aprobacionAjuste.mensaje}${avisoHojaReemplazada(aprobacionAjuste.hoja)}${aprobacionAjuste.hoja ? `\n${marcadorHoja(aprobacionAjuste.hoja)}` : ''}${await archivoPedidoConAjuste(aprobacionAjuste, { servidor: supabaseRAG, sb: supabaseUser, docenteId: userId, zonaHoraria: zonaHoraria ?? null })}${documentoPublicado}`)
+            const extraAprobacion = await extraDeAdicionales()
+            return respuestaTexto(`${aprobacionAjuste.mensaje}${avisoHojaReemplazada(aprobacionAjuste.hoja)}${aprobacionAjuste.hoja ? `\n${marcadorHoja(aprobacionAjuste.hoja)}` : ''}${await documentosDeVersionAprobada({ ...aprobacionAjuste, formatosSolicitados: aprobacionAjuste.formatosSolicitados ?? [aprobacionAjuste.formatoSolicitado] }, { servidor: supabaseRAG, sb: supabaseUser, docenteId: userId, zonaHoraria: zonaHoraria ?? null })}${documentoPublicado}${extraAprobacion ? `\n\n${extraAprobacion}` : ''}`)
           }
           const resultado = await aprobarBorradorPlaneacion(supabaseUser, sesion, historialMensajes, esEdicionDocumento ? '' : String(mensaje ?? ''), conversacionAprobacion, supabaseRAG)
           if (!resultado.ok) {
@@ -3703,12 +3783,13 @@ ${partes.claves}` : partes.reactivos
             return respuestaTexto(resultado.mensaje)
           }
           const p = resultado.planeacion
-          const fechas = p.fecha_inicio && p.fecha_fin ? `, del ${p.fecha_inicio} al ${p.fecha_fin}` : ''
+          const fechas = p.fecha_inicio && p.fecha_fin ? `, del ${fechaLarga(p.fecha_inicio)} al ${fechaLarga(p.fecha_fin)}` : ''
           const duracion = resultado.duracionDias ? ` para ${resultado.duracionDias} días efectivos` : ''
           console.log(`[NIVEL0] planeacion_generar — aprobación OK, planeacion_id=${p.id}, hoja=${resultado.hoja?.identificadorVisible ?? 'ninguna'}`)
           // Contexto de la conversación (no sustituye la identidad del documento).
           await guardarReferenciaPlaneacion(supabaseUser, conversacionAprobacion, { planeacionId: p.id, numero: p.version, opciones: [] })
-          const mensajeVoz = `${PREFIJO_CONFIRMACION_APROBACION}${p.nombre}${duracion}${fechas}.`
+          // Si el servidor corrigió las fechas con el calendario, se explica (voz y texto).
+          const mensajeVoz = `${PREFIJO_CONFIRMACION_APROBACION}${p.nombre}${duracion}${fechas}.${resultado.avisoProgramacion ? ` ${resultado.avisoProgramacion}` : ''}`
           const mensajeTexto = `${mensajeVoz} Ya aparece en Planeación, queda disponible para consulta, y la hoja de evaluación se utilizará al finalizar el proyecto.`
           // Documento(s) DEFINITIVO(s) — mismo marcador [[DOCUMENTO_ARCHIVO:...]]
           // que la vista previa, ahora con URLs firmadas reales de
@@ -3747,11 +3828,20 @@ ${partes.claves}` : partes.reactivos
               console.log(`[IDENTIDAD_PLANEACION] aprobación planeacion_id=${p.id} version=${p.version} vinculo=${vinculo ? 'si' : 'no'}`)
             }
           }
+          // Motor documental de versión: si la aprobación no dejó su Word y su PDF
+          // (generación de mejor esfuerzo que falló), salen aquí del snapshot de la
+          // versión 1 — reutilizando el que sí quedó ligado —, sin repetir la
+          // aprobación, sin otra versión y sin IA.
+          if (!resultado.documentoPlaneacion && resultado.versionId) {
+            const tarjetas = await documentosDeVersionAprobada({ codigo: 'VERSION_PUBLICADA', numero: p.version, versionId: resultado.versionId }, { servidor: supabaseRAG, sb: supabaseUser, docenteId: userId, zonaHoraria: zonaHoraria ?? null })
+            if (tarjetas.trim()) marcadores.push(tarjetas.trim())
+          }
           // Tarjeta de la hoja de evaluación (ver marcadorHoja).
           const hoja = resultado.hoja
           if (hoja) marcadores.push(marcadorHoja(hoja))
           const avisoHoja = avisoHojaReemplazada(hoja)
-          return respuestaTexto(`${channel === 'voice' ? mensajeVoz : mensajeTexto}${avisoHoja}\n${marcadores.join('\n')}`)
+          const extraAprobacion = await extraDeAdicionales()
+          return respuestaTexto(`${channel === 'voice' ? mensajeVoz : mensajeTexto}${avisoHoja}${extraAprobacion ? `\n\n${extraAprobacion}` : ''}\n${marcadores.join('\n')}`)
         } catch (e) {
           console.error('[NIVEL0] planeacion_generar — excepción aprobando el borrador:', e)
           return respuestaTexto('No fue posible guardar la planeación en este momento. Intenta de nuevo en unos segundos.')
@@ -3770,15 +3860,15 @@ ${partes.claves}` : partes.reactivos
           console.log('[NIVEL0] actualizar_perfil_docente sin grado ni grupo resuelto — cae al flujo normal')
         } else {
           const conversacion = await conversacionPropia()
-          if (!conversacion) return respuestaTexto(TEXTO_PERFIL_SIN_CONVERSACION)
+          if (!conversacion) return respuestaTexto(await conAdicionales(TEXTO_PERFIL_SIN_CONVERSACION))
           const propuesta = textoPropuestaPerfil(perfilSolicitado)
           const propuestaId = await proponerCambioPerfil(supabaseUser, conversacion, perfilSolicitado, propuesta).catch(() => null)
           if (!propuestaId) {
             console.error('[PERFIL] no se pudo guardar la propuesta pendiente — sin cambios')
-            return respuestaTexto(TEXTO_PERFIL_ERROR)
+            return respuestaTexto(await conAdicionales(TEXTO_PERFIL_ERROR))
           }
           console.log(`[PERFIL] propuesta pendiente de confirmación — grado=${perfilSolicitado.grado ?? '(sin cambio)'} grupo=${perfilSolicitado.grupo ?? '(sin cambio)'}`)
-          return respuestaTexto(propuesta)
+          return respuestaTexto(await conAdicionales(propuesta))
         }
       }
 
@@ -3878,11 +3968,19 @@ ${partes.claves}` : partes.reactivos
             // cuentan como del docente si él las indicó en el linaje.
             const resumenReferente = ajusteDeBorradorActivo && referente ? extraerResumenBorrador([{ role: 'assistant', content: referente.texto }]) : null
             const linajeFechas = resumenReferente?.fechaInicio ? await mensajesDelLinaje(supabaseUser, await conversacionPropia(), { id: ajusteDeBorradorActivo }) : null
-            const heredado = resumenReferente ? { fechaInicio: resumenReferente.fechaInicio, fechaFin: resumenReferente.fechaFin, duracionDias: resumenReferente.duracionDias, fechasDelDocente: linajeFechas?.estado === 'leido' && linajeFechas.mensajes.some((m) => rangoDeFechasEnTexto(m, sesion.fecha_actual) !== null) } : null
-            const { paraPrompt: resultadoGeneracion, curricularServidor, cambioProgramacion } = await prepararContextoGeneracionPlaneacion(supabaseUser, sesion, {
+            // Ajuste de una planeación guardada (sin cambiar fechas): su programación
+            // es HEREDADA con su duración — se conserva si se sostiene con el
+            // calendario confirmado (o si ninguno la cubre, como antes); si no, se
+            // recalcula desde su misma fecha de inicio y se avisa.
+            const estructuraBase = ajusteDelTurno?.referencia?.estructura ?? ajusteDelTurno?.base.estructura
+            const heredadoDeGuardada = ajusteDelTurno && !ajusteGlobal
+              ? { fechaInicio: datosBase?.fecha_inicio ?? ajusteDelTurno.base.planeacion.fecha_inicio, fechaFin: datosBase?.fecha_fin ?? ajusteDelTurno.base.planeacion.fecha_fin, duracionDias: estructuraBase?.proyecto?.duracion_dias ?? null, fechasDelDocente: true }
+              : null
+            const heredado = heredadoDeGuardada ?? (resumenReferente ? { fechaInicio: resumenReferente.fechaInicio, fechaFin: resumenReferente.fechaFin, duracionDias: resumenReferente.duracionDias, fechasDelDocente: linajeFechas?.estado === 'leido' && linajeFechas.mensajes.some((m) => rangoDeFechasEnTexto(m, sesion.fecha_actual) !== null) } : null)
+            const { paraPrompt: resultadoGeneracion, curricularServidor, cambioProgramacion, programacionServidor } = await prepararContextoGeneracionPlaneacion(supabaseUser, sesion, {
               tema: ajusteDelTurno ? ajusteDelTurno.base.planeacion.nombre : clasificacion.tema_planeacion,
-              fechaInicio: ajusteDelTurno && !ajusteGlobal ? datosBase?.fecha_inicio ?? ajusteDelTurno.base.planeacion.fecha_inicio : clasificacion.fecha_inicio_planeacion,
-              fechaFin: ajusteDelTurno && !ajusteGlobal ? datosBase?.fecha_fin ?? ajusteDelTurno.base.planeacion.fecha_fin : clasificacion.fecha_fin_planeacion,
+              fechaInicio: heredadoDeGuardada ? null : clasificacion.fecha_inicio_planeacion,
+              fechaFin: heredadoDeGuardada ? null : clasificacion.fecha_fin_planeacion,
               duracionDias: clasificacion.duracion_dias_planeacion,
               duracionSemanas: clasificacion.duracion_semanas_planeacion,
               momentoRelativo: clasificacion.momento_relativo_planeacion,
@@ -3892,6 +3990,7 @@ ${partes.claves}` : partes.reactivos
               heredado,
             })
             curricularDelTurno = curricularServidor
+            programacionDelTurno = programacionServidor
             precargarTextoDelPrograma(supabaseRAG, curricularServidor.contextoCurricular)
             // Transparencia: solo si el servidor corrige algo del borrador que se
             // ajusta por una inconsistencia comprobada (no en cada turno).
@@ -3932,13 +4031,16 @@ ${partes.claves}` : partes.reactivos
             const inicioAnioCiclo = mes >= 8 ? anio : anio - 1
             const inicioCiclo = `${inicioAnioCiclo}-08-01`
             const finCiclo = `${inicioAnioCiclo + 1}-07-31`
-            const eventosCiclo = await calendarioCicloCompleto(supabaseUser, userId, inicioCiclo, finCiclo)
-            const eventosConCategoria = eventosCiclo.map((e) => ({
-              titulo: e.titulo,
-              fecha: e.fecha,
-              categoria: categoriaEventoCalendario(e),
-            }))
-            contextoEnriquecido += `\n\nCALENDARIO ESCOLAR COMPLETO DEL CICLO ${inicioAnioCiclo}-${inicioAnioCiclo + 1} (usa estos datos reales para responder cualquier pregunta sobre fechas, actividades o eventos escolares — de hoy (${sesion.fecha_actual}), de esta semana, de este mes, ya pasados, o de más adelante en el ciclo; no inventes otros; si no hay eventos en el rango que se pregunta, dilo con honestidad; distingue siempre en tu respuesta entre eventos oficiales SEP y actividades propias que el maestro agregó — nunca los mezcles sin indicarlo):\n${JSON.stringify(eventosConCategoria)}`
+            // Interpretación CANÓNICA (calendarioCanonico.ts): rangos inclusivos,
+            // efecto, audiencia, ámbito del grupo y procedencia. Lo que no cubre un
+            // calendario confirmado se dice así, nunca como día de clase.
+            const { calendario } = await cargarCalendarioCanonico(supabaseUser, { grupoId: sesion.grupo_activo_id ?? null, desde: inicioCiclo, hasta: finCiclo })
+            const eventosDelCiclo = calendario.eventosDelPeriodo(inicioCiclo, finCiclo).map(describirEvento)
+            const coberturaHoy = calendario.estadoDia(sesion.fecha_actual).cobertura
+            const cobertura = coberturaHoy
+              ? `Calendario escolar ${coberturaHoy.procedencia.tipo === 'prueba' ? 'de PRUEBA (datos sintéticos, NO oficiales: dilo así)' : 'oficial confirmado'} del ${fechaLarga(coberturaHoy.inicio)} al ${fechaLarga(coberturaHoy.fin)}; solo dentro de ese periodo puedes afirmar qué días hay o no clases.`
+              : 'No hay un calendario escolar confirmado que cubra hoy: no afirmes qué días hay clases; puedes mencionar los eventos registrados como tales.'
+            contextoEnriquecido += `\n\nCALENDARIO ESCOLAR DEL CICLO ${inicioAnioCiclo}-${inicioAnioCiclo + 1} (usa estos datos reales para responder cualquier pregunta sobre fechas, actividades o eventos escolares — de hoy (${sesion.fecha_actual}), de esta semana, de este mes, ya pasados, o de más adelante en el ciclo; no inventes otros; si no hay eventos en el rango que se pregunta, dilo con honestidad; los rangos son inclusivos; distingue siempre entre eventos oficiales y actividades propias que el maestro agregó, y entre lo que es para alumnos y lo que es solo para el personal):\n${cobertura}\n${eventosDelCiclo.length ? eventosDelCiclo.map((e) => `- ${e}`).join('\n') : '(sin eventos registrados)'}`
           } else if (!orientacionDelTurno) {
             // Diagnóstico obligatorio (ver "Corrección de arquitectura —
             // lectura real del módulo de Asistencias"): antes, si la
@@ -3961,6 +4063,11 @@ ${partes.claves}` : partes.reactivos
           // Si falla, seguimos sin el contexto enriquecido en vez de romper la respuesta.
         }
       }
+      // El turno continúa hacia una elaboración: sus solicitudes adicionales se
+      // resuelven aquí (una vez) y sus formatos extra salen del MISMO resultado.
+      if (hayAdicionales()) adicionalesGenerativos = resolverAdicionalesDelTurno()
+      formatosAdicionalesDelTurno = tipoHerramientaEfectivo ? formatosDelResultado(clasificacion).filter((f) => f !== tipoHerramientaEfectivo) : []
+      cambiaPropositoDelTurno = clasificacion.cambia_proposito === true
     } catch (e) {
       // Cancelación: no se continúa con el flujo normal (ver atenderChat).
       if (esCancelacionChat(e)) throw e
@@ -3968,6 +4075,22 @@ ${partes.claves}` : partes.reactivos
     }
   }
   // --- Fin Clasificador de Nivel 0 ---
+
+  // Solicitudes adicionales junto a una elaboración (regla 32): sin otra
+  // llamada de IA. Los datos de los que depende la elaboración entran como
+  // fuente factual a la MISMA llamada; una consulta independiente se responde
+  // dentro de una respuesta conversacional, o aparte (comentario del mismo
+  // mensaje) si el turno produce un documento, nunca dentro de su texto.
+  if (adicionalesGenerativos) {
+    const r = await adicionalesGenerativos
+    const produceDocumento = esTurnoDeBorradorPlaneacion || !!tipoHerramientaEfectivo || !!edicionDelReferente || solicitaDocumentoDelTurno
+    const alModelo = { ...r, respuestas: r.respuestas.filter((x) => x.depende || !produceDocumento) }
+    if (alModelo.respuestas.length) contextoEnriquecido += `\n\n${bloqueAdicionalesParaModelo(alModelo)}`
+    if (!produceDocumento && r.fuentes.length) fuentesDelTurno = [...fuentesDelTurno, ...r.fuentes]
+    adicionalesDelCierre = textoDeAdicionales({ ...r, respuestas: r.respuestas.filter((x) => !x.depende && produceDocumento) })
+    // Respuesta transmitida: lo adicional va como comentario del mismo mensaje.
+    if (adicionalesDelCierre && !tipoHerramientaEfectivo) avisosDelServidor.push(adicionalesDelCierre)
+  }
 
   // RESTRICCIÓN ESTRUCTURAL DE FUENTES (ver "Prohibir afirmaciones de
   // capacidades inexistentes — arquitectura, no filtro de texto"): en
@@ -4312,7 +4435,19 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // Fuentes con evidencia, residuales y calidad de ESTE turno (los mismos que se guardan con el mensaje).
           const procedencia = { fuentes: fuentesDelTurno.filter(conEvidencia), residuales: consolidadoDocumento.residuales ?? [], calidad: calidadDelTurno(fuentesDelTurno.filter(conEvidencia), texto) }
           const archivo = await conReintento(() => ejecutarHerramientaDocumento(tipoCaso3, texto, perfil, zonaHoraria, supabaseRAG, userId, { ...opcionesArchivo, procedencia }), 'generar-archivo-combinado', cancelacion.señal)
-          const marcador = `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(archivo), 'utf-8').toString('base64')}]]`
+          // Formatos extra pedidos (regla 32): del MISMO texto ya redactado, sin
+          // otra llamada al modelo ni otra versión; uno que falla no deshace los demás.
+          const extras: { tipo: string }[] = []
+          const extrasFallidos: string[] = []
+          for (const f of formatosAdicionalesDelTurno) {
+            try { extras.push(await conReintento(() => ejecutarHerramientaDocumento(f as NonNullable<typeof tipoCaso3>, texto, perfil, zonaHoraria, supabaseRAG, userId, { ...opcionesArchivo, procedencia }), 'generar-archivo-formato-extra', cancelacion.señal)) }
+            catch (e) { if (esCancelacionChat(e)) throw e; console.error(`[PIPELINE ${etiquetaCaso3}:entrega] formato extra ${f} no preparado (el principal se conserva):`, e); extrasFallidos.push(f) }
+          }
+          const marcador = [archivo, ...extras].map((a) => `[[DOCUMENTO_ARCHIVO:${Buffer.from(JSON.stringify(a), 'utf-8').toString('base64')}]]`).join('\n')
+          const formatosEntregados = [tipoCaso3 as string, ...extras.map((a) => a.tipo)]
+          // Lo que el mismo mensaje pidió además, o no se pudo, va después de la confirmación.
+          const cierreCompuesto = [extrasFallidos.length ? `No pude preparar ${extrasFallidos.map((f) => `el ${f === 'word' ? 'Word' : f === 'pdf' ? 'PDF' : f === 'powerpoint' ? 'PowerPoint' : 'Excel'}`).join(' ni ')} en este momento; pídemelo de nuevo y lo preparo con el mismo contenido.` : '', adicionalesDelCierre].filter(Boolean).join('\n\n')
+          const conCierre = (t: string) => (cierreCompuesto ? `${t}\n\n${cierreCompuesto}` : t)
           // El CASO 3 nunca manda el contenido redactado como texto plano
           // al chat (el maestro nunca lo ve en prosa) — pero sin él, el
           // cliente no tiene NINGÚN contenido real que reutilizar si
@@ -4338,13 +4473,13 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           if (resultadoEdicion) console.log(`[REFERENTE] resultado de la edición: ${resultadoEdicion} · formato=${tipoCaso3}`)
           if (edicionDelReferente && resultadoEdicion === 'sin_cambios') {
             vincularResultado({ documentoOrigenId: edicionDelReferente })
-            return `${confirmacionFinalOperacion({ resultado: 'sin_cambios', formato: formatoFinal, documento: tipoDelDocumento(texto) })}\n${marcador}${marcadorDerivadoDe(edicionDelReferente)}`
+            return `${conCierre(confirmacionFinalOperacion({ resultado: 'sin_cambios', formato: formatoFinal, formatos: formatosEntregados, documento: tipoDelDocumento(texto) }))}\n${marcador}${marcadorDerivadoDe(edicionDelReferente)}`
           }
           if (edicionDelReferente && resultadoEdicion === 'version') {
             vincularResultado({ versionDe: edicionDelReferente })
-            return `${confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadDeElementos(texto) })}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}${marcarCalidadDelTurno(fuentesDelTurno.filter(conEvidencia), texto)}${marcaComentarioCaso3}`
+            return `${conCierre(confirmacionFinalOperacion({ resultado: 'version', formato: formatoFinal, formatos: formatosEntregados, documento: tipoDelDocumento(texto), cantidad: cantidadDeElementos(texto) }))}\n${marcador}\n${marcadorContenido}${marcadorVersionDe(edicionDelReferente)}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}${marcarCalidadDelTurno(fuentesDelTurno.filter(conEvidencia), texto)}${marcaComentarioCaso3}`
           }
-          return `${confirmacionFinalOperacion({ resultado: 'nuevo', formato: formatoFinal, documento: tipoDelDocumento(texto), cantidad: cantidadDeElementos(texto) })}\n${marcador}\n${marcadorContenido}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}${marcarCalidadDelTurno(fuentesDelTurno.filter(conEvidencia), texto)}${marcaComentarioCaso3}`
+          return `${conCierre(confirmacionFinalOperacion({ resultado: 'nuevo', formato: formatoFinal, formatos: formatosEntregados, documento: tipoDelDocumento(texto), cantidad: cantidadDeElementos(texto) }))}\n${marcador}\n${marcadorContenido}${marcaFuentesAcervo}${marcadorResiduales(consolidadoDocumento.residuales)}${marcarCalidadDelTurno(fuentesDelTurno.filter(conEvidencia), texto)}${marcaComentarioCaso3}`
         }
         console.log(`[PIPELINE ${etiquetaCaso3}:contenido] Claude no produjo un documento formal — se entrega como respuesta normal`)
         // Claude no produjo un documento formal (era más bien una consulta
@@ -4682,14 +4817,17 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
             // La sección curricular (y su cotejo) se recalcula si la instrucción la
             // toca o si el ajuste cambió de verdad la selección de su versión base.
             const resumenModelo = extraerResumenBorrador([{ role: 'assistant', content: textoModelo }])
-            if (curricularDelTurno && (mencionaCurricular(ajusteDelTurno.instruccion) || (!!resumenModelo && seleccionCurricularCambio(resumenModelo, ajusteDelTurno.base)))) {
+            // Sin cambio de propósito ni mención curricular, construirBorradorAjustado conserva la selección de la base.
+            if (curricularDelTurno && (mencionaCurricular(ajusteDelTurno.instruccion) || cambiaPropositoDelTurno || (!!resumenModelo && seleccionCurricularCambio(resumenModelo, ajusteDelTurno.base)))) {
               cotejoAjuste = await cotejarBorrador(textoModelo)
               const completado = completarBorradorCurricular({ textoModelo, curricular: curricularDelTurno, textosDocente: [ajusteDelTurno.instruccion], cotejo: cotejoAjuste })
               if (completado) textoModelo = completado.textoParaVistaPrevia
             }
             const formatoAjuste = ajusteDelTurno.formato ?? ajusteDelTurno.formatoHeredado ?? null
-            const ajustado = construirBorradorAjustado({ textoModelo, base: ajusteDelTurno.base, instruccion: ajusteDelTurno.instruccion, avisoBase: ajusteDelTurno.avisoBase, referencia: ajusteDelTurno.referencia, formato: ajusteDelTurno.formato })
+            const ajustado = construirBorradorAjustado({ textoModelo, cambiaProposito: cambiaPropositoDelTurno, base: ajusteDelTurno.base, instruccion: ajusteDelTurno.instruccion, avisoBase: ajusteDelTurno.avisoBase, referencia: ajusteDelTurno.referencia, formato: ajusteDelTurno.formato })
             if (ajustado) {
+              // Fechas: las del servidor, nunca las del modelo.
+              if (programacionDelTurno) ajustado.textoFinal = escribirProgramacion(ajustado.textoFinal, programacionDelTurno)
               controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(ajustado.textoFinal, 'utf-8').toString('base64')}]]`))
               textoBorradorAcumulado = ajustado.textoFinal
               if (cotejoAjuste) fuenteCotejoDelTurno = fuenteDeCotejo(cotejoAjuste, ajustado.textoFinal, new Date().toISOString())
@@ -4724,9 +4862,11 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
                 ? await continuarAjuste(supabaseUser, await conversacionPropia(), previo, completado.textoFinal, esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) ?? '' : String(mensaje ?? ''))
                 : null
               if (heredado) borradorDeAjuste = true
-              const textoFinalTurno = heredado ?? completado.textoFinal
+              // Fechas: las del servidor, nunca las del modelo (también en la vista previa).
+              const conProgramacion = (t: string) => (programacionDelTurno ? escribirProgramacion(t, programacionDelTurno) : t)
+              const textoFinalTurno = conProgramacion(heredado ?? completado.textoFinal)
               controller.enqueue(encoder.encode(`\n\n[[TEXTO_FINAL:${Buffer.from(textoFinalTurno, 'utf-8').toString('base64')}]]`))
-              textoBorradorAcumulado = completado.textoParaVistaPrevia
+              textoBorradorAcumulado = conProgramacion(completado.textoParaVistaPrevia)
               // Referencia curricular comprobada por el servidor, anclada en el texto final del turno.
               if (cotejo) fuenteCotejoDelTurno = fuenteDeCotejo(cotejo, textoFinalTurno, new Date().toISOString())
               console.log(`[PLANEACION_GENERAR] seccionCurricular=${!!completado.identidad} contenidosDelCatalogo=${completado.identidad?.contenidos.length ?? 0}`)
@@ -5056,6 +5196,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // nuevo (mismo contrato que al publicarla; las demás no se heredan).
         if (!edicionDescartada && ajusteDelTurno && esTurnoDeBorradorPlaneacion) {
           const deLaBase = supabaseUser && userId ? await procedenciaDeVersion(supabaseUser, userId, { planeacionId: ajusteDelTurno.base.planeacion.id, numero: ajusteDelTurno.base.numero }) : null
+          avisoFuentesDeLaBase = deLaBase?.calidad?.fuentes ?? null
           // Desde un borrador derivado, también las fuentes del borrador (con sus
           // anclas) que siguen correspondiendo: solo por pertinencia, nunca su aviso.
           const delBorrador = ajusteDesdeDerivado && referente ? [{ procedencia: { fuentes: procedenciaDelReferente.fuentes, calidad: null }, texto: referente.texto, delTurno: false }] : []

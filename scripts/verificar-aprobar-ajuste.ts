@@ -103,6 +103,9 @@ function crearBD(e: Escenario = {}) {
         select: () => q,
         eq: (c: string, v: unknown) => { filtros.push((f) => f[c] === v); return q },
         is: (c: string, v: unknown) => { filtros.push((f) => (v === null ? f[c] == null : f[c] === v)); return q },
+        // Calendario canónico (rangos): .lte('fecha', x).or('fecha.gte.y,fecha_fin.gte.y').
+        lte: (c: string, v: string) => { filtros.push((f) => f[c] != null && String(f[c]) <= v); return q },
+        or: (e: string) => { filtros.push((f) => e.split(',').some((x) => { const [c, op, v] = x.split('.'); return op === 'gte' && f[c] != null && String(f[c]) >= v })); return q },
         order: () => q,
         limit: (n: number) => { limite = n; return q },
         update: (d: Fila) => { cambios = d; return q },
@@ -380,7 +383,7 @@ async function main() {
     const r = await aprobar(bd, texto)
     verificar(r?.codigo === 'VERSION_PUBLICADA' && r.hoja === null && !r.mensaje.includes('hoja'), '8g. Sin evaluación vinculada: sin tarjeta ni aviso')
     const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
-    verificar(ruta.includes('return respuestaTexto(`${aprobacionAjuste.mensaje}${avisoHojaReemplazada(aprobacionAjuste.hoja)}${aprobacionAjuste.hoja ? `\\n${marcadorHoja(aprobacionAjuste.hoja)}` : \'\'}${await archivoPedidoConAjuste(aprobacionAjuste, ')
+    verificar(ruta.includes('return respuestaTexto(`${aprobacionAjuste.mensaje}${avisoHojaReemplazada(aprobacionAjuste.hoja)}${aprobacionAjuste.hoja ? `\\n${marcadorHoja(aprobacionAjuste.hoja)}` : \'\'}${await documentosDeVersionAprobada({ ...aprobacionAjuste, ')
       && ruta.includes('if (hoja) marcadores.push(marcadorHoja(hoja))'), '8h. La ruta usa el mismo marcador de tarjeta (y aviso de hoja reemplazada) que la primera aprobación')
   }
 

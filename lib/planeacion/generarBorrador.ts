@@ -16,14 +16,14 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
-  calendarioCicloCompleto,
   contextoGrupo,
   periodosEvaluacionDelCiclo,
-  type EventoCalendarioCompleto,
   type PeriodoEvaluacion,
 } from '../motorContexto'
+import { crearCalendarioCanonico, entornoActual, sumarDiasISO, type CalendarioCanonico } from '../calendario/calendarioCanonico'
+import { cargarCalendarioCanonico } from '../calendario/calendarioServidor'
 import { listarPlaneaciones } from './persistencia'
-import { calcularFechasPlaneacion, type DiaNoLaborable, type ResultadoCalculoFechas } from './calculoFechasHabiles'
+import { calcularFechasPlaneacion, type ResultadoCalculoFechas } from './calculoFechasHabiles'
 import type { SesionContexto } from '../sesionContexto'
 import { contextoSinCobertura, prepararContextoCurricularPlaneacion, type ContextoCurricularParaPrompt, type ResultadoContextoCurricularPlaneacion, type SolicitudResolucionCurricular } from './resolverCurricularPlaneacion'
 import type { ContextoEducativo } from '../acervo/evidencia'
@@ -69,13 +69,17 @@ export type ResultadoContextoGeneracion = {
   explicacionMomentoRelativo: string | null
   periodoEvaluacionActual: PeriodoEvaluacion | null
   planeacionesPrevias: ResumenPlaneacionPrevia[]
-  eventosCalendarioDelPeriodo: { fecha: string; titulo: string; motivo: string }[]
+  // Eventos del calendario confirmado que tocan el periodo (rangos inclusivos).
+  eventosCalendarioDelPeriodo: { fecha: string; hasta?: string; titulo: string; motivo: string; audiencia?: string }[]
   // Cómo se interpretó una duración expresada en sesiones o clases.
   explicacionDuracion: string | null
-  // true solo si hay eventos OFICIALES (SEP) registrados en el ciclo: sin
-  // ellos, los días efectivos excluyen únicamente fines de semana y deben
-  // presentarse como provisionales, nunca como lectivos confirmados.
+  // true solo si un calendario escolar CONFIRMADO (cobertura verificable, ver
+  // lib/calendario/calendarioCanonico.ts) cubre todo el periodo programado:
+  // sin él, las fechas se presentan como estimadas o quedan pendientes.
   calendarioOficialRegistrado: boolean
+  // El calendario que confirmó las fechas es de PRUEBA (datos sintéticos,
+  // nunca en Production): se dice así, nunca como oficial.
+  calendarioDePrueba: boolean
   // Solo la parte segura para el prompt (referencias cortas y textos
   // literales). Los candidatos completos nunca viajan al modelo: la
   // aprobación vuelve a cargarlos y valida las referencias en el servidor.
@@ -95,32 +99,23 @@ export type ResultadoContextoGeneracion = {
 // Corrección del servidor sobre la programación de un borrador que se ajusta
 // (para informarla al docente): sus fechas anteriores no tenían respaldo.
 export type CambioProgramacion = 'fechas_sin_respaldo' | null
+// Programación que decide el SERVIDOR (única autoridad sobre las fechas): el
+// borrador la recibe escrita por él (programacionServidor.ts), nunca la del modelo.
+export type ProgramacionServidor = {
+  estado: ResultadoContextoGeneracion['programacion']
+  fechaInicio: string | null
+  fechaFin: string | null
+  diasEfectivos: string[]
+  totalDiasEfectivos: number
+  procedencia: 'oficial' | 'prueba' | null
+  // Por qué las fechas quedan pendientes o son estimadas (texto para el docente).
+  aviso: string | null
+}
 export type ContextoGeneracionPlaneacion = {
   paraPrompt: ResultadoContextoGeneracion
   curricularServidor: ResultadoContextoCurricularPlaneacion
   cambioProgramacion: CambioProgramacion
-}
-
-// Solo eventos OFICIALES SEP cancelan clases automáticamente — una
-// actividad propia que el docente agregó a su calendario nunca reduce
-// por sí sola los días efectivos disponibles (mismo criterio que ya
-// usa categoriaEventoCalendario en lib/motorContexto.ts).
-export function mapearEventosADiasNoLaborables(eventos: EventoCalendarioCompleto[]): DiaNoLaborable[] {
-  const resultado: DiaNoLaborable[] = []
-  const vistos = new Set<string>()
-  for (const e of eventos) {
-    if (!e.es_sep || vistos.has(e.fecha)) continue
-    const t = (e.tipo || '').toLowerCase()
-    let motivo: DiaNoLaborable['motivo'] | null = null
-    if (t.includes('vacacion')) motivo = 'vacaciones'
-    else if (t.includes('suspension') || t.includes('suspensión')) motivo = 'suspension'
-    else if (t.includes('festiv')) motivo = 'dia_inhabil'
-    else if (t.includes('cte') || t.includes('consejo')) motivo = 'evento_sin_clases'
-    if (!motivo) continue
-    vistos.add(e.fecha)
-    resultado.push({ fecha: e.fecha, motivo, descripcion: e.titulo })
-  }
-  return resultado
+  programacionServidor: ProgramacionServidor
 }
 
 export function resolverPeriodoEvaluacionActual(periodos: PeriodoEvaluacion[], hoy: string): PeriodoEvaluacion | null {
@@ -141,49 +136,42 @@ export function resolverPeriodoEvaluacionActual(periodos: PeriodoEvaluacion[], h
 // que el borrador lo mencione con honestidad en vez de fingir certeza.
 const PATRON_INICIO_CICLO = /inicio de clases|primer d[ií]a de clases|comienzo (del |de )?(ciclo|curso)|regreso a clases|inicio del? ciclo escolar|inicio de ciclo|primeras?.*de clases/
 
-// Inicio OFICIAL del ciclo: el evento SEP de inicio registrado en el
-// calendario; sin él, ninguno (nunca una fecha supuesta).
-export function inicioOficialDelCiclo(eventos: EventoCalendarioCompleto[]): string | null {
-  const inicios = eventos.filter((e) => e.es_sep && /inicio/i.test(e.tipo || '') && !/fin/i.test(e.tipo || '')).map((e) => e.fecha).sort()
-  return inicios[0] ?? null
+// Inicio OFICIAL del ciclo: el de la cobertura del calendario confirmado que
+// contiene hoy (o la siguiente); sin calendario confirmado, ninguno (nunca una
+// fecha supuesta). La calculadora lo lleva al primer día efectivo.
+export function inicioOficialDelCiclo(calendario: CalendarioCanonico, hoy: string): string | null {
+  const c = calendario.coberturas.find((x) => x.inicio <= hoy && hoy <= x.fin) ?? calendario.coberturas.find((x) => x.inicio > hoy)
+  return c?.inicio ?? null
 }
 
 function resolverFechaReferencia(
   momentoRelativo: string | null,
-  eventos: EventoCalendarioCompleto[],
+  calendario: CalendarioCanonico,
   hoy: string
 ): { fechaReferencia: string; explicacion: string | null } {
   if (!momentoRelativo) return { fechaReferencia: hoy, explicacion: null }
 
   const normalizado = momentoRelativo.toLowerCase()
   if (PATRON_INICIO_CICLO.test(normalizado)) {
-    const inicioCiclo = inicioOficialDelCiclo(eventos)
+    const inicioCiclo = inicioOficialDelCiclo(calendario, hoy)
     if (!inicioCiclo) {
       return {
         fechaReferencia: hoy,
-        explicacion: `Se solicitó iniciar en "${momentoRelativo}", pero no hay una fecha oficial de inicio de ciclo registrada en el calendario escolar — se usó la fecha más próxima disponible. Indica la fecha de inicio si es otra.`,
+        explicacion: `Se solicitó iniciar en "${momentoRelativo}", pero no hay un calendario escolar confirmado con el inicio del ciclo — se usó la fecha más próxima disponible.`,
       }
     }
     return {
       fechaReferencia: inicioCiclo,
-      explicacion: `Se solicitó iniciar en "${momentoRelativo}" — se ubicó el inicio oficial del ciclo escolar registrado en el calendario (${inicioCiclo}) y se calculó a partir de ahí, ajustando al siguiente día efectivo si cae en fin de semana o día no laborable.`,
+      explicacion: `Se solicitó iniciar en "${momentoRelativo}" — se ubicó el inicio del ciclo escolar en el calendario confirmado (${inicioCiclo}) y se calculó a partir de ahí, ajustando al primer día efectivo de clase.`,
     }
   }
   if (normalizado.includes('vacacion')) {
-    const vacacionesFuturas = eventos
-      .filter((e) => e.es_sep && (e.tipo || '').toLowerCase().includes('vacacion') && e.fecha >= hoy)
-      .sort((a, b) => (a.fecha < b.fecha ? 1 : -1)) // más reciente primero
-    if (vacacionesFuturas.length > 0) {
-      const ultimaFecha = vacacionesFuturas[0].fecha
-      const [y, m, d] = ultimaFecha.split('-').map(Number)
-      const siguiente = new Date(y, m - 1, d + 1)
-      const fechaReferencia = `${siguiente.getFullYear()}-${String(siguiente.getMonth() + 1).padStart(2, '0')}-${String(siguiente.getDate()).padStart(2, '0')}`
-      return { fechaReferencia, explicacion: `Se solicitó iniciar "después de vacaciones" — se ubicó el periodo de vacaciones más próximo en el calendario y se calculó a partir del día siguiente (${fechaReferencia}).` }
-    }
-    return { fechaReferencia: hoy, explicacion: 'Se solicitó iniciar "después de vacaciones", pero no se encontró un periodo de vacaciones registrado en el calendario a partir de hoy — se usó la fecha más próxima disponible.' }
+    const despues = calendario.despuesDeVacaciones(hoy)
+    if (despues) return { fechaReferencia: despues, explicacion: `Se solicitó iniciar "después de vacaciones" — se ubicó el fin de las próximas vacaciones en el calendario confirmado y se calculó a partir del ${despues}.` }
+    return { fechaReferencia: hoy, explicacion: 'Se solicitó iniciar "después de vacaciones", pero ningún calendario escolar confirmado registra las próximas vacaciones — se usó la fecha más próxima disponible.' }
   }
 
-  return { fechaReferencia: hoy, explicacion: `Se solicitó iniciar "${momentoRelativo}" — no fue posible resolver esa referencia automáticamente contra el calendario; se usó la fecha más próxima disponible. Ajusta las fechas si no es lo que buscabas.` }
+  return { fechaReferencia: hoy, explicacion: `Se solicitó iniciar "${momentoRelativo}" — no fue posible resolver esa referencia automáticamente contra el calendario; se usó la fecha más próxima disponible.` }
 }
 
 export async function prepararContextoGeneracionPlaneacion(
@@ -196,15 +184,17 @@ export async function prepararContextoGeneracionPlaneacion(
   const mes = Number(sesion.fecha_actual.slice(5, 7))
   const inicioAnioCiclo = mes >= 8 ? anio : anio - 1
   const inicioCiclo = `${inicioAnioCiclo}-08-01`
-  const finCiclo = `${inicioAnioCiclo + 1}-07-31`
+  // Ventana del calendario: desde el inicio del ciclo en curso hasta 400 días
+  // adelante (una planeación puede cruzar al ciclo siguiente si está cubierto).
+  const finVentana = sumarDiasISO(sesion.fecha_actual, 400)
 
   const solicitudCurricular = { tema: solicitud.tema, mensajeDocente: solicitud.mensajeDocente ?? null }
   // Destino de otro grado o nivel: nada del grupo activo (ni sus alumnos,
   // calendario, periodos, planeaciones previas o catálogo) entra al borrador.
   const ajeno = !!solicitud.destino && !solicitud.destino.compatible
-  const [ctxGrupo, eventosCiclo, periodos, planeacionesPrevias, curricular] = await Promise.all([
+  const [ctxGrupo, calendarioCargado, periodos, planeacionesPrevias, curricular] = await Promise.all([
     ajeno ? Promise.resolve(null) : contextoGrupo(sb, grupoId),
-    ajeno ? Promise.resolve<EventoCalendarioCompleto[]>([]) : calendarioCicloCompleto(sb, sesion.docente_id, inicioCiclo, finCiclo),
+    ajeno ? Promise.resolve(null) : cargarCalendarioCanonico(sb, { grupoId, desde: inicioCiclo, hasta: finVentana }),
     !ajeno && sesion.ciclo_escolar_id ? periodosEvaluacionDelCiclo(sb, sesion.ciclo_escolar_id) : Promise.resolve<PeriodoEvaluacion[]>([]),
     ajeno ? Promise.resolve(null) : listarPlaneaciones({ supabase: sb }, { grupo_id: grupoId }),
     // Un fallo del catálogo nunca impide el borrador: se genera como
@@ -216,49 +206,92 @@ export async function prepararContextoGeneracionPlaneacion(
     }),
   ])
 
-  const diasNoLaborables = mapearEventosADiasNoLaborables(eventosCiclo)
-  const { fechaReferencia, explicacion: explicacionMomentoRelativo } = resolverFechaReferencia(solicitud.momentoRelativo, eventosCiclo, sesion.fecha_actual)
-  const calendarioOficialRegistrado = eventosCiclo.some((e) => e.es_sep)
-  // Sin calendario oficial, las fechas son ESTIMADAS: se avisa junto al
-  // cálculo (lo que el modelo ya debe mencionar), nunca como lectivas.
-  const AVISO_FECHAS_ESTIMADAS = 'Fechas estimadas: no hay un calendario escolar oficial registrado, así que solo se excluyeron fines de semana; pueden cambiar si hay suspensiones, días inhábiles o vacaciones.'
+  // Interpretación CANÓNICA del calendario (calendarioCanonico.ts): rangos
+  // inclusivos, efecto por tipo, audiencia, ámbito del grupo y cobertura
+  // verificable. Destino ajeno: ningún calendario del grupo.
+  const calendario = calendarioCargado?.calendario ?? crearCalendarioCanonico([], { nivel: null, entidad: null, entorno: entornoActual() })
+  const { fechaReferencia, explicacion: explicacionMomentoRelativo } = resolverFechaReferencia(solicitud.momentoRelativo, calendario, sesion.fecha_actual)
+  const h = solicitud.heredado ?? null
+  const inicios = [fechaReferencia, solicitud.fechaInicio, h?.fechaInicio].filter((f): f is string => !!f).sort()
+  // Fuera de toda cobertura, 'sin_calendario': no se afirma que haya clase. La
+  // ventana cubre siempre todo lo que la calculadora puede recorrer (400 días
+  // desde el inicio más tardío): ningún día sin cobertura queda sin marcar.
+  const diasCalendario = calendario.diasNoLaborables(inicios[0], sumarDiasISO(inicios[inicios.length - 1], 401))
+  // Solo lo conocido (fines de semana y días sin clase de un calendario
+  // confirmado): para fechas del docente o para contar sesiones.
+  const diasConocidos = diasCalendario.filter((d) => d.motivo !== 'sin_calendario')
+  const coberturaDelPeriodo = (inicio: string | null, fin: string | null) => !!inicio && !!fin && calendario.cubre(inicio, fin)
+
+  // Sin calendario confirmado, las fechas que dio el docente son ESTIMADAS: se
+  // avisa junto al cálculo, nunca como lectivas confirmadas.
+  const AVISO_FECHAS_ESTIMADAS = 'Fechas estimadas: ningún calendario escolar confirmado cubre estas fechas, así que solo se excluyeron fines de semana y los días sin clase conocidos; pueden cambiar si hay suspensiones, días inhábiles u otros eventos.'
 
   // Ajuste de un borrador: la duración anterior sigue vigente si el mensaje no
   // la cambia; sus fechas, solo con respaldo (ver «heredado»).
-  const h = solicitud.heredado ?? null
   const fechasPropias = !!solicitud.fechaInicio || !!solicitud.fechaFin
+  const rangoDelDocente = !!solicitud.fechaInicio && !!solicitud.fechaFin
   const duracionPropia = !!solicitud.duracionDias || !!solicitud.duracionSemanas
   const duracionDias = duracionPropia ? solicitud.duracionDias : h?.duracionDias ?? null
-  let heredarFechas = !fechasPropias && !!h?.fechaInicio && !!h?.fechaFin && (h.fechasDelDocente || (!ajeno && eventosCiclo.some((e) => e.es_sep)))
-  const calcular = (inicio: string | null, fin: string | null) => calcularFechasPlaneacion({
+  let heredarFechas = !fechasPropias && !!h?.fechaInicio && !!h?.fechaFin && (h.fechasDelDocente || calendario.coberturas.length > 0)
+  const calcular = (inicio: string | null, fin: string | null, dias = diasCalendario) => calcularFechasPlaneacion({
     fechaInicio: inicio,
     fechaFin: fin,
     duracionDiasEfectivos: inicio && fin ? null : duracionDias,
     duracionSemanas: inicio && fin ? null : duracionPropia ? solicitud.duracionSemanas : null,
-    diasNoLaborables,
+    diasNoLaborables: dias,
     fechaReferencia,
   })
-  let calculo = heredarFechas ? calcular(h!.fechaInicio, h!.fechaFin) : calcular(solicitud.fechaInicio, solicitud.fechaFin)
-  // Fechas heredadas que no se sostienen (conflicto con el calendario o
-  // distinta cantidad de sesiones): no se conservan.
-  if (heredarFechas && (calculo.conflicto || (h!.duracionDias && calculo.totalDiasEfectivos !== h!.duracionDias))) {
+  // Fechas del docente (rango completo): se respetan, con lo conocido del
+  // calendario; las demás, solo con el calendario confirmado.
+  const entradas = heredarFechas
+    ? { inicio: h!.fechaInicio, fin: h!.fechaFin, delDocente: !!h!.fechasDelDocente }
+    : { inicio: solicitud.fechaInicio, fin: solicitud.fechaFin, delDocente: rangoDelDocente }
+  let calculo = calcular(entradas.inicio, entradas.fin, entradas.delDocente ? diasConocidos : diasCalendario)
+  // Fechas heredadas que no se sostienen (conflicto con el calendario, sin
+  // cobertura confirmada o distinta cantidad de sesiones): no se conservan.
+  if (heredarFechas && (calculo.conflicto || (h!.duracionDias && calculo.totalDiasEfectivos !== h!.duracionDias) || (!entradas.delDocente && !coberturaDelPeriodo(calculo.fechaInicioResuelta, calculo.fechaFinResuelta)))) {
     heredarFechas = false
-    calculo = calcular(null, null)
+    // La misma duración desde su misma fecha de inicio, si el calendario
+    // confirmado la cubre; si no, como una programación nueva.
+    const desdeSuInicio = h!.fechaInicio && duracionDias ? calcular(h!.fechaInicio, null) : null
+    if (desdeSuInicio && !desdeSuInicio.conflicto && coberturaDelPeriodo(desdeSuInicio.fechaInicioResuelta, desdeSuInicio.fechaFinResuelta)) {
+      entradas.inicio = h!.fechaInicio; entradas.fin = null; entradas.delDocente = false
+      calculo = desdeSuInicio
+    } else {
+      entradas.inicio = null; entradas.fin = null; entradas.delDocente = false
+      calculo = calcular(null, null)
+    }
   }
   const cambioProgramacion: CambioProgramacion = !h || fechasPropias || !h.fechaInicio ? null : heredarFechas ? null : 'fechas_sin_respaldo'
-  // Sin un calendario confirmado (ni fechas dadas por el docente), o con un
-  // destino que no es el grupo, las sesiones se numeran y sus fechas quedan
-  // pendientes de programación: nunca se presentan días escolares efectivos
-  // que nadie confirmó. El cálculo solo aporta la cantidad de sesiones.
-  const fechasDelDocente = (!!solicitud.fechaInicio && !!solicitud.fechaFin) || (heredarFechas && !!h?.fechasDelDocente)
-  const programacion: ResultadoContextoGeneracion['programacion'] = !ajeno && calendarioOficialRegistrado ? 'calendario' : !ajeno && fechasDelDocente ? 'fechas_del_docente' : 'pendiente'
+  // El SERVIDOR decide: fechas confirmadas solo si un calendario con
+  // cobertura verificable cubre todo el periodo; fechas del docente, como
+  // estimadas; si no, sesiones numeradas con fechas pendientes (el cálculo
+  // solo aporta cuántas). Un destino ajeno nunca usa el calendario del grupo.
+  const confirmado = !ajeno && !calculo.conflicto && coberturaDelPeriodo(calculo.fechaInicioResuelta, calculo.fechaFinResuelta)
+  const programacion: ResultadoContextoGeneracion['programacion'] = confirmado ? 'calendario' : !ajeno && entradas.delDocente ? 'fechas_del_docente' : 'pendiente'
+  const cobertura = confirmado ? calendario.estadoDia(calculo.fechaInicioResuelta!).cobertura : null
+  const finCobertura = calendario.coberturas.find((c) => c.inicio <= fechaReferencia && fechaReferencia <= c.fin)?.fin ?? null
   const AVISO_FECHAS_PENDIENTES = ajeno
     ? 'Fechas pendientes de programación: la planeación es para otro grado que el del grupo activo, así que no se usó su calendario; las sesiones van numeradas.'
-    : 'Fechas pendientes de programación: no hay un calendario escolar confirmado, así que las sesiones van numeradas y sin fechas.'
+    : calendario.coberturas.length === 0
+      ? 'Fechas pendientes de confirmación: no hay un calendario escolar confirmado para tu grupo, así que las sesiones van numeradas y sin fechas.'
+      : `Fechas pendientes de confirmación: el calendario escolar confirmado no cubre todo el periodo${finCobertura ? ` (llega al ${finCobertura})` : ''}, así que las sesiones van numeradas y sin fechas.`
+  // Conteo de sesiones sin depender de la cobertura (un conflicto real, como
+  // una duración inválida, se conserva tal cual).
+  const conteo = programacion === 'pendiente' ? calcular(entradas.inicio, entradas.fin, diasConocidos) : calculo
   const fechas: ResultadoCalculoFechas = programacion === 'calendario' ? calculo
     : programacion === 'fechas_del_docente' ? { ...calculo, advertencias: [...calculo.advertencias, AVISO_FECHAS_ESTIMADAS] }
-    : calculo.conflicto ? calculo
-    : { fechaInicioResuelta: null, fechaFinResuelta: null, totalDiasNaturales: 0, totalDiasEfectivos: calculo.totalDiasEfectivos, diasEfectivos: [], fechasExcluidas: [], advertencias: [AVISO_FECHAS_PENDIENTES], conflicto: false, explicacion: `${calculo.totalDiasEfectivos} sesiones numeradas, sin fechas.` }
+    : conteo.conflicto ? conteo
+    : { fechaInicioResuelta: null, fechaFinResuelta: null, totalDiasNaturales: 0, totalDiasEfectivos: conteo.totalDiasEfectivos, diasEfectivos: [], fechasExcluidas: [], advertencias: [AVISO_FECHAS_PENDIENTES], conflicto: false, explicacion: `${conteo.totalDiasEfectivos} sesiones numeradas; ${AVISO_FECHAS_PENDIENTES}` }
+  const programacionServidor: ProgramacionServidor = {
+    estado: programacion,
+    fechaInicio: programacion === 'pendiente' ? null : fechas.fechaInicioResuelta,
+    fechaFin: programacion === 'pendiente' ? null : fechas.fechaFinResuelta,
+    diasEfectivos: programacion === 'pendiente' ? [] : fechas.diasEfectivos,
+    totalDiasEfectivos: fechas.totalDiasEfectivos,
+    procedencia: cobertura?.procedencia.tipo ?? null,
+    aviso: programacion === 'pendiente' ? AVISO_FECHAS_PENDIENTES : programacion === 'fechas_del_docente' ? AVISO_FECHAS_ESTIMADAS : null,
+  }
 
   const periodoEvaluacionActual = resolverPeriodoEvaluacionActual(periodos, sesion.fecha_actual)
 
@@ -271,9 +304,13 @@ export async function prepararContextoGeneracionPlaneacion(
       }))
     : []
 
-  const eventosCalendarioDelPeriodo = fechas.fechasExcluidas
-    .filter((f) => f.motivo !== 'fin_de_semana')
-    .map((f) => ({ fecha: f.fecha, titulo: f.descripcion || f.motivo, motivo: f.motivo }))
+  // Eventos del calendario confirmado que quitan días de clase dentro del
+  // periodo (rangos inclusivos), para que el borrador los mencione.
+  const eventosCalendarioDelPeriodo = programacion !== 'pendiente' && fechas.fechaInicioResuelta && fechas.fechaFinResuelta
+    ? calendario.eventosDelPeriodo(fechas.fechaInicioResuelta, fechas.fechaFinResuelta)
+      .filter((e) => e.sinClases)
+      .map((e) => ({ fecha: e.fecha, ...(e.fechaFin !== e.fecha ? { hasta: e.fechaFin } : {}), titulo: e.titulo, motivo: e.etiqueta, ...(e.audiencia !== 'todos' ? { audiencia: e.audiencia } : {}) }))
+    : []
 
   const paraPrompt: ResultadoContextoGeneracion = {
     contextoGrupo: ctxGrupo,
@@ -282,7 +319,8 @@ export async function prepararContextoGeneracionPlaneacion(
     explicacionDuracion: solicitud.unidadDuracion && solicitud.duracionDias
       ? `Supuesto: el maestro pidió ${solicitud.duracionDias} ${solicitud.unidadDuracion} y no hay un horario de clases registrado, así que se supone una ${solicitud.unidadDuracion === 'clases' ? 'clase' : 'sesión'} por día efectivo (${solicitud.duracionDias} días efectivos). Si el horario es otro, el maestro puede indicarlo.`
       : null,
-    calendarioOficialRegistrado,
+    calendarioOficialRegistrado: programacion === 'calendario',
+    calendarioDePrueba: cobertura?.procedencia.tipo === 'prueba',
     programacion,
     // Solo con un destino conocido (un destino desconocido no se describe).
     destinoAcademico: ajeno && (solicitud.destino!.contexto.nivel || solicitud.destino!.contexto.grado) ? { ...solicitud.destino!.contexto, compatibleConGrupo: false } : null,
@@ -291,7 +329,7 @@ export async function prepararContextoGeneracionPlaneacion(
     eventosCalendarioDelPeriodo,
     contextoCurricularPlaneacion: curricular.paraPrompt,
   }
-  return { paraPrompt, curricularServidor: curricular, cambioProgramacion }
+  return { paraPrompt, curricularServidor: curricular, cambioProgramacion, programacionServidor }
 }
 
 // ------------------------------------------------------------------

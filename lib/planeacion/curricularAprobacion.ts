@@ -23,7 +23,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { extraerTextoCompletoBorrador, type ResumenBorrador } from './extraerBorrador'
 import { cargarCandidatosCurricularesGrupo, normalizarTexto, type CandidatoCurricularPlaneacion, type CargaCurricularGrupo, type ReferenciaDocente } from './resolverCurricularPlaneacion'
 import { reconocerCandidatosPorTexto, type EntradaCurricular } from './validarSeleccionCurricularPlaneacion'
-import { construirIdentidadCurricularVisible, elementosDeGrupoEnSeccion, normalizarSeccionCurricular, ETIQUETA_PDA_DE_REFERENCIA, type IdentidadCurricularVisible } from './identidadCurricularVisibleBorrador'
+import { construirIdentidadCurricularVisible, elementosDeGrupoEnSeccion, normalizarSeccionCurricular, ETIQUETA_PDA_DE_REFERENCIA, ETIQUETA_PDA_SELECCIONADOS, type IdentidadCurricularVisible } from './identidadCurricularVisibleBorrador'
 import { clasificarNoReconocidas, entradasCurricularesDelResumen } from './completarBorradorCurricular'
 import { elementosDeCandidatos, registroDeCotejo, type Cotejador, type CotejoCurricular, type ElementoCurricular } from './cotejoCurricular'
 
@@ -55,6 +55,12 @@ export type TrazabilidadCurricularAprobada = {
     curriculoContenidoId: string | null
     campoFormativo: { id: string; nombre: string } | null
     texto: string
+    // Aditivos (2026-12-31): el título del catálogo curricular (lo que se
+    // coteja) y, aparte, la adaptación del Programa Analítico. Ausentes en
+    // trazabilidades anteriores: nunca se reconstruyen ni se infieren.
+    textoCatalogo?: string | null
+    adaptacionAnalitico?: string | null
+    // Solo los PDA SELECCIONADOS para la planeación (texto canónico completo).
     pda: { id: string; curriculoPdaGradoId: string; curriculoPdaId: string; texto: string }[]
   }[]
   delDocente: ReferenciaDocente[]
@@ -82,7 +88,9 @@ export type CurricularAprobado = {
 // (en lista o en el formato anterior de una línea). null si el borrador
 // no tiene sección (borradores anteriores).
 export function pdaRevisadosEnSeccion(contenido: string): string[] | null {
-  return elementosDeGrupoEnSeccion(contenido, ETIQUETA_PDA_DE_REFERENCIA)
+  // La etiqueta vigente (PDA seleccionados) o la de borradores anteriores.
+  const vigentes = elementosDeGrupoEnSeccion(contenido, ETIQUETA_PDA_SELECCIONADOS)
+  return vigentes?.length ? vigentes : elementosDeGrupoEnSeccion(contenido, ETIQUETA_PDA_DE_REFERENCIA)
 }
 
 function textoDeCandidato(c: CandidatoCurricularPlaneacion): string {
@@ -135,6 +143,7 @@ export function decidirCurricularAprobacion(
       curriculoContenidoId: c.curriculoContenidoId,
       campoFormativo: c.campoFormativo ? { id: c.campoFormativo.id, nombre: c.campoFormativo.nombre } : null,
       texto: textoDeCandidato(c),
+      ...(c.decision !== 'local' && c.tituloContenido ? { textoCatalogo: c.tituloContenido, adaptacionAnalitico: c.decision === 'contextualizado' && c.textoContextualizado && c.textoContextualizado !== c.tituloContenido ? c.textoContextualizado : null } : {}),
       pda: c.pda.map((p) => ({ id: p.id, curriculoPdaGradoId: p.curriculoPdaGradoId, curriculoPdaId: p.curriculoPdaId, texto: p.texto })),
     })),
     delDocente: identidad?.delDocente ?? [],
@@ -203,11 +212,17 @@ export function identidadDesdeTrazabilidad(t: TrazabilidadCurricularAprobada): I
   const contenidosLocales = unicos(t.items.filter((i) => i.decision === 'local').map((i) => i.texto))
   const pda = unicos(t.items.flatMap((i) => i.pda.map((p) => p.texto)))
   if (contenidos.length + contenidosLocales.length + pda.length + t.delDocente.length + t.propuestasNoVerificadas.length === 0) return null
+  // Solo si la trazabilidad TRAE la distinción (aprobaciones posteriores al
+  // 2026-12-31); una histórica se presenta como se aprobó.
+  const conCatalogo = t.items.filter((i) => i.decision !== 'local' && i.textoCatalogo)
+  const catalogo = conCatalogo.length && conCatalogo.length === t.items.filter((i) => i.decision !== 'local').length
+    ? conCatalogo.map((i) => ({ titulo: i.textoCatalogo!, adaptacion: i.adaptacionAnalitico ?? null })) : null
   return {
     fuente: t.items.length > 0 ? t.fuente : null,
     estadoVerificacion: contenidos.length > 0 || pda.length > 0 ? t.estadoVerificacion : null,
     contenidos,
     pda,
+    ...(catalogo ? { catalogo } : {}),
     contenidosLocales,
     delDocente: t.delDocente,
     propuestas: t.propuestasNoVerificadas,

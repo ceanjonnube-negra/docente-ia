@@ -243,7 +243,8 @@ export function referenciaDesdeDerivado(base: BaseAjuste, texto: string): Refere
   }
 }
 
-export function construirBorradorAjustado(entrada: { textoModelo: string; base: BaseAjuste; instruccion: string; avisoBase?: string | null; referencia?: ReferenciaAjuste; formato?: FormatoAjuste | null }): AjusteCalculado | null {
+// cambiaProposito: Nivel 0 (regla 33) — solo entonces lo curricular puede cambiar sin nombrarlo.
+export function construirBorradorAjustado(entrada: { textoModelo: string; base: BaseAjuste; instruccion: string; avisoBase?: string | null; referencia?: ReferenciaAjuste; formato?: FormatoAjuste | null; cambiaProposito?: boolean }): AjusteCalculado | null {
   const { base } = entrada
   const ref = entrada.referencia ?? base
   const modelo = separarResumen(entrada.textoModelo)
@@ -297,7 +298,9 @@ export function construirBorradorAjustado(entrada: { textoModelo: string; base: 
 
   // 2) Resumen: campos no pedidos, desde la estructura de la base.
   let resumen = modelo.resumen
-  const curricularPedido = mencionaCurricular(entrada.instruccion)
+  // Lo curricular cambia si la instrucción lo pide o si el ajuste cambia el
+  // propósito pedagógico (Nivel 0, regla 33); si no, se conserva el de la base.
+  const curricularPedido = mencionaCurricular(entrada.instruccion) || entrada.cambiaProposito === true
   const evaluacionPedida = mencionaEvaluacion(entrada.instruccion)
   {
     for (const c of CAMPOS_RESUMEN) {

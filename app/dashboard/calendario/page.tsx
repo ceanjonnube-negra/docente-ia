@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { createClient } from '@supabase/supabase-js'
 import { formatearFecha, obtenerFechaHora, obtenerZonaHorariaDispositivo } from '@/lib/tiempo/TimeService'
 import { useAsistente } from '@/lib/asistente/hooks'
+import { definicionDeTipo, esOficialCompartido, procedenciaAceptada, entornoActual, type ProcedenciaCalendario } from '@/lib/calendario/calendarioCanonico'
 
 // Perfeccionamiento visual/interactivo del Calendario — RFC-CALENDAR-001,
 // etapa 1. Usa EXCLUSIVAMENTE la tabla calendario_eventos ya existente
@@ -23,24 +24,27 @@ const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
 const DIAS = ['D', 'L', 'M', 'M', 'J', 'V', 'S']
 
-type Evento = { id: string; titulo: string; fecha: string; tipo: string; color: string; descripcion: string; es_sep: boolean; user_id: string | null }
+type Evento = { id: string; titulo: string; fecha: string; fecha_fin?: string | null; tipo: string; color: string; descripcion: string; es_sep: boolean; user_id: string | null; audiencia?: string | null; procedencia?: ProcedenciaCalendario | null }
+// Entorno para la procedencia (los datos de prueba nunca se presentan como oficiales).
+const ENTORNO = entornoActual({ NEXT_PUBLIC_VERCEL_ENV: process.env.NEXT_PUBLIC_VERCEL_ENV })
 type FormActividad = { titulo: string; fecha: string; descripcion: string }
 const FORM_VACIO: FormActividad = { titulo: '', fecha: '', descripcion: '' }
 
-// Categoría legible + ícono a partir de datos que YA existen (es_sep +
-// tipo) — nunca se inventa un campo nuevo, solo se interpreta el que
-// ya hay. Coincide con la paleta que ya usaba el calendario.
-function categoriaDe(e: Pick<Evento, 'tipo' | 'es_sep'>): { etiqueta: string; icono: string } {
-  const t = (e.tipo || '').toLowerCase()
-  if (!e.es_sep) return { etiqueta: 'Actividad propia', icono: '👤' }
-  if (t.includes('inicio') || t.includes('fin')) return { etiqueta: 'Inicio/fin de ciclo', icono: '🎓' }
-  if (t.includes('festiv')) return { etiqueta: 'Festivo', icono: '🎉' }
-  if (t.includes('cte')) return { etiqueta: 'CTE', icono: '📚' }
-  if (t.includes('vacacion')) return { etiqueta: 'Vacaciones', icono: '🏖️' }
-  if (t.includes('consejo')) return { etiqueta: 'Consejo técnico', icono: '🗂️' }
-  if (t.includes('suspension') || t.includes('suspensión')) return { etiqueta: 'Suspensión de labores', icono: '⛔' }
-  return { etiqueta: e.tipo || 'Evento oficial', icono: '📌' }
+// Categoría legible + ícono con la interpretación CANÓNICA del tipo
+// (lib/calendario/calendarioCanonico.ts), la misma del Chat IA y de las
+// planeaciones. Coincide con la paleta que ya usaba el calendario.
+const ICONOS: Record<string, string> = {
+  vacaciones: '🏖️', 'día festivo': '🎉', 'día inhábil': '🎉', 'suspensión de labores': '⛔', 'Consejo Técnico Escolar': '📚',
+  'ciclo escolar': '🎓', 'inicio de ciclo': '🎓', 'fin de ciclo': '🎓', 'regreso a clases': '🎒', 'regreso del personal': '🧑‍🏫',
 }
+function categoriaDe(e: Pick<Evento, 'tipo' | 'es_sep' | 'user_id'>): { etiqueta: string; icono: string } {
+  if (!esOficialCompartido(e)) return { etiqueta: 'Actividad propia', icono: '👤' }
+  const { etiqueta } = definicionDeTipo(e.tipo)
+  const legible = etiqueta.charAt(0).toUpperCase() + etiqueta.slice(1)
+  return { etiqueta: legible, icono: ICONOS[etiqueta] ?? '📌' }
+}
+// Rango inclusivo del evento (sin fecha_fin, un solo día).
+const finDeEvento = (e: Evento) => (e.fecha_fin && e.fecha_fin >= e.fecha ? e.fecha_fin.slice(0, 10) : e.fecha.slice(0, 10))
 
 // Deslizar hacia abajo para cerrar cualquiera de las hojas inferiores
 // (formulario, lista de actividades, tarjeta de detalle) — igual que
@@ -129,7 +133,8 @@ export default function CalendarioPage() {
     const ultimoDia = new Date(anio, mes + 1, 0).getDate()
     const ini = `${anio}-${String(mes + 1).padStart(2, '0')}-01`
     const fin = `${anio}-${String(mes + 1).padStart(2, '0')}-${String(ultimoDia).padStart(2, '0')}`
-    const { data, error } = await supabase.from('calendario_eventos').select('*').gte('fecha', ini).lte('fecha', fin)
+    // Un rango que empezó antes del mes también lo toca (fechas inclusivas).
+    const { data, error } = await supabase.from('calendario_eventos').select('*').lte('fecha', fin).or(`fecha.gte.${ini},fecha_fin.gte.${ini}`)
     // Si la consulta falla no se dejan en pantalla los eventos de otro mes.
     if (error || !data) {
       setEventos([])
@@ -151,7 +156,7 @@ export default function CalendarioPage() {
     const inicioCiclo = mesBase >= 8 ? anioBase : anioBase - 1
     const ini = `${inicioCiclo}-08-01`
     const fin = `${inicioCiclo + 1}-07-31`
-    const { data } = await supabase.from('calendario_eventos').select('*').gte('fecha', ini).lte('fecha', fin)
+    const { data } = await supabase.from('calendario_eventos').select('*').lte('fecha', fin).or(`fecha.gte.${ini},fecha_fin.gte.${ini}`)
     if (data) setEventosCiclo(data)
   }
 
@@ -177,7 +182,7 @@ export default function CalendarioPage() {
   const totalFilas = Math.ceil((primerDia + diasEnMes) / 7)
   const evsDia = (d: number) => {
     const f = `${anio}-${String(mes + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-    return eventos.filter(e => e.fecha.startsWith(f) && !categoriasInactivas.has(categoriaDe(e).etiqueta))
+    return eventos.filter(e => e.fecha.slice(0, 10) <= f && f <= finDeEvento(e) && !categoriasInactivas.has(categoriaDe(e).etiqueta))
   }
 
   const cambiarMes = (delta: number) => {
@@ -678,7 +683,15 @@ export default function CalendarioPage() {
                       <p className="text-xs font-semibold mt-0.5" style={{ color: eventoSel.color }}>{c.etiqueta}</p>
                     </div>
                   </div>
-                  <p className="text-sm text-gray-500 mt-3">{formatearFecha(eventoSel.fecha, obtenerZonaHorariaDispositivo(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+                  <p className="text-sm text-gray-500 mt-3">
+                    {finDeEvento(eventoSel) !== eventoSel.fecha.slice(0, 10)
+                      ? `Del ${formatearFecha(eventoSel.fecha, obtenerZonaHorariaDispositivo(), { day: 'numeric', month: 'long' })} al ${formatearFecha(finDeEvento(eventoSel), obtenerZonaHorariaDispositivo(), { day: 'numeric', month: 'long', year: 'numeric' })}`
+                      : formatearFecha(eventoSel.fecha, obtenerZonaHorariaDispositivo(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                    {eventoSel.audiencia === 'alumnos' ? ' · Alumnos' : eventoSel.audiencia === 'personal' ? ' · Solo personal docente' : ''}
+                  </p>
+                  {esOficialCompartido(eventoSel) && procedenciaAceptada(eventoSel.procedencia, ENTORNO)?.tipo === 'prueba' && (
+                    <p className="text-xs font-semibold text-amber-600 mt-1">Calendario de prueba — no es información oficial</p>
+                  )}
                   {eventoSel.descripcion && (
                     <div className="mt-3 bg-gray-50 rounded-2xl p-3">
                       <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mb-1">Descripción</p>

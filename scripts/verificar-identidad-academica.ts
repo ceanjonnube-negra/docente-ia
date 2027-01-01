@@ -87,6 +87,7 @@ let completados: Record<string, unknown>[] = []
 let filasAcervo: unknown[] = []
 // Archivos registrados por el servidor para una versión (archivos_generados.version_id).
 let archivosVersion: Record<string, string> = {}
+let registrados = 0
 const clasif = (o: Record<string, unknown>) => JSON.stringify({ nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, ...o })
 function contenidoAceptado(c: Record<string, unknown> | null): boolean {
   if (!c) return true
@@ -183,6 +184,20 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
         pl.version = numero
         return json({ estado: 'publicada', numero, version_id: idVersion, hoja: { estado: 'sin_hoja', id: null } })
       }
+      // Motor documental de versión (migración 20261202000000): reserva, vínculo y falla, con la regla del SQL.
+      if (tabla === 'reservar_archivo_version') {
+        const v = tablasPlaneacion.planeacion_versiones.find((x) => x.id === args.p_version_id)
+        const ligado = v ? (args.p_formato === 'word' ? v.documento_word_archivo_id : v.documento_pdf_archivo_id) : null
+        return json(ligado ? { resultado: 'existente', archivo_id: ligado } : v ? { resultado: 'reservado', ejecucion_id: `00000000-0000-4000-8000-${String(Math.floor(Math.random() * 1e12)).padStart(12, '0')}` } : { resultado: 'no_encontrada' })
+      }
+      if (tabla === 'vincular_archivo_version') {
+        const v = tablasPlaneacion.planeacion_versiones.find((x) => x.id === args.p_version_id)
+        if (!v) return json({ resultado: 'rechazado' })
+        v[args.p_formato === 'word' ? 'documento_word_archivo_id' : 'documento_pdf_archivo_id'] = args.p_archivo_id
+        archivosVersion[String(args.p_archivo_id)] = String(v.id)
+        return json({ resultado: 'vinculado' })
+      }
+      if (tabla === 'fallar_archivo_version') return json({ resultado: 'fallido' })
       if (tabla === 'sellar_procedencia_version') return json((await servidorDeSellado(() => tablasPlaneacion.planeacion_versiones).servidor.rpc('sellar_procedencia_version', args as never)).data)
       if (tabla === 'fallar_turno_chat') { const t = turnos.find((x) => x.id === args.p_turno_id); if (t) t.estado = 'failed'; return json({ resultado: 'fallido' }) }
       return json(null)
@@ -221,6 +236,8 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     }
     if (tabla === 'archivos_generados' && u.searchParams.get('id')?.startsWith('in.')) return json(u.searchParams.get('id')!.slice(4, -1).split(',').flatMap((id) => (archivosVersion[id] ? [{ version_id: archivosVersion[id] }] : [])))
     if (tabla === 'archivos_generados' && eq('id') && archivosVersion[eq('id')!]) { const f = { id: eq('id'), docente_id: USUARIO, bucket: 'documentos-generados-ia', ruta: `${USUARIO}/planeacion-v2.docx`, nombre: 'PLANEACION_DIDACTICA_version_2.docx', estado: 'activo', clase: 'conservar' }; return json(objeto ? f : [f]) }
+    // Cada registro nuevo con su propio id (Word y PDF de una versión son archivos distintos).
+    if (tabla === 'archivos_generados' && metodo === 'POST') { const f = { id: `00000000-0000-4000-8000-${String(500 + Object.keys(archivosVersion).length + (registrados++)).padStart(12, '0')}`, clase: 'conservar', estado: 'activo' }; return json(objeto ? f : [f]) }
     if (tabla === 'archivos_generados') { const f = { id: 'archivo', clase: 'conservar', estado: 'activo' }; return json(objeto ? f : [f]) }
     if (tabla === 'perfiles_docentes') { const f = { id: USUARIO, nombre: 'Docente Prueba', escuela: 'Escuela Prueba', niveles: ['primaria'], nivel: 'primaria', grado: '3', grupo: 'A' }; return json(objeto ? f : [f]) }
     return json(objeto ? null : [])
@@ -746,6 +763,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     generado = `${BASE.replace(SESION_2, SESION_2_NUEVA)}\n\n${RESUMEN}`
     await enviar(INSTRUCCION, { id: 'contexto-version-1', texto: vista })
     nivel0 = []
+    const v1AntesDeAprobar = JSON.stringify(tablasPlaneacion.planeacion_versiones[0])
     const publicacion = await enviar('Apruébala', null)
     const v2Fila = tablasPlaneacion.planeacion_versiones.find((v) => v.numero === 2)!
     const idPublicacion = publicacion.guardado!.id.slice(CONV.length + 1)
@@ -755,6 +773,13 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const v1Intacta2 = () => JSON.stringify(tablasPlaneacion.planeacion_versiones[0]) === v1Original
     verificar(!!v2Fila && P.texto === String(v2Fila.contenido) && (publicacion.guardado!.contenido.planeacionVersion as { versionId?: string } | undefined)?.versionId === v2Fila.id,
       '8a. Publicación de la versión 2: su mensaje lleva el texto canónico y el vínculo de la 0007')
+    // Motor documental (etapa 3): aprobar un ajuste entrega Word y PDF de la versión NUEVA, como la primera aprobación.
+    const tarjetasV2 = [...publicacion.crudo.matchAll(/\[\[DOCUMENTO_ARCHIVO:([^\]]+)\]\]/g)].map((m) => JSON.parse(Buffer.from(m[1], 'base64').toString('utf-8')) as { tipo: string; tipoDocumento?: string; archivoId?: string })
+    const docxV2 = subidos.length ? await (await (await import('jszip')).default.loadAsync(subidos[subidos.length - 1])).file('word/document.xml')?.async('string') ?? '' : ''
+    verificar(tarjetasV2.map((t) => t.tipo).join() === 'word,pdf' && tarjetasV2.every((t) => t.tipoDocumento === 'planeacion') && !!v2Fila.documento_word_archivo_id && !!v2Fila.documento_pdf_archivo_id
+      && v2Fila.documento_word_archivo_id !== v2Fila.documento_pdf_archivo_id && tarjetasV2[0].archivoId === v2Fila.documento_word_archivo_id && docxV2.includes(SESION_2_NUEVA.slice(0, 30)) && !/No pude preparar/.test(publicacion.crudo) && llamadas.filter((c) => c.stream).length === 0,
+      '8a2. Aprobar la versión 2 entrega su Word y su PDF (de SU snapshot: la sesión 2 nueva), ligados a ella, sin IA')
+    verificar(JSON.stringify(tablasPlaneacion.planeacion_versiones[0]) === v1AntesDeAprobar, '8a3. La versión 1 y sus archivos quedan intactos (idéntica a antes de aprobar la 2)')
     nivel0 = [clasif({ intencion_principal: 'conversacion_general', relacion_documento_activo: 'consulta' })]
     generado = 'La sesión 2 se desarrolla en equipos con dos misiones.'
     await enviar('Desglósame la sesión 2 sin modificar la planeación.', P)

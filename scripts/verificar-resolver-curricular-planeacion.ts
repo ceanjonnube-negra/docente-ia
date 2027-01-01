@@ -150,8 +150,8 @@ async function main() {
   const ctxB = await prepararContextoCurricularPlaneacion(sb(cliente(baseCurricular())), 'grupo-3a', { tema: 'robótica espacial' })
   const pB = ctxB.paraPrompt
   verificar(pB.disponible && pB.modo === 'B' && pB.catalogoPorCampo.length === 2 && pB.catalogoPorCampo.flatMap((g) => g.contenidos).length === 3 && !pB.catalogoRecortado
-    && pB.catalogoPorCampo.every((g) => g.contenidos.every((i) => Object.keys(i).join() === 'texto')) && ctxB.candidatosOfrecidos.length === 3 && ctxB.candidatosGrupo.length === 3,
-    '5b. Modo B: catálogo del grupo agrupado por campo (solo texto), sin PDA, identificadores ni metadatos')
+    && pB.catalogoPorCampo.every((g) => g.contenidos.every((i) => ['texto', 'texto,pda'].includes(Object.keys(i).join()) && (i.pda ?? []).every((p) => typeof p === 'string'))) && ctxB.candidatosOfrecidos.length === 3 && ctxB.candidatosGrupo.length === 3,
+    '5b. Modo B: catálogo del grupo agrupado por campo (texto y, en los más relacionados, el texto completo de sus PDA para que la generación elija), sin identificadores ni metadatos')
   const REGEX_UUID_EN_TEXTO = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
   verificar(!REGEX_UUID_EN_TEXTO.test(JSON.stringify(pA)) && !REGEX_UUID_EN_TEXTO.test(JSON.stringify(pB)) && !JSON.stringify(pB).includes('grado-3'),
     '5c. Ningún identificador (UUID ni id interno) viaja al prompt (modos A y B)')
@@ -202,12 +202,12 @@ async function main() {
   const bloqueCat = renderizarBloqueIdentidadCurricularVisible(idCat)
   verificar(bloqueCat.includes(`Fuente: ${ROTULO_PENDIENTE_VALIDACION}`) && !bloqueCat.includes(ROTULO_OFICIAL_VIGENTE) && !/OFICIAL VALIDADA|oficiales:/i.test(bloqueCat),
     '7a. Catálogo en borrador → "Catálogo curricular de la app — pendiente de validación oficial", nunca "oficial"')
-  verificar(bloqueCat.includes('Contenidos de referencia:\n- Cuerpo humano: estructura externa, acciones para su cuidado') && bloqueCat.includes('PDA de referencia:\n- Reconoce la estructura externa')
+  verificar(bloqueCat.includes('Contenidos del catálogo curricular:\n- Cuerpo humano: estructura externa, acciones para su cuidado') && bloqueCat.includes('PDA seleccionados:\n- Reconoce la estructura externa')
     && bloqueCat.includes('Contenidos indicados por el docente:\n- Educación financiera para niños') && !bloqueCat.includes(' · ') && !bloqueCat.includes('\n\n'),
     '7b. Textos literales del catálogo y lo del docente, por separado, en listas (sin concatenar ni líneas vacías)')
   verificar(!/^(Contenidos|PDA):/m.test(bloqueCat), '7c. Las etiquetas nunca coinciden con "Contenidos:"/"PDA:" del bloque de resumen')
   const bloquePa = renderizarBloqueIdentidadCurricularVisible(construirIdentidadCurricularVisible([porId.get(U(202))!, porId.get(U(203))!])!)
-  verificar(bloquePa.includes(`Fuente: Programa Analítico del grupo (con base en: ${ROTULO_PENDIENTE_VALIDACION})`) && bloquePa.includes('Contenidos de referencia:\n- Historias del barrio contadas por las familias')
+  verificar(bloquePa.includes(`Fuente: Programa Analítico del grupo (con base en: ${ROTULO_PENDIENTE_VALIDACION})`) && bloquePa.includes('Adaptación del Programa Analítico del grupo:\n- Historias del barrio contadas por las familias') && bloquePa.includes('Contenidos del catálogo curricular:\n- ')
     && bloquePa.includes('Contenidos propios del Programa Analítico:\n- Huerto escolar de la comunidad'),
     '7d. PA: fuente PA con su base pendiente; contextualizado y local diferenciados')
   const idVigente = construirIdentidadCurricularVisible(vigente.ok ? vigente.candidatos.slice(0, 1) : [])!

@@ -57,15 +57,20 @@ export function avisoInicioOperacion(e: { intencion?: IntencionOperacion; format
 export type ResultadoOperacion = 'version' | 'sin_cambios' | 'nuevo' | 'entrega'
 // Confirmación final, cuando el archivo ya está disponible.
 // Un formato que no es de documento (imagen, audio…) conserva el aviso de siempre.
-export function confirmacionFinalOperacion(r: { resultado: ResultadoOperacion; formato: string; documento: TipoDocumentoOperacion; cantidad?: number | null }): string {
-  const f = (NOMBRE_FORMATO as Record<string, string | undefined>)[r.formato]
-  if (!f) return 'Documento generado correctamente.'
+// formatos: todos los entregados del MISMO contenido (regla 32), en orden;
+// sin él, solo «formato».
+export function confirmacionFinalOperacion(r: { resultado: ResultadoOperacion; formato: string; formatos?: string[]; documento: TipoDocumentoOperacion; cantidad?: number | null }): string {
+  const nombres = (r.formatos?.length ? r.formatos : [r.formato]).map((x) => (NOMBRE_FORMATO as Record<string, string | undefined>)[x]).filter((x): x is string => !!x)
+  if (!nombres.length) return 'Documento generado correctamente.'
+  const lista = (articulo: string) => nombres.length === 1 ? `${articulo}${nombres[0]}` : `${nombres.slice(0, -1).map((x) => `${articulo}${x}`).join(', ')} y ${articulo}${nombres[nombres.length - 1]}`
+  const f = lista('')
+  const elF = lista('el ')
   const n = CON_CANTIDAD.includes(r.documento) ? r.cantidad ?? null : null
   switch (r.resultado) {
     case 'version':
-      return n ? `Listo, actualicé ${tu(r.documento)}: ahora tiene ${n} ${unidad(r.documento, n)}. Te dejé el ${f}.` : `Listo, actualicé ${tu(r.documento)} y te dejé el ${f}.`
+      return n ? `Listo, actualicé ${tu(r.documento)}: ahora tiene ${n} ${unidad(r.documento, n)}. Te dejé ${elF}.` : `Listo, actualicé ${tu(r.documento)} y te dejé ${elF}.`
     case 'sin_cambios':
-      return `Tu ${NOMBRE_TIPO[r.documento]} ya incluía eso; te dejé el ${f}.`
+      return `Tu ${NOMBRE_TIPO[r.documento]} ya incluía eso; te dejé ${elF}.`
     case 'nuevo':
       return n ? `Listo, preparé ${tu(r.documento)} de ${n} ${unidad(r.documento, n)} en ${f}.` : `Listo, preparé ${tu(r.documento)} en ${f}.`
     case 'entrega':

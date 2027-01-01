@@ -100,6 +100,8 @@ class ConsultaFalsa {
       const [col, op, val] = clausula.split('.')
       if (op === 'is' && val === 'null') return fila[col] === null || fila[col] === undefined
       if (op === 'eq') return String(fila[col]) === val
+      // Rangos del calendario canónico: `.or('fecha.gte.X,fecha_fin.gte.X')`.
+      if (op === 'gte') return fila[col] != null && String(fila[col]) >= val
       return false
     })
   }
@@ -182,8 +184,11 @@ function clienteFalso(datos: Record<string, Fila[]> = {}, rpc: Record<string, un
   return { sb: interno as unknown as SupabaseClient, interno }
 }
 
+// Contrato canónico (calendarioCanonico.ts): oficiales compartidos de un
+// calendario de PRUEBA con su cobertura declarada.
+const PROCEDENCIA_PRUEBA = { tipo: 'prueba_e2e', descripcion: 'Calendario sintético de la suite' }
 function evento(fecha: string, tipo: string, titulo: string, esSep = true): EventoCalendarioCompleto {
-  return { id: randomUUID(), titulo, fecha, tipo, color: '#000', descripcion: titulo, es_sep: esSep }
+  return { id: randomUUID(), titulo, fecha, tipo, color: '#000', descripcion: titulo, es_sep: esSep, ...(esSep ? { user_id: null, procedencia: PROCEDENCIA_PRUEBA } : {}) } as EventoCalendarioCompleto
 }
 
 const DOCENTE_ID = 'docente-real-1'
@@ -232,6 +237,7 @@ async function main() {
   {
     const eventos = [
       // Inicio oficial del ciclo registrado en el calendario (nunca se supone).
+      { ...evento('2026-08-03', 'ciclo_escolar', 'Ciclo escolar 2026-2027'), fecha_fin: '2027-07-15' } as EventoCalendarioCompleto,
       evento('2026-08-03', 'inicio_ciclo', 'Inicio del ciclo escolar'),
       evento('2026-08-05', 'suspension', 'Suspensión de labores'),
       evento('2026-08-12', 'festivo', 'Día inhábil oficial'),

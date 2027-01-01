@@ -110,7 +110,7 @@ async function main() {
     'R2. La sección canónica va después del propósito y antes de los materiales')
   verificar(JSON.stringify(lineasLegitimas(cuerpo)) === JSON.stringify(lineasLegitimas(cuerpoLeyendas(SECCION_PDA_MODELO))),
     'R3. Propósito, materiales (incluida la SEP), actividades, menciones de contenidos o PDA en las actividades, evaluación y producto se conservan intactos')
-  verificar(cuerpo.includes(`Fuente: ${ROTULO_PENDIENTE_VALIDACION}`) && cuerpo.includes(`Contenidos de referencia:\n- ${TITULO_CUERPO}`) && cuerpo.includes(`PDA de referencia:\n- ${PDA_CUERPO}`) && !cuerpo.includes(' · '),
+  verificar(cuerpo.includes(`Fuente: ${ROTULO_PENDIENTE_VALIDACION}`) && cuerpo.includes(`Contenidos del catálogo curricular:\n- ${TITULO_CUERPO}`) && cuerpo.includes(`PDA seleccionados:\n- ${PDA_CUERPO}`) && !cuerpo.includes(' · '),
     'R4. Contenidos y PDA en listas legibles, con la fuente y su estado visibles')
   verificar(c.textoFinal.endsWith(resumen(TITULO_CUERPO, PDA_CUERPO) + `\n\n${PREGUNTA_CIERRE_BORRADOR}`) && ocurrencias(c.textoFinal, PREGUNTA_CIERRE_BORRADOR) === 1,
     'R5. El bloque de resumen no se toca y la pregunta de cierre aparece una sola vez')
@@ -170,8 +170,11 @@ async function main() {
   verificar(JSON.stringify(pdaRevisadosEnSeccion(formatoAnterior)) === JSON.stringify([PDA_CUERPO, PDA_ALIMENTACION]), 'R18. Borradores con la sección en el formato anterior (una línea) se siguen leyendo al aprobar')
 
   // 5. Casos curriculares (sin cambios de regla).
-  const b = completarBorradorCurricular({ textoModelo: `${cuerpoLeyendas('')}\n\n${resumen(`${TITULO_CUERPO}; ${TITULO_ALIMENTACION}`, 'ninguno')}`, curricular: ctxB, textosDocente: [] })!
-  verificar(b.textoFinal.includes(`PDA de referencia:\n- ${PDA_CUERPO}\n- ${PDA_ALIMENTACION}`) && !/se incorporan/i.test(b.textoFinal), 'C1. Modo B: PDA reales de los contenidos elegidos, en lista')
+  // Etapa 4: en el modo B la MISMA generación elige los PDA (el catálogo se los ofrece); nunca se agregan todos.
+  const b = completarBorradorCurricular({ textoModelo: `${cuerpoLeyendas('')}\n\n${resumen(`${TITULO_CUERPO}; ${TITULO_ALIMENTACION}`, PDA_CUERPO)}`, curricular: ctxB, textosDocente: [] })!
+  const bNinguno = completarBorradorCurricular({ textoModelo: `${cuerpoLeyendas('')}\n\n${resumen(`${TITULO_CUERPO}; ${TITULO_ALIMENTACION}`, 'ninguno')}`, curricular: ctxB, textosDocente: [] })!
+  verificar(b.textoFinal.includes(`PDA seleccionados:\n- ${PDA_CUERPO}`) && !b.textoFinal.includes(`- ${PDA_ALIMENTACION}`) && !/se incorporan/i.test(b.textoFinal)
+    && !bNinguno.textoFinal.includes(`- ${PDA_CUERPO}`) && bNinguno.textoFinal.includes('PDA: pendientes de selección'), 'C1. Modo B: solo los PDA reales que eligió la generación, en lista; sin elección, se dice (nunca todos)')
   const d = completarBorradorCurricular({ textoModelo: `${cuerpoLeyendas('')}\n\n${resumen(`${TITULO_CUERPO}; Educación financiera para niños; Hábitos de higiene`, 'Explica cómo ahorra su familia')}`, curricular: ctxA, textosDocente: ['Incluye Educación financiera para niños y el PDA Explica cómo ahorra su familia'] })!
   verificar(d.textoFinal.includes('Contenidos indicados por el docente:\n- Educación financiera para niños') && d.textoFinal.includes('PDA indicados por el docente:\n- Explica cómo ahorra su familia')
     && d.textoFinal.includes(`${ROTULO_PROPUESTA_NO_VERIFICADA}:\nContenidos propuestos:\n- Hábitos de higiene`), 'C2. Datos del docente literales y propuestas no verificadas, diferenciados')

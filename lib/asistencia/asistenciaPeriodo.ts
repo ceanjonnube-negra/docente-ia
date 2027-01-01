@@ -18,6 +18,7 @@ import { clasificarEstadoAsistencia, inscripcionesActivasConNombre } from '@/lib
 import { inscripcionesDelGrupo } from '@/lib/seguimiento/historialAcademico'
 import { fechaISOHoy } from '@/lib/tiempo/TimeService'
 import { leerTodasLasFilas } from '@/lib/lecturaCompleta'
+import { cargarCalendarioCanonico } from '@/lib/calendario/calendarioServidor'
 import type { PeriodoAsistencia } from './periodoAsistencia'
 import { fechaLegible, sumarDias } from './periodoAsistencia'
 
@@ -49,20 +50,14 @@ export type AsistenciaPeriodo = {
   porDia: { presentes: string[]; faltas: string[]; retardos: string[]; justificadas: string[]; sinRegistro: string[] } | null
 }
 
-const SIN_CLASES = /festiv|vacacion|suspensi|cte|consejo/i
-
-async function diasHabilesDelPeriodo(sb: SupabaseClient, desde: string, hasta: string): Promise<number | null> {
-  // Solo con calendario oficial cargado: sin él no se afirma cuántos días hubo clases.
-  const { data, error } = await sb.from('calendario_eventos').select('fecha, tipo').eq('es_sep', true).gte('fecha', desde).lte('fecha', hasta)
-  if (error) return null
-  const { count } = await sb.from('calendario_eventos').select('id', { count: 'exact', head: true }).eq('es_sep', true)
-  if (!count) return null
-  const sinClases = new Set((data || []).filter((e: { tipo: string | null }) => SIN_CLASES.test(e.tipo ?? '')).map((e: { fecha: string }) => e.fecha))
+// Días hábiles con la interpretación CANÓNICA del calendario (rangos, efecto,
+// audiencia, ámbito y cobertura): solo si un calendario confirmado cubre todo
+// el periodo; sin él no se afirma cuántos días hubo clases.
+async function diasHabilesDelPeriodo(sb: SupabaseClient, grupoId: string, desde: string, hasta: string): Promise<number | null> {
+  const { calendario } = await cargarCalendarioCanonico(sb, { grupoId, desde, hasta })
+  if (!calendario.cubre(desde, hasta)) return null
   let n = 0
-  for (let f = desde; f <= hasta; f = sumarDias(f, 1)) {
-    const d = new Date(`${f}T00:00:00Z`).getUTCDay()
-    if (d !== 0 && d !== 6 && !sinClases.has(f)) n++
-  }
+  for (let f = desde; f <= hasta; f = sumarDias(f, 1)) if (calendario.estadoDia(f).clases) n++
   return n
 }
 
@@ -212,7 +207,7 @@ export async function asistenciaDelPeriodo(sb: SupabaseClient, p: { grupoId: str
     const { data } = await sb.from('asistencia_registro').select('fecha').in('inscripcion_id', ids).lte('fecha', periodo.hasta).order('fecha', { ascending: false }).limit(1)
     ultimoRegistro = (data?.[0] as { fecha?: string } | undefined)?.fecha ?? null
   }
-  const diasHabiles = periodo.desde && fechasConRegistro.length ? await diasHabilesDelPeriodo(sb, periodo.desde, periodo.hasta) : null
+  const diasHabiles = periodo.desde && fechasConRegistro.length ? await diasHabilesDelPeriodo(sb, p.grupoId, periodo.desde, periodo.hasta) : null
   const cobertura: CoberturaAsistencia = !fechasConRegistro.length ? 'sin_registros'
     : alumnosIncompletos > 0 || (diasHabiles !== null && fechasConRegistro.length < diasHabiles) ? 'parcial' : 'completa'
 

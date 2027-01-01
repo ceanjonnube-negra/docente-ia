@@ -18,7 +18,9 @@
 // medianoche real porque nunca se usa la hora del sistema, solo
 // aritmética de días naturales sobre fechas ya dadas.
 
-export type MotivoExclusion = 'fin_de_semana' | 'dia_inhabil' | 'suspension' | 'vacaciones' | 'evento_sin_clases'
+// 'sin_calendario': ningún calendario escolar confirmado cubre el día (ver
+// lib/calendario/calendarioCanonico.ts): no se puede afirmar que haya clase.
+export type MotivoExclusion = 'fin_de_semana' | 'dia_inhabil' | 'suspension' | 'vacaciones' | 'evento_sin_clases' | 'sin_calendario'
 
 export type DiaNoLaborable = {
   fecha: string // YYYY-MM-DD

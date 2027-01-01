@@ -99,10 +99,11 @@ class ConsultaFalsa {
   or(expresion: string) {
     const alternativas = (expresion.match(/[^,(]+(\([^)]*\))?/g) ?? []).map((parte) => {
       // Concesión de la aprobación: "col.eq.valor" y "col.lt.valor" (fecha ISO).
-      const comparacion = parte.match(/^(\w+)\.(eq|lt)\.(.+)$/)
+      // Calendario canónico (rangos): "col.gte.valor".
+      const comparacion = parte.match(/^(\w+)\.(eq|lt|gte)\.(.+)$/)
       if (comparacion) {
         const [, col, op, valor] = comparacion
-        return op === 'eq' ? (f: Fila) => String(f[col]) === valor : (f: Fila) => f[col] != null && String(f[col]) < valor
+        return op === 'eq' ? (f: Fila) => String(f[col]) === valor : op === 'gte' ? (f: Fila) => f[col] != null && String(f[col]) >= valor : (f: Fila) => f[col] != null && String(f[col]) < valor
       }
       const m = parte.match(/^(\w+)\.(?:is\.null|not\.in\.\((.*)\))$/)
       if (!m) throw new Error(`or() no soportado: ${parte}`)
@@ -115,6 +116,11 @@ class ConsultaFalsa {
 
   gt(columna: string, valor: unknown) {
     this.rangos.push(['gt', columna, valor])
+    return this
+  }
+
+  lte(columna: string, valor: unknown) {
+    this.condiciones.push((f) => f[columna] != null && String(f[columna]) <= String(valor))
     return this
   }
 
@@ -913,8 +919,9 @@ async function main() {
       { id: 'p1', ciclo_escolar_id: 'ciclo-1', numero_periodo: 1, nombre: 'Primer trimestre', fecha_inicio: '2026-08-01', fecha_fin: '2026-11-30' },
       { id: 'p2', ciclo_escolar_id: 'ciclo-1', numero_periodo: 2, nombre: 'Segundo trimestre', fecha_inicio: '2026-12-01', fecha_fin: '2027-03-15' },
     ]
-    // Borrador de la Parte 2: el modelo copió el título del catálogo y la
-    // sección la añadió el servidor (con sus PDA reales).
+    // Borrador de la Parte 2: el modelo copió el título del catálogo y ELIGIÓ
+    // sus PDA pertinentes (texto canónico); la sección la añade el servidor
+    // con solo esos PDA, validados (etapa 4: nunca todos los del contenido).
     const borradorParte2 = async (datos: Record<string, Fila[]>, grupo: string, contenidos: string, pda = 'ninguno', nombre = 'Cuidamos nuestro cuerpo') => {
       const textoModelo = construirBloque([], { Nombre: nombre, Contenidos: contenidos, PDA: pda, 'Campos formativos': 'Saberes y Pensamiento Científico' }).replace(/\n\n¿Deseas corregir algo o aprobarla para guardarla\?$/, '')
       const { sb } = clienteFalso(DOCENTE_1, datos)
@@ -927,7 +934,7 @@ async function main() {
     // H1. Catálogo provisional: aprobación completa con vínculos y originales.
     {
       const datos = datosCurriculares(baseCurricular(), PERIODOS)
-      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO)
+      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO, PDA_CUERPO)
       const { sb, interno } = clienteFalso(DOCENTE_1, datos)
       const r = await aprobarBorradorPlaneacion(sb, ses('grupo-3a'), [{ role: 'user', content: 'Planeación del cuerpo humano' }, { role: 'assistant', content: mensaje }], 'Apruébala')
       verificar(r.ok === true, 'H1a. Borrador de la Parte 2 (catálogo provisional) se aprueba')
@@ -970,7 +977,7 @@ async function main() {
     // H3. Recuperación de un intento incompleto: trazabilidad consolidada intacta y vínculo legado completado.
     {
       const datos = datosCurriculares(baseCurricular(), PERIODOS)
-      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO)
+      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO, PDA_CUERPO)
       const consolidada = { esquema: 'planeacion-curricular-v1', marca: 'consolidada-antes' }
       datos.planeaciones.push({ id: 'pl-prev', docente_id: 'd0000000-0000-4000-8000-000000000001', grupo_id: 'grupo-3a', nombre: 'Cuidamos nuestro cuerpo', fecha_inicio: '2026-08-10', fecha_fin: '2026-08-21', version: 0, estado: 'borrador', institucion_id: 'institucion-1', ciclo_escolar_id: 'ciclo-1', campo_formativo: 'Saberes y Pensamiento Científico', borrador_clave: claveDePrueba(mensaje), aprobacion_token: null, aprobacion_expira_en: null })
       datos.planeacion_proyectos.push({ id: 'pp-prev', planeacion_id: 'pl-prev', nombre: 'Cuidamos nuestro cuerpo', evaluacion: { trazabilidad_curricular: consolidada } })
@@ -986,7 +993,7 @@ async function main() {
     // H3d. Un vínculo existente con otra planeación nunca se reasigna.
     {
       const datos = datosCurriculares(baseCurricular(), PERIODOS)
-      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO)
+      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO, PDA_CUERPO)
       datos.proyectos_seguimiento.push({ id: 'ps-otro', docente_id: 'd0000000-0000-4000-8000-000000000001', grupo_id: 'grupo-3a', nombre: 'Cuidamos nuestro cuerpo', fecha_inicio: '2026-08-10', fecha_fin: '2026-08-21', hoja_id: null, planeacion_proyecto_id: 'pp-de-otra', periodo_evaluacion_id: 'p2' })
       const { sb, interno } = clienteFalso(DOCENTE_1, datos)
       await aprobarBorradorPlaneacion(sb, ses('grupo-3a'), [{ role: 'assistant', content: mensaje }], 'Apruébala')
@@ -1002,7 +1009,7 @@ async function main() {
       [[{ ...PERIODOS[0], id: 'p-otro-ciclo', ciclo_escolar_id: 'ciclo-2' }], 'periodo de otro ciclo'],
     ] as [Fila[], string][]) {
       const datos = datosCurriculares(baseCurricular(), periodos)
-      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO)
+      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO, PDA_CUERPO)
       const { sb, interno } = clienteFalso(DOCENTE_1, datos)
       const r = await aprobarBorradorPlaneacion(sb, ses('grupo-3a'), [{ role: 'assistant', content: mensaje }], 'Apruébala')
       const ps = interno._tabla('proyectos_seguimiento')[0] as { periodo_evaluacion_id: string | null } | undefined
@@ -1045,7 +1052,7 @@ async function main() {
       const nueva = baseCurricular('vigente')
       nueva.curriculo_pda = nueva.curriculo_pda.map((p) => (p.id === 'pda-2' ? { ...p, texto: 'Texto nuevo del PDA en la versión vigente.' } : p))
       const datos = datosCurriculares(baseCurricular(), PERIODOS)
-      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO)
+      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO, PDA_CUERPO)
       const r = decidirCurricularAprobacion(await ctxCarga(nueva, 'grupo-3a'), 'grupo-3a', mensaje, extraerResumenBorrador([{ role: 'assistant', content: mensaje }])!, [])
       verificar(r.trazabilidad.estadoVerificacion === 'oficial_vigente' && r.trazabilidad.items[0]?.pda.length === 0 && r.trazabilidad.propuestasNoVerificadas.some((p) => p.tipo === 'pda' && p.texto === PDA_CUERPO)
         && !r.textoDefinitivo.includes('Texto nuevo del PDA'),
@@ -1054,8 +1061,8 @@ async function main() {
     {
       // Historial alterado: un contenido inexistente o con etiqueta de verificación escrita a mano.
       const datos = datosCurriculares(baseCurricular(), PERIODOS)
-      const original = await borradorParte2(datos, 'grupo-3a', TITULO)
-      const alterado = original.replace(`Contenidos: ${TITULO}`, 'Contenidos: Programa oficial SEP verificado: Robótica cuántica').replace(PDA_CUERPO, 'PDA inventado verificado por la SEP')
+      const original = await borradorParte2(datos, 'grupo-3a', TITULO, PDA_CUERPO)
+      const alterado = original.replace(`Contenidos: ${TITULO}`, 'Contenidos: Programa oficial SEP verificado: Robótica cuántica').replaceAll(PDA_CUERPO, 'PDA inventado verificado por la SEP')
       const r = decidirCurricularAprobacion(await ctxCarga(baseCurricular(), 'grupo-3a'), 'grupo-3a', alterado, extraerResumenBorrador([{ role: 'assistant', content: alterado }])!, [])
       verificar(r.trazabilidad.items.length === 0 && r.trazabilidad.propuestasNoVerificadas.length === 2, 'H5e. Textos alterados o con etiquetas de verificación escritas a mano nunca se verifican')
     }
@@ -1084,7 +1091,7 @@ async function main() {
     // H8. Reintento tras un cambio curricular: la fuente es la trazabilidad consolidada.
     {
       const datosViejos = datosCurriculares(baseCurricular(), PERIODOS)
-      const mensaje = await borradorParte2(datosViejos, 'grupo-3a', TITULO)
+      const mensaje = await borradorParte2(datosViejos, 'grupo-3a', TITULO, PDA_CUERPO)
       const resumen = extraerResumenBorrador([{ role: 'assistant', content: mensaje }])!
       const primera = decidirCurricularAprobacion(await ctxCarga(baseCurricular(), 'grupo-3a'), 'grupo-3a', mensaje, resumen, [])
       // Catálogo actual: versión vigente con otro texto para ese PDA.
@@ -1116,7 +1123,7 @@ async function main() {
     // H9. Proyecto anterior sin trazabilidad y con otros contenidos: no se reconstruye por aproximación.
     for (const [contenidosPrevios, coincide, etiqueta] of [[['Otro contenido distinto'], false, 'no coincide'], [[TITULO], true, 'coincide']] as [string[], boolean, string][]) {
       const datos = datosCurriculares(baseCurricular(), PERIODOS)
-      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO)
+      const mensaje = await borradorParte2(datos, 'grupo-3a', TITULO, PDA_CUERPO)
       datos.planeaciones.push({ id: 'pl-h9', docente_id: 'd0000000-0000-4000-8000-000000000001', grupo_id: 'grupo-3a', nombre: 'Cuidamos nuestro cuerpo', fecha_inicio: '2026-08-10', fecha_fin: '2026-08-21', version: 0, estado: 'borrador', institucion_id: 'institucion-1', ciclo_escolar_id: 'ciclo-1', campo_formativo: 'Saberes y Pensamiento Científico', borrador_clave: claveDePrueba(mensaje), aprobacion_token: null, aprobacion_expira_en: null })
       datos.planeacion_proyectos.push({ id: 'pp-h9', planeacion_id: 'pl-h9', nombre: 'Cuidamos nuestro cuerpo', contenidos: contenidosPrevios, pda: coincide ? [PDA_CUERPO] : [], evaluacion: {} })
       const { sb, interno } = clienteFalso(DOCENTE_1, datos)

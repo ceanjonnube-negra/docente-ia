@@ -199,9 +199,11 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const sesion = { docente_id: USUARIO, institucion_id: null, ciclo_escolar_id: null, grupo_activo_id: GRUPO, fecha_actual: '2026-12-28', alumnos_del_grupo_activo: [] } as never
     const base = { tema: 'agua', fechaInicio: null, fechaFin: null, duracionDias: 5, duracionSemanas: null, momentoRelativo: null }
     const sin = (await prepararContextoGeneracionPlaneacion(sbFalso([]), sesion, base)).paraPrompt
-    verificar(sin.programacion === 'pendiente' && sin.fechas.fechaInicioResuelta === null && sin.fechas.diasEfectivos.length === 0 && sin.fechas.totalDiasEfectivos === 5 && !sin.fechas.conflicto && sin.fechas.advertencias.some((a) => a.startsWith('Fechas pendientes de programación')),
+    verificar(sin.programacion === 'pendiente' && sin.fechas.fechaInicioResuelta === null && sin.fechas.diasEfectivos.length === 0 && sin.fechas.totalDiasEfectivos === 5 && !sin.fechas.conflicto && sin.fechas.advertencias.some((a) => a.startsWith('Fechas pendientes de confirmación')),
       '7a. Sin calendario confirmado: 5 sesiones numeradas, sin fechas ni días efectivos, con el aviso de fechas pendientes')
-    const oficial = [{ fecha: '2026-12-21', tipo: 'vacaciones', es_sep: true, titulo: 'Vacaciones' }]
+    // Calendario confirmado: su cobertura y sus eventos, de la misma procedencia (calendarioCanonico.ts).
+    const procedencia = { tipo: 'prueba_e2e', descripcion: 'Calendario sintético de la suite' }
+    const oficial = [{ fecha: '2026-08-31', fecha_fin: '2027-07-15', tipo: 'ciclo_escolar', es_sep: true, user_id: null, procedencia, titulo: 'Ciclo escolar' }, { fecha: '2026-12-21', fecha_fin: '2027-01-08', tipo: 'vacaciones', es_sep: true, user_id: null, procedencia, titulo: 'Vacaciones' }]
     const con = (await prepararContextoGeneracionPlaneacion(sbFalso(oficial), sesion, base)).paraPrompt
     verificar(con.programacion === 'calendario' && !!con.fechas.fechaInicioResuelta && con.fechas.diasEfectivos.length === 5, `7b. Con calendario oficial: cálculo determinista de siempre (${con.fechas.fechaInicioResuelta} → ${con.fechas.fechaFinResuelta})`)
     const docente = (await prepararContextoGeneracionPlaneacion(sbFalso([]), sesion, { ...base, fechaInicio: '2027-01-11', fechaFin: '2027-01-15', duracionDias: null })).paraPrompt

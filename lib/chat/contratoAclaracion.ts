@@ -19,7 +19,10 @@ import type { OpcionDocumento } from '../asistente/versiones'
 export const OPERACIONES_PENDIENTES = ['sustituir', 'reformular', 'ampliar', 'resumir', 'corregir', 'eliminar', 'mover', 'agregar', 'actualizar'] as const
 export const FORMATOS_PENDIENTES = ['word', 'pdf', 'powerpoint', 'excel'] as const
 export type CambioPendiente = Omit<CambioSolicitado, 'objetivo' | 'referencia'>
-export type OperacionPendiente = { tipo: 'edicion'; documento: { id: string; huella: string }; cambio: CambioPendiente; formato?: (typeof FORMATOS_PENDIENTES)[number] }
+// formatos (migración 20270101000001): TODOS los pedidos del mismo resultado,
+// 2 a 4 sin repetir, con «formato» como el primero; sin ella, uno solo.
+export type FormatoPendiente = (typeof FORMATOS_PENDIENTES)[number]
+export type OperacionPendiente = { tipo: 'edicion'; documento: { id: string; huella: string }; cambio: CambioPendiente; formato?: FormatoPendiente; formatos?: FormatoPendiente[] }
 export type AclaracionDocumentoTurno = { instruccion: string; opciones: OpcionDocumento[]; operacion?: OperacionPendiente }
 
 // Aclaración sobre cuál documento (o cuál parte editar) que el servidor guardó
@@ -49,10 +52,12 @@ function cambioPendienteValido(v: unknown): v is CambioPendiente {
 function operacionValida(v: unknown): v is OperacionPendiente {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
   const o = v as Record<string, unknown>
-  if (!soloClaves(o, ['tipo', 'documento', 'cambio', 'formato']) || o.tipo !== 'edicion') return false
+  if (!soloClaves(o, ['tipo', 'documento', 'cambio', 'formato', 'formatos']) || o.tipo !== 'edicion') return false
   const d = o.documento as Record<string, unknown> | null
   if (!d || typeof d !== 'object' || !soloClaves(d, ['id', 'huella']) || typeof d.id !== 'string' || !ID.test(d.id) || typeof d.huella !== 'string' || !HUELLA.test(d.huella)) return false
   if (o.formato !== undefined && !(FORMATOS_PENDIENTES as readonly unknown[]).includes(o.formato)) return false
+  if (o.formatos !== undefined && (o.formato === undefined || !Array.isArray(o.formatos) || o.formatos.length < 2 || o.formatos.length > 4
+    || o.formatos.some((f) => !(FORMATOS_PENDIENTES as readonly unknown[]).includes(f)) || new Set(o.formatos).size !== o.formatos.length || o.formatos[0] !== o.formato)) return false
   return cambioPendienteValido(o.cambio)
 }
 export function aclaracionDocumentoValida(v: unknown): AclaracionDocumentoTurno | null {
@@ -80,7 +85,7 @@ export function contratoAclaracion(entrada: { instruccion: string; opciones: rea
   const contrato = {
     instruccion: entrada.instruccion,
     opciones: entrada.opciones.map((o) => ({ fuente: o.fuente, id: o.id, titulo: o.titulo, ...(o.unidad !== undefined ? { unidad: o.unidad } : {}) })),
-    ...(op && cambio ? { operacion: { tipo: op.tipo, documento: { id: op.documento.id, huella: op.documento.huella }, cambio, ...(op.formato ? { formato: op.formato } : {}) } } : {}),
+    ...(op && cambio ? { operacion: { tipo: op.tipo, documento: { id: op.documento.id, huella: op.documento.huella }, cambio, ...(op.formato ? { formato: op.formato } : {}), ...(op.formato && op.formatos && op.formatos.length > 1 ? { formatos: [...op.formatos] } : {}) } } : {}),
   }
   return aclaracionDocumentoValida(contrato)
 }

@@ -35,6 +35,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { mensajeGrupoNoDisponible, type SesionContexto } from '../sesionContexto'
 import { periodosEvaluacionDelCiclo } from '../motorContexto'
+import { escribirProgramacion, programacionParaAprobar } from './programacionServidor'
 import { extraerResumenBorrador, seleccionarBorradorVigente, PREFIJO_PLANEACION_YA_GUARDADA, type ResumenBorrador } from './extraerBorrador'
 import { resolverPeriodoDeProyecto } from '../seguimiento/periodoProyecto'
 import { esTrazabilidadCanonica, identidadDesdeTrazabilidad, resolverCurricularAprobacion, textoDefinitivoConIdentidad, type CurricularAprobado, type TrazabilidadCurricularAprobada } from './curricularAprobacion'
@@ -102,7 +103,10 @@ export type ResultadoAprobacion =
   // chat, igual que antes de que existiera esta mejora.
   // contenidoDefinitivo: texto con el que se generaron Word y PDF (el del
   // registro del historial).
-  | { ok: true; planeacion: Planeacion; duracionDias: number | null; hoja: HojaAprobacion | null; documentoPlaneacion: { word: DocumentoPlaneacionGenerado | null; pdf: DocumentoPlaneacionGenerado | null; contenidoDefinitivo: string } | null }
+  // avisoProgramacion: el servidor corrigió las fechas del borrador con el
+  // calendario confirmado (o las dejó pendientes); se informa al docente.
+  // versionId: la versión 1 publicada (motor documental: sus archivos se recuperan de ella).
+  | { ok: true; planeacion: Planeacion; duracionDias: number | null; avisoProgramacion?: string | null; versionId?: string | null; hoja: HojaAprobacion | null; documentoPlaneacion: { word: DocumentoPlaneacionGenerado | null; pdf: DocumentoPlaneacionGenerado | null; contenidoDefinitivo: string } | null }
   | { ok: false; codigo: CodigoErrorAprobacion; mensaje: string }
 
 // Hoja de evaluación de la versión entregada. reemplazada: una versión
@@ -471,7 +475,7 @@ export async function aprobarBorradorPlaneacion(
     const compatibilidad = grupo ? compatibilidadDestino(destino, grupo) : 'indeterminado'
     if (compatibilidad !== 'compatible') return { ok: false, codigo: 'DESTINO_INCOMPATIBLE', mensaje: mensajeDestinoNoVinculable(destino, grupo, compatibilidad) }
   }
-  const resumen = seleccion.resumen
+  let resumen = seleccion.resumen
 
   // Validación estructural determinista — nunca se persiste un
   // borrador incompleto, sin importar que el bloque de resumen se
@@ -481,6 +485,10 @@ export async function aprobarBorradorPlaneacion(
     console.log(`[PLANEACION_GENERAR][aprobar] contenido incompleto: ${validacion.elementosFaltantes.join(', ')}`)
     return { ok: false, codigo: 'BORRADOR_INCOMPLETO', mensaje: validacion.mensaje }
   }
+  // Fechas: el servidor las vuelve a comprobar con el calendario canónico; si
+  // un calendario confirmado no las sostiene, las resuelve o las deja pendientes.
+  const programacionAprobada = await programacionParaAprobar(sb, sesion.grupo_activo_id, resumen)
+  resumen = programacionAprobada.resumen
 
   // Concesión propia de esta solicitud (para liberarla ante un fallo).
   let concesionPropia: string | null = null
@@ -674,6 +682,7 @@ export async function aprobarBorradorPlaneacion(
       canonico = coincide ? { trazabilidad: curricular.trazabilidad, textoDefinitivo: curricular.textoDefinitivo } : null
       if (!coincide) console.warn('[PLANEACION_GENERAR][aprobar] sin identidad curricular canónica para este reintento — no se generan formatos faltantes ni se escribe trazabilidad')
     }
+    if (canonico && programacionAprobada.correccion) canonico = { ...canonico, textoDefinitivo: escribirProgramacion(canonico.textoDefinitivo, programacionAprobada.correccion) }
     // Procedencia del texto definitivo (fuentes y calidad del turno del
     // borrador, solo la que corresponde a ese texto): anexo de sus archivos y
     // snapshot sellado de la versión 1 al publicarla.
@@ -865,6 +874,7 @@ export async function aprobarBorradorPlaneacion(
     // inventa: se confirma como antes y la base deriva la versión de lo
     // ya guardado.
     let confirmada: Planeacion | undefined
+    let versionPublicadaId: string | null = null
     if (contenidoDefinitivoFinal && canonico) {
       const { data: publicacion, error: errorPublicar } = await sb.rpc('publicar_version_planeacion', {
         p_planeacion_id: planeacionId,
@@ -895,6 +905,7 @@ export async function aprobarBorradorPlaneacion(
       // futura (registro [PROCEDENCIA_VERSION] con la versión); sin reparación
       // automática.
       const versionId = (publicacion as { version_id?: string } | null)?.version_id
+      versionPublicadaId = versionId ?? null
       if (versionId) await sellarProcedenciaVersion(servidor, { docenteId: sesion.docente_id, versionId, contenido: contenidoDefinitivoFinal, procedencia })
       const { data: publicada } = await sb.from('planeaciones').select(COLUMNAS_PLANEACION_APROBADA).eq('id', planeacionId).maybeSingle()
       confirmada = (publicada as Planeacion | null) ?? undefined
@@ -919,6 +930,8 @@ export async function aprobarBorradorPlaneacion(
       ok: true,
       planeacion: confirmada,
       duracionDias: resumen.duracionDias,
+      avisoProgramacion: programacionAprobada.aviso,
+      versionId: versionPublicadaId,
       // EVAL-1G — proyectoSeguimientoId (ya resuelto arriba, Fase 3)
       // viaja de vuelta al llamador para que app/api/chat/route.ts
       // pueda incluirlo en la tarjeta de la hoja — sin él, la acción

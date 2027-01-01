@@ -19,6 +19,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { SesionContexto } from '../sesionContexto'
+import { escribirProgramacion, programacionParaAprobar } from './programacionServidor'
 import { esBorradorPlaneacion, esConfirmacionDePlaneacionGuardada, PREFIJO_VERSION_PUBLICADA, PREFIJO_VERSION_YA_PUBLICADA, seleccionarBorradorVigente, type ResumenBorrador } from './extraerBorrador'
 import { detectarAprobarPlaneacion } from './detectarAprobarPlaneacion'
 import { documentoDeEdicion, instruccionDeEdicion } from '../asistente/documentos'
@@ -39,7 +40,8 @@ export type CodigoAprobacionAjuste = 'VERSION_PUBLICADA' | 'VERSION_YA_PUBLICADA
 // consulta). Sin hoja o con su PDF pendiente, no hay tarjeta.
 // versionId/formatoSolicitado: la versión publicada (o recuperada) y el
 // archivo que el docente pidió junto con el ajuste (se entrega al aprobar).
-export type ResultadoAprobacionAjuste = { codigo: CodigoAprobacionAjuste; mensaje: string; numero?: number; hoja?: HojaAprobacion | null; versionId?: string; formatoSolicitado?: 'word' | 'pdf' | null }
+// formatosSolicitados: todos los pedidos para el ajuste (regla 32), en orden; la aprobación entrega siempre Word y PDF.
+export type ResultadoAprobacionAjuste = { codigo: CodigoAprobacionAjuste; mensaje: string; numero?: number; hoja?: HojaAprobacion | null; versionId?: string; formatoSolicitado?: 'word' | 'pdf' | null; formatosSolicitados?: ('word' | 'pdf')[] }
 
 export const MENSAJE_AJUSTE_SIN_IDENTIDAD = 'No puedo confirmar de qué versión guardada viene este ajuste, así que no lo guardo. Pídeme de nuevo el cambio sobre la planeación y lo preparo otra vez.'
 const MENSAJE_ERROR = 'No pude guardar la nueva versión en este momento; la planeación sigue como estaba. Intenta de nuevo en unos segundos.'
@@ -167,7 +169,8 @@ export async function aprobarAjusteSiCorresponde(
 ): Promise<ResultadoAprobacionAjuste | null> {
   const seleccion = seleccionarBorradorVigente(historial, mensajeDocente)
   if (seleccion.estado !== 'listo') return null
-  const { contenido, resumen } = seleccion
+  const { contenido } = seleccion
+  let resumen = seleccion.resumen
   const { data: conv } = conversacionId ? await sb.from('conversaciones_chat').select('planeacion_activa').eq('id', conversacionId).maybeSingle() : { data: null }
   const ajuste = ajustePublicable(contenido, (conv as { planeacion_activa?: unknown } | null)?.planeacion_activa ?? null)
   if (!ajuste) {
@@ -209,6 +212,10 @@ export async function aprobarAjusteSiCorresponde(
 
   const validacion = validarContenidoBorrador(resumen)
   if (!validacion.ok) return { codigo: 'BORRADOR_INCOMPLETO', mensaje: validacion.mensaje }
+  // Fechas de la versión nueva: comprobadas por el servidor con el calendario
+  // canónico (las versiones ya aprobadas nunca se tocan).
+  const programacionAprobada = await programacionParaAprobar(sb, sesion.grupo_activo_id, seleccion.resumen)
+  resumen = programacionAprobada.resumen
   const base = await baseDeVersion(sb, planeacion.id, planeacion.grupo_id, ajuste.versionBase)
   if (!base) return { codigo: 'ERROR_GUARDADO', mensaje: MENSAJE_ERROR }
   const campoFormativo = resumen.camposFormativos.find((c) => CAMPOS_FORMATIVOS_VALIDOS.has(c)) ?? base.estructura.planeacion?.campo_formativo ?? null
@@ -218,7 +225,7 @@ export async function aprobarAjusteSiCorresponde(
   const cuerpo = separarResumen(contenido).cuerpo
   const textosDocente = [...historial.filter((h) => h.role === 'user').map((h) => h.content), mensajeDocente]
   const curricular = await curricularDeVersion(sb, sesion.grupo_activo_id, base, contenido, cuerpo, resumen, textosDocente, servidor)
-  const contenidoVersion = curricular.textoDefinitivo || cuerpo
+  const contenidoVersion = programacionAprobada.correccion ? escribirProgramacion(curricular.textoDefinitivo || cuerpo, programacionAprobada.correccion) : curricular.textoDefinitivo || cuerpo
   const r = await publicarVersionPlaneacion(sb, {
     planeacionId: planeacion.id,
     versionBase: ajuste.versionBase,
@@ -268,7 +275,7 @@ export async function aprobarAjusteSiCorresponde(
     numero: r.numero,
     versionId: r.versionId,
     formatoSolicitado: ajuste.formatoSolicitado ?? null,
-    mensaje: `${PREFIJO_VERSION_PUBLICADA}${planeacion.nombre}» como versión ${r.numero}. La versión ${ajuste.versionBase} y las anteriores se conservan para consulta.${aviso ? ` ${aviso}` : ''}${r.pdfHoja === 'pendiente' ? '' : h.aviso}`,
+    mensaje: `${PREFIJO_VERSION_PUBLICADA}${planeacion.nombre}» como versión ${r.numero}. La versión ${ajuste.versionBase} y las anteriores se conservan para consulta.${aviso ? ` ${aviso}` : ''}${programacionAprobada.aviso ? ` ${programacionAprobada.aviso}` : ''}${r.pdfHoja === 'pendiente' ? '' : h.aviso}`,
     hoja: h.hoja,
   }
 }

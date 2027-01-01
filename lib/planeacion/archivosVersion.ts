@@ -183,16 +183,63 @@ export function respuestaArchivoVersion(r: ResultadoArchivoVersion): string {
   }
 }
 
-// Formato pedido junto con un ajuste aprobado: el de la versión publicada
-// (o la ya publicada en un reintento). Si falla, la versión ya quedó
-// guardada y el archivo se puede pedir después, sin aprobar de nuevo ni IA.
-export async function archivoPedidoConAjuste(
-  aprobacion: { codigo: string; numero?: number; versionId?: string; formatoSolicitado?: FormatoVersion | null },
+// Varios formatos de la MISMA versión (mismo snapshot canónico, sin IA): una
+// sola respuesta con cada archivo listo y, aparte, el que no se pudo preparar
+// (un fallo parcial nunca oculta ni repite los demás).
+// soloTarjetas: sin la frase «Aquí está…» (la aprobación ya confirma con su propio mensaje).
+export function respuestaArchivosVersion(rs: ResultadoArchivoVersion[], opciones: { soloTarjetas?: boolean } = {}): string {
+  if (rs.length === 1 && !opciones.soloTarjetas) return respuestaArchivoVersion(rs[0])
+  const listos = rs.filter((r): r is Extract<ResultadoArchivoVersion, { tipo: 'archivo' }> => r.tipo === 'archivo')
+  const otros = rs.filter((r) => r.tipo !== 'archivo')
+  const numero = rs.find((r) => r.numero)?.numero ?? null
+  const de = numero ? `de la versión ${numero}` : 'de esta versión'
+  const nombres = listos.map((r) => `el ${ETIQUETA[r.formato]}`)
+  const encabezado = listos.length > 1 ? `Aquí están ${nombres.slice(0, -1).join(', ')} y ${nombres[nombres.length - 1]} ${de}.` : listos.length === 1 ? `Aquí está ${nombres[0]} ${de}.` : ''
+  const marcadores = listos.map((r) => respuestaArchivoVersion(r).split('\n').slice(1).join('\n'))
+  return [opciones.soloTarjetas ? '' : encabezado, ...marcadores, ...otros.map(respuestaArchivoVersion)].filter(Boolean).join('\n')
+}
+
+// ------------------------------------------------------------------
+// MOTOR DOCUMENTAL DE VERSIÓN — servicio común de entrega, recuperación,
+// conversión y aprobación (primera aprobación y ajustes): cada formato sale
+// del MISMO snapshot canónico de la versión con obtenerArchivoDeVersion
+// (identidad académica, contenido, procedencia sellada y avisos), se
+// reutiliza el original ya ligado, nunca se usa IA y un formato que falla se
+// recupera después por sí solo, sin repetir la aprobación ni crear otra
+// versión. Solo Word y PDF: son los formatos de una planeación (PowerPoint y
+// Excel tienen su propia estructura y no se fuerzan aquí).
+// ------------------------------------------------------------------
+export const FORMATOS_DE_VERSION: readonly FormatoVersion[] = ['word', 'pdf']
+
+export async function obtenerArchivosDeVersion(
+  deps: DependenciasArchivoVersion,
+  entrada: Omit<Parameters<typeof obtenerArchivoDeVersion>[1], 'formato'> & { formatos: readonly FormatoVersion[] }
+): Promise<ResultadoArchivoVersion[]> {
+  const { formatos, ...resto } = entrada
+  const r: ResultadoArchivoVersion[] = []
+  // En orden y uno a la vez: cada uno con su propia reserva atómica.
+  for (const formato of [...new Set(formatos)]) r.push(await obtenerArchivoDeVersion(deps, { ...resto, formato }))
+  return r
+}
+
+// Una versión APROBADA se entrega con Word y PDF, como la primera
+// aprobación; los que el docente pidió van primero.
+export function formatosDeAprobacion(pedidos?: readonly (FormatoVersion | null | undefined)[] | null): FormatoVersion[] {
+  return [...new Set([...(pedidos ?? []).filter((f): f is FormatoVersion => f === 'word' || f === 'pdf'), ...FORMATOS_DE_VERSION])]
+}
+
+// Documentos de una versión recién publicada (o ya publicada en un
+// reintento): sus tarjetas, y lo que no se pudo preparar, dicho. La versión
+// ya quedó guardada: un archivo pendiente se pide después, sin aprobar de nuevo.
+export async function documentosDeVersionAprobada(
+  aprobacion: { codigo: string; numero?: number; versionId?: string; formatosSolicitados?: readonly (FormatoVersion | null | undefined)[] | null },
   entrada: { servidor: SupabaseClient; sb: SupabaseClient; docenteId: string | null; zonaHoraria: string | null },
   deps: DependenciasArchivoVersion = dependenciasArchivoVersion(entrada.servidor)
 ): Promise<string> {
-  if ((aprobacion.codigo !== 'VERSION_PUBLICADA' && aprobacion.codigo !== 'VERSION_YA_PUBLICADA') || !aprobacion.formatoSolicitado || !aprobacion.versionId || !entrada.docenteId) return ''
-  const archivo = await obtenerArchivoDeVersion(deps, { sb: entrada.sb, docenteId: entrada.docenteId, versionId: aprobacion.versionId, formato: aprobacion.formatoSolicitado, zonaHoraria: entrada.zonaHoraria })
-  console.log(`[PLANEACION_ARCHIVO] ${aprobacion.formatoSolicitado} pedido con el ajuste (versión ${aprobacion.numero}): ${archivo.tipo} — sin IA`)
-  return `\n${respuestaArchivoVersion(archivo)}`
+  if ((aprobacion.codigo !== 'VERSION_PUBLICADA' && aprobacion.codigo !== 'VERSION_YA_PUBLICADA') || !aprobacion.versionId || !entrada.docenteId) return ''
+  const formatos = formatosDeAprobacion(aprobacion.formatosSolicitados)
+  const archivos = await obtenerArchivosDeVersion(deps, { sb: entrada.sb, docenteId: entrada.docenteId, versionId: aprobacion.versionId, formatos, zonaHoraria: entrada.zonaHoraria })
+  console.log(`[PLANEACION_ARCHIVO] ${formatos.join('+')} de la versión aprobada ${aprobacion.numero ?? '-'}: ${archivos.map((a) => (a.tipo === 'archivo' ? (a.generado ? 'generado' : 'reutilizado') : a.tipo)).join('+')} — sin IA`)
+  return `\n${respuestaArchivosVersion(archivos, { soloTarjetas: true })}`
 }
+

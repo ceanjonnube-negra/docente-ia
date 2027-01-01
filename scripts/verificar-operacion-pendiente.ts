@@ -39,7 +39,7 @@ const RAIZ = join(__dirname, '..')
   const c = psql(`${SERVIDOR}/postgres`, `create database ${BASE_SQL};`)
   if (c.status !== 0) { console.info(`DETENIDO: sin PostgreSQL local (${c.stderr.trim()})`); process.exit(1) }
   const roles = `do $$ begin if not exists (select from pg_roles where rolname = 'anon') then create role anon nologin; end if; if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if; if not exists (select from pg_roles where rolname = 'service_role') then create role service_role nologin; end if; end $$;`
-  const r = psql(`${SERVIDOR}/${BASE_SQL}`, roles + readFileSync(join(RAIZ, 'supabase/migrations/20261231000003_residuales_ambito.sql'), 'utf8') + readFileSync(join(RAIZ, 'supabase/migrations/20261231000004_aclaracion_operacion_pendiente.sql'), 'utf8'))
+  const r = psql(`${SERVIDOR}/${BASE_SQL}`, roles + readFileSync(join(RAIZ, 'supabase/migrations/20261231000003_residuales_ambito.sql'), 'utf8') + readFileSync(join(RAIZ, 'supabase/migrations/20261231000004_aclaracion_operacion_pendiente.sql'), 'utf8') + readFileSync(join(RAIZ, 'supabase/migrations/20270101000001_operacion_pendiente_formatos.sql'), 'utf8'))
   if (r.status !== 0) { console.info(`DETENIDO: no se cargó el contrato SQL (${r.stderr.trim()})`); process.exit(1) }
 }
 const cerrarBase = () => { psql(`${SERVIDOR}/postgres`, `drop database if exists ${BASE_SQL} with (force);`) }
@@ -338,6 +338,32 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   nivel0 = [clasif({ intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, relacion_documento_activo: 'modifica', alcance_edicion: { cambios: [{ operacion: 'reformular', objetivo: ['R2'] }] } })]
   const d3 = await enviar('Reformula la 2')
   verificar(d3.texto.startsWith(ACLARAR_ELEMENTO) && !d3.fallido && !!aclaracionDocumentoValida(d3.guardado?.contenido.aclaracionDocumento)?.operacion, '6c. «R2» ambiguo: la misma aclaración estructurada, persistida válida')
+
+  // ---------- 10. Varios formatos en una operación pendiente (migración 20270101000001) ----------
+  {
+    const AMBIGUA_DOS = JSON.stringify({ ...JSON.parse(AMBIGUA), formatos_documento: ['word', 'pdf'] })
+    reiniciar(); nivel0 = [AMBIGUA_DOS]
+    const a = await enviar(INSTRUCCION)
+    const acl = aclaracionDocumentoValida(a.guardado?.contenido.aclaracionDocumento)
+    verificar(!a.fallido && acl?.operacion?.formato === 'word' && JSON.stringify(acl.operacion.formatos) === '["word","pdf"]' && acl.instruccion === INSTRUCCION && acl.operacion.documento.huella === huellaDe(ACT) && sqlVale('aclaracion_documento_valida', acl),
+      '10a. «…en Word y PDF» ambigua: la operación pendiente guarda TODOS los formatos (y la instrucción, el documento y el alcance); la acepta el contrato SQL real')
+    nivel0 = [DUDA]
+    const d = await enviar('No sé.')
+    verificar(!d.fallido && JSON.stringify(aclaracionDocumentoValida(d.guardado?.contenido.aclaracionDocumento)) === JSON.stringify(acl) && d.generaciones.length === 0, '10b. Aclaración repetida («No sé.»): la operación pendiente se conserva íntegra, con sus dos formatos')
+    generado = FRAGMENTO
+    const r = await enviar('La de reflexión.')
+    verificar(continuada('eleccion') && r.generaciones.length === 1 && documentoFinal(r) === ESPERADO && r.guardado?.contenido.versionDe === 'act' && r.archivos.map((x) => x.tipo).join() === 'word,pdf',
+      '10c. Resuelta: UNA generación, UNA versión nueva y los dos formatos pedidos, del mismo texto')
+    nivel0 = [SIN_RELACION]
+    const otra = await enviar('La de reflexión.')
+    verificar(!continuada('nivel0') && !otra.guardado?.contenido.versionDe && otra.archivos.length === 0, '10d. Repetir la elección después: no se vuelve a ejecutar ni se generan archivos de nuevo')
+    const op = acl!.operacion!
+    const sin = (o: Record<string, unknown>) => ({ ...acl!, operacion: o })
+    verificar(!sqlVale('aclaracion_documento_valida', sin({ ...op, formatos: ['word', 'word'] })) && !sqlVale('aclaracion_documento_valida', sin({ ...op, formatos: ['pdf', 'word'] })) && !sqlVale('aclaracion_documento_valida', sin({ ...op, formatos: ['word', 'docx'] }))
+      && !aclaracionDocumentoValida(sin({ ...op, formatos: ['word', 'word'] })) && !aclaracionDocumentoValida(sin({ ...op, formatos: ['pdf', 'word'] })) && !aclaracionDocumentoValida(sin({ ...op, formato: undefined }))
+      && !!aclaracionDocumentoValida(sin({ tipo: op.tipo, documento: op.documento, cambio: op.cambio, formato: 'word' })) && sqlVale('aclaracion_documento_valida', sin({ tipo: op.tipo, documento: op.documento, cambio: op.cambio, formato: 'word' })),
+      '10e. Servidor y base rechazan repetidos, desconocidos e inconsistencias entre formato y formatos; una operación de un solo formato sigue siendo válida')
+  }
 
   cerrarBase()
   console.info(`\n${total - fallos}/${total} verificaciones correctas`)

@@ -9,13 +9,15 @@ import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   ENCABEZADO_INDICADORES,
-  archivoPedidoConAjuste,
+  documentosDeVersionAprobada,
+  formatosDeAprobacion,
   notaEvaluacionHistorica,
   obtenerArchivoDeVersion,
   respuestaArchivoVersion,
   sufijoNombreVersion,
   textoDocumentoVersion,
   type DependenciasArchivoVersion,
+  respuestaArchivosVersion,
 } from '../lib/planeacion/archivosVersion'
 import { pedidoArchivoPlaneacion } from '../lib/planeacion/detectarConsultaPlaneacion'
 import { configurarClienteRegistroArchivos, estadoEnlacesArchivo, registrarArchivo } from '../lib/documentGen/registroArchivos'
@@ -327,21 +329,25 @@ async function main() {
   const iPipeline = ruta.indexOf('if (supabaseUser && userId && tipoHerramientaSolicitado && !esEdicionDocumento && !formatoDelAjuste) {')
   const iModelo = ruta.indexOf('const sesion = (supabaseUser && userId)')
   verificar(iEntrada1 > 0 && iEntrada1 < iEntrada2 && iEntrada2 < iPipeline && iPipeline < iModelo, '6c. Entradas 1 (consultada) y 2 (pedido directo) antes del camino de archivos y del modelo: cero IA')
-  verificar(/\$\{await archivoPedidoConAjuste\(aprobacionAjuste, \{ servidor: supabaseRAG, sb: supabaseUser, docenteId: userId/.test(ruta) && /versionId: r\.versionId,\n\s+formatoSolicitado: ajuste\.formatoSolicitado/.test(leer('lib/planeacion/aprobarAjuste.ts')), '6d. Entrada 3: el formato pedido con el ajuste se entrega al aprobar, de la versión publicada')
+  verificar(/\$\{await documentosDeVersionAprobada\(\{ \.\.\.aprobacionAjuste, formatosSolicitados: /.test(ruta) && /versionId: r\.versionId,\n\s+formatoSolicitado: ajuste\.formatoSolicitado/.test(leer('lib/planeacion/aprobarAjuste.ts')), '6d. Entrada 3: el formato pedido con el ajuste se entrega al aprobar, de la versión publicada')
   // Toda entrega de archivo de versión (consultada, pedido directo, nombrada, identidad, mostrada) usa el mismo orquestador con la ejecución confiable.
   const usosOrquestador = ruta.match(/obtenerArchivoDeVersion\(/g) ?? []
   verificar(usosOrquestador.length >= 2 && usosOrquestador.length === (ruta.match(/obtenerArchivoDeVersion\(dependenciasArchivoVersion\(supabaseRAG\)/g) ?? []).length, '6e. Todas las entradas usan el mismo orquestador con la ejecución confiable (service_role)')
   {
     const e = escenario()
-    const sin = await archivoPedidoConAjuste({ codigo: 'VERSION_PUBLICADA', numero: 4, versionId: 'v4', formatoSolicitado: null }, { servidor: e.srv.cliente, sb: clienteDocente(e.bd, A), docenteId: A, zonaHoraria: null })
-    const conflicto = await archivoPedidoConAjuste({ codigo: 'AJUSTE_OBSOLETO', numero: 4, versionId: 'v4', formatoSolicitado: 'pdf' }, { servidor: e.srv.cliente, sb: clienteDocente(e.bd, A), docenteId: A, zonaHoraria: null })
-    verificar(sin === '' && conflicto === '' && e.generados.length === 0, '6g. Sin formato pedido (o sin publicar): no se genera nada (solo bajo demanda)')
+    // Motor documental (etapa 3): toda versión aprobada se entrega con Word y PDF, como la primera aprobación.
+    const sin = await documentosDeVersionAprobada({ codigo: 'VERSION_PUBLICADA', numero: 4, versionId: 'v4', formatosSolicitados: [] }, { servidor: e.srv.cliente, sb: clienteDocente(e.bd, A), docenteId: A, zonaHoraria: null }, e.deps)
+    const conflicto = await documentosDeVersionAprobada({ codigo: 'AJUSTE_OBSOLETO', numero: 4, versionId: 'v4', formatosSolicitados: ['pdf'] }, { servidor: e.srv.cliente, sb: clienteDocente(e.bd, A), docenteId: A, zonaHoraria: null }, e.deps)
+    verificar((sin.match(/DOCUMENTO_ARCHIVO/g) ?? []).length === 2 && e.generados.map((g) => g.tipo).join() === 'word,pdf' && !/Aquí está/.test(sin) && conflicto === '',
+      '6g. Versión aprobada sin formato pedido: Word y PDF del mismo snapshot (solo tarjetas); sin publicar, nada')
+    verificar(formatosDeAprobacion(['pdf']).join() === 'pdf,word' && formatosDeAprobacion(null).join() === 'word,pdf', '6g2. El formato pedido va primero; nunca se pierde ninguno')
     const ef = escenario({ falla: 1 })
-    const fallo = await archivoPedidoConAjuste({ codigo: 'VERSION_PUBLICADA', numero: 4, versionId: 'v4', formatoSolicitado: 'pdf' }, { servidor: ef.srv.cliente, sb: clienteDocente(ef.bd, A), docenteId: A, zonaHoraria: null }, ef.deps)
+    const fallo = await documentosDeVersionAprobada({ codigo: 'VERSION_PUBLICADA', numero: 4, versionId: 'v4', formatosSolicitados: ['pdf'] }, { servidor: ef.srv.cliente, sb: clienteDocente(ef.bd, A), docenteId: A, zonaHoraria: null }, ef.deps)
     const luego = await ef.pedir('v4', 'pdf')
-    verificar(/La planeación sigue guardada/.test(fallo) && luego.tipo === 'archivo' && luego.generado && ef.generados.length === 2, '6h. Falla tras aprobar: la versión queda publicada y el PDF se obtiene después pidiéndolo (sin aprobar de nuevo ni IA)')
-    const ok = await archivoPedidoConAjuste({ codigo: 'VERSION_YA_PUBLICADA', numero: 4, versionId: 'v4', formatoSolicitado: 'pdf' }, { servidor: ef.srv.cliente, sb: clienteDocente(ef.bd, A), docenteId: A, zonaHoraria: null }, ef.deps)
-    verificar(/Aquí está el PDF original de la versión 4/.test(ok) && ef.generados.length === 2, '6i. Reintento de una aprobación ya publicada: recupera el mismo archivo')
+    verificar(/No pude preparar el PDF de la versión 4/.test(fallo) && /La planeación sigue guardada/.test(fallo) && (fallo.match(/DOCUMENTO_ARCHIVO/g) ?? []).length === 1 && luego.tipo === 'archivo' && luego.generado && ef.generados.length === 3,
+      '6h. Fallo parcial tras aprobar: el Word se entrega, el PDF se informa y después se obtiene SOLO ese archivo (sin aprobar de nuevo ni IA)')
+    const ok = await documentosDeVersionAprobada({ codigo: 'VERSION_YA_PUBLICADA', numero: 4, versionId: 'v4', formatosSolicitados: ['pdf'] }, { servidor: ef.srv.cliente, sb: clienteDocente(ef.bd, A), docenteId: A, zonaHoraria: null }, ef.deps)
+    verificar((ok.match(/DOCUMENTO_ARCHIVO/g) ?? []).length === 2 && ef.generados.length === 3, '6i. Reintento de una aprobación ya publicada: recupera los mismos dos archivos (nada se regenera)')
   }
   const modulo = leer('lib/planeacion/archivosVersion.ts')
   verificar(!/anthropic|motorTexto|generateText|streamText|openai/i.test(modulo), '6f. El módulo no importa ningún motor de IA')
@@ -373,6 +379,21 @@ async function main() {
     verificar(JSON.stringify(p?.fuentes) === JSON.stringify([FUENTE]) && JSON.stringify(p?.calidad) === JSON.stringify({ revision: 'no_realizada' }) && !JSON.stringify(p).includes('INVENTADA')
       && sin.generados[0]?.opciones.procedencia === null && otra.generados[0]?.opciones.procedencia === null,
       '7a. Regenerar el Word/PDF de una versión lee directamente su procedencia SELLADA (sin Chat; la escrita en la estructura se ignora); sin sello o con una huella que no es la de su contenido, ningún anexo')
+  }
+
+  console.log('== 11. Regla 32: Word y PDF de la MISMA versión')
+  {
+    const e = escenario()
+    const versionesAntes = e.bd.planeacion_versiones.length
+    const r = [await e.pedir('v4', 'word'), await e.pedir('v4', 'pdf')]
+    const textos = new Set(e.generados.map((g) => g.texto))
+    verificar(r.every((x) => x.tipo === 'archivo') && e.generados.map((g) => g.tipo).join() === 'word,pdf' && textos.size === 1 && e.bd.planeacion_versiones.length === versionesAntes,
+      '11a. Un archivo por formato desde el MISMO snapshot de la versión 4 (un solo texto) y sin crear versiones')
+    verificar(e.bd.planeacion_versiones[1].documento_word_archivo_id === 'nuevo-1' && e.bd.planeacion_versiones[1].documento_pdf_archivo_id === 'nuevo-2', '11b. Ambos archivos quedan ligados a la versión 4')
+    const t = respuestaArchivosVersion(r)
+    verificar(t.startsWith('Aquí están el Word y el PDF de la versión 4.') && (t.match(/DOCUMENTO_ARCHIVO/g) ?? []).length === 2, '11c. Una sola respuesta con los dos archivos')
+    const otra = [await e.pedir('v4', 'word'), await e.pedir('v4', 'pdf')]
+    verificar(otra.every((x) => x.tipo === 'archivo' && !x.generado) && e.generados.length === 2, '11d. Pedirlos de nuevo reutiliza ambos originales: nada se regenera')
   }
 
   console.log(`\n${total - fallos}/${total} pruebas pasaron.`)

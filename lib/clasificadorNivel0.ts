@@ -195,6 +195,33 @@ export type ClasificacionNivel0 = {
   // documento activo (entregar_documento_activo) o el resultado de su
   // edición (editar_documento_activo). null = sin formato nombrado.
   formato_documento_activo?: FormatoDocumentoActivo | null;
+  // Regla 32: TODOS los formatos pedidos para el mismo resultado («en Word y
+  // PDF»), en el orden en que los pidió; el primero es formato_documento_activo.
+  // Un mismo contenido y una misma versión: nunca dos textos ni dos versiones.
+  formatos_documento?: FormatoDocumentoActivo[];
+  // Regla 32: OTRAS solicitudes compatibles del mismo mensaje, además de la
+  // principal (consultas, una elaboración basada en datos, una modificación de
+  // datos…), cada una con su intención y sus campos (mismos nombres que esta
+  // clasificación). El servidor las coordina con las capacidades existentes
+  // (lib/asistente/solicitudCompuesta.ts); nunca amplía permisos: una
+  // modificación de datos adicional no se ejecuta sin su propia confirmación.
+  solicitudes_adicionales?: SolicitudAdicional[];
+  // Regla 32: con solicitudes adicionales, las palabras del docente que
+  // corresponden SOLO a la principal (cada herramienta lee su periodo y sus
+  // datos de su propia parte, nunca de las demás). null sin adicionales.
+  descripcion_principal?: string | null;
+  // Regla 32: solicitudes del mensaje que exceden el máximo de adicionales
+  // (solo una etiqueta breve de cada una, para decirle al docente qué quedó
+  // pendiente). Nunca se ejecutan.
+  solicitudes_excedentes?: string[];
+  // true si hubo MÁS excedentes de los que caben en solicitudes_excedentes:
+  // nunca se afirma que se enumeraron todas.
+  mas_excedentes?: boolean;
+  // Regla 33: al MODIFICAR una planeación, true solo si cambia su propósito
+  // pedagógico (tema, aprendizajes buscados); false si solo cambian
+  // actividades, materiales, estrategias, sesiones, fechas o redacción. Solo
+  // entonces se admite una nueva selección curricular.
+  cambia_proposito?: boolean;
   // Regla 24: relación EXPLÍCITA de la solicitud con el documento activo
   // (nuevo, modifica, entrega, consulta o sin_relacion). Gobierna las intenciones
   // editar/entregar_documento_activo (ver conciliarDocumentoActivo); null sin
@@ -258,6 +285,24 @@ export type ClasificacionNivel0 = {
   // categoria: la del error del proveedor (solo en error_llamada).
   fallo_tecnico?: { motivo: 'json_invalido' | 'forma_invalida' | 'sin_texto' | 'error_llamada'; stop_reason: string | null; longitud: number; tokens_salida: number | null; categoria?: CategoriaErrorIA };
 };
+
+export type IntencionNivel0 = ClasificacionNivel0['intencion_principal'];
+// Solicitud adicional del mismo mensaje (regla 32): su intención, si depende
+// del resultado de la principal, cómo la dijo el docente (para informarle si no
+// se realiza) y los campos propios de esa intención (los demás, del contrato).
+export type SolicitudAdicional = {
+  intencion: IntencionNivel0;
+  depende_de_principal: boolean;
+  descripcion: string;
+  campos: Partial<ClasificacionNivel0>;
+};
+// Acotado para que la respuesta compuesta más larga quepa con margen en MAX_TOKENS_NIVEL0.
+export const MAX_SOLICITUDES_ADICIONALES = 3;
+export const MAX_DESCRIPCION_SOLICITUD = 80;
+export const MAX_SOLICITUDES_EXCEDENTES = 3;
+export const MAX_ETIQUETA_EXCEDENTE = 40;
+// Marca de que hubo más excedentes de los enumerados (el servidor lo dice así).
+export const EXCEDENTES_NO_ENUMERADOS = 'y otras más';
 
 export const PROPOSITOS_RESPUESTA = ['dato', 'orientacion', 'actividad', 'prioridad'] as const;
 export const FORMATOS_DOCUMENTO_ACTIVO = ['word', 'pdf', 'powerpoint', 'excel'] as const;
@@ -331,6 +376,12 @@ const FALLBACK: ClasificacionNivel0 = {
   consulta_normativa: false,
   referencia_normativa: null,
   formato_documento_activo: null,
+  formatos_documento: [],
+  solicitudes_adicionales: [],
+  descripcion_principal: null,
+  solicitudes_excedentes: [],
+  mas_excedentes: false,
+  cambia_proposito: false,
   relacion_documento_activo: null,
   solicita_documento: false,
   version_objetivo: null,
@@ -361,8 +412,9 @@ const FALLBACK: ClasificacionNivel0 = {
 // aclaración guardada por el servidor y una selección inequívoca del docente):
 // la operación, el alcance y las restricciones son los guardados; la selección
 // solo fija el objetivo. Sin llamada a Nivel0.
-export function clasificacionEdicionPendiente(alcance: AlcanceEdicion, formato: ClasificacionNivel0['formato_documento_activo'] = null): ClasificacionNivel0 {
-  return { ...FALLBACK, intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, nivel_confianza: 1, relacion_documento_activo: 'modifica', alcance_edicion: alcance, formato_documento_activo: formato };
+// formatos: todos los guardados con la operación pendiente (el primero es «formato»).
+export function clasificacionEdicionPendiente(alcance: AlcanceEdicion, formato: ClasificacionNivel0['formato_documento_activo'] = null, formatos: FormatoDocumentoActivo[] = []): ClasificacionNivel0 {
+  return { ...FALLBACK, intencion_principal: 'editar_documento_activo', nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, nivel_confianza: 1, relacion_documento_activo: 'modifica', alcance_edicion: alcance, formato_documento_activo: formato, formatos_documento: formato ? formatosDelResultado({ formato_documento_activo: formato, formatos_documento: formatos }) : [] };
 }
 export function clasificacionConsultaPlaneacion(c: ConsultaPlaneacion): ClasificacionNivel0 {
   const tipo = c.tipo === 'listado' ? 'listado_general' : c.tipo
@@ -421,7 +473,8 @@ export function clasificacionContinuacionAcademica(d: { documentoObjetivo: 'fich
 export function clasificacionAjustePlaneacion(nivel0?: ClasificacionNivel0): ClasificacionNivel0 {
   const ajuste: ClasificacionNivel0 = { ...FALLBACK, intencion_principal: 'planeacion_generar', nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, accion_planeacion_generar: 'ajustar', datos_faltantes: [], nivel_confianza: 1 };
   if (!nivel0 || nivel0.fallo_tecnico) return ajuste;
-  return { ...ajuste, intencion_fuentes: nivel0.intencion_fuentes, requiere_consulta_oficial: nivel0.requiere_consulta_oficial === true, perfil_contenido: nivel0.perfil_contenido ?? null, solicita_documento: nivel0.solicita_documento === true };
+  // Las demás solicitudes del mismo mensaje (regla 32) se conservan: el ajuste es solo la principal.
+  return { ...ajuste, intencion_fuentes: nivel0.intencion_fuentes, requiere_consulta_oficial: nivel0.requiere_consulta_oficial === true, perfil_contenido: nivel0.perfil_contenido ?? null, solicita_documento: nivel0.solicita_documento === true, solicitudes_adicionales: nivel0.solicitudes_adicionales ?? [], descripcion_principal: nivel0.descripcion_principal ?? null, solicitudes_excedentes: nivel0.solicitudes_excedentes ?? [], cambia_proposito: nivel0.cambia_proposito === true };
 }
 
 // Pregunta sobre la planeación guardada abierta (decidirEdicionGuardada →
@@ -494,6 +547,12 @@ Formato exacto de salida:
   "consulta_normativa": boolean,
   "referencia_normativa": {"tipo": "ordinal", "n": number} | {"tipo": "anafora"} | {"tipo": "nombre", "texto": string} | null,
   "formato_documento_activo": "word" | "pdf" | "powerpoint" | "excel" | null,
+  "formatos_documento": ("word" | "pdf" | "powerpoint" | "excel")[],
+  "descripcion_principal": string | null,
+  "solicitudes_excedentes": string[],
+  "mas_excedentes": boolean,
+  "cambia_proposito": boolean,
+  "solicitudes_adicionales": [{ "intencion": (cualquier valor de intencion_principal), "depende_de_principal": boolean, "descripcion": string, ...los campos de ESA intención con los mismos nombres de arriba }],
   "relacion_documento_activo": "nuevo" | "deriva" | "modifica" | "entrega" | "consulta" | "restaura" | "sin_relacion" | null,
   "solicita_documento": boolean,
   "version_objetivo": "anterior" | "primera" | "otro_documento" | null,
@@ -586,7 +645,9 @@ Extrae, SOLO si el maestro los mencionó explícitamente en su mensaje ACTUAL (n
 28. solicita_documento=true SOLO cuando el docente pide RECIBIR un documento o material propio para usar o entregar (un examen, una actividad, un cuestionario, una lectura, una rúbrica, un oficio, un citatorio, una planeación…), ya sea nuevo o una nueva versión del documento activo. Omítelo cuando pide explicar, desglosar, orientar, acompañar, opinar, dar ideas o sugerencias, o responder una pregunta, aunque la respuesta sea larga o tenga apartados. Si pide las dos cosas (el material y una explicación), es true.
 29. OPERACIÓN, OBJETO, FORMATO Y RESTRICCIONES son cosas distintas. La OPERACIÓN es "relacion_documento_activo" (consultar, derivar, crear, modificar o entregar). El FORMATO de archivo que nombre el docente (Word, PDF, PowerPoint, Excel) es solo cómo quiere recibir el resultado: NUNCA decide la operación ("prepárame una hoja basada en la sesión 4 en Word" es "deriva", no "entrega"). "version_objetivo" SOLO cuando el OBJETO de la operación es una versión anterior del documento ("anterior": "la versión anterior", "como estaba antes"; "primera": "la primera versión", "la original") u otro documento anterior de la conversación ("otro_documento": "el documento anterior", "el examen de antes"). Una RESTRICCIÓN o negativa ("sin modificar el original", "no cambies la planeación", "no lo conviertas todavía", "sin regresar a la versión anterior") no es un objeto ni una operación: se respeta y omite "version_objetivo". VERSIONES: volver a usar una versión o documento anterior ("regresa a la versión anterior", "recupera la primera versión", "vuelve al documento anterior") es relación "restaura" con su "version_objetivo" (intención "conversacion_general"); verla es "consulta" con "version_objetivo" y "mostrar_version": true si solo pide verla o mostrarla, u omitido si pide explicarla, analizarla o compararla ("¿qué cambió respecto a la versión anterior?"); modificarla, convertirla o crear algo a partir de ella es "modifica", "entrega" o "deriva" con su "version_objetivo".
 30. DOCUMENTO REFERIDO: si el docente se refiere a un documento DISTINTO del documento activo, identificado por su tipo, su nombre o su orden ("la planeación Guardianes del agua", "el citatorio", "el segundo examen"), devuélvelo en "documento_referido": "tipo" (de la lista, o null), "nombre" tal como lo escribió el docente sin el tipo ni la versión (o null) y "ordinal" (1, 2…; -1 para "el último"; o null). Omítelo (null) si se refiere al documento activo, a un documento NUEVO o a una colección ("mis planeaciones de noviembre"). La operación, la versión, el formato y las restricciones se deciden igual (reglas 24, 28 y 29) sobre ese documento: "muéstrame la primera versión de la planeación X" es "consulta" con "version_objetivo": "primera", "mostrar_version": true y "documento_referido"; volver a trabajar con otro documento nombrado ("regresa al citatorio", "trabajemos con el examen") es "restaura" sin "version_objetivo". PLANEACIÓN NOMBRADA: si el docente nombra una planeación (por su nombre, o como "la planeación guardada", "la aprobada", "la que está en Planeación"), devuélvela en "documento_referido" con "tipo": "planeacion" AUNQUE coincida con el documento activo, y di a cuál se refiere en "origen": "guardada" si habla de la versión guardada o aprobada; "borrador" si habla del borrador que tiene delante o pide seguir corrigiéndolo; null si no lo distingue. En cualquier otro documento referido, "origen" es null.
-31. RESPUESTA A UNA ACLARACIÓN: si el ÚLTIMO turno del ASISTENTE en ÚLTIMOS TURNOS pidió elegir entre opciones numeradas, "respuesta_aclaracion" dice qué hace el docente con esa pregunta: "elige" si señala una opción (descríbela como siempre en "alcance_edicion" o "documento_referido"), "duda" si todavía no decide (titubea, no sabe, pide tiempo o pide que se lo expliquen) y "cancela" si desiste o rechaza el cambio. Si el mensaje es otra solicitud u otro tema, o si el último turno no fue esa pregunta, omítelo. Dudar nunca es cancelar.`;
+31. RESPUESTA A UNA ACLARACIÓN: si el ÚLTIMO turno del ASISTENTE en ÚLTIMOS TURNOS pidió elegir entre opciones numeradas, "respuesta_aclaracion" dice qué hace el docente con esa pregunta: "elige" si señala una opción (descríbela como siempre en "alcance_edicion" o "documento_referido"), "duda" si todavía no decide (titubea, no sabe, pide tiempo o pide que se lo expliquen) y "cancela" si desiste o rechaza el cambio. Si el mensaje es otra solicitud u otro tema, o si el último turno no fue esa pregunta, omítelo. Dudar nunca es cancelar.
+32. SOLICITUDES COMPUESTAS: un mensaje puede pedir VARIAS cosas. "intencion_principal" (y sus campos) es la que da forma a la respuesta: la elaboración o modificación de un documento si la hay; si no, la primera que pidió. Cada OTRA solicitud distinta va en "solicitudes_adicionales" con su "intencion" y los campos que esa intención necesita (los mismos nombres), "descripcion" con las palabras del docente (breve) y "depende_de_principal": true si usa el resultado de otra parte del mismo mensaje ("consulta las faltas del mes y con eso redacta un aviso": la redacción es la principal y la consulta es adicional con depende_de_principal=true, porque la principal la usa), false si es independiente ("¿cuántos alumnos tengo y cuántas faltas hay este mes?": la principal es una consulta y la otra es adicional e independiente). Dos preguntas sobre los mismos datos con categorías distintas son dos solicitudes. VARIOS FORMATOS del mismo resultado ("en Word y PDF") NO son solicitudes adicionales: van todos en "formatos_documento" (el primero también en "formato_documento_activo"). Una RESTRICCIÓN ("sin modificarla", "sin crear otra versión", "conserva lo demás") nunca es una solicitud. Una solicitud que solo repite la principal no se agrega. Con adicionales, "descripcion_principal" lleva las palabras del docente que corresponden SOLO a la principal (con su periodo, si lo dijo). Máximo 3 adicionales y descripciones de una frase breve; si pide MÁS cosas de las que caben, cada una de las que no caben va en "solicitudes_excedentes" solo como una etiqueta breve (máximo 3, de unas pocas palabras: "un examen de fracciones"), sin sus campos, y "mas_excedentes": true si aún quedaron otras sin enumerar; si el mensaje pide una sola cosa, omite "solicitudes_adicionales" y "descripcion_principal".
+33. CAMBIO DE PROPÓSITO: cuando el docente pide modificar una planeación (guardada o en borrador), "cambia_proposito": true SOLO si cambia lo que se quiere que los alumnos aprendan (otro tema, otro contenido, otro enfoque); false (omítelo) si solo cambian actividades, juegos, materiales, estrategias de apoyo, sesiones, duración, fechas o la redacción, aunque sea mucho.`;
 
 // Contexto variable del turno (grupo, ciclo, alumnos y últimos turnos):
 // va después del bloque fijo y nunca se cachea.
@@ -849,6 +910,55 @@ function normalizarDocumentoReferido(v: unknown): DocumentoReferido | null {
   return tipo || nombre || ordinal ? { tipo, nombre, ordinal, ...(origen ? { origen } : {}) } : null;
 }
 
+// Todas las intenciones del contrato (el tipo obliga a que estén completas).
+const INTENCIONES_NIVEL0 = ['consultar_asistencia', 'registrar_asistencia', 'marcar_asistencia_individual', 'consultar_asistencia_grupo', 'consultar_apoyo', 'consultar_documentos', 'consultar_calendario', 'ficha_descriptiva', 'reporte_evaluacion_alumno', 'reporte_evaluacion_grupo', 'ajustar_documento_academico', 'planeacion_generar', 'planeacion_consultar', 'consultar_alumno_lista', 'navegar_alumno_lista', 'consultar_incidencias_alumno', 'navegar_lista_filtrada', 'actualizar_perfil_docente', 'registrar_incidencia', 'consultar_resultados_alumno', 'consultar_resultados_grupo', 'conversacion_general', 'editar_documento_activo', 'entregar_documento_activo', 'intencion_no_reconocida'] as const satisfies readonly IntencionNivel0[];
+type FaltanIntenciones = Exclude<IntencionNivel0, (typeof INTENCIONES_NIVEL0)[number]>;
+const _intencionesCompletas: FaltanIntenciones extends never ? true : never = true;
+void _intencionesCompletas;
+const INTENCIONES_NIVEL0_VALIDAS = new Set<string>(INTENCIONES_NIVEL0);
+// Formatos del mismo resultado: los válidos, sin repetir, con el principal primero.
+export function formatosDelResultado(c: Pick<ClasificacionNivel0, 'formato_documento_activo' | 'formatos_documento'>): FormatoDocumentoActivo[] {
+  if (!c.formato_documento_activo) return [];
+  const lista = [c.formato_documento_activo, ...(c.formatos_documento ?? [])].filter((f) => (FORMATOS_DOCUMENTO_ACTIVO as readonly unknown[]).includes(f));
+  return [...new Set(lista)];
+}
+// Solicitudes adicionales con forma válida: intención conocida y distinta de
+// una mera repetición, campos del contrato (sin anidar otras adicionales).
+function solicitudesAdicionalesValidas(v: unknown, principal: Partial<ClasificacionNivel0>): SolicitudAdicional[] {
+  if (!Array.isArray(v)) return [];
+  const vistas = new Set<string>();
+  const firma = (i: unknown, campos: Record<string, unknown>) => JSON.stringify([i, campos.categoria_asistencia_grupo ?? null, campos.nivel_detalle_asistencia_grupo ?? null, campos.entidades_resueltas ?? null, campos.tipo_consulta_planeacion ?? null, campos.nombre_planeacion_consulta ?? null]);
+  vistas.add(firma(principal.intencion_principal, principal as Record<string, unknown>));
+  const r: SolicitudAdicional[] = [];
+  for (const x of v) {
+    if (!x || typeof x !== 'object' || r.length >= MAX_SOLICITUDES_ADICIONALES) continue;
+    const { intencion, depende_de_principal, descripcion, ...resto } = x as Record<string, unknown>;
+    if (typeof intencion !== 'string' || !INTENCIONES_NIVEL0_VALIDAS.has(intencion) || intencion === 'intencion_no_reconocida') continue;
+    const campos: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(resto)) if (k in FALLBACK && k !== 'intencion_principal' && k !== 'solicitudes_adicionales' && k !== 'formatos_documento') campos[k] = val;
+    const f = firma(intencion, campos);
+    if (vistas.has(f)) continue;
+    vistas.add(f);
+    r.push({ intencion: intencion as IntencionNivel0, depende_de_principal: depende_de_principal === true, descripcion: typeof descripcion === 'string' ? descripcion.trim().slice(0, MAX_DESCRIPCION_SOLICITUD) : '', campos: campos as Partial<ClasificacionNivel0> });
+  }
+  return r;
+}
+
+// Lo que no cabe en las adicionales: las etiquetas que dio el modelo y, si
+// devolvió más adicionales que el máximo, las descripciones de las sobrantes.
+// Nada que exceda el límite desaparece sin decirse.
+function solicitudesExcedentes(p: Partial<ClasificacionNivel0>): string[] {
+  const etiqueta = (t: unknown) => (typeof t === 'string' && t.trim() ? t.trim().replace(/\s+/g, ' ').slice(0, MAX_ETIQUETA_EXCEDENTE) : null)
+  const validas = Array.isArray(p.solicitudes_adicionales) ? (p.solicitudes_adicionales as unknown[]).filter((x) => x && typeof x === 'object' && INTENCIONES_NIVEL0_VALIDAS.has(String((x as { intencion?: unknown }).intencion))) : []
+  const sobrantes = validas.slice(MAX_SOLICITUDES_ADICIONALES).map((x) => etiqueta((x as { descripcion?: unknown }).descripcion) ?? 'otra solicitud')
+  const delModelo = Array.isArray(p.solicitudes_excedentes) ? (p.solicitudes_excedentes as unknown[]).map(etiqueta).filter((x): x is string => !!x) : []
+  const todas = [...new Set([...delModelo, ...sobrantes])]
+  // Más de las que caben, o el modelo indicó que hay otras: se dice que hay más.
+  const hayMas = todas.length > MAX_SOLICITUDES_EXCEDENTES || (p.mas_excedentes === true && todas.length > 0)
+  if (!hayMas) return todas
+  return [...todas.slice(0, todas.length > MAX_SOLICITUDES_EXCEDENTES ? MAX_SOLICITUDES_EXCEDENTES - 1 : MAX_SOLICITUDES_EXCEDENTES), EXCEDENTES_NO_ENUMERADOS]
+}
+
 export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): ClasificacionNivel0 {
   const r: Record<string, unknown> = { ...FALLBACK, ...p };
   for (const [k, v] of Object.entries(FALLBACK)) if (r[k] === null || r[k] === undefined) r[k] = v;
@@ -870,6 +980,13 @@ export function normalizarClasificacion(p: Partial<ClasificacionNivel0>): Clasif
   r.mostrar_version = r.mostrar_version === true && (!!r.version_objetivo || !!r.documento_referido);
   r.perfil_contenido = perfilValido(r.perfil_contenido);
   r.alcance_edicion = alcanceValido(p.alcance_edicion);
+  r.formatos_documento = formatosDelResultado(r as Pick<ClasificacionNivel0, 'formato_documento_activo' | 'formatos_documento'>);
+  r.solicitudes_adicionales = solicitudesAdicionalesValidas(p.solicitudes_adicionales, p);
+  r.solicitudes_excedentes = solicitudesExcedentes(p);
+  // Ya reflejado en la lista (EXCEDENTES_NO_ENUMERADOS): el campo queda booleano.
+  r.mas_excedentes = (r.solicitudes_excedentes as string[]).includes(EXCEDENTES_NO_ENUMERADOS);
+  r.cambia_proposito = p.cambia_proposito === true;
+  r.descripcion_principal = ((r.solicitudes_adicionales as unknown[]).length || (r.solicitudes_excedentes as unknown[]).length) && typeof p.descripcion_principal === 'string' && p.descripcion_principal.trim() ? p.descripcion_principal.trim().slice(0, MAX_DESCRIPCION_SOLICITUD) : null;
   return r as unknown as ClasificacionNivel0;
 }
 

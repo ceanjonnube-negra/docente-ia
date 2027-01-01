@@ -36,11 +36,21 @@ function verificar(ok: boolean, nombre: string) {
   // Respuesta completa con los 36 campos del formato actual.
   const plantilla = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
   const formato = plantilla.slice(plantilla.indexOf('Formato exacto de salida:'), plantilla.indexOf('CONTEXTO DE SESIÓN'))
-  const campos = [...formato.matchAll(/^\s*"([a-z_]+)":/gm)].map((m) => m[1]).filter((c) => !['alumno_id', 'alumno_nombre_detectado', 'alumno_ambiguo', 'opciones_alumno_ambiguo'].includes(c))
+  // Los campos de una solicitud COMPUESTA (regla 32) solo aparecen en ella (salida compacta): su peor caso se mide aparte (1b).
+  const COMPUESTOS = ['formatos_documento', 'descripcion_principal', 'solicitudes_excedentes', 'mas_excedentes', 'solicitudes_adicionales']
+  const campos = [...formato.matchAll(/^\s*"([a-z_]+)":/gm)].map((m) => m[1]).filter((c) => !['alumno_id', 'alumno_nombre_detectado', 'alumno_ambiguo', 'opciones_alumno_ambiguo', ...COMPUESTOS].includes(c))
   const completa = (o: Record<string, unknown> = {}) => JSON.stringify({ ...Object.fromEntries(campos.map((c) => [c, null])), nivel_ejecucion: 4, requiere_ia: true, requiere_contexto_memoria: true, datos_faltantes: [], nivel_confianza: 0.95, requiere_confirmacion: false, requiere_consulta_oficial: false, con_informacion_disponible: false, entidades_resueltas: { alumno_id: 'b3db5db7-824b-4a55-aef9-8bf088c5a90f', alumno_nombre_detectado: 'Alumna Dos', alumno_ambiguo: false, opciones_alumno_ambiguo: [] }, intencion_principal: 'ficha_descriptiva', ...o }, null, 2)
   const errores: string[] = []
   const errorOriginal = console.error
   console.error = (...a: unknown[]) => { errores.push(a.map(String).join(' ')) }
+
+  // 1b. Peor caso compuesto: respuesta completa + 4 solicitudes adicionales con descripción máxima.
+  {
+    const { MAX_SOLICITUDES_ADICIONALES, MAX_DESCRIPCION_SOLICITUD, MAX_SOLICITUDES_EXCEDENTES, MAX_ETIQUETA_EXCEDENTE } = await import('../lib/clasificadorNivel0')
+    const adicional = { intencion: 'consultar_asistencia_grupo', depende_de_principal: false, descripcion: 'x'.repeat(MAX_DESCRIPCION_SOLICITUD), nivel_detalle_asistencia_grupo: 'cantidad', categoria_asistencia_grupo: 'faltas', entidades_resueltas: { alumno_id: null, alumno_nombre_detectado: null, alumno_ambiguo: false, opciones_alumno_ambiguo: [] } }
+    const compuesta = JSON.stringify({ ...JSON.parse(completa()), formatos_documento: ['word', 'pdf'], descripcion_principal: 'x'.repeat(MAX_DESCRIPCION_SOLICITUD), solicitudes_adicionales: Array(MAX_SOLICITUDES_ADICIONALES).fill(adicional), solicitudes_excedentes: Array(MAX_SOLICITUDES_EXCEDENTES).fill('x'.repeat(MAX_ETIQUETA_EXCEDENTE)) })
+    verificar(Math.ceil(compuesta.length / 2.6) < 1500 * 0.8, `1b. Peor caso compuesto (${MAX_SOLICITUDES_ADICIONALES} adicionales y ${MAX_SOLICITUDES_EXCEDENTES} excedentes, ≈${Math.ceil(compuesta.length / 2.6)} tokens) cabe con margen en el límite de 1500`)
+  }
 
   // 1. Límite suficiente y clasificación válida.
   const ok = await clasificarNivel0('Hazme la ficha descriptiva de Alumna Dos', sesion, [], cliente(completa()))
@@ -151,7 +161,7 @@ function verificar(ok: boolean, nombre: string) {
   verificar(Array.isArray(nulosEnListas.datos_faltantes) && Array.isArray(nulosEnListas.entidades_resueltas.opciones_alumno_ambiguo) && sinNivel.fallo_tecnico?.motivo === 'forma_invalida' && entidadesMal.fallo_tecnico?.motivo === 'forma_invalida',
     '8d. null en listas → []; sin intencion o nivel_ejecucion, o entidades que no son objeto → fallo técnico (fail-closed, igual que antes)')
   const prompt8 = readFileSync('lib/clasificadorNivel0.ts', 'utf-8')
-  verificar(prompt8.includes('SALIDA COMPACTA (obligatorio): incluye SIEMPRE "intencion_principal", "nivel_ejecucion", "requiere_ia" y "requiere_contexto_memoria"') && prompt8.includes('OMITE (no escribas) cualquier campo cuyo valor sería null, false, []') && campos.length === [...formato.matchAll(/^\s*"([a-z_]+)":/gm)].length - 4,
+  verificar(prompt8.includes('SALIDA COMPACTA (obligatorio): incluye SIEMPRE "intencion_principal", "nivel_ejecucion", "requiere_ia" y "requiere_contexto_memoria"') && prompt8.includes('OMITE (no escribas) cualquier campo cuyo valor sería null, false, []') && campos.length === [...formato.matchAll(/^\s*"([a-z_]+)":/gm)].length - 4 - COMPUESTOS.length,
     `8e. El prompt pide la salida compacta y conserva el formato completo de ${campos.length} campos (mismas reglas, mismo contrato)`)
   const completaTipica = JSON.stringify({ ...Object.fromEntries(campos.map((c) => [c, null])), intencion_principal: 'conversacion_general', nivel_ejecucion: 3, requiere_ia: true, requiere_contexto_memoria: true, entidades_resueltas: { alumno_id: null, alumno_nombre_detectado: null, alumno_ambiguo: false, opciones_alumno_ambiguo: [] }, datos_faltantes: [], nivel_confianza: 0.95, requiere_confirmacion: false, requiere_consulta_oficial: false, con_informacion_disponible: false }, null, 2)
   console.log(`   (estimación) salida completa con formato: ${completaTipica.length} caracteres; salida mínima: ${minima.length} caracteres (${Math.round(100 - minima.length * 100 / completaTipica.length)} % menos)`)

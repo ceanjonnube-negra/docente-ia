@@ -52,7 +52,8 @@ const ruta = readFileSync('app/api/chat/route.ts', 'utf8')
 const llamadas = ruta.match(/ejecutarHerramientaDocumento\([^\n]*/g) ?? []
 // Cada perfil de generación se resuelve con perfilConGrupoAcademico (identidad académica del documento o grupo de la lista).
 const definicionesPerfil = ruta.match(/const perfil = [^\n]*/g) ?? []
-verificar(llamadas.length === 4 && definicionesPerfil.length >= 3 && definicionesPerfil.every((d) => d.startsWith('const perfil = perfilConGrupoAcademico(')) && (ruta.match(/perfilConGrupoAcademico\(/g) ?? []).length >= 4
+// 5 generaciones: la 5.ª son los formatos extra del CASO 3 (regla 32), con el MISMO texto y perfil.
+verificar(llamadas.length === 5 && definicionesPerfil.length >= 3 && definicionesPerfil.every((d) => d.startsWith('const perfil = perfilConGrupoAcademico(')) && (ruta.match(/perfilConGrupoAcademico\(/g) ?? []).length >= 4
   && llamadas.every((l) => /, (perfil|perfilConGrupoAcademico\(perfilLista[^)]*\)), zonaHoraria,/.test(l)),
   '3b. Todas las generaciones del Chat pasan el perfil ya resuelto con perfilConGrupoAcademico')
 const motor = readFileSync('lib/asistente/motores/motorTextoClaude.ts', 'utf8')

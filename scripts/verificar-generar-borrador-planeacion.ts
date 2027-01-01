@@ -19,11 +19,11 @@ import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   prepararContextoGeneracionPlaneacion,
-  mapearEventosADiasNoLaborables,
   resolverPeriodoEvaluacionActual,
   type SolicitudGeneracionPlaneacion,
 } from '../lib/planeacion/generarBorrador'
 import { INSTRUCCIONES_PLANEACION_GENERAR } from '../lib/asistente/instruccionesPlaneacionGenerar'
+import { crearCalendarioCanonico } from '../lib/calendario/calendarioCanonico'
 import type { SesionContexto } from '../lib/sesionContexto'
 import type { EventoCalendarioCompleto, PeriodoEvaluacion } from '../lib/motorContexto'
 import { baseCurricular, conProgramaAnalitico } from './fixtures/curriculoPlaneacionFicticio'
@@ -118,6 +118,8 @@ class ConsultaFalsa {
       const [col, op, val] = clausula.split('.')
       if (op === 'is' && val === 'null') return fila[col] === null || fila[col] === undefined
       if (op === 'eq') return String(fila[col]) === val
+      // Rangos del calendario canónico: `.or('fecha.gte.X,fecha_fin.gte.X')`.
+      if (op === 'gte') return fila[col] != null && String(fila[col]) >= val
       return false
     })
   }
@@ -245,9 +247,15 @@ function solicitud(overrides: Partial<SolicitudGeneracionPlaneacion> = {}): Soli
   }
 }
 
+// Eventos con el contrato canónico (calendarioCanonico.ts): los oficiales son
+// compartidos (sin user_id) y de un calendario de PRUEBA cuya cobertura
+// declara COBERTURA_CICLO; los propios del docente llevan su user_id.
+const PROCEDENCIA_PRUEBA = { tipo: 'prueba_e2e', descripcion: 'Calendario sintético de la suite' }
 function evento(fecha: string, tipo: string, titulo: string, esSep = true): EventoCalendarioCompleto {
-  return { id: randomUUID(), titulo, fecha, tipo, color: '#000', descripcion: titulo, es_sep: esSep }
+  return { id: randomUUID(), titulo, fecha, tipo, color: '#000', descripcion: titulo, es_sep: esSep, ...(esSep ? { user_id: null, procedencia: PROCEDENCIA_PRUEBA } : { user_id: DOCENTE_1.id }) } as EventoCalendarioCompleto
 }
+// Un calendario oficial solo confirma fechas si declara su cobertura.
+const COBERTURA_CICLO = { ...evento('2026-08-03', 'ciclo_escolar', 'Ciclo escolar 2026-2027'), fecha_fin: '2027-07-31' } as EventoCalendarioCompleto
 
 const RPC_GRUPO_BASE = { grado: '4°', grupo: 'B', nivel_educativo: 'primaria', ciclo_escolar: '2026-2027' }
 
@@ -276,14 +284,14 @@ async function main() {
   // 4. Solicitud sin fecha inicial — usa el siguiente día efectivo (con un
   // calendario oficial registrado: sin él, las fechas quedan pendientes, ver 29d)
   {
-    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: [evento('2026-11-16', 'festivo', 'Festivo fuera del periodo')] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: [COBERTURA_CICLO, evento('2026-11-16', 'festivo', 'Festivo fuera del periodo')] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: r } = await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ duracionDias: 5 }))
     verificar(r.fechas.fechaInicioResuelta === HOY, '4. Sin fecha inicial, usa la fecha de referencia (ya es día hábil)')
   }
 
   // 5. Inicio en fin de semana — se mueve y advierte (calendario oficial registrado)
   {
-    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: [evento('2026-11-16', 'festivo', 'Festivo fuera del periodo')] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: [COBERTURA_CICLO, evento('2026-11-16', 'festivo', 'Festivo fuera del periodo')] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: r } = await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ fechaInicio: '2026-08-08', duracionDias: 5 })) // sábado
     verificar(r.fechas.fechaInicioResuelta === '2026-08-10' && r.fechas.advertencias.length > 0, '5. Inicio en sábado se mueve al lunes con advertencia')
   }
@@ -291,7 +299,7 @@ async function main() {
   // 6. Periodo con un día inhábil (festivo oficial SEP)
   {
     const eventos = [evento('2026-08-12', 'festivo', 'Día festivo de prueba')]
-    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: eventos as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: [COBERTURA_CICLO, ...eventos] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: r } = await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ duracionDias: 5 }))
     verificar(r.fechas.fechasExcluidas.some((f) => f.fecha === '2026-08-12' && f.motivo === 'dia_inhabil'), '6. El festivo oficial queda excluido con motivo "dia_inhabil"')
     verificar(r.eventosCalendarioDelPeriodo.some((e) => e.fecha === '2026-08-12'), '6b. El evento excluido aparece en eventosCalendarioDelPeriodo')
@@ -300,7 +308,7 @@ async function main() {
   // 7. Periodo que cruza vacaciones — se extiende para compensar
   {
     const eventos = ['2026-08-17', '2026-08-18', '2026-08-19', '2026-08-20', '2026-08-21'].map((f) => evento(f, 'vacaciones', 'Vacaciones de prueba'))
-    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: eventos as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: [COBERTURA_CICLO, ...eventos] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: r } = await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ duracionDias: 10 }))
     verificar(r.fechas.totalDiasEfectivos === 10 && r.fechas.fechasExcluidas.filter((f) => f.motivo === 'vacaciones').length === 5, '7. Se completan los 10 días efectivos saltando la semana de vacaciones')
   }
@@ -308,7 +316,7 @@ async function main() {
   // 8. Periodo con suspensión
   {
     const eventos = [evento('2026-08-11', 'suspension', 'Suspensión de labores')]
-    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: eventos as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: [COBERTURA_CICLO, ...eventos] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: r } = await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ duracionDias: 5 }))
     verificar(r.fechas.fechasExcluidas.some((f) => f.motivo === 'suspension'), '8. La suspensión queda excluida y registrada')
   }
@@ -316,7 +324,7 @@ async function main() {
   // 9. Ajuste automático de fecha final (consecuencia de 6/7/8, verificado aquí de forma directa)
   {
     const eventos = [evento('2026-08-11', 'festivo', 'Festivo')]
-    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: eventos as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: [COBERTURA_CICLO, ...eventos] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: r } = await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ duracionDias: 5 }))
     verificar(r.fechas.fechaFinResuelta !== '2026-08-14', '9. La fecha final se ajustó automáticamente para compensar el día excluido')
   }
@@ -326,7 +334,7 @@ async function main() {
   //     calendario real, sin persistencia y sin preguntar.
   {
     const eventos = ['2026-08-17', '2026-08-18', '2026-08-19', '2026-08-20', '2026-08-21'].map((f) => evento(f, 'vacaciones', 'Vacaciones de prueba'))
-    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: eventos as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb } = clienteFalso(DOCENTE_1, { calendario_eventos: [COBERTURA_CICLO, ...eventos] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: r } = await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ duracionDias: 5, momentoRelativo: 'después de vacaciones' }))
     // El día siguiente a la última vacación (viernes 21) es sábado 22 —
     // calcularFechasPlaneacion mueve automáticamente al siguiente día
@@ -338,8 +346,9 @@ async function main() {
 
   // 9d. Unidades puras exportadas, probadas directamente
   {
-    const dias = mapearEventosADiasNoLaborables([evento('2026-08-11', 'festivo', 'Festivo'), evento('2026-08-12', 'cte', 'CTE', true), evento('2026-08-13', 'reunión', 'Actividad propia', false)])
-    verificar(dias.length === 2, '9d. mapearEventosADiasNoLaborables solo incluye eventos oficiales SEP con motivo reconocido')
+    const calendario = crearCalendarioCanonico([COBERTURA_CICLO, evento('2026-08-11', 'festivo', 'Festivo'), evento('2026-08-12', 'cte', 'CTE', true), evento('2026-08-13', 'reunión', 'Actividad propia', false)], { nivel: 'primaria', entidad: null, entorno: 'no_production' })
+    const dias = calendario.diasNoLaborables('2026-08-11', '2026-08-13')
+    verificar(dias.length === 2, '9d. El calendario canónico solo excluye eventos oficiales con efecto sin clases (nunca una actividad propia)')
     verificar(dias.some((d) => d.fecha === '2026-08-11' && d.motivo === 'dia_inhabil') && dias.some((d) => d.fecha === '2026-08-12' && d.motivo === 'evento_sin_clases'), '9e. Clasifica correctamente festivo→dia_inhabil y CTE→evento_sin_clases')
 
     const periodos: PeriodoEvaluacion[] = [{ id: 'p1', nombre: 'Primer trimestre', numero_periodo: 1, fecha_inicio: '2026-08-01', fecha_fin: '2026-10-31' }]
@@ -394,7 +403,7 @@ async function main() {
   {
     const eventos = [evento('2026-08-11', 'festivo', 'Festivo')]
     const periodos: PeriodoEvaluacion[] = [{ id: 'periodo-1', nombre: 'Primer trimestre', numero_periodo: 1, fecha_inicio: '2026-08-01', fecha_fin: '2026-10-31' }]
-    const { sb, interno } = clienteFalso(DOCENTE_1, { calendario_eventos: eventos as unknown as Fila[], periodos_evaluacion: periodos as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb, interno } = clienteFalso(DOCENTE_1, { calendario_eventos: [COBERTURA_CICLO, ...eventos] as unknown as Fila[], periodos_evaluacion: periodos as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ duracionSemanas: 2 }))
     await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ fechaInicio: '2026-08-10', fechaFin: '2026-08-21' }))
     verificar(interno.escrituras.length === 0, '14/15/16. Ningún escenario de generación de borrador ejecuta INSERT/UPDATE/DELETE')
@@ -477,7 +486,7 @@ async function main() {
       evento('2026-08-05', 'suspension', 'Suspensión de labores'),
       evento('2026-08-12', 'festivo', 'Día inhábil oficial'),
     ]
-    const { sb, interno } = clienteFalso(DOCENTE_1, { calendario_eventos: eventos as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb, interno } = clienteFalso(DOCENTE_1, { calendario_eventos: [COBERTURA_CICLO, ...eventos] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: r } = await prepararContextoGeneracionPlaneacion(
       sb,
       sesion(),
@@ -487,8 +496,8 @@ async function main() {
     verificar(r.fechas.totalDiasEfectivos === 10 && !r.fechas.conflicto, '25b. Se calculan los 10 días efectivos solicitados sin conflicto (cálculo de fechas correcto)')
     verificar(r.fechas.fechaFinResuelta === '2026-08-18', '25c. La fecha final compensa correctamente la suspensión y el día inhábil intermedios')
     verificar(r.fechas.fechasExcluidas.some((f) => f.motivo === 'suspension') && r.fechas.fechasExcluidas.some((f) => f.motivo === 'dia_inhabil'), '25d. La suspensión y el día inhábil registrados en el calendario real quedan excluidos (consulta automática del calendario)')
-    verificar(r.eventosCalendarioDelPeriodo.some((e) => e.motivo === 'suspension') && r.eventosCalendarioDelPeriodo.some((e) => e.motivo === 'dia_inhabil'), '25e. Ambos quedan reportados en eventosCalendarioDelPeriodo para que el borrador los mencione con honestidad')
-    verificar(!!r.explicacionMomentoRelativo && r.explicacionMomentoRelativo.includes('inicio oficial del ciclo escolar registrado en el calendario') && r.explicacionMomentoRelativo.includes('2026-08-03'), '25f. La explicación honesta indica que se ancló al inicio oficial del ciclo escolar')
+    verificar(r.eventosCalendarioDelPeriodo.some((e) => e.motivo === 'suspensión de labores') && r.eventosCalendarioDelPeriodo.some((e) => e.motivo === 'día festivo'), '25e. Ambos quedan reportados en eventosCalendarioDelPeriodo para que el borrador los mencione con honestidad')
+    verificar(!!r.explicacionMomentoRelativo && r.explicacionMomentoRelativo.includes('inicio del ciclo escolar en el calendario confirmado') && r.explicacionMomentoRelativo.includes('2026-08-03'), '25f. La explicación honesta indica que se ancló al inicio oficial del ciclo escolar')
     verificar(interno.escrituras.length === 0, '25g. Cero escrituras en Supabase durante la generación del contexto (vista previa, nada persistido)')
   }
 
@@ -538,12 +547,12 @@ async function main() {
     verificar(conSesiones.calendarioOficialRegistrado === false && JSON.stringify(conSesiones).includes('"calendarioOficialRegistrado":false'),
       '29c. Sin eventos oficiales en el calendario: se marca para no presentar los días como lectivos confirmados')
     const { paraPrompt: inicioSinEvento } = await prepararContextoGeneracionPlaneacion(sb, sesion(), solicitud({ duracionSemanas: 2, momentoRelativo: 'las primeras dos semanas de clases' }))
-    verificar(inicioSinEvento.programacion === 'pendiente' && inicioSinEvento.fechas.fechaInicioResuelta === null && inicioSinEvento.fechas.totalDiasEfectivos === 10 && !!inicioSinEvento.explicacionMomentoRelativo?.includes('no hay una fecha oficial de inicio de ciclo registrada') && !JSON.stringify(inicioSinEvento).includes('2026-08-01'),
+    verificar(inicioSinEvento.programacion === 'pendiente' && inicioSinEvento.fechas.fechaInicioResuelta === null && inicioSinEvento.fechas.totalDiasEfectivos === 10 && !!inicioSinEvento.explicacionMomentoRelativo?.includes('no hay un calendario escolar confirmado con el inicio del ciclo') && !JSON.stringify(inicioSinEvento).includes('2026-08-01'),
       '29d. Sin inicio oficial ni calendario registrado no se supone ninguna fecha: sesiones numeradas con fechas pendientes, y se explica')
-    const { sb: sbSep } = clienteFalso(DOCENTE_1, { calendario_eventos: [evento('2026-08-03', 'inicio_ciclo', 'Inicio del ciclo escolar'), evento('2026-08-14', 'suspension', 'Suspensión', false)] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
+    const { sb: sbSep } = clienteFalso(DOCENTE_1, { calendario_eventos: [COBERTURA_CICLO, evento('2026-08-03', 'inicio_ciclo', 'Inicio del ciclo escolar'), evento('2026-08-14', 'suspension', 'Suspensión', false)] as unknown as Fila[] }, { contexto_grupo: RPC_GRUPO_BASE })
     const { paraPrompt: conSep } = await prepararContextoGeneracionPlaneacion(sbSep, sesion(), solicitud({ duracionDias: 5 }))
     verificar(conSep.calendarioOficialRegistrado === true && conSep.explicacionDuracion === null, '29e. Con eventos oficiales registrados → calendario oficial disponible; duración en días sin equivalencia')
-    verificar(conSesiones.programacion === 'pendiente' && conSesiones.fechas.diasEfectivos.length === 0 && conSesiones.fechas.advertencias.some((a) => a.startsWith('Fechas pendientes de programación: no hay un calendario escolar confirmado'))
+    verificar(conSesiones.programacion === 'pendiente' && conSesiones.fechas.diasEfectivos.length === 0 && conSesiones.fechas.advertencias.some((a) => a.startsWith('Fechas pendientes de confirmación: no hay un calendario escolar confirmado'))
       && conSep.programacion === 'calendario' && !conSep.fechas.advertencias.some((a) => a.startsWith('Fechas estimadas') || a.startsWith('Fechas pendientes')),
       '29h. Sin calendario oficial, sesiones numeradas con el aviso de fechas PENDIENTES (sin días efectivos); con calendario oficial, el cálculo de siempre sin aviso')
     verificar(!!conSesiones.explicacionDuracion?.startsWith('Supuesto:') && conSesiones.explicacionDuracion.includes('no hay un horario de clases registrado') && t0.includes('presenta esa equivalencia como SUPUESTO') && t0.includes('Preséntalas como "fechas estimadas"'),
@@ -606,13 +615,13 @@ async function main() {
     const ruta = readFileSync(join(__dirname, '..', 'app', 'api', 'chat', 'route.ts'), 'utf-8')
     verificar(ruta.includes("mensajeDocente: esEdicionDocumento ? instruccionDeEdicion(String(mensaje ?? '')) : String(mensaje ?? ''),") && (ruta.match(/prepararContextoGeneracionPlaneacion\(/g) ?? []).length === 1,
       '28j. El Chat pasa la instrucción del docente (también en ediciones) con una sola carga curricular por turno')
-    verificar(ruta.includes('const { paraPrompt: resultadoGeneracion, curricularServidor, cambioProgramacion } = await prepararContextoGeneracionPlaneacion(') && ruta.includes('${JSON.stringify(resultadoGeneracion)}')
+    verificar(ruta.includes('const { paraPrompt: resultadoGeneracion, curricularServidor, cambioProgramacion, programacionServidor } = await prepararContextoGeneracionPlaneacion(') && ruta.includes('${JSON.stringify(resultadoGeneracion)}')
       && !/JSON\.stringify\(curricularServidor|JSON\.stringify\(curricularDelTurno/.test(ruta),
       '28k. Al prompt solo va paraPrompt; los candidatos del servidor nunca se serializan')
     // Rama del borrador normal (la de un ajuste de planeación guardada va antes, con su propio texto final).
     const inicioNormal = ruta.indexOf('const completado = completarBorradorCurricular({\n              textoModelo: textoBorradorAcumulado,')
-    const posterior = ruta.slice(inicioNormal, inicioNormal + 2200)
-    verificar(posterior.includes('curricular: curricularDelTurno,') && posterior.includes('const textoFinalTurno = heredado ?? completado.textoFinal') && posterior.includes('controller.enqueue(encoder.encode(`\\n\\n[[TEXTO_FINAL:${Buffer.from(textoFinalTurno, \'utf-8\').toString(\'base64\')}]]`))') && posterior.includes('textoBorradorAcumulado = completado.textoParaVistaPrevia')
+    const posterior = ruta.slice(inicioNormal, inicioNormal + 2600)
+    verificar(posterior.includes('curricular: curricularDelTurno,') && posterior.includes('const textoFinalTurno = conProgramacion(heredado ?? completado.textoFinal)') && posterior.includes('controller.enqueue(encoder.encode(`\\n\\n[[TEXTO_FINAL:${Buffer.from(textoFinalTurno, \'utf-8\').toString(\'base64\')}]]`))') && posterior.includes('textoBorradorAcumulado = conProgramacion(completado.textoParaVistaPrevia)')
       && inicioNormal > 0 && inicioNormal < ruta.indexOf('const textoCompleto = extraerTextoCompletoBorrador(textoBorradorAcumulado)'),
       '28l. Tras el streaming: texto final normalizado (una sola sección curricular) para el Chat y las vistas previas')
     const t = INSTRUCCIONES_PLANEACION_GENERAR

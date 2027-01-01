@@ -509,7 +509,10 @@ export async function cargarCandidatosCurricularesGrupo(sb: SupabaseClient, grup
 // ============================================================
 
 export type ItemCerradoPlaneacion = { campoFormativo: string | null; texto: string; pda: string[] }
-export type ItemCatalogoPlaneacion = { texto: string }
+// pda: los PDA (texto completo) de los contenidos más relacionados con el
+// tema, dentro de PRESUPUESTO_CARACTERES_PDA, para que la MISMA generación
+// elija los pertinentes; en los demás, ausente.
+export type ItemCatalogoPlaneacion = { texto: string; pda?: string[] }
 export type GrupoCatalogoPlaneacion = { campoFormativo: string; contenidos: ItemCatalogoPlaneacion[] }
 
 // Texto que el docente reconocería como "el contenido":
@@ -529,6 +532,7 @@ export function construirItemsCerrados(candidatos: CandidatoCurricularPlaneacion
 // recorta de forma determinista (primero lo más relacionado con el tema,
 // luego campo y texto) y se marca como recortado.
 export const PRESUPUESTO_CARACTERES_CATALOGO = 12_000
+export const PRESUPUESTO_CARACTERES_PDA = 6_000
 const CAMPO_SIN_NOMBRE = 'Contenidos propios del Programa Analítico'
 
 export function construirCatalogoPorCampo(candidatos: CandidatoCurricularPlaneacion[], tema: string | null, presupuesto = PRESUPUESTO_CARACTERES_CATALOGO): { catalogo: GrupoCatalogoPlaneacion[]; incluidos: CandidatoCurricularPlaneacion[]; recortado: boolean } {
@@ -548,10 +552,20 @@ export function construirCatalogoPorCampo(candidatos: CandidatoCurricularPlaneac
     incluidos.push(c)
   }
 
+  // PDA de los contenidos en el mismo orden de relación con el tema, mientras
+  // quepan en su presupuesto (nunca partidos: el texto completo o nada).
+  const conPda = new Set<string>()
+  let usadosPda = 0
+  for (const c of incluidos) {
+    const costo = c.pda.reduce((n, p) => n + p.texto.length + 6, 0)
+    if (!c.pda.length || usadosPda + costo > PRESUPUESTO_CARACTERES_PDA) continue
+    usadosPda += costo
+    conPda.add(c.id)
+  }
   const porCampo = new Map<string, ItemCatalogoPlaneacion[]>()
   for (const c of [...incluidos].sort((a, b) => campoDe(a).localeCompare(campoDe(b), 'es') || textoEfectivoCandidato(a).localeCompare(textoEfectivoCandidato(b), 'es'))) {
     const lista = porCampo.get(campoDe(c)) ?? []
-    lista.push({ texto: textoEfectivoCandidato(c) })
+    lista.push({ texto: textoEfectivoCandidato(c), ...(conPda.has(c.id) ? { pda: c.pda.map((p) => p.texto) } : {}) })
     porCampo.set(campoDe(c), lista)
   }
   return { catalogo: [...porCampo].map(([campoFormativo, contenidos]) => ({ campoFormativo, contenidos })), incluidos, recortado: incluidos.length < candidatos.length }

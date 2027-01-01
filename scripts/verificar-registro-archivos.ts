@@ -183,7 +183,8 @@ async function main() {
   const herramientas = readFileSync('lib/documentGen/herramientas.ts', 'utf8')
   const llamadas = [...ruta.matchAll(/ejecutarHerramientaDocumento\(/g)].length
   const importaRegistro = [...ruta.matchAll(/^import \{([^}]*)\} from '@\/lib\/documentGen\/registroArchivos'/gm)].map((m) => m[1].trim())
-  verificar(llamadas === 4 && !/registro:/.test(ruta) && // Del registro solo se reutilizan enlacesArchivoPropio y el cliente de servidor de Storage (ninguna señal de registro).
+  // 5 llamadas: la 5.ª son los formatos extra del CASO 3 (regla 32), registrados igual (conservar).
+  verificar(llamadas === 5 && !/registro:/.test(ruta) && // Del registro solo se reutilizan enlacesArchivoPropio y el cliente de servidor de Storage (ninguna señal de registro).
   JSON.stringify([...importaRegistro].sort()) === JSON.stringify(['clienteServidorArchivos', 'enlacesArchivoPropio']), '6a. Ningún flujo envía señal de efímero: conversión, documento nuevo, entrega del referente y lista se registran como conservar (del registro solo se reutiliza enlacesArchivoPropio)')
   verificar([...ruta.matchAll(/ejecutarHerramientaDocumento\([^\n]*/g)].every((m) => !/registro|efimero/.test(m[0])), '6b. Ninguna llamada de /api/chat a ejecutarHerramientaDocumento declara clase: generación y conversión intactas (conservar)')
   verificar(execSync('git diff --name-only -- lib/planeacion lib/seguimiento lib/calendario app/api/proyectos-seguimiento app/api/upload-documento', { encoding: 'utf8' }).trim() === '', '6c. Generadores académicos y otros puntos de subida sin cambios (planeación, hojas, calendario, documentos institucionales)')

@@ -153,7 +153,7 @@ async function main() {
   const t = ruta.indexOf('const tipoReferente = decideNivel0 && referente')
   verificar(i > 0 && i < t && ruta.slice(t, t + 200).includes("resueltaComoPlaneacion(identidadReferente) ? 'guardada'"), '7a. El tipo de referente sale primero de la identidad canónica')
   verificar(ruta.slice(i, t).includes('mensajeIdentidadNoModificable(identidadReferente)') && ruta.slice(i, t).includes("intencion_principal === 'editar_documento_activo'"), '7b. Una identidad no resoluble con certeza nunca se modifica como documento genérico')
-  verificar(ruta.includes('resolucion = await ajusteDesdeConsultada(supabaseUser, sesion.grupo_activo_id, conversacionAjuste, identidadReferente.planeacionId, instruccion)') && ruta.includes('versionId: identidadReferente.versionId'), '7c. Ajuste por el flujo existente de planeaciones (borrador hasta aprobar) y entrega de Word/PDF de esa versión')
+  verificar(ruta.includes('resolucion = await ajusteDesdeConsultada(supabaseUser, sesion.grupo_activo_id, conversacionAjuste, identidadReferente.planeacionId, instruccion)') && ruta.includes('archivosDeVersion(identidadReferente.versionId, formatos)'), '7c. Ajuste por el flujo existente de planeaciones (borrador hasta aprobar) y entrega de Word/PDF de esa versión')
   verificar(ruta.includes("vinculoDeVersionPublicada(supabaseUser, userId, p.id, p.version, contenidoDefinitivo, 'aprobacion')") && ruta.includes('diferirPlaneacionVersionAlTurno(vinculo)') && ruta.includes('guardarReferenciaPlaneacion(supabaseUser, conversacionAprobacion'), '7d. La aprobación vincula su documento con la versión canónica y fija el contexto de la conversación')
 
   console.log('\n== 8. Después de publicar la versión 2')

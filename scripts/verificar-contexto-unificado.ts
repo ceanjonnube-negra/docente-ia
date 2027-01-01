@@ -187,7 +187,9 @@ let fallaLinaje = false
     const sesion = { docente_id: USUARIO, institucion_id: null, ciclo_escolar_id: null, grupo_activo_id: GRUPO, fecha_actual: '2026-12-29', alumnos_del_grupo_activo: [] } as never
     const base = { tema: 'agua', fechaInicio: null, fechaFin: null, duracionDias: null, duracionSemanas: null, momentoRelativo: null }
     const delDocente = await prepararContextoGeneracionPlaneacion(sbFalso([]), sesion, { ...base, heredado: { fechaInicio: '2027-01-11', fechaFin: '2027-01-15', duracionDias: 5, fechasDelDocente: true } })
-    const oficial = [{ fecha: '2026-11-16', tipo: 'festivo', es_sep: true, titulo: 'Festivo' }]
+    // Calendario CONFIRMADO (calendarioCanonico.ts): cobertura declarada y eventos de la misma procedencia.
+    const procedencia = { tipo: 'prueba_e2e', descripcion: 'Calendario sintético de la suite' }
+    const oficial = [{ fecha: '2026-08-31', fecha_fin: '2027-07-15', tipo: 'ciclo_escolar', es_sep: true, user_id: null, procedencia, titulo: 'Ciclo escolar' }, { fecha: '2026-11-16', tipo: 'festivo', es_sep: true, user_id: null, procedencia, titulo: 'Festivo' }]
     const conCalendario = await prepararContextoGeneracionPlaneacion(sbFalso(oficial), sesion, { ...base, heredado: { fechaInicio: '2027-01-11', fechaFin: '2027-01-15', duracionDias: 5, fechasDelDocente: false } })
     const inconsistente = await prepararContextoGeneracionPlaneacion(sbFalso(oficial), sesion, { ...base, heredado: { fechaInicio: '2027-01-11', fechaFin: '2027-01-12', duracionDias: 5, fechasDelDocente: false } })
     const estimadas = await prepararContextoGeneracionPlaneacion(sbFalso([]), sesion, { ...base, heredado: { fechaInicio: '2027-01-11', fechaFin: '2027-01-15', duracionDias: 5, fechasDelDocente: false } })

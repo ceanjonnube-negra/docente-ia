@@ -23,11 +23,21 @@ import type { CandidatoCurricularPlaneacion, EstadoVerificacionCurricular, Fuent
 import { ETIQUETA_INICIO_BLOQUE } from './extraerBorrador'
 import { renglonesDeCotejo, type CotejoCurricular } from './cotejoCurricular'
 
+// Comparación sin acentos, mayúsculas ni puntuación (módulo sin dependencias de servidor).
+const normalizarTexto = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim()
+
 export type IdentidadCurricularVisible = {
   fuente: FuenteCurricular | null
   estadoVerificacion: Exclude<EstadoVerificacionCurricular, 'local_del_docente'> | null
+  // Texto de cada contenido tal como se guarda en el resumen (la adaptación
+  // del Programa Analítico si la hay; si no, el título del catálogo).
   contenidos: string[]
+  // PDA SELECCIONADOS para esta planeación (texto canónico completo).
   pda: string[]
+  // Cada contenido del catálogo con su título oficial y, aparte, la adaptación
+  // del Programa Analítico del grupo (lo que se coteja es solo el título).
+  // Ausente en identidades históricas (no se reconstruye).
+  catalogo?: { titulo: string; adaptacion: string | null }[]
   contenidosLocales: string[]
   delDocente: ReferenciaDocente[]
   // Contenidos o PDA sin respaldo en el catálogo ni del docente: se
@@ -87,6 +97,7 @@ export function construirIdentidadCurricularVisible(
 ): IdentidadCurricularVisible | null {
   const contenidos: string[] = []
   const pda: string[] = []
+  const catalogo: { titulo: string; adaptacion: string | null }[] = []
   const contenidosLocales: string[] = []
   const vistosContenido = new Set<string>()
   const vistosPda = new Set<string>()
@@ -97,7 +108,12 @@ export function construirIdentidadCurricularVisible(
       agregarUnico(contenidosLocales, vistosLocal, c.textoLocal)
       continue
     }
+    const antes = contenidos.length
     agregarUnico(contenidos, vistosContenido, c.decision === 'contextualizado' ? c.textoContextualizado ?? c.tituloContenido : c.tituloContenido)
+    if (contenidos.length > antes && c.tituloContenido) {
+      const adaptacion = c.decision === 'contextualizado' && c.textoContextualizado && normalizarTexto(c.textoContextualizado) !== normalizarTexto(c.tituloContenido) ? c.textoContextualizado : null
+      catalogo.push({ titulo: c.tituloContenido, adaptacion })
+    }
     for (const p of c.pda) agregarUnico(pda, vistosPda, p.texto)
   }
 
@@ -117,6 +133,7 @@ export function construirIdentidadCurricularVisible(
     estadoVerificacion,
     contenidos,
     pda,
+    ...(catalogo.length ? { catalogo } : {}),
     contenidosLocales,
     delDocente,
     propuestas,
@@ -128,7 +145,12 @@ export function construirIdentidadCurricularVisible(
 // sección termina en la primera línea vacía). Sin candidatos validados
 // pero con referencias del docente, lo indicado por el docente se muestra
 // sin atribuirlo a ningún programa.
+// Etiqueta vigente de los PDA elegidos; la anterior se sigue leyendo en
+// borradores históricos (PDA de referencia).
+export const ETIQUETA_PDA_SELECCIONADOS = 'PDA seleccionados:'
 export const ETIQUETA_PDA_DE_REFERENCIA = 'PDA de referencia:'
+export const ETIQUETA_CONTENIDOS_CATALOGO = 'Contenidos del catálogo curricular:'
+export const ETIQUETA_ADAPTACION_ANALITICO = 'Adaptación del Programa Analítico del grupo:'
 
 export function renderizarBloqueIdentidadCurricularVisible(identidad: IdentidadCurricularVisible): string {
   const lineas = [ENCABEZADO_IDENTIDAD_VISIBLE]
@@ -137,8 +159,15 @@ export function renderizarBloqueIdentidadCurricularVisible(identidad: IdentidadC
   }
   const hayReferencia = identidad.contenidos.length > 0 || identidad.pda.length > 0 || identidad.contenidosLocales.length > 0
   if (hayReferencia) lineas.push(`Fuente: ${rotuloFuenteCurricular(identidad.fuente, identidad.estadoVerificacion)}`)
-  grupo('Contenidos de referencia:', identidad.contenidos)
-  grupo(ETIQUETA_PDA_DE_REFERENCIA, identidad.pda)
+  // Catálogo (lo cotejable) y, aparte, la adaptación del Programa Analítico;
+  // una identidad histórica sin esa distinción se presenta como siempre.
+  if (identidad.catalogo?.length) {
+    grupo(ETIQUETA_CONTENIDOS_CATALOGO, identidad.catalogo.map((c) => c.titulo))
+    grupo(ETIQUETA_ADAPTACION_ANALITICO, identidad.catalogo.flatMap((c) => (c.adaptacion ? [c.adaptacion] : [])))
+  } else grupo('Contenidos de referencia:', identidad.contenidos)
+  grupo(identidad.catalogo ? ETIQUETA_PDA_SELECCIONADOS : ETIQUETA_PDA_DE_REFERENCIA, identidad.pda)
+  // Contenido del catálogo sin ningún PDA elegido: se dice, nunca se completa con todos.
+  if (identidad.catalogo?.length && !identidad.pda.length) lineas.push('PDA: pendientes de selección para esta planeación.')
   grupo('Contenidos propios del Programa Analítico:', identidad.contenidosLocales)
   grupo('Contenidos indicados por el docente:', identidad.delDocente.filter((r) => r.tipo === 'contenido').map((r) => r.texto))
   grupo('PDA indicados por el docente:', identidad.delDocente.filter((r) => r.tipo === 'pda').map((r) => r.texto))
@@ -148,7 +177,11 @@ export function renderizarBloqueIdentidadCurricularVisible(identidad: IdentidadC
   grupo('Contenidos propuestos:', contenidosPropuestos)
   grupo('PDA propuestos:', pdaPropuestos)
   // Comprobación documental (distinta del estado administrativo de «Fuente:»).
-  if (identidad.cotejo && (identidad.contenidos.length > 0 || identidad.pda.length > 0)) lineas.push(...renglonesDeCotejo(identidad.cotejo))
+  if (identidad.cotejo && (identidad.contenidos.length > 0 || identidad.pda.length > 0)) {
+    // El cotejo es del texto del catálogo: la adaptación nunca se presenta como respaldada.
+    const conAdaptacion = identidad.catalogo?.some((c) => c.adaptacion)
+    lineas.push(...renglonesDeCotejo(identidad.cotejo).map((l) => (conAdaptacion && l.startsWith('El cotejo comprueba solo') ? 'El cotejo comprueba solo el texto del catálogo y de los PDA; no la adaptación del Programa Analítico ni las demás afirmaciones de la planeación.' : l)))
+  }
   return lineas.join('\n')
 }
 
