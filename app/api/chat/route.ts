@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import Anthropic from '@anthropic-ai/sdk'
 import { createClient } from '@supabase/supabase-js'
-import { clasificacionEdicionPendiente, clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaCanonica, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico, RESPUESTA_SERVICIO_NO_DISPONIBLE, formatosDelResultado, type ClasificacionNivel0, type PerfilContenido } from '@/lib/clasificadorNivel0'
+import { clasificacionEdicionPendiente, clasificacionAjustePlaneacion, clasificacionAprobarPlaneacion, clasificacionConsultaCanonica, clasificacionConsultaPlaneacion, clasificacionContinuacionAcademica, clasificacionPreguntaPlaneacion, clasificarNivel0, respuestaAnteFalloTecnico, RESPUESTA_SERVICIO_NO_DISPONIBLE, formatosDelResultado, formatosPedidos, MAX_RESPUESTAS_REFERENTE, type ClasificacionNivel0, type PerfilContenido } from '@/lib/clasificadorNivel0'
 import { aprobarAjusteSiCorresponde, avisoAjustePublicado, cicloDelAjuste, mensajeAjusteObsoleto, ordenAprobarDesdeEdicion, seleccionCurricularCambio } from '@/lib/planeacion/aprobarAjuste'
 import { ajusteDesdeConsultada, anotarFormatoPendiente, decidirEdicionGuardada, guardarReferenciaPlaneacion, resolverAjustePendiente, resolverVersionPedida, type ResolucionAjuste } from '@/lib/planeacion/consultaPlaneaciones'
 import { ajustePublicable, anotarFormatoDelAjuste, baseDeVersion, estructuraDesdeResumen, referenciaDesdeDerivado, sinPeticionDeFormato, soloPideFormato, type AjusteRegistrado, type FormatoAjuste, type ReferenciaAjuste } from '@/lib/planeacion/modificarPlaneacion'
@@ -80,7 +80,7 @@ import type { VersionSolicitada } from '@/lib/planeacion/detectarConsultaPlaneac
 import { clasificarErrorProveedor, debeReintentarProveedor, detalleErrorProveedor, esperarCancelable, lineaDetalleError, type CategoriaErrorIA } from '@/lib/ia/erroresProveedor'
 import { BLOQUE_CALIDAD_VERIFICABLE, conteoPorCriterio } from '@/lib/verificacion/criterios'
 import { instruccionComplementoOficial, lineaPoliticaFuentes, pideFuentesNuevas, politicaDeRecuperacion, requiereVigencia, solicitaFuentesOficiales, suficienciaDelAcervo } from '@/lib/acervo/politicaFuentes'
-import { agruparClavesDelExamen, documentoRepresentado, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, acotadaPorNivel0, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente, lectorDeNodos } from '@/lib/chat/referenteDocumento'
+import { agruparClavesDelExamen, documentoRepresentado, pideClavesIntercaladas, archivosDerivadosCanonicos, compactarHistorialConReferente, historialParaGeneracion, contenidoConservado, conservacionExplicita, conservacionSolicitada, reactivosConservados, describirDocumento, actualizarReferenciasDelAnexo, diagnosticoDeAnexo, restaurarConservados, ensamblarAnexo, leerReferente, puntajeDelAnexo, separarAnexo, reactivosDelMensaje, aplicarContenidoDelDocente, acotadaPorNivel0, modificacionesDelMensaje, modificacionesDeNivel0, modificacionesPresentes, contieneValor, type ValorPorVerificar, type LecturaModificaciones, causaFormatoAnexo, normalizarAnexo, solicitudDeAnexo, validarAnexo, type PlanAnexo, referentePermiteEditar, resultadoEdicionReferente, temaDelDocumento, validarReferente, lectorDeNodos, respuestasAnterioresCanonicas } from '@/lib/chat/referenteDocumento'
 import { alumnoEnPantallaDelGrupo } from '@/lib/seguimiento/consultaHistorial'
 import { LIMITES_INTEGRAL, cantidadDeElementos, lineasTrazaIntegral, ensamblarEdicion, textoDeVista, nombreNaturalDeUnidad, opcionPendienteDeAlcance, resolverReferencia, resumenDeElementos, type Unidad, estadoDeRevision, lineaAlcance, lineaEdicion, lineaRevisionSemantica, residualesDeEdicion, mapaDelDocumento, revisionSemanticaLocalizada, type Aspecto, type CambioSolicitado, type ModificacionDocente, type ResultadoRevisionSemantica, totalDeAmpliacion, lineaPuntajeDeAmpliacion, dependenciasDePuntaje, puntajeDeMaterialNuevo, mensajeDeDecision, planificarEdicion, separarZonas, zonasParaPrompt, type PlanEdicion } from '@/lib/chat/edicionParcial'
 import { atenderDocumentoAcademico, consultaAlcancesCanonicos, continuacionDeAclaracion, esIntencionAcademica, identidadDeAclaracion, referentesDeConversacion, resolverAjusteAcademico, resolverSolicitudAcademica, type IntencionAcademica } from '@/lib/asistente/documentoAcademicoChat'
@@ -280,6 +280,10 @@ function mensajeVersionNoIdentificada(operacion: 'modificar' | 'convertir' | 'us
 // Una restauración solo existe guardada con el mensaje de un turno duradero.
 const MENSAJE_RESTAURACION_NO_DURADERA = 'No pude dejar registrada la restauración en este momento, así que no cambié el documento actual. Intenta de nuevo.'
 const MENSAJE_REFERENTE_NO_VERIFICADO = 'No pude verificar ese documento en este momento, así que no lo modifiqué. Intenta de nuevo en unos segundos.'
+// Regla 34 de Nivel0: el docente pidió una respuesta anterior como archivo,
+// pero no se sabe con seguridad cuál (misma aclaración conversacional que
+// MENSAJE_EDICION_AMBIGUA: nada se genera hasta que lo precise).
+const MENSAJE_RESPUESTA_AMBIGUA = 'No tengo claro cuál de mis respuestas anteriores quieres como archivo, así que no generé ninguno. Dime cuál (por ejemplo, «la organización de enero en Word») y te la preparo tal como está.'
 const MENSAJE_EDICION_SIN_DOCUMENTO = 'No encuentro el contenido de ese documento en esta conversación, así que no lo modifiqué ni generé un archivo con una versión anterior. Pégame el texto o pídeme generarlo de nuevo y aplico el cambio.'
 
 // Tiempo máximo que se espera la respuesta de Anthropic antes de darla
@@ -841,6 +845,13 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // un turno duradero: solo con un referente válido (con copia canónica que
   // completar_turno_chat pueda comprobar); el cliente sigue reconciliando.
   let estadoReferenteDecidido: Awaited<typeof estadoReferentePromise> = null
+  // RESPUESTAS ANTERIORES del asistente como referente (regla 34 de Nivel0):
+  // sin documento activo, las más recientes de la conversación propia, con su
+  // texto canónico del servidor (turnos_chat), en paralelo. Nivel0 solo recibe
+  // su descriptor y decide si el docente pide alguna como archivo.
+  const respuestasAnterioresPromise = !referente && supabaseUser && conversacionIdSolicitada && !esEdicionDocumento && !finalizarArchivo && !formatoEntrega
+    ? (async () => respuestasAnterioresCanonicas(supabaseUser, await conversacionPropia(), MAX_RESPUESTAS_REFERENTE))()
+    : Promise.resolve([] as Awaited<ReturnType<typeof respuestasAnterioresCanonicas>>)
   const vincularResultado = (vinculo: VinculoDocumental) => {
     if (estadoReferenteDecidido === 'valido') diferirVinculoAlTurno(typeof conversacionId === 'string' ? conversacionId : null, vinculo)
   }
@@ -1029,8 +1040,12 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
       // el CASO 3 aplica el cambio sobre ESE texto y entrega el archivo.
       mensajeConDocumento = construirPromptEdicion(contenido.texto, mensaje || '')
     }
-    const documentoTexto = contenido.fuente === 'cliente' || contenido.fuente === 'historial' ? contenido.texto : ''
-    const fuenteContenido = contenido.fuente
+    // Una respuesta anterior de la conversación propia la elige Nivel0 (regla
+    // 34) y se convierte con su texto canónico del servidor, nunca con la copia
+    // del historial que envía el cliente.
+    const historialPorNivel0 = contenido.fuente === 'historial' && (await respuestasAnterioresPromise).length > 0
+    const documentoTexto = contenido.fuente === 'cliente' || (contenido.fuente === 'historial' && !historialPorNivel0) ? contenido.texto : ''
+    const fuenteContenido = historialPorNivel0 ? 'respuesta-anterior (Nivel0)' : contenido.fuente
 
     // ETAPA 1 (detección de la intención): ya se resolvió arriba —
     // tipoHerramientaSolicitado. ETAPA 2 (obtención del contenido): el
@@ -2128,6 +2143,10 @@ ${partes.claves}` : partes.reactivos
   // Formato de archivo del turno: el pedido por la interfaz o, con referente,
   // el que decida Nivel0 para el resultado de una edición (CASO 3).
   let tipoHerramientaEfectivo = tipoHerramientaSolicitado
+  // El archivo de un documento nuevo lo decidió Nivel0 (formatos_documento,
+  // regla 29): la entrega del CASO 3 ya no depende del título que elija el
+  // modelo, solo de la integridad de lo redactado (esDocumentoNuevoEntregable).
+  let archivoDecididoPorNivel0 = false
   // Corrección funcional de C-005 — vista previa descargable de la
   // hoja de evaluación mientras el borrador de planeación TODAVÍA NO
   // se aprueba. Declarado aquí (antes del try del clasificador) para
@@ -2457,7 +2476,7 @@ ${partes.claves}` : partes.reactivos
               ? clasificacionContinuacionAcademica(identidadContinuacion)
               : consultaCanonica
                 ? clasificacionConsultaCanonica(consultaCanonica)
-                : await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), medirCliente(client, telemetriaUso, 'clasificacion'), cancelacion.señal, referente ? describirDocumento(referente.texto) : ajusteCandidato ? describirDocumento(ajusteCandidato.base.contenido) : undefined, candidatoMencionado ? describirDocumento(candidatoMencionado.texto) : undefined)
+                : await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), medirCliente(client, telemetriaUso, 'clasificacion'), cancelacion.señal, referente ? describirDocumento(referente.texto) : ajusteCandidato ? describirDocumento(ajusteCandidato.base.contenido) : undefined, candidatoMencionado ? describirDocumento(candidatoMencionado.texto) : undefined, referente || ajusteCandidato ? [] : (await respuestasAnterioresPromise).map((r) => describirDocumento(r.texto)))
       // RESOLUCIÓN CONTEXTUAL del referente (documento activo autorizado):
       // Nivel0 ya decidió la relación (regla 24, con la prioridad de la regla
       // 4); el servidor elige el EJECUTOR especializado del tipo de documento.
@@ -3096,13 +3115,40 @@ ${partes.claves}` : partes.reactivos
       // detector que sin documento activo (con referente estaba apagado para
       // que ninguna palabra convirtiera el documento activo).
       if (referente && (clasificacion.relacion_documento_activo === 'nuevo' || clasificacion.relacion_documento_activo === 'deriva') && !tipoHerramientaEfectivo) {
-        tipoHerramientaEfectivo = tipoArchivoSolicitado({ mensaje: mensaje || '', esEdicionDocumento: false, formatoEntrega: null, finalizarArchivo: null })
+        const deNivel0 = formatosPedidos(clasificacion)[0] ?? null
+        archivoDecididoPorNivel0 = !!deNivel0
+        tipoHerramientaEfectivo = deNivel0 ?? tipoArchivoSolicitado({ mensaje: mensaje || '', esEdicionDocumento: false, formatoEntrega: null, finalizarArchivo: null })
         console.log(`[REFERENTE] material nuevo con documento activo · formato=${tipoHerramientaEfectivo ?? 'vista_previa'}`)
       }
       // Nivel0 decidió ENTREGAR o CONVERTIR el documento tal como está: el
       // archivo sale de su contenido canónico, sin el modelo grande y sin
       // versión nueva (archivo derivado, [[DERIVADO_DE]]). Un archivo ya
       // generado de esta versión se reutiliza (se vuelve a firmar).
+      // Regla 34: sin documento activo, Nivel0 eligió una RESPUESTA anterior
+      // para entregarla como archivo tal como está. Su texto es el canónico del
+      // servidor (turnos_chat de la conversación propia), revalidado contra su
+      // copia con la misma validación del documento activo; la respuesta
+      // original no se toca. Sin saber cuál, se pregunta (nada se genera).
+      if (clasificacion.intencion_principal === 'entregar_documento_activo' && !referente && clasificacion.respuesta_previa && !clasificacion.documento_referido && !ajusteCandidato && !planeacionNombrada && supabaseUser) {
+        const respuestas = await respuestasAnterioresPromise
+        if (clasificacion.respuesta_previa === 'ambigua') {
+          console.log(`[REFERENTE] respuesta anterior ambigua (candidatas=${respuestas.length}) — se pide precisarla`)
+          return respuestaTexto(MENSAJE_RESPUESTA_AMBIGUA)
+        }
+        const elegida = respuestas[clasificacion.respuesta_previa - 1]
+        if (!elegida) return respuestaTexto(MENSAJE_EDICION_SIN_DOCUMENTO)
+        referente = elegida
+        fuentesDelReferente.length = 0
+        residualesDelReferente.length = 0
+        procedenciaDelReferente.fuentes = []
+        procedenciaDelReferente.calidad = null
+        procedenciaDelReferente.documento = null
+        procedenciaDelReferente.planeacionVersion = undefined
+        identidadReferentePromise = null
+        estadoReferenteDecidido = null
+        estadoReferentePromise = validarReferente(supabaseUser, conversacionIdSolicitada, await conversacionPropia(), elegida, fuentesDelReferente, residualesDelReferente, procedenciaDelReferente, { respuestaTextual: true })
+        console.log(`[REFERENTE] respuesta anterior ${clasificacion.respuesta_previa} de ${respuestas.length} como referente de la entrega · formatos=${formatosPedidos(clasificacion).join('+') || '-'}`)
+      }
       if (clasificacion.intencion_principal === 'entregar_documento_activo' && referente) {
         const estado = await estadoReferentePromise
         estadoReferenteDecidido = estado
@@ -3114,7 +3160,7 @@ ${partes.claves}` : partes.reactivos
         const derivados = estado === 'valido' ? await archivosDerivadosCanonicos(supabaseUser, await conversacionPropia(), referente.id) : []
         const formato = clasificacion.formato_documento_activo ?? derivados[0]?.tipo ?? 'word'
         // Todos los formatos pedidos (regla 32), del MISMO contenido canónico.
-        const formatosEntrega = formatosDelResultado(clasificacion).length ? formatosDelResultado(clasificacion) : [formato]
+        const formatosEntrega = formatosPedidos(clasificacion).length ? formatosPedidos(clasificacion) : [formato]
         if (!referentePermiteEditar(estado)) {
           console.log(`[REFERENTE] entrega decidida por Nivel0 · referente=${estado} — no se entrega`)
           return respuestaTexto(estado === 'invalido' ? MENSAJE_EDICION_SIN_DOCUMENTO : MENSAJE_REFERENTE_NO_VERIFICADO)
@@ -3215,11 +3261,22 @@ ${partes.claves}` : partes.reactivos
       if (requiereConsultaOficial) {
         console.log(`[CONSULTA_OFICIAL] activada — intencion=${clasificacion.intencion_principal}`)
       }
+      // Documento NUEVO sin documento activo: los formatos que decidió Nivel0
+      // (regla 29) prevalecen sobre la detección de palabras, que solo queda
+      // como respaldo cuando Nivel0 no nombró ninguno.
+      if (!referente && !esEdicionDocumento && !clasificacion.fallo_tecnico && clasificacion.intencion_principal === 'conversacion_general') {
+        const deNivel0 = formatosPedidos(clasificacion)[0] ?? null
+        if (deNivel0) {
+          if (deNivel0 !== tipoHerramientaEfectivo) console.log(`[PIPELINE] formato del documento nuevo decidido por Nivel0: ${deNivel0} (detección léxica: ${tipoHerramientaEfectivo ?? 'ninguno'})`)
+          tipoHerramientaEfectivo = deNivel0
+          archivoDecididoPorNivel0 = true
+        }
+      }
       // Nivel0 complementa la detección léxica de archivo: una evidencia solo
       // implícita (sin formato de destino, creación ni entrega) no convierte
       // en documento una consulta oficial o normativa que Nivel0 identificó
       // como conversación. Una solicitud clara siempre se conserva.
-      if (tipoHerramientaEfectivo && !esEdicionDocumento && !edicionDelReferente && clasificacion.intencion_principal === 'conversacion_general'
+      if (tipoHerramientaEfectivo && !archivoDecididoPorNivel0 && !esEdicionDocumento && !edicionDelReferente && clasificacion.intencion_principal === 'conversacion_general'
         && (requiereConsultaOficial || clasificacion.consulta_normativa === true) && evidenciaSolicitudArchivo(String(mensaje ?? '')) === 'implicita') {
         console.log(`[PIPELINE ${ETIQUETA_MODULO[tipoHerramientaEfectivo]}:deteccion] evidencia implícita y Nivel0 conversacional (consulta oficial) — sin archivo`)
         tipoHerramientaEfectivo = null
@@ -4066,7 +4123,7 @@ ${partes.claves}` : partes.reactivos
       // El turno continúa hacia una elaboración: sus solicitudes adicionales se
       // resuelven aquí (una vez) y sus formatos extra salen del MISMO resultado.
       if (hayAdicionales()) adicionalesGenerativos = resolverAdicionalesDelTurno()
-      formatosAdicionalesDelTurno = tipoHerramientaEfectivo ? formatosDelResultado(clasificacion).filter((f) => f !== tipoHerramientaEfectivo) : []
+      formatosAdicionalesDelTurno = tipoHerramientaEfectivo ? formatosPedidos(clasificacion).filter((f) => f !== tipoHerramientaEfectivo) : []
       cambiaPropositoDelTurno = clasificacion.cambia_proposito === true
     } catch (e) {
       // Cancelación: no se continúa con el flujo normal (ver atenderChat).
@@ -4409,7 +4466,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // redactado un documento completo: el modelo terminó su respuesta
         // (stop_reason 'end_turn', no cortada por max_tokens ni rechazada) y
         // tiene estructura de documento. En los demás casos, la regla de siempre.
-        const documentoNuevoConfirmado = !esEdicionDocumento && esDocumentoNuevoConFormatoExplicito(mensaje || '')
+        const documentoNuevoConfirmado = !esEdicionDocumento && (archivoDecididoPorNivel0 || esDocumentoNuevoConFormatoExplicito(mensaje || ''))
         const esDocumento = parcialCaso3 ? true : documentoNuevoConfirmado
           ? esDocumentoNuevoEntregable(texto, respuestaCompleta.stop_reason)
           : esDocumentoFormal(texto)

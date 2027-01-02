@@ -28,7 +28,7 @@ import { leerResiduales, type Residual } from '../verificacion/advertencia'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { LeerNodoDocumental, NodoDocumental } from '../planeacion/identidadDocumentoPlaneacion'
 import { formas, terminosDeConsulta } from '../acervo/recuperar'
-import { esDocumentoAcademicoReservado, esDocumentoFormal, LIMITE_CARACTERES_DOCUMENTO, marcaLiteral } from '../asistente/documentos'
+import { esAvisoTecnicoDeArchivo, esDocumentoAcademicoReservado, esDocumentoFormal, LIMITE_CARACTERES_DOCUMENTO, marcaLiteral } from '../asistente/documentos'
 import { tipoArtefactoLectura } from '../asistente/lecturaVoz'
 import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } from '../planeacion/extraerBorrador'
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
@@ -64,6 +64,31 @@ export function leerReferente(valor: unknown): ReferenteDocumento | null {
   if (typeof id !== 'string' || !ID_MENSAJE.test(id)) return null
   if (typeof texto !== 'string' || !texto.trim() || texto.length > LIMITE_CARACTERES_DOCUMENTO) return null
   return { id, texto }
+}
+
+// RESPUESTAS ANTERIORES del asistente como referente (regla 34 de Nivel0):
+// las más recientes de la conversación propia, leídas de turnos_chat (solo
+// la escribe el servidor; RLS = pertenencia), nunca del historial del
+// cliente. Solo respuestas de texto completadas: sin archivos, sin error ni
+// aviso técnico. Su id es el del mensaje del asistente (sin la conversación).
+export async function respuestasAnterioresCanonicas(sb: SupabaseClient, conversacionPropia: string | null, limite: number): Promise<ReferenteDocumento[]> {
+  if (!conversacionPropia || limite <= 0) return []
+  try {
+    const { data, error } = await sb.from('turnos_chat').select('mensaje_asistente_id, texto_final, archivos, codigo_error').eq('conversacion_id', conversacionPropia).eq('estado', 'completed').order('creado_en', { ascending: false }).limit(limite + 2)
+    if (error || !Array.isArray(data)) return []
+    const prefijo = `${conversacionPropia}:`
+    const respuestas: ReferenteDocumento[] = []
+    for (const t of data as { mensaje_asistente_id?: unknown; texto_final?: unknown; archivos?: unknown; codigo_error?: unknown }[]) {
+      const id = typeof t.mensaje_asistente_id === 'string' && t.mensaje_asistente_id.startsWith(prefijo) ? t.mensaje_asistente_id.slice(prefijo.length) : null
+      const texto = typeof t.texto_final === 'string' ? normal(t.texto_final) : ''
+      if (!id || !ID_MENSAJE.test(id) || !texto || texto.length > LIMITE_CARACTERES_DOCUMENTO || t.codigo_error || (Array.isArray(t.archivos) && t.archivos.length > 0) || esAvisoTecnicoDeArchivo(texto)) continue
+      respuestas.push({ id, texto })
+      if (respuestas.length === limite) break
+    }
+    return respuestas
+  } catch {
+    return []
+  }
 }
 
 // Archivos ya generados de ESTA versión (más reciente primero), con
@@ -185,7 +210,10 @@ export async function identidadDelTurnoPersistido(sb: SupabaseClient, docenteId:
   }
 }
 
-export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteConEvidencia[], residuales?: Residual[], procedenciaDelArchivo?: { identidad?: IdentidadAcademica | null; fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null; documento?: string | null; planeacionVersion?: { presente: boolean; valor: unknown }; nodo?: NodoDocumental }): Promise<EstadoReferente> {
+// respuestaTextual: el referente es una RESPUESTA anterior del asistente
+// (regla 34), cuyo texto vale como contenido aunque no tenga forma de
+// documento formal; la comparación exacta con su copia es la misma.
+export async function validarReferente(sb: SupabaseClient, conversacionSolicitada: string | null, conversacionPropia: string | null, referente: ReferenteDocumento, fuentes?: FuenteConEvidencia[], residuales?: Residual[], procedenciaDelArchivo?: { identidad?: IdentidadAcademica | null; fuentes: FuenteConfirmada[]; calidad: CalidadEntrega | null; documento?: string | null; planeacionVersion?: { presente: boolean; valor: unknown }; nodo?: NodoDocumental }, opciones: { respuestaTextual?: boolean } = {}): Promise<EstadoReferente> {
   if (!conversacionSolicitada) return 'sin_conversacion'
   if (!conversacionPropia) return 'conversacion_no_verificada'
   try {
@@ -200,7 +228,8 @@ export async function validarReferente(sb: SupabaseClient, conversacionSolicitad
     const [{ data, error }, turno] = await Promise.all([sb.from('mensajes_chat').select('rol, texto, contenido').eq('id', idCanonico).maybeSingle(), delTurno])
     if (error) return 'error'
     if (!data) return 'no_persistido'
-    const documento = documentoDeFila(data as { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null })
+    const fila = data as { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null }
+    const documento = documentoDeFila(fila) ?? (opciones.respuestaTextual && fila.rol === 'asistente' && typeof fila.texto === 'string' && fila.texto.trim() ? fila.texto : null)
     if (documento === null || normal(documento) !== normal(referente.texto)) return 'invalido'
     // Mensaje que no es de un turno duradero: la fila, como siempre. Mensaje
     // canónico cuyo turno no se pudo leer (o no existe): no prueba nada, sin
