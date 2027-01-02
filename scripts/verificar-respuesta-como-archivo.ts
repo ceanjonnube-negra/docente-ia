@@ -78,6 +78,12 @@ let subidas: { ruta: string; cuerpo: Buffer }[] = []
 let fallarSubida = 0
 let escrituras: string[] = []
 let consultasRespuestas = 0
+// Versiones de planeación guardadas en el grupo activo (en E2E, 10): con ellas se recorre el linaje.
+let versionesGuardadas = 0
+// Grupo activo del docente (como en E2E), solo en las pruebas que lo necesitan.
+let conGrupo = false
+let conteosVersiones = 0
+const GRUPO = '00000000-0000-4000-8000-0000000000b1'
 
 const cuerpoBinario = async (b: unknown): Promise<Buffer> => {
   if (!b) return Buffer.alloc(0)
@@ -117,11 +123,13 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('/rest/v1/turnos_chat')) {
     // Respuestas anteriores canónicas (solo la lectura de la regla 34 pide texto_final).
     if (q.includes('texto_final')) {
-      consultasRespuestas++
       const propias = q.includes(`conversacion_id=eq.${CONV}`) && q.includes('estado=eq.completed')
+      const uno = /mensaje_asistente_id=eq\.([^&]+)/.exec(q)?.[1]
       const ids = /mensaje_asistente_id=in\.\(([^)]*)\)/.exec(q)?.[1]?.split(',').map((x) => x.replace(/"/g, ''))
-      const filas = turnos.filter((t) => !ids || ids.includes(`${CONV}:${t.id}`))
-      return json(propias ? filas.map((t) => ({ mensaje_asistente_id: `${CONV}:${t.id}`, texto_final: t.texto, texto_crudo: t.crudo ?? t.texto, codigo_error: null })) : [])
+      if (!uno) consultasRespuestas++
+      const filas = turnos.filter((t) => (uno ? uno === `${CONV}:${t.id}` : !ids || ids.includes(`${CONV}:${t.id}`)))
+      const salida = propias ? filas.map((t) => ({ mensaje_asistente_id: `${CONV}:${t.id}`, texto_final: t.texto, texto_crudo: t.crudo ?? t.texto, codigo_error: null })) : []
+      return json(objeto ? salida[0] ?? null : salida)
     }
     return json(objeto ? null : [])
   }
@@ -133,6 +141,8 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const f = texto === undefined ? null : { id, creado_en: '2027-01-01T17:34:00Z', rol: 'asistente', texto, contenido: contenidos[propio] ?? {} }
     return json(objeto ? f : f ? [f] : [])
   }
+  if (url.includes('/rest/v1/grupos') && conGrupo) { const g = { id: GRUPO, nombre_grupo: '3°A', institucion_id: '00000000-0000-4000-8000-0000000000e1', docente_id: USUARIO, ciclo_escolar_id: '00000000-0000-4000-8000-0000000000d1', creado_en: '2026-10-23T01:22:18Z', grado: '3', grupo: 'A', ciclos_escolares: { activo: true } }; return json(objeto ? g : [g]) }
+  if (url.includes('/rest/v1/planeacion_versiones') && metodo === 'HEAD') { conteosVersiones++; return new Response(null, { status: 200, headers: { 'content-range': `*/${versionesGuardadas}` } }) }
   if (url.includes('/rest/v1/archivos_generados')) {
     if (metodo === 'GET') return json(objeto ? null : [])
     return json([{ id: `00000000-0000-4000-8000-0000000000f${subidas.length}` }])
@@ -447,6 +457,115 @@ const conservaEnOrden = (archivo: string, original: string) => {
     const r = await enviar({ mensaje: 'Agrégale una sesión de cierre a esa planeación' })
     verificar(registro.some((l) => l.includes('respuesta anterior 1 de 2 como referente de la modificación')) && registro.some((l) => l.includes('borrador de planeación: la modificación se atiende como ajuste del borrador')) && !registro.some((l) => l.includes('edición decidida por Nivel0')) && r.caso3 === 0,
       '12. Borrador de planeación como respuesta previa: se atiende como ajuste del borrador (flujo canónico de planeación), nunca como edición documental genérica')
+  }
+
+  // 13. Continuidad en las condiciones reales de E2E: grupo activo con planeaciones guardadas (se recorre el
+  //     linaje), respuesta de texto como raíz, primera modificación en Word y PDF, versión persistida como la
+  //     guarda el servidor, adoptada por el cliente como documento activo, y segunda modificación sobre ella.
+  const { extraerContenidoDocumento } = await import('../lib/asistente/textoFinalChat')
+  const E1 = 'turno-ccd6bcc2-adb0-4947-b7d3-8b479f22fa3b'
+  const V1 = 'turno-93ca0fda-2605-45d3-9200-e4ad19ef9d5c'
+  const V2 = 'turno-d8b78841-069c-4738-b4b1-454a18447d4e'
+  const AVISO_ENTREGA = 'Ya tienes tu documento en Word y PDF.'
+  const MENSAJE_PRUEBA5 = 'Agrega un propósito pedagógico a cada uno de los tres bloques de trabajo, conserva las actividades y fechas originales, y entrégame esta nueva versión en Word y PDF sin modificar los archivos anteriores.'
+  const MENSAJE_PRUEBA6 = 'Agrega una lista de materiales necesarios para cada bloque de trabajo, conserva los propósitos pedagógicos, las actividades y las fechas de la última versión, y entrégame el resultado en Word y PDF.'
+  const CON_PROPOSITOS = ORGANIZACION
+    .replace('Del lunes 11 al viernes 15 (5 días)', 'Del lunes 11 al viernes 15 (5 días)\nPropósito: reconocer lo que cada alumno sabe para planear el mes.')
+    .replace('Del lunes 18 al viernes 22 (5 días)', 'Del lunes 18 al viernes 22 (5 días)\nPropósito: indagar en equipo y comunicar hallazgos con evidencias.')
+    .replace('Del lunes 25 al jueves 28 (4 días)', 'Del lunes 25 al jueves 28 (4 días)\nPropósito: aplicar lo aprendido y valorar el propio avance.')
+  const CON_MATERIALES = CON_PROPOSITOS
+    .replace('- Identificar conocimientos previos y necesidades de apoyo.', '- Identificar conocimientos previos y necesidades de apoyo.\nMateriales: cuaderno, tarjetas de acuerdos.')
+    .replace('- Investigar en equipos y registrar hallazgos.', '- Investigar en equipos y registrar hallazgos.\nMateriales: lupas, bitácora de equipo.')
+    .replace('- Presentar los resultados en la feria escolar.', '- Presentar los resultados en la feria escolar.\nMateriales: cartulinas, marcadores.')
+  // Lo que completar_turno_chat guarda al cerrar una edición: la raíz es la del referente o el propio referente.
+  const persistirVersion = (id: string, texto: string, versionDe: string) => {
+    const contenidoDocumento = extraerContenidoDocumento(texto).contenidoOriginal!
+    const raiz = (contenidos[versionDe]?.documentoRaizId as string | undefined) ?? versionDe
+    const visible = 'Listo, actualicé tu documento y te dejé el Word y el PDF.'
+    turnos = [{ id, texto: visible, crudo: `${visible}\n${marcaArchivo('word')}\n${marcaArchivo('pdf')}\n[[DOCUMENTO_CONTENIDO:${b64(contenidoDocumento)}]]\n\n[[VERSION_DE:${versionDe}]]` }, ...turnos]
+    copias[id] = visible
+    contenidos[id] = { contenidoDocumento, versionDe, documentoRaizId: raiz, archivos: [{ tipo: 'word' }, { tipo: 'pdf' }] }
+    return contenidoDocumento
+  }
+  const escenarioE2E = () => {
+    conversacionDeEnero()
+    conGrupo = true
+    versionesGuardadas = 10
+    turnos = [{ id: E1, texto: AVISO_ENTREGA, crudo: `${AVISO_ENTREGA}\n${marcaArchivo('word')}\n${marcaArchivo('pdf')}\n[[DERIVADO_DE:${R1}]]` }, { id: R1, texto: ORGANIZACION }, { id: R2, texto: CALENDARIO }]
+    copias = { [E1]: AVISO_ENTREGA, [R1]: ORGANIZACION, [R2]: CALENDARIO }
+    contenidos = { [E1]: { documentoOrigenId: R1, archivos: [{ tipo: 'word' }, { tipo: 'pdf' }] } }
+  }
+  const caso3Prompt = () => JSON.stringify(llamadas.find((l) => l.tipo === 'caso3')?.cuerpo.messages ?? [])
+  const alcance = { cambios: [{ operacion: 'agregar', objetivo: ['documento'] }] }
+  {
+    escenarioE2E()
+    textoCaso3 = CON_PROPOSITOS
+    clasificacion = { intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', respuesta_previa: 1, formato_documento_activo: 'word', formatos_documento: ['word', 'pdf'], alcance_edicion: alcance }
+    const p5 = await enviar({ mensaje: MENSAJE_PRUEBA5, historial: [{ role: 'assistant', content: ORGANIZACION }, { role: 'user', content: MENSAJE_ENERO }, { role: 'assistant', content: AVISO_ENTREGA }] })
+    verificar(p5.versionDe === R1 && p5.archivos.map((a) => a.tipo).join() === 'word,pdf' && p5.caso3 === 1 && escrituras.every((e) => !e.includes('mensajes_chat') && !e.includes('turnos_chat')),
+      '13a. Prueba 5 con grupo y planeaciones guardadas: versión nueva de la respuesta de texto, en Word y PDF, sin tocar el original')
+    const v1 = persistirVersion(V1, p5.texto, R1)
+    textoCaso3 = CON_MATERIALES
+    clasificacion = { intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', formato_documento_activo: 'word', formatos_documento: ['word', 'pdf'], alcance_edicion: alcance }
+    conteosVersiones = 0
+    // El cliente adoptó la versión 1 como documento activo (su id y su contenido guardado).
+    const p6 = await enviar({ mensaje: MENSAJE_PRUEBA6, documentoReferente: { id: V1, texto: v1 }, historial: [{ role: 'user', content: MENSAJE_PRUEBA5 }, { role: 'assistant', content: 'Listo, actualicé tu documento y te dejé el Word y el PDF.' }] })
+    verificar(conteosVersiones > 0 && !registro.some((l) => l.includes('IDENTIDAD_PLANEACION] estado=invalida')) && !/No pude verificar el historial/.test(p6.texto),
+      '13b. Prueba 6: se recorre el linaje (grupo con planeaciones) y la respuesta de texto se reconoce como su raíz verificada: el historial se valida, no se rechaza')
+    verificar(p6.versionDe === V1 && p6.archivos.map((a) => a.tipo).join() === 'word,pdf' && p6.caso3 === 1 && subidas.length === 2 && caso3Prompt().includes('indagar en equipo') && consultasRespuestas === 0,
+      '13c. La segunda modificación usa la identidad y el contenido del documento activo (versión 1): VERSION_DE de ella, una redacción, Word y PDF')
+    const [word, pdf] = await Promise.all(subidas.map(textoDe))
+    verificar(conservaEnOrden(word, CON_MATERIALES) && conservaEnOrden(pdf, CON_MATERIALES),
+      '13d. Word y PDF de la versión 2: propósitos, actividades y fechas conservados, con los materiales agregados')
+    const raizV2 = (contenidos[V1]?.documentoRaizId as string | undefined) ?? V1
+    verificar(raizV2 === R1 && copias[R1] === ORGANIZACION && escrituras.every((e) => !e.includes('mensajes_chat') && !e.includes('turnos_chat')),
+      '13e. Raíz consistente (la respuesta original, para la versión 1 y la 2) y originales intactos')
+  }
+
+  // 14. El linaje sigue fallando cerrado.
+  {
+    const FALLA = /No pude verificar el historial de este documento/
+    const segunda = async () => {
+      textoCaso3 = CON_MATERIALES
+      clasificacion = { intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', formato_documento_activo: 'word', formatos_documento: ['word', 'pdf'], alcance_edicion: alcance }
+      return enviar({ mensaje: MENSAJE_PRUEBA6, documentoReferente: { id: V1, texto: CON_PROPOSITOS }, historial: [] })
+    }
+    const conV1 = (ajuste: (c: Record<string, unknown>) => void) => {
+      escenarioE2E()
+      const visible = 'Listo, actualicé tu documento y te dejé el Word y el PDF.'
+      turnos = [{ id: V1, texto: visible, crudo: `${visible}\n[[DOCUMENTO_CONTENIDO:${b64(CON_PROPOSITOS)}]]\n\n[[VERSION_DE:${R1}]]` }, ...turnos]
+      copias[V1] = visible
+      contenidos[V1] = { contenidoDocumento: CON_PROPOSITOS, versionDe: R1, documentoRaizId: R1 }
+      ajuste(contenidos[V1])
+    }
+    conV1((c) => { c.documentoRaizId = 'turno-00000000-0000-4000-8000-00000000abcd' })
+    const ajena = await segunda()
+    verificar(FALLA.test(ajena.texto) && ajena.caso3 === 0 && subidas.length === 0 && registro.some((l) => l.includes('motivo=linaje:raiz')),
+      '14a. Raíz ajena a la cadena: falla cerrada (linaje:raiz), sin redactar ni generar archivos')
+    conV1((c) => { c.versionDe = V2 })
+    copias[V2] = 'Listo, actualicé tu documento.'
+    contenidos[V2] = { versionDe: R1, documentoRaizId: R1 }
+    turnos = [{ id: V2, texto: 'Listo, actualicé tu documento.', crudo: `Listo, actualicé tu documento.\n\n[[VERSION_DE:${R1}]]` }, ...turnos]
+    const intermedio = await segunda()
+    verificar(FALLA.test(intermedio.texto) && intermedio.caso3 === 0 && registro.some((l) => l.includes('motivo=linaje:eslabon')),
+      '14b. Eslabón intermedio sin documento (una versión con vínculo, nunca raíz textual): falla cerrada')
+    conV1(() => {})
+    turnos = turnos.map((t) => (t.id === R1 ? { ...t, texto: 'Otro texto en el turno del servidor.' } : t))
+    const inconsistente = await segunda()
+    verificar(FALLA.test(inconsistente.texto) && inconsistente.caso3 === 0 && registro.some((l) => l.includes('motivo=linaje:eslabon')),
+      '14c. Raíz textual cuya copia no coincide con su turno del servidor: no se reconoce como raíz (falla cerrada)')
+    conV1(() => {})
+    turnos = turnos.filter((t) => t.id !== R1)
+    const sinTurno = await segunda()
+    verificar(FALLA.test(sinTurno.texto) && sinTurno.caso3 === 0,
+      '14d. Raíz textual sin turno verificable en el servidor: falla cerrada')
+    conV1(() => {})
+    contenidos[R1] = { archivos: [{ tipo: 'word' }] }
+    const conArchivos = await segunda()
+    verificar(FALLA.test(conArchivos.texto) && conArchivos.caso3 === 0,
+      '14e. Un mensaje con archivos no es raíz textual aunque no tenga vínculos: falla cerrada')
+    conGrupo = false
+    versionesGuardadas = 0
   }
 
   console.info(`\n${total - fallos}/${total} verificaciones correctas`)

@@ -81,23 +81,31 @@ export function leerReferente(valor: unknown): ReferenteDocumento | null {
 // Sin error ni aviso técnico; un archivo sin contenido verificable se omite.
 // Su id es el del mensaje del asistente (sin la conversación).
 export type RespuestaAnterior = ReferenteDocumento & { formatos: FormatoEntregaReferente[] }
+// Fila de turnos_chat (solo la escribe el servidor) con lo necesario para saber su contenido.
+type FilaTurnoContenido = { mensaje_asistente_id?: unknown; texto_final?: unknown; texto_crudo?: unknown; codigo_error?: unknown }
+const COLUMNAS_TURNO_CONTENIDO = 'mensaje_asistente_id, texto_final, texto_crudo, codigo_error'
+// Contenido PROPIO de un turno completado: el documento que guardó
+// ([[DOCUMENTO_CONTENIDO]]) o, si no entregó archivos, su texto. Sin error, sin
+// aviso técnico y dentro del límite de un documento. null: no tiene contenido propio.
+// Es la única definición de «respuesta con contenido» para las candidatas de la
+// regla 34 y para la raíz textual del linaje.
+function contenidoPropioDeTurno(t: FilaTurnoContenido): string | null {
+  if (t.codigo_error) return null
+  const aceptable = (texto: string | undefined) => { const x = texto === undefined ? '' : normal(texto); return x && x.length <= LIMITE_CARACTERES_DOCUMENTO && !esAvisoTecnicoDeArchivo(x) ? x : null }
+  const crudo = typeof t.texto_crudo === 'string' ? t.texto_crudo : ''
+  if (crudo.includes('[[DOCUMENTO_CONTENIDO:')) return aceptable(extraerContenidoDocumento(crudo).contenidoOriginal)
+  if (crudo.includes('[[DOCUMENTO_ARCHIVO:')) return null
+  return aceptable(typeof t.texto_final === 'string' ? t.texto_final : undefined)
+}
 export async function respuestasAnterioresCanonicas(sb: SupabaseClient, conversacionPropia: string | null, limite: number): Promise<RespuestaAnterior[]> {
   if (!conversacionPropia || limite <= 0) return []
   try {
-    type Fila = { mensaje_asistente_id?: unknown; texto_final?: unknown; texto_crudo?: unknown; codigo_error?: unknown }
-    const columnas = 'mensaje_asistente_id, texto_final, texto_crudo, codigo_error'
+    type Fila = FilaTurnoContenido
+    const columnas = COLUMNAS_TURNO_CONTENIDO
     const prefijo = `${conversacionPropia}:`
     const idLocal = (v: unknown) => (typeof v === 'string' && v.startsWith(prefijo) && ID_MENSAJE.test(v.slice(prefijo.length)) ? v.slice(prefijo.length) : null)
     const crudoDe = (t: Fila) => (typeof t.texto_crudo === 'string' ? t.texto_crudo : '')
-    const aceptable = (texto: string | undefined) => { const t = texto === undefined ? '' : normal(texto); return t && t.length <= LIMITE_CARACTERES_DOCUMENTO && !esAvisoTecnicoDeArchivo(t) ? t : null }
-    // Contenido PROPIO del turno: el documento que guardó o su texto si no entregó archivos.
-    const contenidoPropio = (t: Fila): string | null => {
-      if (t.codigo_error) return null
-      const crudo = crudoDe(t)
-      if (crudo.includes('[[DOCUMENTO_CONTENIDO:')) return aceptable(extraerContenidoDocumento(crudo).contenidoOriginal)
-      if (crudo.includes('[[DOCUMENTO_ARCHIVO:')) return null
-      return aceptable(typeof t.texto_final === 'string' ? t.texto_final : undefined)
-    }
+    const contenidoPropio = contenidoPropioDeTurno
     const { data, error } = await sb.from('turnos_chat').select(columnas).eq('conversacion_id', conversacionPropia).eq('estado', 'completed').order('creado_en', { ascending: false }).limit(limite * 2 + 2)
     if (error || !Array.isArray(data)) return []
     const candidatas: { id: string; texto: string | null; formatos: FormatoEntregaReferente[] }[] = []
@@ -200,13 +208,40 @@ export function nodoDocumentalDeFila(id: string, fila: { rol?: string; texto?: s
 }
 // Lector de eslabones del linaje: un mensaje de ESTA conversación (ya
 // confirmada como del docente), con RLS.
+// RAÍZ TEXTUAL: una respuesta de texto del asistente es la raíz de su linaje
+// (el servidor la acepta como referente, regla 34, y versiona desde ella) solo
+// si cumple lo mismo que una candidata: no tiene vínculos (versionDe,
+// documentoOrigenId, restauración ni aclaración), ni archivos, y su turno del
+// servidor (turnos_chat, completado, de esta conversación) tiene ese mismo texto
+// como contenido propio (contenidoPropioDeTurno: sin error, sin archivos, sin
+// aviso técnico, dentro del límite). Sin turno verificable, no es documento
+// (el linaje falla cerrado como siempre). Nunca por su título ni su formato.
+const CLAVES_NO_RAIZ = ['versionDe', 'documentoOrigenId', 'documentoRaizId', 'restauraVersion', 'aclaracionVersion', 'aclaracionDocumento', 'archivo', 'archivos', 'contenidoDocumento']
+async function raizTextualVerificada(sb: SupabaseClient, conversacionId: string, id: string, fila: { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null }): Promise<string | null | 'error'> {
+  const c = fila.contenido ?? {}
+  if (fila.rol !== 'asistente' || typeof fila.texto !== 'string' || !/^turno-[0-9a-f-]{36}$/.test(id) || CLAVES_NO_RAIZ.some((k) => k in c)) return null
+  const { data, error } = await sb.from('turnos_chat').select(COLUMNAS_TURNO_CONTENIDO).eq('conversacion_id', conversacionId).eq('estado', 'completed').eq('mensaje_asistente_id', `${conversacionId}:${id}`).maybeSingle()
+  if (error) return 'error'
+  const propio = data ? contenidoPropioDeTurno(data as FilaTurnoContenido) : null
+  const crudo = data && typeof (data as FilaTurnoContenido).texto_crudo === 'string' ? (data as { texto_crudo: string }).texto_crudo : ''
+  // Una versión o un derivado nunca es raíz, aunque su fila haya perdido el vínculo.
+  if (!propio || crudo.includes('[[VERSION_DE:') || crudo.includes('[[DERIVADO_DE:') || crudo.includes('[[RESTAURA_VERSION:')) return null
+  return propio === normal(fila.texto) ? fila.texto : null
+}
+
 export function lectorDeNodos(sb: SupabaseClient, conversacionId: string): LeerNodoDocumental {
   return async (id) => {
     if (!ID_MENSAJE.test(id)) return null
     try {
       const { data, error } = await sb.from('mensajes_chat').select('rol, texto, contenido').eq('id', `${conversacionId}:${id}`).maybeSingle()
       if (error) return 'error'
-      return data ? nodoDocumentalDeFila(id, data as { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null }) : null
+      if (!data) return null
+      const fila = data as { rol?: string; texto?: string | null; contenido?: Record<string, unknown> | null }
+      const nodo = nodoDocumentalDeFila(id, fila)
+      if (nodo.documento !== null) return nodo
+      const raiz = await raizTextualVerificada(sb, conversacionId, id, fila)
+      if (raiz === 'error') return 'error'
+      return raiz === null ? nodo : { ...nodo, documento: raiz }
     } catch {
       return 'error'
     }
