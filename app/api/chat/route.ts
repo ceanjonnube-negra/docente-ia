@@ -104,7 +104,7 @@ import { esBorradorDeAjuste as esTextoDeAjuste, esBorradorPlaneacion, esConfirma
 import { detectarAprobarPlaneacion } from '@/lib/planeacion/detectarAprobarPlaneacion'
 import { construirHerramientaConsultaOficial, MAX_USOS_MATERIAL } from '@/lib/fuentesOficiales'
 import { construirHerramientaRegistroEscolar } from '@/lib/registroEscolarTool'
-import { archivoSinSesion, construirPromptAnexo, construirPromptEdicion, construirPromptParcial, contenidoParaArchivo, esDocumentoFormal, esDocumentoNuevoConFormatoExplicito, esDocumentoNuevoEntregable, esEdicionConFormato, finalizarArchivoExcedeLimite, instruccionDeEdicion, LIMITE_CARACTERES_DOCUMENTO, MENSAJE_ARCHIVO_SIN_SESION, MENSAJE_DOCUMENTO_DEMASIADO_LARGO, pideProducirDocumento, tipoArchivoSolicitado } from '@/lib/asistente/documentos'
+import { archivoSinSesion, construirPromptAnexo, construirPromptEdicion, construirPromptParcial, contenidoParaArchivo, esDocumentoFormal, esDocumentoNuevoConFormatoExplicito, esDocumentoNuevoEntregable, esDocumentoRedactado, esEdicionConFormato, finalizarArchivoExcedeLimite, instruccionDeEdicion, LIMITE_CARACTERES_DOCUMENTO, MENSAJE_ARCHIVO_SIN_SESION, MENSAJE_DOCUMENTO_DEMASIADO_LARGO, pideProducirDocumento, tipoArchivoSolicitado } from '@/lib/asistente/documentos'
 import type { AccionNavegacion } from '@/lib/asistente/tipos'
 import { ejecutarHerramientaDocumento, ErrorHerramientaDocumento, HerramientaNoDisponibleError, ETIQUETA_MODULO } from '@/lib/documentGen/herramientas'
 import { formatoEditorialVigente, versionEditorialDeRuta } from '@/lib/documentGen/versionEditorial'
@@ -284,6 +284,8 @@ const MENSAJE_REFERENTE_NO_VERIFICADO = 'No pude verificar ese documento en este
 // pero no se sabe con seguridad cuál (misma aclaración conversacional que
 // MENSAJE_EDICION_AMBIGUA: nada se genera hasta que lo precise).
 const MENSAJE_RESPUESTA_AMBIGUA = 'No tengo claro cuál de mis respuestas anteriores quieres como archivo, así que no generé ninguno. Dime cuál (por ejemplo, «la organización de enero en Word») y te la preparo tal como está.'
+const MENSAJE_RESPUESTA_AMBIGUA_EDICION = 'No tengo claro cuál de mis respuestas anteriores quieres modificar, así que no cambié nada. Dime cuál (por ejemplo, «la organización de enero») y aplico el cambio.'
+const esIntencionDeReferente = (i: string) => i === 'entregar_documento_activo' || i === 'editar_documento_activo'
 const MENSAJE_EDICION_SIN_DOCUMENTO = 'No encuentro el contenido de ese documento en esta conversación, así que no lo modifiqué ni generé un archivo con una versión anterior. Pégame el texto o pídeme generarlo de nuevo y aplico el cambio.'
 
 // Tiempo máximo que se espera la respuesta de Anthropic antes de darla
@@ -821,6 +823,8 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
   // Edición del referente decidida por Nivel0: id del documento del que la
   // respuesta es versión ([[VERSION_DE]] al terminar bien).
   let edicionDelReferente: string | null = null
+  // El referente del turno es una respuesta anterior elegida por Nivel0 (regla 34).
+  let referentePorRespuesta = false
   // Ampliación por anexo (planDeAnexo + solicitudDeAnexo): el generador
   // escribe solo lo nuevo y el servidor ensambla el documento completo.
   let anexoDelTurno: { plan: PlanAnexo; cantidad: number } | null = null
@@ -1030,11 +1034,16 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     // vez de convertir una versión anterior o inventarlo.
     const adjuntoPresente = Boolean(imagenBase64) || (Array.isArray(imagenesBase64) && imagenesBase64.length > 0) || mensajeConDocumento !== mensaje
     const contenido = contenidoParaArchivo({ mensaje: mensaje || '', finalizarArchivo, historial: historialMensajes, adjuntoPresente })
-    if (contenido.fuente === 'sin-documento' || contenido.fuente === 'aclarar') {
+    // Con conversación propia y respuestas canónicas en el servidor, qué
+    // respuesta se convierte o se modifica lo decide Nivel0 (regla 34): ningún
+    // detector del historial del cliente la rechaza ni la elige antes. Las
+    // conversaciones sin turnos del servidor conservan el camino anterior.
+    const decideRespuestaNivel0 = (contenido.fuente === 'historial' || contenido.fuente === 'edicion-historial' || contenido.fuente === 'sin-documento' || contenido.fuente === 'aclarar') && (await respuestasAnterioresPromise).length > 0
+    if ((contenido.fuente === 'sin-documento' || contenido.fuente === 'aclarar') && !decideRespuestaNivel0) {
       console.log(`[PIPELINE ${ETIQUETA_MODULO[tipoHerramientaSolicitado]}:deteccion] edicion+formato ${contenido.fuente} — no se convierte ni se redacta`)
       return respuestaTexto(contenido.fuente === 'aclarar' ? MENSAJE_EDICION_AMBIGUA : MENSAJE_EDICION_SIN_DOCUMENTO)
     }
-    if (contenido.fuente === 'edicion-historial') {
+    if (contenido.fuente === 'edicion-historial' && !decideRespuestaNivel0) {
       // El texto del documento recuperado va explícito en el prompt de
       // edición (el mismo que usa el cliente con el documento activo):
       // el CASO 3 aplica el cambio sobre ESE texto y entrega el archivo.
@@ -1043,9 +1052,9 @@ async function atenderChatCancelable(req: NextRequest, cancelacion: ControlCance
     // Una respuesta anterior de la conversación propia la elige Nivel0 (regla
     // 34) y se convierte con su texto canónico del servidor, nunca con la copia
     // del historial que envía el cliente.
-    const historialPorNivel0 = contenido.fuente === 'historial' && (await respuestasAnterioresPromise).length > 0
+    const historialPorNivel0 = contenido.fuente === 'historial' && decideRespuestaNivel0
     const documentoTexto = contenido.fuente === 'cliente' || (contenido.fuente === 'historial' && !historialPorNivel0) ? contenido.texto : ''
-    const fuenteContenido = historialPorNivel0 ? 'respuesta-anterior (Nivel0)' : contenido.fuente
+    const fuenteContenido = decideRespuestaNivel0 ? 'respuesta-anterior (Nivel0)' : contenido.fuente
 
     // ETAPA 1 (detección de la intención): ya se resolvió arriba —
     // tipoHerramientaSolicitado. ETAPA 2 (obtención del contenido): el
@@ -2476,7 +2485,7 @@ ${partes.claves}` : partes.reactivos
               ? clasificacionContinuacionAcademica(identidadContinuacion)
               : consultaCanonica
                 ? clasificacionConsultaCanonica(consultaCanonica)
-                : await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), medirCliente(client, telemetriaUso, 'clasificacion'), cancelacion.señal, referente ? describirDocumento(referente.texto) : ajusteCandidato ? describirDocumento(ajusteCandidato.base.contenido) : undefined, candidatoMencionado ? describirDocumento(candidatoMencionado.texto) : undefined, referente || ajusteCandidato ? [] : (await respuestasAnterioresPromise).map((r) => describirDocumento(r.texto)))
+                : await clasificarNivel0(mensajeParaNivel0, sesion, compactarHistorialConReferente(historialMensajes.slice(-4), referente), medirCliente(client, telemetriaUso, 'clasificacion'), cancelacion.señal, referente ? describirDocumento(referente.texto) : ajusteCandidato ? describirDocumento(ajusteCandidato.base.contenido) : undefined, candidatoMencionado ? describirDocumento(candidatoMencionado.texto) : undefined, referente || ajusteCandidato ? [] : (await respuestasAnterioresPromise).map((r) => ({ ...describirDocumento(r.texto), ...(r.formatos.length ? { archivos: r.formatos } : {}) })))
       // RESOLUCIÓN CONTEXTUAL del referente (documento activo autorizado):
       // Nivel0 ya decidió la relación (regla 24, con la prioridad de la regla
       // 4); el servidor elige el EJECUTOR especializado del tipo de documento.
@@ -2790,12 +2799,52 @@ ${partes.claves}` : partes.reactivos
           }
         }
       }
+      // Regla 34: sin documento activo, Nivel0 eligió una RESPUESTA anterior
+      // (un contenido con su identidad exacta: la respuesta, su versión más
+      // reciente o el origen de unos archivos entregados) para ENTREGARLA tal
+      // como está o MODIFICARLA. Es el referente del turno con el mismo camino
+      // que el documento activo: su texto canónico del servidor (turnos_chat de
+      // la conversación propia), revalidado contra su copia; la entrega sale de
+      // ese texto y la modificación es una versión nueva (el original y sus
+      // archivos no se tocan). Sin saber cuál, se pregunta (nada se genera).
+      if (esIntencionDeReferente(clasificacion.intencion_principal) && !referente && clasificacion.respuesta_previa && !clasificacion.documento_referido && !ajusteCandidato && !planeacionNombrada && supabaseUser && !clasificacion.fallo_tecnico) {
+        const modifica = clasificacion.intencion_principal === 'editar_documento_activo'
+        const respuestas = await respuestasAnterioresPromise
+        if (clasificacion.respuesta_previa === 'ambigua') {
+          console.log(`[REFERENTE] respuesta anterior ambigua (candidatas=${respuestas.length}) — se pide precisarla`)
+          return respuestaTexto(modifica ? MENSAJE_RESPUESTA_AMBIGUA_EDICION : MENSAJE_RESPUESTA_AMBIGUA)
+        }
+        const elegida = respuestas[clasificacion.respuesta_previa - 1]
+        if (!elegida) return respuestaTexto(MENSAJE_EDICION_SIN_DOCUMENTO)
+        referente = { id: elegida.id, texto: elegida.texto }
+        referentePorRespuesta = true
+        fuentesDelReferente.length = 0
+        residualesDelReferente.length = 0
+        procedenciaDelReferente.fuentes = []
+        procedenciaDelReferente.calidad = null
+        procedenciaDelReferente.documento = null
+        procedenciaDelReferente.planeacionVersion = undefined
+        identidadReferentePromise = null
+        estadoReferenteDecidido = null
+        estadoReferentePromise = validarReferente(supabaseUser, conversacionIdSolicitada, await conversacionPropia(), referente, fuentesDelReferente, residualesDelReferente, procedenciaDelReferente, { respuestaTextual: true })
+        console.log(`[REFERENTE] respuesta anterior ${clasificacion.respuesta_previa} de ${respuestas.length} como referente de la ${modifica ? 'modificación' : 'entrega'} · formatos=${formatosPedidos(clasificacion).join('+') || '-'}`)
+      }
+      // Nivel0 decidió modificar o entregar un contenido EXISTENTE que no se pudo
+      // resolver (sin documento activo ni respuesta anterior válida): la
+      // aclaración de siempre, nunca un contenido nuevo en su lugar. Un documento
+      // o una planeación nombrados siguen sus propias resoluciones, y una edición
+      // explícita del cliente (su documento viaja en el mensaje), sus flujos.
+      if (clasificacion.referente_no_resuelto && !referente && !esEdicionDocumento && !finalizarArchivo && !formatoEntrega && !clasificacion.documento_referido && !planeacionNombrada && !ajusteCandidato && !ajusteDelTurno) {
+        const candidatas = (await respuestasAnterioresPromise).length
+        console.log(`[REFERENTE] ${clasificacion.referente_no_resuelto} sin referente resuelto (candidatas=${candidatas}) — se pide aclarar, no se crea contenido`)
+        return respuestaTexto(!candidatas ? MENSAJE_EDICION_SIN_DOCUMENTO : clasificacion.referente_no_resuelto === 'modifica' ? MENSAJE_RESPUESTA_AMBIGUA_EDICION : MENSAJE_RESPUESTA_AMBIGUA)
+      }
       // Identidad CANÓNICA del referente (vínculo estructurado del mensaje o,
       // en mensajes históricos, igualdad exacta con evidencia de origen):
       // lib/planeacion/identidadDocumentoPlaneacion.ts. Nunca el formato del texto.
       // Sobre la fila canónica ya validada (validarReferente: una sola lectura).
       // Con su LINAJE (versionDe) si el documento no tiene identidad propia.
-      const identidadReferente = decideNivel0 && referente && !planeacionNombrada ? await identidadDelActivo() : null
+      const identidadReferente = (decideNivel0 || referentePorRespuesta) && referente && !planeacionNombrada ? await identidadDelActivo() : null
       if (identidadReferente && identidadReferente.estado !== 'sin_identidad') console.log(`[IDENTIDAD_PLANEACION] estado=${identidadReferente.estado}${'numero' in identidadReferente ? ` numero=${identidadReferente.numero}` : ''}${'vigente' in identidadReferente ? ` vigente=${identidadReferente.vigente ? 'si' : 'no'}` : ''}${identidadReferente.estado === 'derivada' ? ` saltos=${identidadReferente.saltos}` : ''}${identidadReferente.estado === 'invalida' ? ` motivo=${identidadReferente.motivo}` : ''}`)
       // Planeación GUARDADA nombrada por el docente (prevalece sobre el
       // documento activo): ajuste de su versión vigente, su archivo original o
@@ -2860,7 +2909,7 @@ ${partes.claves}` : partes.reactivos
         const noModificable = modificaReferente && identidadReferente && !planeacionNombrada && !(referente && esTextoDeAjuste(referente.texto)) ? mensajeIdentidadNoModificable(identidadReferente) : null
         if (noModificable) return respuestaTexto(noModificable)
       }
-      const tipoReferente = decideNivel0 && referente && !planeacionNombrada
+      const tipoReferente = (decideNivel0 || referentePorRespuesta) && referente && !planeacionNombrada
         ? resueltaComoPlaneacion(identidadReferente) ? 'guardada' as const
           : esTextoDeAjuste(referente.texto) ? 'ajuste_guardada' as const
           : esVersionGuardadaMostrada(referente.texto) || esConfirmacionDePlaneacionGuardada(referente.texto) ? 'guardada' as const
@@ -3106,8 +3155,10 @@ ${partes.claves}` : partes.reactivos
           }
         }
         // Edición y entrega en un formato: la edición se genera una sola vez
-        // y el archivo sale del resultado (CASO 3, más abajo).
-        if (clasificacion.formato_documento_activo) tipoHerramientaEfectivo = clasificacion.formato_documento_activo
+        // y el archivo sale del resultado (CASO 3, más abajo). El formato lo
+        // decidió Nivel0: la entrega depende de la integridad de lo redactado
+        // (esDocumentoNuevoEntregable), nunca del título o emoji que elija el modelo.
+        if (clasificacion.formato_documento_activo) { tipoHerramientaEfectivo = clasificacion.formato_documento_activo; archivoDecididoPorNivel0 = true }
       }
       // Material NUEVO con un documento activo (relación explícita de Nivel0):
       // se genera por el flujo de siempre y el documento activo queda intacto.
@@ -3124,31 +3175,6 @@ ${partes.claves}` : partes.reactivos
       // archivo sale de su contenido canónico, sin el modelo grande y sin
       // versión nueva (archivo derivado, [[DERIVADO_DE]]). Un archivo ya
       // generado de esta versión se reutiliza (se vuelve a firmar).
-      // Regla 34: sin documento activo, Nivel0 eligió una RESPUESTA anterior
-      // para entregarla como archivo tal como está. Su texto es el canónico del
-      // servidor (turnos_chat de la conversación propia), revalidado contra su
-      // copia con la misma validación del documento activo; la respuesta
-      // original no se toca. Sin saber cuál, se pregunta (nada se genera).
-      if (clasificacion.intencion_principal === 'entregar_documento_activo' && !referente && clasificacion.respuesta_previa && !clasificacion.documento_referido && !ajusteCandidato && !planeacionNombrada && supabaseUser) {
-        const respuestas = await respuestasAnterioresPromise
-        if (clasificacion.respuesta_previa === 'ambigua') {
-          console.log(`[REFERENTE] respuesta anterior ambigua (candidatas=${respuestas.length}) — se pide precisarla`)
-          return respuestaTexto(MENSAJE_RESPUESTA_AMBIGUA)
-        }
-        const elegida = respuestas[clasificacion.respuesta_previa - 1]
-        if (!elegida) return respuestaTexto(MENSAJE_EDICION_SIN_DOCUMENTO)
-        referente = elegida
-        fuentesDelReferente.length = 0
-        residualesDelReferente.length = 0
-        procedenciaDelReferente.fuentes = []
-        procedenciaDelReferente.calidad = null
-        procedenciaDelReferente.documento = null
-        procedenciaDelReferente.planeacionVersion = undefined
-        identidadReferentePromise = null
-        estadoReferenteDecidido = null
-        estadoReferentePromise = validarReferente(supabaseUser, conversacionIdSolicitada, await conversacionPropia(), elegida, fuentesDelReferente, residualesDelReferente, procedenciaDelReferente, { respuestaTextual: true })
-        console.log(`[REFERENTE] respuesta anterior ${clasificacion.respuesta_previa} de ${respuestas.length} como referente de la entrega · formatos=${formatosPedidos(clasificacion).join('+') || '-'}`)
-      }
       if (clasificacion.intencion_principal === 'entregar_documento_activo' && referente) {
         const estado = await estadoReferentePromise
         estadoReferenteDecidido = estado
@@ -4526,7 +4552,7 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
           // de la versión vigente (sin versión redundante ni documento nuevo).
           // Un documento de otro tema ('documento_distinto') es un documento
           // NUEVO: sin vínculo con el referente (su historial no se toca).
-          const resultadoEdicion = edicionDelReferente && referente ? resultadoEdicionReferente(texto, referente) : null
+          const resultadoEdicion = edicionDelReferente && referente ? resultadoEdicionReferente(texto, referente, archivoDecididoPorNivel0 ? esDocumento : undefined) : null
           if (resultadoEdicion) console.log(`[REFERENTE] resultado de la edición: ${resultadoEdicion} · formato=${tipoCaso3}`)
           if (edicionDelReferente && resultadoEdicion === 'sin_cambios') {
             vincularResultado({ documentoOrigenId: edicionDelReferente })
@@ -5287,7 +5313,8 @@ CONSULTA DE INFORMACIÓN OFICIAL VIGENTE — este turno SÍ tiene acceso a la he
         // registra el texto como documento (lib/asistente/documentos.ts).
         let resultadoDocumental: ResultadoDocumental | null = null
         if (edicionDelReferente && referente && !edicionDescartada) {
-          const resultado = resultadoEdicionReferente(textoEdicionDefinitivo ?? quitarCitasAcervo(textoEdicionReferente).texto, referente)
+          const generadoEdicion = textoEdicionDefinitivo ?? quitarCitasAcervo(textoEdicionReferente).texto
+          const resultado = resultadoEdicionReferente(generadoEdicion, referente, referentePorRespuesta ? esDocumentoRedactado(generadoEdicion) : undefined)
           console.log(`[REFERENTE] resultado de la edición: ${resultado}`)
           // 'documento_distinto': se queda como documento nuevo, sin versión.
           if (resultado === 'version') {

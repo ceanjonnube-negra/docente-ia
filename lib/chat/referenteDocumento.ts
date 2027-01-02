@@ -34,7 +34,7 @@ import { esBorradorDeAjuste, esBorradorPlaneacion, esVersionGuardadaMostrada } f
 import { contextoDelDocumento, type ContextoEducativo } from '../acervo/evidencia'
 import { conEvidencia, leerFuentesConfirmadas, type FuenteConEvidencia, type FuenteConfirmada } from '../asistente/fuentesConfirmadas'
 import { leerCalidad, type CalidadEntrega } from '../verificacion/avisosCalidad'
-import { extraerArchivos, extraerCalidad, extraerDestinoAcademico, extraerFuentesConfirmadas } from '../asistente/textoFinalChat'
+import { extraerArchivos, extraerCalidad, extraerContenidoDocumento, extraerDerivadoDe, extraerDestinoAcademico, extraerFuentesConfirmadas } from '../asistente/textoFinalChat'
 import { identidadAcademicaValida, identidadHistorica, type IdentidadAcademica } from '../planeacion/destinoAcademico'
 import { iguales, racionalDeLectura, escribirTotalRacional, productoRacional, racionalDeCifra, separadorDecimal, type Racional, esTituloDeClaves, esTituloDeSeccion, estructuraDe, corresponderReactivos, numeroUnicoEnDocumento, evaluarPuntaje, escribirCifra, lecturaPuntaje, NUMEROS, reactivosDe, referenciasEstructurales, seccionDePuntaje, valorNumero, zonasDeReactivos, type EvaluacionPuntaje } from '../verificacion/reactivos'
 import { aplicarParches } from './parches'
@@ -52,7 +52,8 @@ export function referentePermiteEditar(estado: EstadoReferente | null): boolean 
   return estado === 'valido' || estado === 'no_persistido'
 }
 // mapa: identificadores y rótulos breves de sus unidades (edición parcial).
-export type DescriptorDocumento = { titulo: string; cierre: string; mapa?: string }
+// archivos: formatos en que ya se entregó (respuestas anteriores, regla 34).
+export type DescriptorDocumento = { titulo: string; cierre: string; mapa?: string; archivos?: FormatoEntregaReferente[] }
 
 const ID_MENSAJE = /^[A-Za-z0-9:_-]{1,200}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -69,23 +70,63 @@ export function leerReferente(valor: unknown): ReferenteDocumento | null {
 // RESPUESTAS ANTERIORES del asistente como referente (regla 34 de Nivel0):
 // las más recientes de la conversación propia, leídas de turnos_chat (solo
 // la escribe el servidor; RLS = pertenencia), nunca del historial del
-// cliente. Solo respuestas de texto completadas: sin archivos, sin error ni
-// aviso técnico. Su id es el del mensaje del asistente (sin la conversación).
-export async function respuestasAnterioresCanonicas(sb: SupabaseClient, conversacionPropia: string | null, limite: number): Promise<ReferenteDocumento[]> {
+// cliente. Cada candidata es un CONTENIDO con su identidad exacta:
+// - una respuesta de texto: ella misma;
+// - una versión o documento guardado con su contenido ([[DOCUMENTO_CONTENIDO]],
+//   p. ej. la versión nueva que salió como Word y PDF): esa versión, con su
+//   contenido (nunca su confirmación visible);
+// - la entrega de archivos de otro contenido ([[DERIVADO_DE]]): ese contenido de
+//   origen, en la posición de la entrega más reciente y una sola vez, con los
+//   formatos que ya se entregaron. Un aviso de entrega nunca es contenido.
+// Sin error ni aviso técnico; un archivo sin contenido verificable se omite.
+// Su id es el del mensaje del asistente (sin la conversación).
+export type RespuestaAnterior = ReferenteDocumento & { formatos: FormatoEntregaReferente[] }
+export async function respuestasAnterioresCanonicas(sb: SupabaseClient, conversacionPropia: string | null, limite: number): Promise<RespuestaAnterior[]> {
   if (!conversacionPropia || limite <= 0) return []
   try {
-    const { data, error } = await sb.from('turnos_chat').select('mensaje_asistente_id, texto_final, archivos, codigo_error').eq('conversacion_id', conversacionPropia).eq('estado', 'completed').order('creado_en', { ascending: false }).limit(limite + 2)
-    if (error || !Array.isArray(data)) return []
+    type Fila = { mensaje_asistente_id?: unknown; texto_final?: unknown; texto_crudo?: unknown; codigo_error?: unknown }
+    const columnas = 'mensaje_asistente_id, texto_final, texto_crudo, codigo_error'
     const prefijo = `${conversacionPropia}:`
-    const respuestas: ReferenteDocumento[] = []
-    for (const t of data as { mensaje_asistente_id?: unknown; texto_final?: unknown; archivos?: unknown; codigo_error?: unknown }[]) {
-      const id = typeof t.mensaje_asistente_id === 'string' && t.mensaje_asistente_id.startsWith(prefijo) ? t.mensaje_asistente_id.slice(prefijo.length) : null
-      const texto = typeof t.texto_final === 'string' ? normal(t.texto_final) : ''
-      if (!id || !ID_MENSAJE.test(id) || !texto || texto.length > LIMITE_CARACTERES_DOCUMENTO || t.codigo_error || (Array.isArray(t.archivos) && t.archivos.length > 0) || esAvisoTecnicoDeArchivo(texto)) continue
-      respuestas.push({ id, texto })
-      if (respuestas.length === limite) break
+    const idLocal = (v: unknown) => (typeof v === 'string' && v.startsWith(prefijo) && ID_MENSAJE.test(v.slice(prefijo.length)) ? v.slice(prefijo.length) : null)
+    const crudoDe = (t: Fila) => (typeof t.texto_crudo === 'string' ? t.texto_crudo : '')
+    const aceptable = (texto: string | undefined) => { const t = texto === undefined ? '' : normal(texto); return t && t.length <= LIMITE_CARACTERES_DOCUMENTO && !esAvisoTecnicoDeArchivo(t) ? t : null }
+    // Contenido PROPIO del turno: el documento que guardó o su texto si no entregó archivos.
+    const contenidoPropio = (t: Fila): string | null => {
+      if (t.codigo_error) return null
+      const crudo = crudoDe(t)
+      if (crudo.includes('[[DOCUMENTO_CONTENIDO:')) return aceptable(extraerContenidoDocumento(crudo).contenidoOriginal)
+      if (crudo.includes('[[DOCUMENTO_ARCHIVO:')) return null
+      return aceptable(typeof t.texto_final === 'string' ? t.texto_final : undefined)
     }
-    return respuestas
+    const { data, error } = await sb.from('turnos_chat').select(columnas).eq('conversacion_id', conversacionPropia).eq('estado', 'completed').order('creado_en', { ascending: false }).limit(limite * 2 + 2)
+    if (error || !Array.isArray(data)) return []
+    const candidatas: { id: string; texto: string | null; formatos: FormatoEntregaReferente[] }[] = []
+    const agregar = (id: string, texto: string | null, formatos: FormatoEntregaReferente[]) => {
+      const previa = candidatas.find((c) => c.id === id)
+      if (!previa) { candidatas.push({ id, texto, formatos }); return }
+      previa.texto ??= texto
+      for (const f of formatos) if (!previa.formatos.includes(f)) previa.formatos.push(f)
+    }
+    for (const t of data as Fila[]) {
+      const id = idLocal(t.mensaje_asistente_id)
+      if (!id || t.codigo_error) continue
+      const crudo = crudoDe(t)
+      const formatos = [...new Set((extraerArchivos(crudo).archivos ?? []).map((a) => a.tipo).filter(esFormato))]
+      const propio = contenidoPropio(t)
+      const origen = propio === null ? extraerDerivadoDe(crudo).derivadoDe : undefined
+      if (propio !== null) agregar(id, propio, formatos)
+      else if (origen && ID_MENSAJE.test(origen)) agregar(origen, null, formatos)
+    }
+    // Contenido de origen de las entregas que no estaba entre los turnos leídos: una sola lectura.
+    const pendientes = candidatas.filter((c) => c.texto === null).map((c) => `${prefijo}${c.id}`)
+    if (pendientes.length) {
+      const origenes = await sb.from('turnos_chat').select(columnas).eq('conversacion_id', conversacionPropia).eq('estado', 'completed').in('mensaje_asistente_id', pendientes)
+      for (const t of (origenes.error ? [] : origenes.data ?? []) as Fila[]) {
+        const c = candidatas.find((x) => x.id === idLocal(t.mensaje_asistente_id))
+        if (c && c.texto === null) c.texto = contenidoPropio(t)
+      }
+    }
+    return candidatas.flatMap((c) => (c.texto ? [{ id: c.id, texto: c.texto, formatos: c.formatos }] : [])).slice(0, limite)
   } catch {
     return []
   }
@@ -417,8 +458,11 @@ export function conservaIdentidad(base: string, generado: string): boolean {
 // ('documento_distinto') se entrega como documento nuevo, sin vínculo con el
 // referente: el historial del documento base nunca se contamina.
 export type ResultadoEdicionReferente = 'version' | 'sin_cambios' | 'no_documento' | 'documento_distinto'
-export function resultadoEdicionReferente(generado: string, referente: ReferenteDocumento): ResultadoEdicionReferente {
-  if (!esDocumentoFormal(generado)) return 'no_documento'
+// documento: si lo generado es un documento, cuando el turno ya lo comprobó con
+// la integridad de lo redactado (formato decidido por Nivel0 o respuesta
+// anterior como referente); si no, la regla de siempre.
+export function resultadoEdicionReferente(generado: string, referente: ReferenteDocumento, documento: boolean = esDocumentoFormal(generado)): ResultadoEdicionReferente {
+  if (!documento) return 'no_documento'
   if (normal(generado) === normal(referente.texto)) return 'sin_cambios'
   return conservaIdentidad(referente.texto, generado) ? 'version' : 'documento_distinto'
 }

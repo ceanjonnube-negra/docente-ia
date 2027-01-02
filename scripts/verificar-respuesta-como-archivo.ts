@@ -59,16 +59,21 @@ const DOC = '📝 ACTIVIDAD: FRACCIONES\n\nGrado: 3°\n\n1. Ordena de menor a ma
 // Encabezado del bloque de contexto (las instrucciones fijas también nombran la regla).
 const BLOQUE = 'RESPUESTAS ANTERIORES (referentes'
 const MENSAJE_ENERO = 'Convierte esta organización de enero en un documento Word y también en PDF, conservando exactamente los tres bloques de trabajo y sus fechas.'
+const b64 = (t: string) => Buffer.from(t, 'utf-8').toString('base64')
+const marcaArchivo = (tipo: string) => `[[DOCUMENTO_ARCHIVO:${b64(JSON.stringify({ tipo, nombre: `ORGANIZACION.${tipo === 'word' ? 'docx' : 'pdf'}`, url: 'https://prueba.supabase.co/x' }))}]]`
 const json = (c: unknown, s = 200) => new Response(JSON.stringify(c), { status: s, headers: { 'content-type': 'application/json' } })
 const sse = (e: { type: string }) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`
 
 type Llamada = { tipo: 'nivel0' | 'caso3' | 'stream'; cuerpo: { system?: { text: string }[]; messages: { content: unknown }[] } }
 let clasificacion: Record<string, unknown> = { intencion_principal: 'conversacion_general' }
 let textoCaso3 = ''
+let textoStream = 'Claro, te cuento.'
 let llamadas: Llamada[] = []
 // Turnos completados de la conversación (turnos_chat, el más reciente primero) y copias en mensajes_chat.
-let turnos: { id: string; texto: string; archivos?: unknown[] }[] = []
+// texto_crudo: la copia completa del servidor, con sus marcadores (archivos, contenido, vínculos).
+let turnos: { id: string; texto: string; crudo?: string }[] = []
 let copias: Record<string, string> = {}
+let contenidos: Record<string, Record<string, unknown>> = {}
 let subidas: { ruta: string; cuerpo: Buffer }[] = []
 let fallarSubida = 0
 let escrituras: string[] = []
@@ -99,7 +104,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const eventos = [
       { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } },
       { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Claro, te cuento.' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: textoStream } },
       { type: 'content_block_stop', index: 0 },
       { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 3 } },
       { type: 'message_stop' },
@@ -114,7 +119,9 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     if (q.includes('texto_final')) {
       consultasRespuestas++
       const propias = q.includes(`conversacion_id=eq.${CONV}`) && q.includes('estado=eq.completed')
-      return json(propias ? turnos.map((t) => ({ mensaje_asistente_id: `${CONV}:${t.id}`, texto_final: t.texto, archivos: t.archivos ?? [], codigo_error: null })) : [])
+      const ids = /mensaje_asistente_id=in\.\(([^)]*)\)/.exec(q)?.[1]?.split(',').map((x) => x.replace(/"/g, ''))
+      const filas = turnos.filter((t) => !ids || ids.includes(`${CONV}:${t.id}`))
+      return json(propias ? filas.map((t) => ({ mensaje_asistente_id: `${CONV}:${t.id}`, texto_final: t.texto, texto_crudo: t.crudo ?? t.texto, codigo_error: null })) : [])
     }
     return json(objeto ? null : [])
   }
@@ -123,7 +130,7 @@ globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const id = /id=eq\.([^&]+)/.exec(q)?.[1] ?? ''
     const propio = id.startsWith(`${CONV}:`) ? id.slice(CONV.length + 1) : ''
     const texto = copias[propio] ?? (propio === 'msg-7' ? DOC : undefined)
-    const f = texto === undefined ? null : { id, creado_en: '2027-01-01T17:34:00Z', rol: 'asistente', texto, contenido: {} }
+    const f = texto === undefined ? null : { id, creado_en: '2027-01-01T17:34:00Z', rol: 'asistente', texto, contenido: contenidos[propio] ?? {} }
     return json(objeto ? f : f ? [f] : [])
   }
   if (url.includes('/rest/v1/archivos_generados')) {
@@ -185,6 +192,7 @@ const conservaEnOrden = (archivo: string, original: string) => {
   const conversacionDeEnero = () => {
     turnos = [{ id: R1, texto: ORGANIZACION }, { id: R2, texto: CALENDARIO }]
     copias = { [R1]: ORGANIZACION, [R2]: CALENDARIO }
+    contenidos = {}
     fallarSubida = 0
   }
 
@@ -248,7 +256,7 @@ const conservaEnOrden = (archivo: string, original: string) => {
     const sin = await enviar({ mensaje: 'Pásalo a Word', historial: [] })
     verificar(!sin.sistemaNivel0.includes(BLOQUE) && !sin.derivadoDe && registro.some((l) => l.includes('conciliada=sin_documento_activo')),
       '4c. Sin respuestas anteriores: no se ofrecen a Nivel0 y nada se entrega como respuesta anterior')
-    turnos = [{ id: R1, texto: 'Documento generado correctamente.', archivos: [{ tipo: 'word' }] }, { id: R2, texto: CALENDARIO }]
+    turnos = [{ id: R1, texto: 'Documento generado correctamente.', crudo: `Documento generado correctamente.\n${marcaArchivo('word')}` }, { id: R2, texto: CALENDARIO }]
     copias = { [R2]: CALENDARIO }
     clasificacion = { intencion_principal: 'conversacion_general' }
     const conArchivo = await enviar({ mensaje: 'Gracias' })
@@ -306,6 +314,139 @@ const conservaEnOrden = (archivo: string, original: string) => {
     const conConv = await enviar({ mensaje: 'Conviértelo a Word', historial: [{ role: 'assistant', content: DOC }] })
     verificar(conConv.nivel0 === 1 && registro.some((l) => l.includes('fuenteContenido=respuesta-anterior (Nivel0)')),
       '8b. Con conversación propia y respuestas canónicas, qué respuesta se convierte lo decide Nivel0 (ningún detector lo decide antes)')
+  }
+
+  // 9. Continuidad: crear → convertir → MODIFICAR la respuesta convertida → versión nueva en Word y PDF → modificar de nuevo.
+  {
+    const E1 = 'turno-ccd6bcc2-adb0-4947-b7d3-8b479f22fa3b'
+    const V1 = 'turno-5f1e0c2a-6b7d-4c8e-9a1b-2c3d4e5f6a7b'
+    const AVISO_ENTREGA = 'Ya tienes tu documento en Word y PDF.'
+    const MENSAJE_1854 = 'Agrega un propósito pedagógico a cada uno de los tres bloques de trabajo, conserva las actividades y fechas originales, y entrégame esta nueva versión en Word y PDF sin modificar los archivos anteriores.'
+    const CON_PROPOSITOS = ORGANIZACION
+      .replace('Del lunes 11 al viernes 15 (5 días)', 'Del lunes 11 al viernes 15 (5 días)\nPropósito: reconocer lo que cada alumno sabe para planear el mes.')
+      .replace('Del lunes 18 al viernes 22 (5 días)', 'Del lunes 18 al viernes 22 (5 días)\nPropósito: indagar en equipo y comunicar hallazgos con evidencias.')
+      .replace('Del lunes 25 al jueves 28 (4 días)', 'Del lunes 25 al jueves 28 (4 días)\nPropósito: aplicar lo aprendido y valorar el propio avance.')
+    // La conversión de las 18:47 tal como quedó en el servidor: aviso + archivos + vínculo con su origen.
+    const despuesDeConvertir = () => {
+      conversacionDeEnero()
+      turnos = [{ id: E1, texto: AVISO_ENTREGA, crudo: `${AVISO_ENTREGA}\n${marcaArchivo('word')}\n${marcaArchivo('pdf')}\n[[DERIVADO_DE:${R1}]]` }, { id: R1, texto: ORGANIZACION }, { id: R2, texto: CALENDARIO }]
+      copias = { [E1]: AVISO_ENTREGA, [R1]: ORGANIZACION, [R2]: CALENDARIO }
+      contenidos = { [E1]: { documentoOrigenId: R1 } }
+    }
+    const caso3Prompt = () => JSON.stringify(llamadas.find((l) => l.tipo === 'caso3')?.cuerpo.messages ?? [])
+
+    despuesDeConvertir()
+    textoCaso3 = CON_PROPOSITOS
+    clasificacion = { intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', respuesta_previa: 1, formato_documento_activo: 'word', formatos_documento: ['word', 'pdf'], alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'] }] } }
+    const r = await enviar({ mensaje: MENSAJE_1854, historial: [{ role: 'assistant', content: ORGANIZACION }, { role: 'user', content: MENSAJE_ENERO }, { role: 'assistant', content: AVISO_ENTREGA }] })
+    verificar(r.nivel0 === 1 && !registro.some((l) => l.includes('edicion+formato sin-documento')) && registro.some((l) => l.includes('fuenteContenido=respuesta-anterior (Nivel0)')),
+      '9a. La solicitud real de las 18:54 llega a Nivel0: ningún detector del historial la rechaza antes')
+    const bloque = r.sistemaNivel0.slice(r.sistemaNivel0.indexOf(BLOQUE))
+    verificar(bloque.includes('1. comienza: Bloque 1: Reencuentro y diagnóstico') && bloque.includes('entregada como: Word y PDF') && !bloque.includes(AVISO_ENTREGA) && registro.some((l) => l.includes('[REFERENTE] respuesta anterior 1 de 2 como referente de la modificación · formatos=word+pdf')),
+      '9b. El aviso de entrega nunca es candidato: los archivos entregados se resuelven a su contenido de origen (DERIVADO_DE), una sola vez y con sus formatos')
+    verificar(r.versionDe === R1 && r.archivos.map((a) => a.tipo).join() === 'word,pdf' && subidas.length === 2 && r.caso3 === 1 && r.stream === 0 && caso3Prompt().includes('Retomar acuerdos de convivencia'),
+      '9c. La modificación es una versión NUEVA de la respuesta original (VERSION_DE), con una sola redacción sobre su texto canónico, entregada en Word y PDF')
+    const [word, pdf] = await Promise.all(subidas.map(textoDe))
+    verificar(conservaEnOrden(word, CON_PROPOSITOS) && conservaEnOrden(pdf, CON_PROPOSITOS) && /indagar en equipo/.test(word) && /Investigar en equipos/.test(pdf),
+      '9d. Word y PDF de la versión nueva: los tres propósitos y las actividades y fechas originales (el mismo texto en ambos)')
+    verificar(escrituras.every((e) => !e.includes('mensajes_chat') && !e.includes('turnos_chat')) && registro.some((l) => l.includes('referente=valido')),
+      '9e. La respuesta original y sus archivos no se modifican; el referente se valida contra su copia canónica')
+
+    // La versión nueva como quedó en el servidor (confirmación visible, contenido y vínculo de versión).
+    const CONFIRMACION = 'Ya tienes la versión nueva en Word y PDF.'
+    turnos = [{ id: V1, texto: CONFIRMACION, crudo: `${CONFIRMACION}\n${marcaArchivo('word')}\n${marcaArchivo('pdf')}\n[[DOCUMENTO_CONTENIDO:${b64(CON_PROPOSITOS)}]]\n\n[[VERSION_DE:${R1}]]` }, ...turnos]
+    copias[V1] = CONFIRMACION
+    contenidos[V1] = { contenidoDocumento: CON_PROPOSITOS, versionDe: R1, documentoRaizId: R1 }
+    textoCaso3 = `${CON_PROPOSITOS}\n\nEvaluación: rúbrica breve al cierre de cada bloque.`
+    clasificacion = { intencion_principal: 'editar_documento_activo', respuesta_previa: 1, formato_documento_activo: 'word', formatos_documento: ['word'], alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'] }] } }
+    const otra = await enviar({ mensaje: 'Ahora agrega una forma de evaluación al final y dámelo en Word' })
+    const bloque2 = otra.sistemaNivel0.slice(otra.sistemaNivel0.indexOf(BLOQUE))
+    verificar(otra.versionDe === V1 && caso3Prompt().includes('indagar en equipo') && !bloque2.includes(CONFIRMACION) && registro.some((l) => l.includes('respuesta anterior 1 de 3 como referente de la modificación')),
+      '9f. Una modificación posterior parte de la versión nueva (VERSION_DE de ella, con sus propósitos), nunca del texto inicial')
+    verificar(otra.archivos.map((a) => a.tipo).join() === 'word' && otra.caso3 === 1,
+      '9g. La versión siguiente también sale de una sola redacción')
+
+    // Ambigüedad, referencias inválidas, falla cerrada e integridad.
+    despuesDeConvertir()
+    clasificacion = { intencion_principal: 'editar_documento_activo', respuesta_previa: 'ambigua', formato_documento_activo: 'word', formatos_documento: ['word'] }
+    const ambigua = await enviar({ mensaje: 'Agrégale un propósito y dámelo en Word' })
+    verificar(ambigua.caso3 === 0 && ambigua.stream === 0 && subidas.length === 0 && /cuál de mis respuestas anteriores quieres modificar/.test(ambigua.texto),
+      '9h. Modificación con referente ambiguo: se pregunta cuál, sin redactar ni generar archivos')
+    clasificacion = { intencion_principal: 'editar_documento_activo', respuesta_previa: 3, formato_documento_activo: 'word', formatos_documento: ['word'] }
+    const fuera = await enviar({ mensaje: 'Cambia la tercera y dámela en Word' })
+    verificar(!fuera.versionDe && registro.some((l) => l.includes('conciliada=sin_documento_activo')),
+      '9i. Un número fuera de la lista no es referente de una modificación')
+    copias[R1] = 'Texto distinto en la copia.'
+    clasificacion = { intencion_principal: 'editar_documento_activo', respuesta_previa: 1, formato_documento_activo: 'word', formatos_documento: ['word'], alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'] }] } }
+    const alterada = await enviar({ mensaje: MENSAJE_1854 })
+    verificar(alterada.caso3 === 0 && subidas.length === 0 && !alterada.versionDe && /No encuentro el contenido/.test(alterada.texto),
+      '9j. Si la copia no coincide con el texto canónico, no se modifica nada (falla cerrada)')
+    despuesDeConvertir()
+    textoCaso3 = '¿Qué tipo de propósito prefieres, general o por campo formativo?'
+    const pregunta = await enviar({ mensaje: MENSAJE_1854 })
+    verificar(pregunta.archivos.length === 0 && subidas.length === 0 && !pregunta.versionDe,
+      '9k. Integridad: si el modelo pregunta en vez de redactar, no se genera archivo ni versión')
+    conversacionDeEnero()
+    const anterior = await enviar({ mensaje: MENSAJE_1854, conversacionId: undefined, historial: [{ role: 'assistant', content: ORGANIZACION }] })
+    verificar(anterior.nivel0 === 0 && consultasRespuestas === 0 && /No encuentro el contenido/.test(anterior.texto),
+      '9l. Sin conversación remota (cliente anterior) se conserva el camino de siempre')
+    despuesDeConvertir()
+    textoStream = CON_PROPOSITOS
+    clasificacion = { intencion_principal: 'editar_documento_activo', respuesta_previa: 1, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'] }] } }
+    const sinFormato = await enviar({ mensaje: 'Agrega un propósito pedagógico a cada bloque' })
+    textoStream = 'Claro, te cuento.'
+    verificar(sinFormato.versionDe === R1 && sinFormato.stream === 1 && sinFormato.caso3 === 0 && subidas.length === 0 && /indagar en equipo/.test(sinFormato.texto),
+      '9m. Sin formato, la modificación de la respuesta anterior también es su versión nueva (texto en el chat, una sola redacción, sin archivos)')
+  }
+
+  // 10. Regresión: modificación del documento activo con formato.
+  {
+    conversacionDeEnero()
+    textoCaso3 = DOC.replace('2. Escribe una fracción equivalente a 2/3.', '2. Escribe una fracción equivalente a 3/5.')
+    clasificacion = { intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', formato_documento_activo: 'word', formatos_documento: ['word'], alcance_edicion: { cambios: [{ operacion: 'sustituir', objetivo: ['documento'] }] } }
+    const r = await enviar({ mensaje: 'Cambia la segunda pregunta y dámelo en Word', documentoReferente: { id: 'msg-7', texto: DOC }, historial: [{ role: 'assistant', content: DOC }] })
+    verificar(r.versionDe === 'msg-7' && r.archivos.map((a) => a.tipo).join() === 'word' && r.caso3 === 1 && consultasRespuestas === 0 && !r.sistemaNivel0.includes(BLOQUE),
+      '10. Con documento activo, la modificación con formato sigue siendo versión del documento activo (sin respuestas anteriores)')
+  }
+
+  // 11. Modificar o entregar contenido EXISTENTE sin referente resuelto: aclaración, nunca un contenido nuevo.
+  {
+    conversacionDeEnero()
+    textoCaso3 = 'ORGANIZACIÓN NUEVA\n\nBloque único: todo el mes.\n- Actividades varias.'
+    clasificacion = { intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', formato_documento_activo: 'word', formatos_documento: ['word', 'pdf'], alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'] }] } }
+    const modifica = await enviar({ mensaje: 'Agrégale propósitos y dámelo en Word y PDF' })
+    verificar(modifica.caso3 === 0 && modifica.stream === 0 && subidas.length === 0 && !modifica.versionDe && /cuál de mis respuestas anteriores quieres modificar/.test(modifica.texto) && registro.some((l) => l.includes('modifica sin referente resuelto')),
+      '11a. Nivel0 decide MODIFICAR pero no elige respuesta: se pide aclarar; no se redacta ni se crea un documento nuevo con sus formatos')
+    clasificacion = { intencion_principal: 'entregar_documento_activo', relacion_documento_activo: 'entrega', formato_documento_activo: 'pdf', formatos_documento: ['pdf'] }
+    const entrega = await enviar({ mensaje: 'Pásalo a PDF' })
+    verificar(entrega.caso3 === 0 && entrega.stream === 0 && subidas.length === 0 && /cuál de mis respuestas anteriores quieres como archivo/.test(entrega.texto),
+      '11b. Nivel0 decide ENTREGAR sin referente resuelto: la misma aclaración, sin archivo')
+    turnos = []
+    copias = {}
+    clasificacion = { intencion_principal: 'editar_documento_activo', formato_documento_activo: 'word', formatos_documento: ['word'] }
+    const sin = await enviar({ mensaje: 'Corrígelo y dámelo en Word', historial: [] })
+    verificar(sin.caso3 === 0 && sin.stream === 0 && subidas.length === 0 && /No encuentro el contenido/.test(sin.texto),
+      '11c. Sin ninguna respuesta que modificar: el aviso de siempre, sin redactar ni crear')
+    conversacionDeEnero()
+    textoCaso3 = 'EXAMEN DE FRACCIONES\n\nGrado: 3°\n\n1. ¿Qué fracción es mayor, 1/2 o 1/4?'
+    clasificacion = { intencion_principal: 'conversacion_general', solicita_documento: true, formatos_documento: ['word'] }
+    const crear = await enviar({ mensaje: 'Hazme un examen de fracciones en Word' })
+    verificar(crear.caso3 === 1 && crear.archivos.map((a) => a.tipo).join() === 'word' && !registro.some((l) => l.includes('sin referente resuelto')),
+      '11d. Si la intención es CREAR, se genera normalmente (con respuestas anteriores presentes)')
+  }
+
+  // 12. Un borrador de planeación elegido como respuesta previa sigue su ajuste canónico, nunca la edición genérica.
+  {
+    const BORRADOR = 'Planeación: Fracciones en la cocina\nGrado: 4°\n\nSesión 1: repartos equitativos.\nSesión 2: fracciones equivalentes.\n\n📎 RESUMEN PARA GUARDAR\nNombre: Fracciones en la cocina\nDuración: 2 sesiones'
+    const B1 = 'turno-7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d'
+    conversacionDeEnero()
+    turnos = [{ id: B1, texto: BORRADOR }, { id: R1, texto: ORGANIZACION }]
+    copias = { [B1]: BORRADOR, [R1]: ORGANIZACION }
+    textoStream = 'Claro, te cuento.'
+    clasificacion = { intencion_principal: 'editar_documento_activo', relacion_documento_activo: 'modifica', respuesta_previa: 1, alcance_edicion: { cambios: [{ operacion: 'agregar', objetivo: ['documento'] }] } }
+    const r = await enviar({ mensaje: 'Agrégale una sesión de cierre a esa planeación' })
+    verificar(registro.some((l) => l.includes('respuesta anterior 1 de 2 como referente de la modificación')) && registro.some((l) => l.includes('borrador de planeación: la modificación se atiende como ajuste del borrador')) && !registro.some((l) => l.includes('edición decidida por Nivel0')) && r.caso3 === 0,
+      '12. Borrador de planeación como respuesta previa: se atiende como ajuste del borrador (flujo canónico de planeación), nunca como edición documental genérica')
   }
 
   console.info(`\n${total - fallos}/${total} verificaciones correctas`)
